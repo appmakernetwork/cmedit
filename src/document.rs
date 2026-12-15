@@ -411,16 +411,18 @@ impl Document {
         let col = self.column(r.line, x + self.row_x(r, v), v.tab).clamp(a, b);
         Pos::new(r.line, col)
     }
-    pub fn update_desired(&mut self, v: Viewport) {
-        if self.pager.is_some() {
-            return;
-        }
+    fn visual_column(&self, v: Viewport) -> usize {
         let x = self.display(self.cursor, v.tab);
-        self.desired = if v.wrap {
+        if v.wrap {
             x.saturating_sub(self.row_x(self.row_at(self.cursor, v), v))
         } else {
             x
-        };
+        }
+    }
+    pub fn update_desired(&mut self, v: Viewport) {
+        if self.pager.is_none() {
+            self.desired = self.visual_column(v);
+        }
     }
     pub fn ensure_visible(&mut self, v: Viewport) {
         if let Some(p) = &self.pager {
@@ -448,24 +450,41 @@ impl Document {
         } else {
             self.left = 0;
             let row = self.row_at(self.cursor, v);
-            if self.top >= row {
-                self.top = row
-            } else {
-                self.top.segment = self
-                    .buffer
-                    .wrapped(
-                        self.top.line,
-                        v.tab,
-                        v.width,
-                        WrapQuery::Row(self.top.segment),
-                    )
-                    .index;
-                if self.top.line + v.height <= row.line
-                    || self.step_row(self.top, v.height as isize - 1, v) < row
-                {
-                    self.top = self.step_row(row, 1 - v.height as isize, v);
-                }
+            let above = v.height.saturating_sub(1);
+            // Keep the caret visible even when one logical line spans
+            // several screens. A wheel gesture can start inside that line.
+            if self.top.line == row.line || row.segment >= above {
+                let segment = if self.top.line == row.line {
+                    self.top.segment.min(row.segment)
+                } else {
+                    0
+                };
+                self.top = Row {
+                    line: row.line,
+                    segment: segment.max(row.segment.saturating_sub(above)),
+                };
+                return;
             }
+
+            // Fit whole preceding lines as in ensureVisibleWrap. Asking
+            // for at most the available rows also bounds the lookahead
+            // when the previous line is a multi-megabyte paragraph.
+            let mut first = row.line;
+            let mut room = above - row.segment;
+            while first > self.top.line && room != 0 {
+                let prev = self
+                    .buffer
+                    .wrapped(first - 1, v.tab, v.width, WrapQuery::Row(room - 1));
+                if prev.end < self.buffer.len(first - 1) {
+                    break;
+                }
+                room -= prev.index + 1;
+                first -= 1;
+            }
+            self.top = Row {
+                line: first,
+                segment: 0,
+            };
         }
     }
     pub fn scroll(&mut self, delta: isize, v: Viewport) {
@@ -477,6 +496,25 @@ impl Document {
             let (a, b) = self.row_bounds(r, v);
             self.cursor = Pos::new(r.line, self.cursor.col.clamp(a, b));
         }
+    }
+    /// Each step starts at the row containing the previous destination.
+    /// Landing on a break can advance to the next visual row. At either
+    /// document edge keep the exact character, including combining marks.
+    fn move_wrapped(&self, delta: isize, v: Viewport) -> Pos {
+        let mut p = self.cursor;
+        for _ in 0..delta.unsigned_abs() {
+            let row = self.row_at(p, v);
+            let next = self.step_row(row, delta.signum(), v);
+            if next == row {
+                break;
+            }
+            let dest = self.pos_in_row(next, self.desired, v);
+            if dest == p {
+                break;
+            }
+            p = dest;
+        }
+        p
     }
     pub fn navigate(&mut self, key: Nav, m: Mods, v: Viewport) {
         use Nav::*;
@@ -505,13 +543,15 @@ impl Document {
                 } as isize;
                 let delta = if matches!(key, Up | PageUp) { -n } else { n };
                 if m.ctrl {
-                    self.scroll(delta, v);
+                    // Ctrl+arrows scroll by source line. Wheel gestures
+                    // can also move within a tall wrapped paragraph.
+                    self.scroll(delta, Viewport { wrap: false, ..v });
                     return;
                 }
-                let row = self.step_row(self.row_at(p, v), delta, v);
                 let dest = if v.wrap {
-                    self.pos_in_row(row, self.desired, v)
+                    self.move_wrapped(delta, v)
                 } else {
+                    let row = self.step_row(self.row_at(p, v), delta, v);
                     Pos::new(row.line, self.column(row.line, self.desired, v.tab))
                 };
                 self.move_to(dest, m.shift);
@@ -571,11 +611,18 @@ impl Document {
         self.cursor = self.buffer.replace(a, b, "");
         self.anchor = None;
     }
-    pub fn tab(&mut self, outdent: bool, cfg: &Config) {
-        let tw = cfg.tab_width;
+    pub fn tab(&mut self, outdent: bool, spaces: bool, v: Viewport) {
+        let tw = v.tab;
         if !outdent && self.selection().is_none() {
-            if cfg.spaces {
-                let n = tw - self.display(self.cursor, tw) % tw;
+            if spaces {
+                let x = self.visual_column(v);
+                let n = tw - x % tw;
+                // After a vertical scroll the new line can start to the
+                // left of the viewport. Typing the first space would pan
+                // there even if a whole tab stop is inserted at once.
+                if !v.wrap {
+                    self.left = self.left.min(x + 1);
+                }
                 for _ in 0..n {
                     self.insert(" ", Edit::Type)
                 }
@@ -585,11 +632,7 @@ impl Document {
             return;
         }
         let (a, b) = self.selection().unwrap_or((self.cursor, self.cursor));
-        let pad = if cfg.spaces {
-            " ".repeat(tw)
-        } else {
-            "\t".into()
-        };
+        let pad = if spaces { " ".repeat(tw) } else { "\t".into() };
         self.begin(Edit::Other);
         for line in a.line..=b.line {
             let start = Pos::start(line);
@@ -697,7 +740,12 @@ impl Document {
             self.buffer.clamp(Pos::start(l + 1))
         };
         self.cursor = self.buffer.replace(a, b, "");
-        self.anchor = None;
+        // Outdent can have brought the two ends of a selection together.
+        // A cut which only moves to the start of the final line leaves
+        // its other end in place. Never carry it onto a different line.
+        if a != b {
+            self.anchor = None;
+        }
     }
     pub fn join_lines(&mut self) {
         let (a, b) = self.line_span();

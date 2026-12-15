@@ -70,6 +70,7 @@ oracle:
 parity: oracle
 	$(CARGO) build --release --example trace
 	python3 tools/parity.py
+	python3 -B tools/viewport_parity.py
 
 .PHONY: pty
 pty-strips: all
@@ -204,6 +205,7 @@ parity-links: oracle
 parity-extended: parity-scope parity-definition parity-quick parity-archives parity-syntax parity-formula parity-characters parity-regex parity-retouch parity-about parity-width parity parity-csv parity-vt parity-lint parity-links
 	python3 tools/parity.py 5000
 	python3 tools/parity.py 1000 --clipboard
+	python3 -B tools/viewport_parity.py 4000
 	python3 tools/csv_parity.py 10000
 	python3 -B tools/table_parity.py 4000
 	python3 tools/vt_parity.py 10000

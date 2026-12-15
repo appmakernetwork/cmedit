@@ -62,6 +62,10 @@ sessions.extend([
 if args.clipboard:
     alphabet=alphabet+["\x03","\x18","\x0b"]*3
     sessions.extend([list("a\rb\x18\x1a\x19"),list("hi\rthere")+["\x1b[1;5H","\x0b","\x1a","\x19"]])
+    sample = Path("tests/fixtures/cut-after-outdent.keys").read_text().splitlines()
+    cut = [bytes(map(int,key.split())).decode() for key in sample]
+    sessions.extend([cut[:-1] + [key, "z", "\x1a", "\x1a", "\x19", "\x19"]
+                     for key in ("\x0b", "\x18")])
 requested=args.sessions
 count=len(sessions)+requested
 offset=0

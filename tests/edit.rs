@@ -40,6 +40,94 @@ fn no_phantom_selection_after_extending_back() {
 }
 
 #[test]
+fn wrapped_arrow_at_the_edge_keeps_the_exact_character() {
+    let mut e = editor();
+    e.config.wrap = true;
+    type_keys(&mut e, "\u{300}\x1b[H \x1b[A");
+    assert_eq!(e.doc().cursor, Pos::new(0, 1));
+    type_keys(&mut e, "\x01\x1b[B");
+    assert_eq!(e.doc().cursor, Pos::new(0, 2));
+    assert_eq!(e.doc().selection(), None);
+}
+
+#[test]
+fn wrapped_space_indent_uses_the_visual_tab_stop() {
+    let mut e = Editor::new(12, 10, Default::default());
+    e.config.wrap = true;
+    e.config.spaces = true;
+    type_keys(&mut e, "alpha betax");
+    assert_eq!(e.doc().desired, 5);
+    e.update(Key::Tab);
+    assert_eq!(e.doc().buffer.text(), "alpha betax   ");
+    assert_eq!(e.doc().desired, 8);
+}
+
+#[test]
+fn wrap_navigation_keeps_whole_lines_and_supports_taller_paragraphs() {
+    let mut e = Editor::new(6, 13, Default::default());
+    e.config.wrap = true;
+    e.update(Key::Paste("one two three\nsecond\nthird".into()));
+    assert_eq!((e.doc().top.line, e.doc().top.segment), (1, 0));
+    type_keys(&mut e, "\x1b[1;5A");
+    assert_eq!(e.doc().top.line, 0);
+    assert_eq!(e.doc().cursor, Pos::new(2, 5));
+    type_keys(&mut e, "\x1b[1;7B");
+    assert_eq!(e.doc().top.line, 1);
+    assert_eq!(e.doc().buffer.text(), "one two three\nsecond\nthird");
+    e.update(Key::Paste("\n".to_owned() + &"word ".repeat(1000)));
+    let d = e.doc();
+    let v = e.layout().view;
+    assert_eq!(d.top.line, 3);
+    assert!(d.top.segment > 0);
+    assert_eq!(d.step_row(d.top, 2, v), d.row_at(d.cursor, v));
+}
+
+#[test]
+fn wrap_round_trip_restores_the_horizontal_scroll_position() {
+    let mut e = Editor::new(12, 18, Default::default());
+    e.update(Key::Paste("0123 4567 89ab cdef ghij".into()));
+    let left = e.doc().left;
+    assert!(left > 0);
+    type_keys(&mut e, "\x1bz");
+    assert_eq!(e.status, "Word wrap on");
+    let mut screen = cmedit_rs::render::Screen::default();
+    cmedit_rs::render::draw(&e, &mut screen);
+    assert!(screen.line_text(1).starts_with("0123"));
+    type_keys(&mut e, "\x1bz");
+    assert_eq!(e.status, "Word wrap off");
+    assert_eq!(e.doc().left, left);
+}
+
+#[test]
+fn scrolling_to_a_short_line_then_copying_does_not_pan() {
+    let mut e = Editor::new(6, 9, Default::default());
+    e.config.tab_width = 8;
+    e.config.spaces = true;
+    e.update(Key::Paste("a\nshort\n0123456789abcdef".into()));
+    type_keys(&mut e, "\x1b[1;5A");
+    assert_eq!(e.doc().cursor, Pos::new(1, 5));
+    let left = e.doc().left;
+    assert!(left > 6);
+    type_keys(&mut e, "\x03\x19\x1d");
+    assert_eq!(e.clipboard, "short\n");
+    assert_eq!(e.doc().left, left);
+    e.update(Key::Tab);
+    assert_eq!(e.doc().left, 6);
+    assert_eq!(e.doc().buffer.line(1), "short   ");
+}
+
+#[test]
+fn deletion_cannot_leave_an_anchor_past_the_end_of_a_line() {
+    let mut e = editor();
+    e.doc_mut().path = Some("sample.py".into());
+    type_keys(&mut e, "\x01\x1f\x7f");
+    assert_eq!(e.doc().buffer.text(), "#");
+    assert!(e.doc().selection().is_none());
+    type_keys(&mut e, "ab");
+    assert_eq!(e.doc().buffer.text(), "#ab");
+}
+
+#[test]
 fn bounded_history_and_saved_content() {
     let mut e = editor();
     let d = e.doc_mut();
@@ -157,6 +245,32 @@ fn reference_whole_line_cut_endpoints_and_clipboard() {
     type_keys(&mut e, "\x18");
     assert!(e.doc().buffer.is_empty());
     assert_eq!(e.clipboard, "b\n");
+}
+
+#[test]
+fn cut_after_outdent_preserves_the_remaining_line_selection() {
+    for key in ['k', 'x'] {
+        let mut e = editor();
+        type_keys(&mut e, "\r\t界\x1b[1;2D\x1b[Z");
+        assert_eq!(e.doc().selection(), None);
+        assert_eq!(e.update(Key::Ctrl(key)), vec![Effect::Copy]);
+        assert_eq!(e.clipboard, "界\n");
+        assert_eq!(e.doc().selection(), Some((Pos::start(1), Pos::new(1, 1))));
+        type_keys(&mut e, "a");
+        assert_eq!(e.doc().buffer.text(), "\na");
+        e.update(Key::Ctrl('z'));
+        assert_eq!(e.doc().selection(), Some((Pos::start(1), Pos::new(1, 1))));
+        e.update(Key::Ctrl('z'));
+        assert_eq!(e.doc().cursor, Pos::new(1, 1));
+        assert_eq!(e.doc().selection(), None);
+    }
+}
+
+#[test]
+fn cutting_a_deleted_line_does_not_select_a_different_row() {
+    let mut e = editor();
+    type_keys(&mut e, "\rnext\x1b[A\t界\x1b[1;2D\x1b[Z\x0bx");
+    assert_eq!(e.doc().buffer.text(), "xnext");
 }
 
 fn filter_task(e: &mut Editor) -> cmedit_rs::editor::Filter {

@@ -469,7 +469,8 @@ available, use `make verify` to include the cross-language and upstream PTY
 checks. Set `REFERENCE=/path/to/cmedit` to change its location. Use
 `make parity-extended` for the larger differential runs. `make parity-width`
 compares all Unicode scalars and replays cursor, clipping and wrapping cases.
-`make parity-csv` also replays table edits. [Table comparison notes](docs/parity/README.md#table-replays)
+`make parity` also compares cursor movement, word wrap, indentation and scrolling
+across different window sizes. `make parity-csv` replays table edits. [Table comparison notes](docs/parity/README.md#table-replays)
 explain the remaining short-row and quoting differences.
 Run `make pty-terminal`, `make pty-folders`, `make pty-transfer`,
 `make pty-picture` and `make pty-strips` to exercise each interactive area

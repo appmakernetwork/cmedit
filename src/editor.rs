@@ -679,8 +679,11 @@ impl Editor {
         let v = self.layout().view;
         let doc = &mut self.docs[self.active];
         let mut effects = Vec::new();
+        // Only edits, cursor movement and layout actions follow the
+        // caret. Copy and an empty undo stack must not pan the viewport.
+        let revision = doc.revision;
         let mut desired = false;
-        let mut follow = true;
+        let mut follow = false;
         self.status.clear();
         match key {
             Key::Ctrl('r') if doc.readonly => self.status = "File is read-only".into(),
@@ -693,7 +696,10 @@ impl Editor {
                 return effects;
             }
             Key::Esc => doc.anchor = None,
-            Key::Ctrl('a') => doc.select_all(),
+            Key::Ctrl('a') => {
+                doc.select_all();
+                follow = true;
+            }
             Key::Ctrl('c') => {
                 self.clipboard = doc.clipboard_text();
                 self.status = if doc.selection().is_some() {
@@ -715,25 +721,35 @@ impl Editor {
             }
             Key::Alt('z' | 'Z') => {
                 self.config.wrap = !self.config.wrap;
-                doc.left = 0;
+                // Wrapped rows use their own horizontal origin. Keep
+                // both offsets so toggling back restores the same view.
                 doc.top.segment = 0;
+                self.status = if self.config.wrap {
+                    "Word wrap on"
+                } else {
+                    "Word wrap off"
+                }
+                .into();
             }
-            Key::Alt('l' | 'L') => self.config.numbers = !self.config.numbers,
+            Key::Alt('l' | 'L') => {
+                self.config.numbers = !self.config.numbers;
+                follow = true;
+            }
             Key::Ctrl(']') => {
                 if let Some((_, target)) = doc.buffer.brackets(doc.cursor) {
                     doc.move_to(target, false);
                     desired = true;
+                    follow = true;
                 } else {
                     self.status = "No matching bracket".into()
                 }
             }
             Key::Nav(nav, m)
-                if nav != Nav::Delete && !(m.alt && matches!(nav, Nav::Up | Nav::Down)) =>
+                if nav != Nav::Delete
+                    && (m.ctrl || !(m.alt && matches!(nav, Nav::Up | Nav::Down))) =>
             {
                 doc.navigate(nav, m, v);
-                if m.ctrl && matches!(nav, Nav::Up | Nav::Down) {
-                    follow = false
-                }
+                follow = !(m.ctrl && matches!(nav, Nav::Up | Nav::Down));
             }
             Key::Unknown | Key::Reply(_) | Key::Focus(_) => return effects,
             _ if doc.readonly => self.status = "File is read-only".into(),
@@ -765,7 +781,7 @@ impl Editor {
                 if !doc.toggle_comment() {
                     self.status = "No comment syntax known for this file type".into()
                 }
-                desired = true;
+                desired = doc.revision != revision;
             }
             Key::Ctrl(' ') => {
                 self.start_completion();
@@ -773,7 +789,7 @@ impl Editor {
             }
             Key::Tab | Key::BackTab => {
                 desired = key == Key::Tab && doc.selection().is_none();
-                doc.tab(key == Key::BackTab, &self.config)
+                doc.tab(key == Key::BackTab, self.config.spaces, v)
             }
             Key::Char(c) => {
                 doc.insert(c.encode_utf8(&mut [0; 4]), Edit::Type);
@@ -810,12 +826,10 @@ impl Editor {
                 desired = true;
             }
             Key::Alt('j' | 'J') | Key::Ctrl('j') => {
-                let revision = doc.revision;
                 doc.join_lines();
                 desired = revision != doc.revision;
             }
             Key::Nav(nav @ (Nav::Up | Nav::Down), m) if m.alt => {
-                let revision = doc.revision;
                 if m.shift {
                     doc.duplicate(nav == Nav::Down)
                 } else {
@@ -828,7 +842,7 @@ impl Editor {
         if desired {
             doc.update_desired(v)
         }
-        if follow {
+        if follow || doc.revision != revision {
             self.ensure_visible()
         }
         effects

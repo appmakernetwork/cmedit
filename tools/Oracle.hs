@@ -51,17 +51,33 @@ parse bytes = do
 initial :: Editor
 initial = newEditor (40,120) defaultConfig
 
-step :: Editor -> String -> IO Editor
-step _ "" = pure initial
-step ed line = do
+-- The optional session header gives both cores the same viewport, editing
+-- preferences and syntax path. A clipboard request is answered from the
+-- editor itself. No desktop clipboard or user configuration is involved.
+step :: Bool -> Editor -> String -> IO Editor
+step _ _ "" = pure initial
+step _ _ ('@':args) = case words args of
+  [rows,cols,tab,spaces,auto,wrap,nums,vbar,hbar,path] ->
+    let cfg = defaultConfig { cfgTabWidth = read tab, cfgTabsToSpaces = spaces == "1"
+                            , cfgAutoIndent = auto == "1", cfgWordWrap = wrap == "1"
+                            , cfgLineNumbers = nums == "1", cfgScrollBarV = vbar == "1"
+                            , cfgScrollBarH = hbar == "1" }
+    in pure (newEditor (read rows, read cols) cfg) { edPath = if path == "-" then Nothing else Just path }
+  _ -> error "bad edit trace header"
+step viewport ed line = do
   key <- parse (map read (words line))
-  let e = fst (update key ed)
+  let (updated, effects) = update key ed
+      e = case effects of
+        [EffPaste] -> applyPaste (edClipboard updated) updated
+        _ -> updated
       Pos l c = edCursor e
       anchor = case edSelAnchor e of
           Just (Pos y x) | (y,x) /= (l,c) -> [y,x]
           _ -> [-1,-1]
       nums = [l,c] ++ anchor ++ [fromEnum (edModified e), fromEnum (edOverwrite e),
-             length (edUndo e),length (edRedo e),edDesiredCol e]
+             length (edUndo e),length (edRedo e),edDesiredCol e] ++
+             (if viewport then [edTop e, edLeft e, fromEnum (edWordWrap e), fromEnum (edShowLineNumbers e),
+                                loTextWidth (computeLayout e), loTextHeight (computeLayout e)] else [])
       encode = intercalate "," . map (show . ord) . T.unpack
   putStrLn $ unwords (map show nums) ++ "|" ++ encode (bufferToText LF False (edBuffer e)) ++ "|" ++ encode (edClipboard e)
   pure e
@@ -87,7 +103,8 @@ main = do
     ["lint"] -> mapM_ (putStrLn . lint) (lines input)
     ["vt"] -> mapM_ (putStrLn . terminal False) (lines input)
     ["vtgfx"] -> mapM_ (putStrLn . terminal True) (lines input)
-    _ -> void (foldM step initial (lines input))
+    ["viewport"] -> void (foldM (step True) initial (lines input))
+    _ -> void (foldM (step False) initial (lines input))
 
 searchScope :: String -> String
 searchScope row = case T.splitOn "\t" (T.pack row) of

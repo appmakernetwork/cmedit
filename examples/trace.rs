@@ -1,8 +1,13 @@
 //! Same byte/event and state wire format as tools/Oracle.hs.
-use cmedit_rs::{editor::Editor, input::Decoder};
+use cmedit_rs::{
+    config::Config,
+    editor::{Editor, Effect},
+    input::{Decoder, Key},
+};
 use std::io::{self, BufRead, Write};
 
 fn main() -> io::Result<()> {
+    let viewport = std::env::args().nth(1).as_deref() == Some("viewport");
     let mut out = io::BufWriter::new(io::stdout().lock());
     let initial = || Editor::new(40, 120, Default::default());
     let mut e = initial();
@@ -13,6 +18,37 @@ fn main() -> io::Result<()> {
             e = initial();
             continue;
         }
+        if let Some(header) = line.strip_prefix('@') {
+            let fields: Vec<_> = header.split_whitespace().collect();
+            let [
+                rows,
+                cols,
+                tab,
+                spaces,
+                auto,
+                wrap,
+                numbers,
+                vbar,
+                hbar,
+                path,
+            ] = fields[..]
+            else {
+                panic!("bad edit trace header");
+            };
+            let cfg = Config {
+                tab_width: tab.parse().unwrap(),
+                spaces: spaces == "1",
+                auto_indent: auto == "1",
+                wrap: wrap == "1",
+                numbers: numbers == "1",
+                vertical_bar: vbar == "1",
+                horizontal_bar: hbar == "1",
+                ..Default::default()
+            };
+            e = Editor::new(rows.parse().unwrap(), cols.parse().unwrap(), cfg);
+            e.doc_mut().path = (path != "-").then(|| path.into());
+            continue;
+        }
         let bytes = line
             .split_whitespace()
             .map(|s| s.parse().unwrap())
@@ -20,7 +56,9 @@ fn main() -> io::Result<()> {
         let keys = decoder.feed(&bytes, true);
         assert_eq!(keys.len(), 1, "{bytes:?}");
         for key in keys {
-            e.update(key);
+            if e.update(key).contains(&Effect::Paste) && !e.clipboard.is_empty() {
+                e.update(Key::Paste(e.clipboard.clone()));
+            }
         }
         let doc = e.doc();
         let p = doc.cursor;
@@ -31,13 +69,27 @@ fn main() -> io::Result<()> {
         let (u, r) = doc.history_depths();
         write!(
             out,
-            "{} {} {l} {c} {} {} {u} {r} {}|",
+            "{} {} {l} {c} {} {} {u} {r} {}",
             p.line,
             p.col,
             doc.modified() as u8,
             doc.overwrite as u8,
             doc.desired
         )?;
+        if viewport {
+            let view = e.layout().view;
+            write!(
+                out,
+                " {} {} {} {} {} {}",
+                doc.top.line,
+                doc.left,
+                e.config.wrap as u8,
+                e.config.numbers as u8,
+                view.width,
+                view.height
+            )?;
+        }
+        write!(out, "|")?;
         for (i, ch) in doc.buffer.text().chars().enumerate() {
             if i > 0 {
                 write!(out, ",")?

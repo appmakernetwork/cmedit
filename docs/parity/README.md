@@ -363,7 +363,8 @@ the reference-dependent commands. Linux is the tested host.
 | `make jxl-parity jxl-large image-fuzz` | [JPEG XL fixtures and mutation tests](images.md) with an independent decoder and the reference editor. |
 | `make parity` | Builds [the Haskell driver](../../tools/Oracle.hs) against the reference sources, then replays identical raw key sessions through the two input decoders and pure editors. |
 | `python3 tools/parity.py 5000` | 800,143 state comparisons across 5,008 sessions, using seed `0xc0ed17`. Checks buffer text, cursor, selection, modified and overwrite flags, both history depths, internal clipboard and preferred display column. |
-| `python3 tools/parity.py 1000 --clipboard` | 160,161 state comparisons in 1,010 sessions with extra whole-line and selection cut, copy, undo and redo cases. IO effects are excluded. The PTY tests exercise the system helpers. |
+| `python3 tools/parity.py 1000 --clipboard` | 160,183 state comparisons in 1,012 sessions with extra whole-line and selection cut, copy, undo and redo cases. IO effects are excluded. The PTY tests exercise the system helpers. |
+| `python3 -B tools/viewport_parity.py 4000` | 194,170 comparisons across 4,005 sessions. Varies viewport size, tab stops, indentation, wrapping, gutters, scrollbars and comment syntax. Checks the top line, horizontal offset and viewport dimensions as well as the ordinary editing state. |
 | `make parity-csv` then `python3 tools/csv_parity.py 10000` | Cross-checks every field, ragged record, row height and column width in 10,032 inputs. Uses generated CSV, TSV, pipe and semicolon files plus parser edge cases. |
 | `make parity-scope parity-definition parity-quick` | [Workspace file filters](#workspace-search-scope), [declaration locations](#definition-lookup) and [ranked path lists](#quick-open). |
 | `make parity-archives parity-formula parity-syntax` | ZIP listing bytes, workbook formula results, per-line token runs, end states and six theme palettes. |
@@ -387,7 +388,7 @@ the reference-dependent commands. Linux is the tested host.
 | `make soak soak-long` | 60,000 and 600,000 scripted operations. Compares first and last quarter memory and operation costs under the original growth thresholds. |
 | `make verify` | The standard Rust checks, standard-size differential tests, upstream PTY subset and both soak lengths. Run `make parity-extended` for all larger replay sets. |
 
-The two editing replays alone compare 960,304 editor states. Many are
+The three editing replays above compare 1,154,496 editor states. Many are
 successive keys in a single session. Parser inputs, glyphs, pixels and
 editing states have different units, so these counts cannot establish a
 percentage of overall feature parity. The separate [table replays](#table-replays)
@@ -437,24 +438,30 @@ Terminal graphics tests use real PTY bytes and simulated protocol
 replies. Desktop tests used virtual displays. Native Windows, macOS and direct testing on physical terminals
 remain outstanding.
 
-## Selection after a whole-line cut
+## Wrapped text, scrolling and selection
 
-An additional `python3 -B tools/parity.py 4000 --clipboard --seed 0x551034a`
-run found a difference at transition 490,425. The normal extended runs
-use `0xc0ed17`. In the [six-key reproducer](../../tests/fixtures/cut-after-outdent.keys),
-press Enter, Tab, type `界`, then Shift+Left, Shift+Tab and Ctrl+K.
-Outdenting collapses the selection at the end of the last line. The cut
-moves the cursor to column zero. Haskell retains the previous anchor and
-selects `界`. Rust clears it. The buffer, clipboard, cursor and history
-depths agree, but the next typed character can have a different effect.
-This remains an open parity difference.
+The viewport replay uses a fresh document for each series of keys and
+answers Ctrl+V with that editor's own internal clipboard. The command
+`make parity` runs a smaller sample. If a mismatch occurs, feed
+`target/viewport-divergence.keys` to `target/hs-oracle viewport` and
+`target/release/examples/trace viewport`. The session header records the
+geometry, tab and indentation settings, wrap, line numbers, both scrollbars
+and filename. Subsequent lines contain the raw bytes of each key.
 
-After `make parity`, compare the final two lines of these traces.
+The [six-key case](../../tests/fixtures/cut-after-outdent.keys) found with
+`python3 -B tools/parity.py 4000 --clipboard --seed 0x551034a` now matches,
+including the selection after Ctrl+K. Both Ctrl+K and Ctrl+X are exercised
+with subsequent typing, undo and redo. On the last line of a multiline
+document the reference whole-line cut copies the line and moves to its
+start while leaving the line in place.
 
-```sh
-target/hs-oracle < tests/fixtures/cut-after-outdent.keys
-target/release/examples/trace < tests/fixtures/cut-after-outdent.keys
-```
+Two safeguards remain intentional. When a deletion actually removes
+text, Rust clears a collapsed anchor. The original can leave the anchor
+outside the shorter buffer or select part of a different line. For example,
+in a new Python file press Ctrl+A, Ctrl+/ and Backspace. Both leave `#`,
+but Haskell can still report an anchor one column past the end. Additional
+random clipboard seeds can therefore differ. Rust also supports a viewport
+starting partway through a single line taller than the whole screen.
 
 ## Table replays
 
