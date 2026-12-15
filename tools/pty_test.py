@@ -561,6 +561,46 @@ else:
         self.assertIn(b"\x1b[?1049l", s.received)
         self.assertTrue(termios.tcgetattr(s.fd)[3] & termios.ECHO)
 
+    def test_resize_wakes_idle_terminal_without_consuming_split_reports(self):
+        self.file.write_bytes(b"alpha beta")
+        s=self.start(self.file)
+        def resize(rows,cols):
+            s.screen=Screen(rows,cols)
+            fcntl.ioctl(s.fd,termios.TIOCSWINSZ,
+                        struct.pack("HHHH",rows,cols,cols*8,rows*16))
+
+        # A signal (including one delivered on a worker thread) wakes
+        # the loop but is neither a key nor a packet deadline.
+        s.send(b"\x1b[<0;4;")
+        s.pump(.03)
+        resize(17,94)
+        self.assertTrue(s.until(lambda:s.screen.has("alpha beta") and
+                                "Quit" in "".join(s.screen.grid[-1]),.8),s.screen.text())
+        self.assertFalse(termios.tcgetattr(s.fd)[3] &
+                         (termios.ECHO|termios.ICANON|termios.ISIG))
+        self.send(b"2M"+mouse(3,1,0,False)+b"!","alp!ha beta")
+        s.send(b"\x1b[1;")
+        s.pump(.03)
+        resize(22,91)
+        s.pump(.04)
+        self.send(b"1F?","alp!ha beta?")
+        # Bursts can coalesce. The eventual frame must use the latest
+        # size, and unchanged dimensions should produce no extra frame.
+        for i in range(64):
+            resize(19+i%4,88+i%9)
+        resize(24,104)
+        self.assertTrue(s.until(lambda:"Quit" in "".join(s.screen.grid[-1]),3),s.screen.text())
+        s.pump(.1)
+        start=len(s.received)
+        for _ in range(24):
+            os.kill(s.pid,signal.SIGWINCH)
+        s.pump(.10)
+        self.assertNotIn(b"\x1b[?2026h",s.received[start:])
+        self.send(SAVE,"Saved")
+        self.exit()
+        self.assertEqual(self.file.read_bytes(),b"alp!ha beta?")
+        self.assertTrue(termios.tcgetattr(s.fd)[3]&termios.ECHO)
+
     def test_split_mouse_reports_never_become_saved_text(self):
         self.file.write_bytes(b"untouched")
         s = self.start(self.file)

@@ -192,12 +192,15 @@ parity-csv: oracle
 
 verify: parity-scope parity-definition parity-quick parity-archives parity-syntax parity-formula parity-characters parity-regex parity-retouch pty-transport parity-about parity-width pty-docx pty-pdf pty-svg pty-picture pty-strips pty-transfer pty-folders pty-terminal lint windows-check test-full pty formats images parity parity-csv parity-vt parity-lint parity-links upstream soak soak-long
 
-.PHONY: benchmarks page-bench bench-output
+.PHONY: benchmarks page-bench reader-bench bench-output
 bench-output:
 	mkdir -p "$(BENCH_DIR)"
 
 page-bench: all | bench-output
 	python3 -B tools/page_bench.py --runs 5 --output "$(BENCH_DIR)/page-bench.json"
+
+reader-bench: all | bench-output
+	python3 -B tools/reader_bench.py --runs 5 --output "$(BENCH_DIR)/reader-bench.json"
 
 benchmarks: all | bench-output
 	python3 -B tools/compare.py --runs 9 --keys 60 --output "$(BENCH_DIR)/compare.json"

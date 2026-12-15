@@ -68,8 +68,6 @@ pub enum Input {
 
 pub struct Terminal {
     raw: os::Raw,
-    #[cfg(unix)]
-    completion: Option<std::os::unix::net::UnixDatagram>,
 }
 
 const ENTER:&[u8]=b"\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[>1u\x1b[?u\x1b_Gi=31,a=q,t=d,f=24,s=1,v=1;AAAA\x1b\\";
@@ -88,8 +86,6 @@ impl Terminal {
     pub fn enter() -> io::Result<Self> {
         let term = Self {
             raw: os::Raw::enter()?,
-            #[cfg(unix)]
-            completion: None,
         };
         let mut out = io::stdout().lock();
         out.write_all(ENTER)?;
@@ -105,19 +101,12 @@ impl Terminal {
         out.flush()?;
         Ok(term)
     }
-    /// Install one nonblocking wakeup socket when the first picture job
-    /// starts. On systems without a pollable terminal use the timed fallback.
-    pub(crate) fn notifier(&mut self) -> Option<crate::jobs::Notify> {
+    /// Share the resize wakeup with workers. Systems without a pollable
+    /// terminal continue to use the timed fallback.
+    pub(crate) fn notifier(&self) -> Option<crate::jobs::Notify> {
         #[cfg(unix)]
         {
-            let (read, write) = std::os::unix::net::UnixDatagram::pair().ok()?;
-            read.set_nonblocking(true).ok()?;
-            write.set_nonblocking(true).ok()?;
-            self.completion = Some(read);
-            Some(std::sync::Arc::new(move || {
-                // A full socket already has a pending wakeup.
-                let _ = write.send(&[1]);
-            }))
+            self.raw.notifier()
         }
         #[cfg(windows)]
         {

@@ -175,7 +175,7 @@ pub fn wait<'a>(
         writes[n] = i32::from(write);
         n += 1;
     }
-    if let Some(rx) = term.completion.as_ref() {
+    if let Some(rx) = term.raw.receiver() {
         fds[n] = rx.as_raw_fd();
         n += 1;
     }
@@ -186,7 +186,7 @@ pub fn wait<'a>(
     match checked(unsafe { cm_pty_wait(fds.as_ptr(), writes.as_ptr(), n as i32, timeout) })? {
         1 => term.read(bytes, 0),
         2 => {
-            if let Some(rx) = term.completion.as_ref() {
+            if let Some(rx) = term.raw.receiver() {
                 for _ in 0..16 {
                     if rx.recv(&mut [0]).is_err() {
                         break;

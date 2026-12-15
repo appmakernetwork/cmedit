@@ -4,6 +4,8 @@
 #include <errno.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdatomic.h>
+#include <sched.h>
 #include <stddef.h>
 #include <sys/ioctl.h>
 #include <termios.h>
@@ -13,20 +15,52 @@ long cm_proc_clock_ticks(void) { return sysconf(_SC_CLK_TCK); }
 
 static struct termios original;
 static volatile sig_atomic_t stopping;
-static const int signals[] = {SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+static const int signals[] = {SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGWINCH};
 static struct sigaction previous[sizeof signals / sizeof signals[0]];
 static size_t installed;
 
-static void stop(int sig) { stopping = sig; }
+/* The signal can arrive on a worker or just before poll. A byte on the
+ * existing nonblocking completion socket survives both races. A full
+ * socket already has a pending wakeup. Read geometry in the driver only.
+ * On a platform without lock-free atomic ints retain the timed fallback. */
+#if ATOMIC_INT_LOCK_FREE == 2
+static atomic_int notify_fd = -1;
+static atomic_uint notifying = 0;
+#endif
+static void notify(int sig) {
+    int saved = errno;
+    if (sig != SIGWINCH) stopping = sig;
+#if ATOMIC_INT_LOCK_FREE == 2
+    atomic_fetch_add(&notifying, 1);
+    int fd = atomic_load(&notify_fd);
+    if (fd >= 0) {
+        unsigned char byte = 1;
+        ssize_t sent = write(fd, &byte, 1);
+        (void)sent;
+    }
+    atomic_fetch_sub(&notifying, 1);
+#endif
+    errno = saved;
+}
 
 static void restore_handlers(void) {
+    int saved = errno;
+#if ATOMIC_INT_LOCK_FREE == 2
+    /* Do not let an in-flight handler write through a reused descriptor
+     * after the owner drops the socket. No new writer can acquire it. */
+    atomic_store(&notify_fd, -1);
+#endif
     while (installed) {
         --installed;
         sigaction(signals[installed], &previous[installed], NULL);
     }
+#if ATOMIC_INT_LOCK_FREE == 2
+    while (atomic_load(&notifying)) sched_yield();
+#endif
+    errno = saved;
 }
 
-int cm_raw(void) {
+int cm_raw(int wake) {
     if (tcgetattr(STDIN_FILENO, &original) < 0) return -1;
     struct termios t = original;
     t.c_iflag &= ~(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON);
@@ -36,10 +70,16 @@ int cm_raw(void) {
     t.c_cc[VMIN] = 1;
     t.c_cc[VTIME] = 0;
     struct sigaction sa = {0};
-    sa.sa_handler = stop;
+    sa.sa_handler = notify;
     sigemptyset(&sa.sa_mask);
     stopping = 0;
+#if ATOMIC_INT_LOCK_FREE == 2
+    atomic_store(&notify_fd, wake);
+#else
+    (void)wake;
+#endif
     for (; installed < sizeof signals / sizeof signals[0]; ++installed) {
+        sa.sa_flags = signals[installed] == SIGWINCH ? SA_RESTART : 0;
         if (sigaction(signals[installed], &sa, &previous[installed]) < 0) {
             restore_handlers();
             return -1;
@@ -149,7 +189,7 @@ int cm_pty_session(void) {
     struct sigaction a = {0};
     a.sa_handler = SIG_DFL;
     sigemptyset(&a.sa_mask);
-    const int reset[] = {SIGHUP,SIGINT,SIGQUIT,SIGTERM,SIGTSTP,SIGTTIN,SIGTTOU,SIGPIPE};
+    const int reset[] = {SIGHUP,SIGINT,SIGQUIT,SIGTERM,SIGWINCH,SIGTSTP,SIGTTIN,SIGTTOU,SIGPIPE};
     for (unsigned i=0; i<sizeof reset/sizeof reset[0]; i++)
         if (sigaction(reset[i], &a, NULL) < 0) return -1;
     return sigprocmask(SIG_SETMASK, &a.sa_mask, NULL);

@@ -560,6 +560,13 @@ new document and using Find. This has been exercised on Linux with
 Kitty 0.41.1 and Ghostty 1.3.1. Different terminal fonts, palettes and
 scaling can still change the appearance.
 
+On POSIX terminals, a resize wakes the input loop through the same
+nonblocking socket as graphical workers. The periodic check still covers
+hosts without that signal. Tests resize between pieces of a mouse or
+keyboard report, during graphics mode and while a shell is open.
+`make reader-bench` measures startup, paging and reflow on four document
+formats in a Linux PTY and verifies the exported paragraphs first.
+
 To measure folder browsing on Linux, build both editors and run
 `python3 -B tools/folder_bench.py --runs 5 --output target/folders.json`.
 Add `--baseline /path/to/previous/cmedit-rs` to compare a previous Rust
