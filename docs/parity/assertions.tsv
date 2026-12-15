@@ -512,40 +512,40 @@ id	source	rust	assertion
 511	test/Spec.hs	images	gif truncated keeps whole frames
 512	test/Spec.hs	images	gif huge header refused
 513	test/Spec.hs	-	render grid bounds
-514	test/Spec.hs	-	image opened from the panel keeps panel focus
-515	test/Spec.hs	-	image opened elsewhere focuses the view
-516	test/Spec.hs	-	gfx overlay off without caps
-517	test/Spec.hs	-	gfx overlay on with caps (image focused)
-518	test/Spec.hs	-	gfx overlay on with caps (panel focused)
-519	test/Spec.hs	-	gfx overlay off when the search view obscures the image
-520	test/Spec.hs	-	still image never ticks
-521	test/Spec.hs	-	cell fallback ticks at the frame delay
-522	test/Spec.hs	-	cell fallback clamps tiny delays to 50ms
-523	test/Spec.hs	-	kitty animates natively (no editor tick)
-524	test/Spec.hs	-	kitty + zoom crop freezes (still no tick)
-525	test/Spec.hs	-	sixel steps with a 100ms floor
-526	test/Spec.hs	-	static-kitty terminal is stepped by the editor
-527	test/Spec.hs	-	static-kitty steps clamp to 50ms (not the sixel floor)
-528	test/Spec.hs	-	static-kitty + zoom crop freezes like real kitty
-529	test/Spec.hs	-	static-kitty tickImage advances (editor owns playback)
-530	test/Spec.hs	-	kitty animation whitelist: real kitty only
-531	test/Spec.hs	-	tickImage advances and wraps
-532	test/Spec.hs	-	tickImage is a no-op when kitty owns playback
-533	test/Spec.hs	-	image view hides the terminal cursor
-534	test/Spec.hs	-	text view still places the cursor
-535	test/Spec.hs	-	langForPath .hs
-536	test/Spec.hs	-	hs keyword
-537	test/Spec.hs	-	hs type
-538	test/Spec.hs	-	hs builtin
-539	test/Spec.hs	-	hs line comment
-540	test/Spec.hs	-	hs arrow not comment
-541	test/Spec.hs	-	hs string
-542	test/Spec.hs	-	hs char
-543	test/Spec.hs	-	hs prime ident
-544	test/Spec.hs	-	hs nested comment state
-545	test/Spec.hs	-	hs comment closes to normal
-546	test/Spec.hs	-	hs code after comment
-547	test/Spec.hs	-	hs pragma
+514	test/Spec.hs	image_view	image opened from the panel keeps panel focus
+515	test/Spec.hs	image_view	image opened elsewhere focuses the view
+516	test/Spec.hs	image_view	gfx overlay off without caps
+517	test/Spec.hs	image_view	gfx overlay on with caps (image focused)
+518	test/Spec.hs	image_view	gfx overlay on with caps (panel focused)
+519	test/Spec.hs	image_view	gfx overlay off when the search view obscures the image
+520	test/Spec.hs	image_view	still image never ticks
+521	test/Spec.hs	image_view	cell fallback ticks at the frame delay
+522	test/Spec.hs	image_view	cell fallback clamps tiny delays to 50ms
+523	test/Spec.hs	image_view	kitty animates natively (no editor tick)
+524	test/Spec.hs	image_view	kitty + zoom crop freezes (still no tick)
+525	test/Spec.hs	image_view	sixel steps with a 100ms floor
+526	test/Spec.hs	image_view	static-kitty terminal is stepped by the editor
+527	test/Spec.hs	image_view	static-kitty steps clamp to 50ms (not the sixel floor)
+528	test/Spec.hs	image_view	static-kitty + zoom crop freezes like real kitty
+529	test/Spec.hs	image_view	static-kitty tickImage advances (editor owns playback)
+530	test/Spec.hs	image_view	kitty animation whitelist: real kitty only
+531	test/Spec.hs	image_view	tickImage advances and wraps
+532	test/Spec.hs	image_view	tickImage is a no-op when kitty owns playback
+533	test/Spec.hs	image_view	image view hides the terminal cursor
+534	test/Spec.hs	image_view	text view still places the cursor
+535	test/Spec.hs	syntax	langForPath .hs
+536	test/Spec.hs	syntax	hs keyword
+537	test/Spec.hs	syntax	hs type
+538	test/Spec.hs	syntax	hs builtin
+539	test/Spec.hs	syntax	hs line comment
+540	test/Spec.hs	syntax	hs arrow not comment
+541	test/Spec.hs	syntax	hs string
+542	test/Spec.hs	syntax	hs char
+543	test/Spec.hs	syntax	hs prime ident
+544	test/Spec.hs	syntax	hs nested comment state
+545	test/Spec.hs	syntax	hs comment closes to normal
+546	test/Spec.hs	syntax	hs code after comment
+547	test/Spec.hs	syntax	hs pragma
 548	test/Spec.hs	-	no stats segment when the driver has not set one
 549	test/Spec.hs	-	stats segment appears when set
 550	test/Spec.hs	-	status click zones survive the stats segment
@@ -3188,8 +3188,8 @@ id	source	rust	assertion
 3187	test/Spec.hs	editor	Alt+Down moved the line
 3188	test/Spec.hs	editor	and left the cursor inside the buffer
 3189	test/Spec.hs	editor	a drag-select released on the status bar ends the drag
-3190	test/Spec.hs	-	a zoom drag in the letterbox margin stays on the image
-3191	test/Spec.hs	-	and the result renders
+3190	test/Spec.hs	image_view	a zoom drag in the letterbox margin stays on the image
+3191	test/Spec.hs	image_view	and the result renders
 3192	test/Spec.hs	editor	[0-Z] case-insensitively excludes _ ` ^
 3193	test/Spec.hs	editor	but takes both cases of a letter
 3194	test/Spec.hs	editor	an unclosed Markdown link lexes the whole line
@@ -3240,26 +3240,26 @@ id	source	rust	assertion
 3239	test/Spec.hs	editor	cancelling Save All writes nothing
 3240	test/Spec.hs	workspace	F4 opens Find in Files
 3241	test/Spec.hs	workspace	F6 opens Replace in Files
-3242	test/Spec.hs	-	image view hides in-file Find/Replace/GoTo
-3243	test/Spec.hs	-	image view keeps Find/Replace in Files
-3244	test/Spec.hs	-	image view Find menu has no dangling separators
-3245	test/Spec.hs	-	image view: Ctrl+F does not open a Find dialog
-3246	test/Spec.hs	-	image view: Ctrl+G does not open Go to Line
-3247	test/Spec.hs	-	text view keeps in-file Find
-3248	test/Spec.hs	-	wheel up in the image zooms in
-3249	test/Spec.hs	-	the first notch holds the pointer's row
-3250	test/Spec.hs	-	and a picture still narrower than the screen stays centred
-3251	test/Spec.hs	-	the pixel under the pointer stays under it (x)
-3252	test/Spec.hs	-	the pixel under the pointer stays under it (y)
-3253	test/Spec.hs	-	the first notch's x stays on the picture
-3254	test/Spec.hs	-	each notch narrows the view
-3255	test/Spec.hs	-	zoom stops at a maximum
-3256	test/Spec.hs	-	zooming back out returns to the whole-image fit
-3257	test/Spec.hs	-	wheel down at the fit stays at the fit
-3258	test/Spec.hs	-	a click still resets the zoom
-3259	test/Spec.hs	-	a native-size image zooms in to fill
-3260	test/Spec.hs	-	and wheels back out to the native fit
-3261	test/Spec.hs	-	the wheel outside the text area does nothing
+3242	test/Spec.hs	image_view	image view hides in-file Find/Replace/GoTo
+3243	test/Spec.hs	image_view	image view keeps Find/Replace in Files
+3244	test/Spec.hs	image_view	image view Find menu has no dangling separators
+3245	test/Spec.hs	image_view	image view: Ctrl+F does not open a Find dialog
+3246	test/Spec.hs	image_view	image view: Ctrl+G does not open Go to Line
+3247	test/Spec.hs	image_view	text view keeps in-file Find
+3248	test/Spec.hs	image_view	wheel up in the image zooms in
+3249	test/Spec.hs	image_view	the first notch holds the pointer's row
+3250	test/Spec.hs	image_view	and a picture still narrower than the screen stays centred
+3251	test/Spec.hs	image_view	the pixel under the pointer stays under it (x)
+3252	test/Spec.hs	image_view	the pixel under the pointer stays under it (y)
+3253	test/Spec.hs	image_view	the first notch's x stays on the picture
+3254	test/Spec.hs	image_view	each notch narrows the view
+3255	test/Spec.hs	image_view	zoom stops at a maximum
+3256	test/Spec.hs	image_view	zooming back out returns to the whole-image fit
+3257	test/Spec.hs	image_view	wheel down at the fit stays at the fit
+3258	test/Spec.hs	image_view	a click still resets the zoom
+3259	test/Spec.hs	image_view	a native-size image zooms in to fill
+3260	test/Spec.hs	image_view	and wheels back out to the native fit
+3261	test/Spec.hs	image_view	the wheel outside the text area does nothing
 3262	test/Spec.hs	-	opening scale: a 28 MP photo opens at 1/4
 3263	test/Spec.hs	-	opening scale: a 4096 square opens at 1/2
 3264	test/Spec.hs	-	opening scale: a picture under 4.8 MP opens whole

@@ -11,6 +11,7 @@ mod editor;
 mod files;
 mod globs;
 mod icons;
+mod image_view;
 mod images;
 mod input;
 mod jpeg;
@@ -222,6 +223,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    image_view::run(&mut t);
     globs::run(&mut t);
     width::run(&mut t);
     tree::run(&mut t);

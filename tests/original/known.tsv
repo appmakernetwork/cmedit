@@ -53,6 +53,9 @@ id	reason	observed
 473	Rust returns only the decoded bytes. Haskell zero-pads its fixed-size buffer.	expected Ok((13507, None)), saw Ok((13500, None))
 475	Rust rejects output over the limit. Haskell stops at the requested length.	expected Ok((0, None)), saw Err("DEFLATE output limit exceeded")
 479	Rust returns an error on a truncated stream. The reference accepts the partial or padded result.	expected Ok((64, None)), saw Err("Truncated stored block")
+514	Loading an image transfers focus away from the explorer.	expected true, saw false
+524	Kitty animation ignores an explicit zoom crop on the two-frame image.	expected true, saw false
+528	Static Kitty animation continues scheduling frames with an explicit zoom crop.	expected None, saw Some(500000)
 692	Rust reads EXIF through the JPEG parser, which reports the short input instead of returning a default orientation.	expected Ok(1), saw Err("Truncated JPEG")
 693	The original blank baseline JPEG contains no entropy data. Rust rejects it before returning a reduced image.	expected Ok((3200, 3200)), saw Err("Invalid JPEG Huffman code")
 694	The original blank baseline JPEG contains no entropy data. Rust rejects it before returning a reduced image.	expected Ok([[128, 128, 128, 255], [128, 128, 128, 255]]), saw Err("Invalid JPEG Huffman code")
@@ -79,6 +82,11 @@ id	reason	observed
 3168	Rust puts the staged replacement on the undo stack. Undo reverts the replacement and returns the file to clean.	expected true, saw false
 3169	The staged edit can be undone in Rust, so its journal ceases to be live when undo restores the disk bytes.	expected true, saw false
 3176	Rust keeps the dirty document open and shows Save All errors on the status line without the expected dialog.	expected true, saw false
+3248	The ordinary raster wheel path scrolls instead of zooming.	expected true, saw false
+3250	No centred first zoom step for ordinary raster images.	expected true, saw false
+3254	Repeated wheel-up leaves the normal raster crop width unchanged.	expected true, saw false
+3255	The ordinary raster wheel path never reports maximum zoom.	expected true, saw false
+3259	No wheel zoom to fill for native-size pictures.	expected true, saw false
 7233	Vt::line reads the active alternate grid instead of the retained primary grid.	expected Some("prompt$"), saw Some("line")
 7254	SGR 58 is consumed without retaining the child terminal's underline colour.	expected ["\u{1b}[0;4:3;58:2::9:8:7m", "\u{1b}[0;58:5:4m", "\u{1b}[0;4m", "\u{1b}[0m", "\u{1b}[0;4m", "\u{1b}[0;4m"], saw ["\u{1b}[0;4:3m", "\u{1b}[0m", "\u{1b}[0;4m", "\u{1b}[0m", "\u{1b}[0;4m", "\u{1b}[0;4m"]
 7257	The emulator retains hidden glyphs in cell and line text with SGR 8.	expected true, saw false

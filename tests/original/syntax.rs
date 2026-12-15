@@ -88,7 +88,8 @@ pub(super) fn run(t: &mut Checks) {
         }
     }
     assert!(expected.next().is_none());
-    cache(t)
+    cache(t);
+    haskell(t);
 }
 
 // Feed the requested prefix through the same API as the renderer, checking
@@ -177,4 +178,42 @@ fn cache(t: &mut Checks) {
             n >= (target + 1).min(lines.len()) && agree
         }),
     );
+}
+
+fn haskell(t: &mut Checks) {
+    use Token::*;
+    let lang = Lang::Haskell;
+    let mut runs = vec![];
+    t.eq(535, Lang::path(Some(std::path::Path::new("Foo.hs"))), lang);
+    for (id, s, i, want) in [
+        (536, "module Main where", 0, Keyword),
+        (537, "data Foo = Bar", 5, Type),
+        (538, "map f xs", 0, Builtin),
+        (539, "x = 1 -- note", 6, Comment),
+        (540, "a --> b", 2, Text),
+        (541, "s = \"hi\"", 4, Str),
+        (542, "c = 'x'", 4, Str),
+        (547, "{-# LANGUAGE OverloadedStrings #-}", 0, Decorator),
+    ] {
+        lex(lang, State::Normal, s, &mut runs);
+        t.eq(
+            id,
+            runs.iter().find(|r| r.end > i).map(|r| r.token),
+            Some(want),
+        );
+    }
+    lex(lang, State::Normal, "foldl' f", &mut runs);
+    t.eq(
+        543,
+        runs.first().filter(|r| r.token == Builtin).map(|r| r.end),
+        Some(6),
+    );
+    let st = lex(lang, State::Normal, "{- outer {- inner", &mut runs);
+    t.eq(544, st, State::Block(2));
+    t.eq(
+        545,
+        lex(lang, st, "still -} closed -} x", &mut runs),
+        State::Normal,
+    );
+    t.eq(546, runs.last().map(|r| r.token), Some(Text))
 }
