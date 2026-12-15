@@ -351,6 +351,16 @@ id	reason	observed
 9497	Opening the first folder reuses the pristine untitled tab’s document ID.	expected true, saw false
 9505	Rust records the previous location on successful load. Haskell records it at the open request.	expected true, saw false
 9509	Closing the folder removes its navigation stop, so Back cannot reopen that folder.	expected true, saw false
+9554	The separator requests the right listing and sets drop_pending, without a temporary Reading… menu.	expected true, saw false
+9564	An empty listing puts No subfolders in the status line instead of an empty menu row.	expected true, saw false
+9566	The menu keeps the entire label. Clipping at render time does not bound its stored cell width.	expected true, saw false
+9571	The background menu includes the follow state in the label (Follow Terminal Folder: off).	expected true, saw false
+9592	The location field consumes F5 before folder refresh can close it.	expected true, saw false
+9595	Tab on .. requests a directory listing and leaves the text without its separator.	expected "../", saw ".."
+9598	Computing a fresh completion loses the initial case fold. The editor retains its candidates and passes the two-Tab check.	expected true, saw false
+9601	Choosing the highlighted breadcrumb requests another listing of the current folder.	expected true, saw false
+9602	View always requests Visit::Open for the current folder, including when it is already visible.	expected true, saw false
+9608	Rust requires an exact case-insensitive hostname. It does not equate a short host name with its qualified name.	expected true, saw false
 9654	The Rust column thresholds leave a size column at 25 cells.	expected true, saw false
 9655	Some narrow details layouts give the name fewer than 14 usable cells.	expected true, saw false
 9656	The Rust details renderer uses a single separating cell. The reference reserves two.	expected true, saw false

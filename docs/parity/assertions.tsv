@@ -9532,18 +9532,18 @@ id	source	rust	assertion
 9531	test/DirNavSpec.hs	dir_nav	dirnav: Esc closes the list first, then the field
 9532	test/DirNavSpec.hs	dir_nav	dirnav: the candidate list covers tiles (they fall back to cells)
 9533	test/DirNavSpec.hs	dir_nav	dirnav: one match completes fully, a folder with its separator
-9534	test/DirNavSpec.hs	-	dirnav: a stale listing is dropped
+9534	test/DirNavSpec.hs	typeahead	dirnav: a stale listing is dropped
 9535	test/DirNavSpec.hs	dir_nav	dirnav: Tab in a folder already listed does not ask again
 9536	test/DirNavSpec.hs	dir_nav	dirnav: a listing that cannot be read says why, the field stays
 9537	test/DirNavSpec.hs	dir_nav	dirnav: ~ alone completes to ~/
 9538	test/DirNavSpec.hs	dir_nav	dirnav: a paste goes into the field (newlines dropped)
 9539	test/DirNavSpec.hs	dir_nav	dirnav: Enter asks where the path leads (relative to the folder)
-9540	test/DirNavSpec.hs	-	dirnav: a folder: the view goes there, the field closes, a stop is recorded
-9541	test/DirNavSpec.hs	-	dirnav: a file: its folder, with it selected, and never opened
-9542	test/DirNavSpec.hs	-	dirnav: a file in this folder is selected in place
-9543	test/DirNavSpec.hs	-	dirnav: a hidden file shows hidden files to select it
+9540	test/DirNavSpec.hs	typeahead	dirnav: a folder: the view goes there, the field closes, a stop is recorded
+9541	test/DirNavSpec.hs	typeahead	dirnav: a file: its folder, with it selected, and never opened
+9542	test/DirNavSpec.hs	typeahead	dirnav: a file in this folder is selected in place
+9543	test/DirNavSpec.hs	typeahead	dirnav: a hidden file shows hidden files to select it
 9544	test/DirNavSpec.hs	dir_nav	dirnav: a missing path is a message and the field stays open
-9545	test/DirNavSpec.hs	-	dirnav: a stale answer to Enter is dropped
+9545	test/DirNavSpec.hs	typeahead	dirnav: a stale answer to Enter is dropped
 9546	test/DirNavSpec.hs	dir_nav	dirnav: empty text says what to type
 9547	test/DirNavSpec.hs	dir_nav	dirnav: the field draws where the crumbs were
 9548	test/DirNavSpec.hs	dir_nav	dirnav: the caret is in the field
@@ -9552,71 +9552,71 @@ id	source	rust	assertion
 9551	test/DirNavSpec.hs	dir_nav	dirnav: the grid's hint bar offers ^L Path
 9552	test/DirNavSpec.hs	dir_nav	dirnav: a click on a candidate puts it in the field and closes the list
 9553	test/DirNavSpec.hs	dir_nav	dirnav: a click on the grid closes the field
-9554	test/DirNavSpec.hs	-	dirnav: a separator opens the list of its crumb's subfolders
-9555	test/DirNavSpec.hs	-	dirnav: the list shows the folders only, hidden ones as the view does, sorted
-9556	test/DirNavSpec.hs	-	dirnav: the folder next on the path is highlighted
-9557	test/DirNavSpec.hs	-	dirnav: a stale listing is dropped
-9558	test/DirNavSpec.hs	-	dirnav: Enter goes to the folder, recorded as a stop
-9559	test/DirNavSpec.hs	-	dirnav: type-ahead finds a folder
-9560	test/DirNavSpec.hs	-	dirnav: Left opens the previous separator's list
-9561	test/DirNavSpec.hs	-	dirnav: Right opens the next one (the folder showing's subfolders)
-9562	test/DirNavSpec.hs	-	dirnav: Esc closes the list
-9563	test/DirNavSpec.hs	-	dirnav: Alt+Down opens the folder showing's subfolder list
-9564	test/DirNavSpec.hs	-	dirnav: an empty folder says so
-9565	test/DirNavSpec.hs	-	dirnav: hidden folders show when the view shows hidden files
-9566	test/DirNavSpec.hs	-	dirnav: a very long name is cut in the list
-9567	test/DirNavSpec.hs	-	dirnav: the list is a picture where the folder view's menus are
-9568	test/DirNavSpec.hs	-	dirnav: as a cell list it covers only the tiles under it
-9569	test/DirNavSpec.hs	-	dirnav: a long list scrolls inside a bounded box
+9554	test/DirNavSpec.hs	dir_nav	dirnav: a separator opens the list of its crumb's subfolders
+9555	test/DirNavSpec.hs	typeahead	dirnav: the list shows the folders only, hidden ones as the view does, sorted
+9556	test/DirNavSpec.hs	dir_nav	dirnav: the folder next on the path is highlighted
+9557	test/DirNavSpec.hs	typeahead	dirnav: a stale listing is dropped
+9558	test/DirNavSpec.hs	dir_nav	dirnav: Enter goes to the folder, recorded as a stop
+9559	test/DirNavSpec.hs	dir_nav	dirnav: type-ahead finds a folder
+9560	test/DirNavSpec.hs	dir_nav	dirnav: Left opens the previous separator's list
+9561	test/DirNavSpec.hs	dir_nav	dirnav: Right opens the next one (the folder showing's subfolders)
+9562	test/DirNavSpec.hs	dir_nav	dirnav: Esc closes the list
+9563	test/DirNavSpec.hs	dir_nav	dirnav: Alt+Down opens the folder showing's subfolder list
+9564	test/DirNavSpec.hs	dir_nav	dirnav: an empty folder says so
+9565	test/DirNavSpec.hs	typeahead	dirnav: hidden folders show when the view shows hidden files
+9566	test/DirNavSpec.hs	dir_nav	dirnav: a very long name is cut in the list
+9567	test/DirNavSpec.hs	dir_nav	dirnav: the list is a picture where the folder view's menus are
+9568	test/DirNavSpec.hs	dir_nav	dirnav: as a cell list it covers only the tiles under it
+9569	test/DirNavSpec.hs	dir_nav	dirnav: a long list scrolls inside a bounded box
 9570	test/DirNavSpec.hs	-	dirnav: childToward finds the next folder on a path
-9571	test/DirNavSpec.hs	-	dirnav: the folder's menu offers Open Terminal Here and Follow Terminal Folder
-9572	test/DirNavSpec.hs	-	dirnav: Open Terminal Here starts a shell in the folder
-9573	test/DirNavSpec.hs	-	dirnav: on a folder tile it starts in that folder
-9574	test/DirNavSpec.hs	-	dirnav: the Follow Terminal Folder entry toggles it
-9575	test/DirNavSpec.hs	-	dirnav: the View menu offers Follow Terminal Folder in the folder view only
-9576	test/DirNavSpec.hs	-	dirnav: the config key reads and defaults off
-9577	test/DirNavSpec.hs	-	dirnav: a cd in the terminal asks to check the folder before following
-9578	test/DirNavSpec.hs	-	dirnav: the folder view follows, recorded as a stop
-9579	test/DirNavSpec.hs	-	dirnav: a folder that is not here (another machine's) is not followed
-9580	test/DirNavSpec.hs	-	dirnav: the same directory again asks nothing
-9581	test/DirNavSpec.hs	-	dirnav: the folder showing is not followed to itself
-9582	test/DirNavSpec.hs	-	dirnav: with Follow off nothing happens
-9583	test/DirNavSpec.hs	-	dirnav: with no folder view in front nothing happens
-9584	test/DirNavSpec.hs	-	dirnav: a stale check is dropped
-9585	test/DirNavSpec.hs	-	dirnav: turning Follow on follows the shell's folder at once
-9586	test/DirNavSpec.hs	-	dirnav: Ctrl+V in the path field asks for the text clipboard, not a paste of files
-9587	test/DirNavSpec.hs	-	dirnav: the pasted text goes into the path field, without line breaks
-9588	test/DirNavSpec.hs	-	dirnav: Ctrl+C copies the path field's text; Ctrl+X cuts it; Ctrl+A does nothing
-9589	test/DirNavSpec.hs	-	dirnav: Ctrl+V in the search field asks for the text clipboard
-9590	test/DirNavSpec.hs	-	dirnav: the pasted text goes into the search query
-9591	test/DirNavSpec.hs	-	dirnav: Ctrl+C in the search field copies the query, not paths
-9592	test/DirNavSpec.hs	-	dirnav: F5 in the path field closes it and refreshes
-9593	test/DirNavSpec.hs	-	dirnav: F5 in the search field refreshes
-9594	test/DirNavSpec.hs	-	dirnav: Shift+F10 in the path field opens the folder's context menu
-9595	test/DirNavSpec.hs	-	dirnav: .. then Tab gives ../
-9596	test/DirNavSpec.hs	-	dirnav: a listing that failed is not kept: the next Tab asks again
-9597	test/DirNavSpec.hs	-	dirnav: Enter's answer is dropped once the text was edited
-9598	test/DirNavSpec.hs	-	dirnav: a case-blind match carries over to the next Tab (pure)
-9599	test/DirNavSpec.hs	-	dirnav: Ab, Tab, Tab lists abc1 and ABC2
-9600	test/DirNavSpec.hs	-	dirnav: clicking the search box closes the path field and focuses the search
-9601	test/DirNavSpec.hs	-	dirnav: picking the folder showing in a breadcrumb list does nothing
-9602	test/DirNavSpec.hs	-	dirnav: opening the folder view already in front records nothing
-9603	test/DirNavSpec.hs	-	dirnav: Back to a folder asks for its listing and remembers the visit
+9571	test/DirNavSpec.hs	dir_nav	dirnav: the folder's menu offers Open Terminal Here and Follow Terminal Folder
+9572	test/DirNavSpec.hs	dir_nav	dirnav: Open Terminal Here starts a shell in the folder
+9573	test/DirNavSpec.hs	dir_nav	dirnav: on a folder tile it starts in that folder
+9574	test/DirNavSpec.hs	dir_nav	dirnav: the Follow Terminal Folder entry toggles it
+9575	test/DirNavSpec.hs	dir_nav	dirnav: the View menu offers Follow Terminal Folder in the folder view only
+9576	test/DirNavSpec.hs	dir_nav	dirnav: the config key reads and defaults off
+9577	test/DirNavSpec.hs	typeahead	dirnav: a cd in the terminal asks to check the folder before following
+9578	test/DirNavSpec.hs	typeahead	dirnav: the folder view follows, recorded as a stop
+9579	test/DirNavSpec.hs	typeahead	dirnav: a folder that is not here (another machine's) is not followed
+9580	test/DirNavSpec.hs	typeahead	dirnav: the same directory again asks nothing
+9581	test/DirNavSpec.hs	typeahead	dirnav: the folder showing is not followed to itself
+9582	test/DirNavSpec.hs	typeahead	dirnav: with Follow off nothing happens
+9583	test/DirNavSpec.hs	dir_nav	dirnav: with no folder view in front nothing happens
+9584	test/DirNavSpec.hs	typeahead	dirnav: a stale check is dropped
+9585	test/DirNavSpec.hs	typeahead	dirnav: turning Follow on follows the shell's folder at once
+9586	test/DirNavSpec.hs	dir_nav	dirnav: Ctrl+V in the path field asks for the text clipboard, not a paste of files
+9587	test/DirNavSpec.hs	dir_nav	dirnav: the pasted text goes into the path field, without line breaks
+9588	test/DirNavSpec.hs	dir_nav	dirnav: Ctrl+C copies the path field's text; Ctrl+X cuts it; Ctrl+A does nothing
+9589	test/DirNavSpec.hs	dir_nav	dirnav: Ctrl+V in the search field asks for the text clipboard
+9590	test/DirNavSpec.hs	dir_nav	dirnav: the pasted text goes into the search query
+9591	test/DirNavSpec.hs	dir_nav	dirnav: Ctrl+C in the search field copies the query, not paths
+9592	test/DirNavSpec.hs	dir_nav	dirnav: F5 in the path field closes it and refreshes
+9593	test/DirNavSpec.hs	dir_nav	dirnav: F5 in the search field refreshes
+9594	test/DirNavSpec.hs	dir_nav	dirnav: Shift+F10 in the path field opens the folder's context menu
+9595	test/DirNavSpec.hs	dir_nav	dirnav: .. then Tab gives ../
+9596	test/DirNavSpec.hs	dir_nav	dirnav: a listing that failed is not kept: the next Tab asks again
+9597	test/DirNavSpec.hs	typeahead	dirnav: Enter's answer is dropped once the text was edited
+9598	test/DirNavSpec.hs	dir_nav	dirnav: a case-blind match carries over to the next Tab (pure)
+9599	test/DirNavSpec.hs	dir_nav	dirnav: Ab, Tab, Tab lists abc1 and ABC2
+9600	test/DirNavSpec.hs	dir_nav	dirnav: clicking the search box closes the path field and focuses the search
+9601	test/DirNavSpec.hs	dir_nav	dirnav: picking the folder showing in a breadcrumb list does nothing
+9602	test/DirNavSpec.hs	dir_nav	dirnav: opening the folder view already in front records nothing
+9603	test/DirNavSpec.hs	dir_nav	dirnav: Back to a folder asks for its listing and remembers the visit
 9604	test/DirNavSpec.hs	-	dirnav: a folder gone meanwhile is skipped, with a message, and not recorded
 9605	test/DirNavSpec.hs	-	dirnav: at the trail's end a dead stop returns where Back came from
 9606	test/DirNavSpec.hs	-	dirnav: a listing that fails outside Back says why
 9607	test/DirNavSpec.hs	-	dirnav: Back is not offered when no stop on the trail can be reached
-9608	test/DirNavSpec.hs	-	dirnav: local hosts: none, localhost, this machine (short or long)
-9609	test/DirNavSpec.hs	-	dirnav: a cd on another host is not followed, even to a path that exists here
-9610	test/DirNavSpec.hs	-	dirnav: a cd on this host (by name) is followed
-9611	test/DirNavSpec.hs	-	dirnav: follows from a followed folder replace that step instead of stacking
-9612	test/DirNavSpec.hs	-	dirnav: Back from a run of followed folders returns where the user was
-9613	test/DirNavSpec.hs	-	dirnav: a followed move waits while a context menu is open
-9614	test/DirNavSpec.hs	-	dirnav: it lands when the menu closes
-9615	test/DirNavSpec.hs	-	dirnav: a followed move leaves an open path field and its text alone
-9616	test/DirNavSpec.hs	-	dirnav: and lands once the field is closed
-9617	test/DirNavSpec.hs	-	dirnav: a held move is dropped when following is turned off
-9618	test/DirNavSpec.hs	-	dirnav: the menu toggle leaves the config (and so a Settings save) alone
+9608	test/DirNavSpec.hs	dir_nav	dirnav: local hosts: none, localhost, this machine (short or long)
+9609	test/DirNavSpec.hs	typeahead	dirnav: a cd on another host is not followed, even to a path that exists here
+9610	test/DirNavSpec.hs	typeahead	dirnav: a cd on this host (by name) is followed
+9611	test/DirNavSpec.hs	typeahead	dirnav: follows from a followed folder replace that step instead of stacking
+9612	test/DirNavSpec.hs	typeahead	dirnav: Back from a run of followed folders returns where the user was
+9613	test/DirNavSpec.hs	typeahead	dirnav: a followed move waits while a context menu is open
+9614	test/DirNavSpec.hs	typeahead	dirnav: it lands when the menu closes
+9615	test/DirNavSpec.hs	typeahead	dirnav: a followed move leaves an open path field and its text alone
+9616	test/DirNavSpec.hs	typeahead	dirnav: and lands once the field is closed
+9617	test/DirNavSpec.hs	typeahead	dirnav: a held move is dropped when following is turned off
+9618	test/DirNavSpec.hs	dir_nav	dirnav: the menu toggle leaves the config (and so a Settings save) alone
 9619	test/DirSortSpec.hs	dir_sort	natural: file2 before file10
 9620	test/DirSortSpec.hs	dir_sort	natural: case-insensitive
 9621	test/DirSortSpec.hs	dir_sort	natural: equal-valued runs fall back to the exact name (total order)

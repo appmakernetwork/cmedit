@@ -376,6 +376,9 @@ pub(crate) fn run(t: &mut Checks) {
     geometry(t);
     history(t);
     path_field(t);
+    crumbs(t);
+    fields(t);
+    follow(t);
 }
 
 fn requested(fx: &[Effect], s: &str) -> bool {
@@ -666,4 +669,289 @@ fn path_field(t: &mut Checks) {
     let mut e = opened("");
     e.update(Mouse(press(3, 7, 1)));
     t.ok(9553, folder(&e).location.is_none());
+}
+
+fn children(fx: &[Effect], s: &str) -> bool {
+    matches!(fx,[Effect::Inspect(Request::Children{dir,..})] if dir==Path::new(s))
+}
+fn menu_labels(e: &Editor) -> Vec<&str> {
+    e.menu
+        .as_ref()
+        .map(|m| m.items.iter().map(|i| i.label.as_str()).collect())
+        .unwrap_or_default()
+}
+fn crumbs(t: &mut Checks) {
+    let root = || {
+        let mut e = start();
+        e.home = None;
+        get(&mut e).home = None;
+        e
+    };
+    let ask = || {
+        let mut e = root();
+        let c = &folder(&e).crumbs(e.layout())[1];
+        let x = c.0 + width::cells(&c.1) + 1;
+        let fx = e.update(Mouse(press(x, e.layout().top, 1)));
+        (e, fx)
+    };
+    let (e, fx) = ask();
+    t.ok(
+        9554,
+        children(&fx, "/w") && folder(&e).drop_pending && menu_labels(&e) == ["Reading…"],
+    );
+    let populated = || {
+        let (mut e, _) = ask();
+        e.crumb_items(
+            "/w".into(),
+            ["alpha", "beta", "proj"]
+                .map(|s| Path::new("/w").join(s))
+                .to_vec(),
+        );
+        e
+    };
+    let mut e = populated();
+    t.eq(9556, e.menu.as_ref().map(|m| m.selected), Some(2));
+    e.update(Nav(N::Up, NONE));
+    let fx = e.update(Enter);
+    t.ok(
+        9558,
+        requested(&fx, "/w/beta")
+            && land(&mut e, fx)
+            && folder(&e).dir == Path::new("/w/beta")
+            && folder(&e).back.len() == 1
+            && e.menu.is_none(),
+    );
+    let mut e = populated();
+    e.update(Char('a'));
+    t.eq(9559, e.menu.as_ref().map(|m| m.selected), Some(0));
+    t.ok(9560, children(&populated().update(Nav(N::Left, NONE)), "/"));
+    t.ok(
+        9561,
+        children(&populated().update(Nav(N::Right, NONE)), ROOT),
+    );
+    let mut e = populated();
+    e.update(Esc);
+    t.ok(9562, e.menu.is_none());
+    let mut e = root();
+    t.ok(9563, children(&e.update(Nav(N::Down, ALT)), ROOT));
+    e.crumb_items(ROOT.into(), vec![]);
+    t.ok(9564, menu_labels(&e) == ["No folders inside"]);
+    let (mut e, _) = ask();
+    e.crumb_items("/w".into(), vec![Path::new("/w").join("x".repeat(300))]);
+    t.ok(9566, menu_labels(&e).iter().all(|l| width::cells(l) <= 48));
+    let mut e = populated();
+    t.ok(9567, crate::render::original_frames::popup(&e));
+    e.config.folder_font = false;
+    let r = e.menu.as_ref().unwrap().rect(e.rows, e.cols).0;
+    t.ok(
+        9568,
+        !crate::render::original_frames::popup(&e)
+            && crate::render::original_frames::tiles(&e)
+                .iter()
+                .all(|(_, _, q)| {
+                    q.x >= r.x + r.w || r.x >= q.x + q.w || q.y >= r.y + r.h || r.y >= q.y + q.h
+                }),
+    );
+    let (mut e, _) = ask();
+    e.crumb_items(
+        "/w".into(),
+        (1..=200)
+            .map(|i| Path::new("/w").join(format!("d{i}")))
+            .collect(),
+    );
+    t.ok(
+        9569,
+        e.menu
+            .as_ref()
+            .is_some_and(|m| m.rect(e.rows, e.cols).0.h <= 18),
+    );
+    let mut e = populated();
+    let fx = e.update(Enter);
+    t.ok(
+        9601,
+        fx.is_empty() && folder(&e).back.is_empty() && folder(&e).dir == Path::new(ROOT),
+    );
+    let mut e = start();
+    let fx = act(&mut e, Action::View);
+    t.ok(
+        9602,
+        folder(&e).back.is_empty() && !fx.iter().any(|f| matches!(f, Effect::Folder(..))),
+    );
+    let mut e = enter();
+    e.folder_ready("/w/proj/src".into(), vec![], Visit::Push);
+    t.ok(9603,matches!(act(&mut e,Action::Back).as_slice(),[Effect::Folder(p,Visit::Back)] if p==Path::new(DOCS)));
+}
+fn fields(t: &mut Checks) {
+    let clip = || {
+        let mut e = selected();
+        e.update(Ctrl('c'));
+        e
+    };
+    let mut e = clip();
+    e.update(Ctrl('l'));
+    t.ok(
+        9586,
+        e.update(Ctrl('v')) == [Effect::Paste] && text(&e) == "~/proj/",
+    );
+    e.update(Paste("src\nmore".into()));
+    t.eq(9587, text(&e), "~/proj/srcmore");
+    let mut e = opened("");
+    let copy = e.update(Ctrl('c')) == [Effect::Copy] && e.clipboard == "~/proj/";
+    let cut =
+        e.update(Ctrl('x')) == [Effect::Copy] && e.clipboard == "~/proj/" && text(&e).is_empty();
+    let mut e = opened("");
+    t.ok(
+        9588,
+        copy && cut && e.update(Ctrl('a')).is_empty() && text(&e) == "~/proj/",
+    );
+    let mut e = clip();
+    e.update(Char('/'));
+    t.eq(9589, e.update(Ctrl('v')), [Effect::Paste]);
+    e.update(Paste("mai\n".into()));
+    t.ok(
+        9590,
+        folder(&e)
+            .search
+            .as_ref()
+            .is_some_and(|s| s.picker.field.text == "mai"),
+    );
+    t.ok(
+        9591,
+        e.update(Ctrl('c')) == [Effect::Copy] && e.clipboard == "mai",
+    );
+    let mut e = opened("");
+    let fx = e.update(Function(5, NONE));
+    t.ok(9592, folder(&e).location.is_none() && requested(&fx, ROOT));
+    let mut e = clip();
+    e.update(Char('/'));
+    t.ok(9593, requested(&e.update(Function(5, NONE)), ROOT));
+    let mut e = opened("");
+    e.update(Function(10, crate::original::panel::SHIFT));
+    t.ok(9594, e.menu.as_ref().is_some_and(|m| m.bar.is_none()));
+    let mut e = opened("");
+    keys(&mut e, (0..7).map(|_| Backspace));
+    keys(&mut e, [Char('.'), Char('.'), Tab]);
+    t.eq(9595, text(&e), "../");
+    let mut e = opened("s");
+    e.update(Tab);
+    e.path_error("Cannot read /w/proj: permission denied".into());
+    t.ok(9596,matches!(e.update(Tab).as_slice(),[Effect::Inspect(Request::Complete{dir,..})] if dir==Path::new(ROOT)));
+    let matches = |s| {
+        complete(
+            candidates(&[("abc1", true), ("ABC2", true), ("zed", false)]),
+            s,
+            false,
+        )
+    };
+    let initial = matches("Ab");
+    let later = matches(&initial.common);
+    t.ok(
+        9598,
+        initial.common == "abc"
+            && list(&initial) == ["abc1", "ABC2"]
+            && list(&later) == list(&initial),
+    );
+    let mut e = opened("");
+    keys(&mut e, [Ctrl('u'), Char('A'), Char('b'), Tab]);
+    e.path_candidates(initial);
+    e.update(Tab);
+    t.ok(
+        9599,
+        text(&e) == "abc" && list(&field(&e).matches) == ["abc1", "ABC2"] && field(&e).open,
+    );
+    let mut e = opened("");
+    let r = folder(&e).header(e.layout()).search.unwrap();
+    e.update(Mouse(press(r.x + 1, r.y, 1)));
+    e.update(Char('q'));
+    t.ok(
+        9600,
+        folder(&e).location.is_none()
+            && folder(&e)
+                .search
+                .as_ref()
+                .is_some_and(|s| s.focused && s.picker.field.text == "q"),
+    );
+}
+
+fn follow(t: &mut Checks) {
+    use crate::{
+        original::panel::{SHIFT, TOGGLE, tab},
+        terminal::Request as Shell,
+    };
+    let background = || {
+        let mut e = start();
+        crate::folder::original_dir_sort::right(&mut e, 100, 35);
+        e
+    };
+    let mut e = background();
+    let labels = menu_labels(&e);
+    t.ok(
+        9571,
+        [
+            "Open Terminal Here",
+            "Follow Terminal Folder",
+            "Go to Folder…",
+        ]
+        .iter()
+        .all(|s| labels.contains(s)),
+    );
+    let open = |e: &mut Editor, expected: &str| {
+        let fx = act(e, Action::Terminal);
+        matches!(fx.as_slice(),[Effect::Terminal(Shell::Spawn(i))] if *i==tab(e).id && tab(e).cwd==Path::new(expected) && e.terminal.focused)
+    };
+    t.ok(9572, open(&mut e, ROOT));
+    let mut e = start();
+    get(&mut e).reveal(Path::new(DOCS));
+    e.update(Function(10, SHIFT));
+    t.ok(9573, open(&mut e, DOCS));
+    let mut e = background();
+    act(&mut e, Action::Follow);
+    t.ok(9574, e.following() && !e.config.folder_follow);
+    let items = |e: &Editor| {
+        e.menu_items(3)
+            .into_iter()
+            .filter(|i| i.action == menu::Action::Folder(Action::Follow))
+            .map(|i| i.label)
+            .collect::<Vec<_>>()
+    };
+    t.ok(
+        9575,
+        items(&start()) == ["Follow Terminal Folder: off"] && items(&gfx(40, 120)).is_empty(),
+    );
+    let mut c = crate::config::Config::default();
+    t.ok(
+        9576,
+        !c.folder_follow
+            && c.apply("folder-follow-terminal = on\n").is_empty()
+            && c.folder_follow
+            && c.apply("folder-follow-terminal = off\n").is_empty()
+            && !c.folder_follow,
+    );
+    let mut e = start();
+    act(&mut e, Action::Follow);
+    t.ok(
+        9618,
+        e.following() && !e.config.folder_follow && e.follow_override == Some(true),
+    );
+    let mut e = gfx(40, 120);
+    e.config.folder_follow = true;
+    e.update(TOGGLE);
+    e.shell_directory(tab(&e).id, String::new(), "/w/other".into(), "box");
+    t.ok(9583, e.doc().folder.is_none() && !e.can_follow());
+    let local = |here: &str, host: &str| {
+        let mut e = start();
+        e.update(TOGGLE);
+        e.config.folder_follow = true;
+        e.shell_directory(tab(&e).id, host.into(), "/w/other".into(), here);
+        folder(&e).pending_dir.is_some()
+    };
+    t.ok(
+        9608,
+        local("box", "")
+            && local("box", "localhost")
+            && local("box", "BOX.lan")
+            && local("box.lan", "box")
+            && !local("box", "remote.example")
+            && !local("", "box"),
+    );
 }
