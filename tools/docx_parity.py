@@ -84,12 +84,12 @@ def create():
                     "--dpi", "96", doc], check=True, stderr=log, stdout=log, timeout=90)
 
 
-def draw(files):
+def draw(files, directory=root):
     # A bounded refusal in the reader must not reuse a previous run's trace.
     for doc in files:
         for ext in (".tsv", ".glyphs", ".copy"):
-            (root / "rs" / (doc.stem + ext)).unlink(missing_ok=True)
-    sp.run([ours, root / "rs", *files], check=True, env=dict(os.environ, DOCX_PNG="1", DOCX_COPY="1"))
+            (directory / "rs" / (doc.stem + ext)).unlink(missing_ok=True)
+    sp.run([ours, directory / "rs", *files], check=True, env=dict(os.environ, DOCX_PNG="1", DOCX_COPY="1"))
 
 
 def glyphs(path):
@@ -132,9 +132,9 @@ def copies(ref, dst, pages):
     return len(hs), same
 
 
-def score(stem, images=True):
-    ref = root / "hs" / stem
-    dst = root / "rs" / stem
+def score(stem, images=True, directory=root):
+    ref = directory / "hs" / stem
+    dst = directory / "rs" / stem
     pages = json.loads(ref.with_suffix(".json").read_text())["pages"]
     words = Counter()
     sizes = []

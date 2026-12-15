@@ -11,7 +11,7 @@ tests also compare layout data.
 | [17 SVG fixtures](svg.tsv) | All within 1% | 0.028% on text along a path |
 | 2,404 SVG icons under `/usr/share/icons` | All within 1% at 256 × 256 | 0.62% |
 | [13 PDF fixtures](pdf.tsv) | All within 1% | 0.134% on tiling patterns |
-| [37 DOCX fixtures](docx.tsv) | All 98 pages matched in size and met the pixel threshold | 0.6479% on a line chart |
+| [37 DOCX fixtures](docx.tsv) | All 98 pages matched in size and met the pixel threshold | 0.1256% on mixed run styles |
 
 ## What the numbers mean
 
@@ -90,6 +90,41 @@ tests also compare layout data.
   `glyphHinter` callback to a temporary copy of the Haskell comparison
   utility when its font record lacks `faceHinted`. The original utility
   otherwise fails on both text cases. The editor sources stay untouched.
+
+## Word charts
+
+`make docx-charts` builds both Word readers, checks the original 37
+documents and runs [49 chart comparisons](docx-charts.tsv). The extra
+[test driver](../../tools/docx_charts.py) changes only the cached chart
+part in the three upstream chart packages. It measures a 496 × 320 region
+at 96 dpi around the chart, including a narrow margin. The test also
+checks all 294 copy regions, glyph and word positions, and page sizes.
+
+The original bar, line and pie pages have zero pixels over the colour
+threshold. The variants exercise smooth and broken lines, symbols, bar
+grouping, legend placement, hidden entries, axis titles, two numeric axes,
+logarithmic scales, bubbles, radar plots, exploded slices and two kinds
+of combination chart. The latter have a column and a line series with
+values two orders of magnitude apart. One shares a single scale and the
+other has independent axes.
+
+On 48 regions no pixels exceed the threshold against the unmodified
+reference. Reversing the horizontal category axis in Haskell hides Q2,
+Q3 and Q4. Rust checks collisions from left to right and keeps all four.
+The 260 differing pixels are confined to that label band. A separate
+Haskell rendering reverses the cached values and categories and keeps
+the category axis in the ordinary direction. No pixels exceed the
+threshold against this equivalent chart.
+
+The [reader](../../src/formats/docx/chart.rs) accepts only embedded
+literal and cached points. It caps a chart at 16 plots, 64 series, 4,096
+values per series and 32,768 point slots in total. There are at most
+200 major and 200 minor ticks per numeric axis, 512 text items and
+16,384 glyphs. The parser charges paths and text to the document budget.
+The tests include oversized cache indices, an excessive combined point
+count and tiny tick intervals. Date formats, elaborate number patterns,
+gradients, dense plots and uncommon combinations may still differ.
+Mixing pie or radar plots with other types gives a placeholder.
 
 ## Editor artwork and graphical menus
 
@@ -238,7 +273,7 @@ make verify-rendering
 
 The individual commands are `make svg-parity`, `make svg-icons`,
 `make pdf-parity`, `make pdf-selection`, `make pdf-images`, `make docx-parity`,
-`make docx-hostile`, `make fontcheck` and `make hintcheck`. The last one
+`make docx-charts`, `make docx-hostile`, `make fontcheck` and `make hintcheck`. The last one
 checks the bundled and selected system faces. To extend that run to the
 installed TrueType set, run `python3 -B tools/hint_parity.py --reuse --all`.
 

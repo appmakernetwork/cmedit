@@ -12,7 +12,6 @@ impl MathBox {
             float: None,
             rotate: 0.,
             boxes: vec![],
-            labels: vec![],
             graphic: Graphic::Shape(vec![node]),
         };
         self.body

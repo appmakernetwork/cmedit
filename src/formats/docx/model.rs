@@ -1,7 +1,7 @@
 //! Resolved document model. Paragraphs refer to neither XML nor ZIP
 //! readers. Every length at this boundary is in typographic points.
 use super::*;
-use crate::vector::{Node, Pixel, Rect, font::Face};
+use crate::vector::{Node, Pixel, font::Face};
 pub const BLACK: Pixel = [0, 0, 0, 255];
 pub const WHITE: Pixel = [255; 4];
 pub const EMPTY: Pixel = [0; 4];
@@ -253,16 +253,10 @@ pub enum Graphic {
         svg: bool,
     },
     Shape(Vec<Node>),
+    Chart(Arc<chart::Chart>),
     /// Inline math has no paragraph alignment of its own.
     Equation(Option<Align>),
     Placeholder,
-}
-#[derive(Clone)]
-pub struct Label {
-    pub rect: Rect,
-    pub font: Arc<Font>,
-    pub text: Arc<str>,
-    pub align: Align,
 }
 #[derive(Clone)]
 pub struct Object {
@@ -270,7 +264,6 @@ pub struct Object {
     pub h: f32,
     pub descent: f32,
     pub graphic: Graphic,
-    pub labels: Vec<Label>,
     pub boxes: Vec<lines::Item>,
     pub float: Option<Float>,
     pub rotate: f32,

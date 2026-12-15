@@ -167,6 +167,17 @@ fn arrow(e: &E<'_>, a: Point, b: Point, w: f32, color: Pixel) -> Option<Node> {
     };
     Some(Node::fill(path, color))
 }
+pub(super) fn dash_pattern(name: &str) -> &'static [f32] {
+    match name {
+        "dot" | "sysDot" => &[1., 2.],
+        "dash" | "sysDash" => &[4., 3.],
+        "lgDash" => &[8., 3.],
+        "dashDot" | "sysDashDot" => &[4., 3., 1., 3.],
+        "lgDashDot" => &[8., 3., 1., 3.],
+        "lgDashDotDot" | "sysDashDotDot" => &[8., 3., 1., 3., 1., 3.],
+        _ => &[],
+    }
+}
 fn stroke(out: &mut Vec<Node>, e: &E<'_>, theme: &Theme, path: Arc<Path>, m: Matrix) {
     if e.child("noFill").is_some() {
         return;
@@ -180,15 +191,7 @@ fn stroke(out: &mut Vec<Node>, e: &E<'_>, theme: &Theme, path: Arc<Path>, m: Mat
         return;
     }
     let color = solid(e, theme).unwrap_or(BLACK);
-    let dash: &[f32] = match e.get("prstDash").as_ref() {
-        "dot" | "sysDot" => &[1., 2.],
-        "dash" | "sysDash" => &[4., 3.],
-        "lgDash" => &[8., 3.],
-        "dashDot" | "sysDashDot" => &[4., 3., 1., 3.],
-        "lgDashDot" => &[8., 3., 1., 3.],
-        "lgDashDotDot" | "sysDashDotDot" => &[8., 3., 1., 3., 1., 3.],
-        _ => &[],
-    };
+    let dash = dash_pattern(&e.get("prstDash"));
     let pen = Pen {
         width,
         dash: dash.iter().map(|n| n * width).collect(),

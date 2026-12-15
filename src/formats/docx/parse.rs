@@ -609,12 +609,12 @@ impl Parser<'_> {
                     self.box_depth -= 1;
                 }
                 self.charge(
-                    512 + obj.labels.len() * 128
-                        + match &obj.graphic {
-                            Graphic::Shape(items) => items.len() * 256,
-                            Graphic::Equation(_) => obj.boxes.iter().map(lines::Item::cost).sum(),
-                            _ => 0,
-                        },
+                    512 + match &obj.graphic {
+                        Graphic::Chart(c) => c.cost(),
+                        Graphic::Shape(items) => items.len() * 256,
+                        Graphic::Equation(_) => obj.boxes.iter().map(lines::Item::cost).sum(),
+                        _ => 0,
+                    },
                 )?;
                 push(p, Inline::Object(Arc::new(obj)), &font);
                 return Ok(());

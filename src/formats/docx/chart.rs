@@ -1,123 +1,416 @@
-//! Static DrawingML charts. Values come only from literal data or
-//! cached points stored in the package. External workbooks are never read.
+//! DrawingML charts. Only literal data and points cached in the package
+//! are eligible. Never resolve a workbook formula or an external link.
 use super::{model::*, node::Element as E, style::Sheet, *};
-use crate::vector::{Node, Path, Pixel, Point, Rect};
+use crate::vector::{Group, Kind, Matrix, Node, Path, Pixel, Point, Rect};
 use std::f32::consts::{FRAC_PI_2, TAU};
+
+mod axes;
+mod labels;
+mod marks;
+mod plots;
+use labels::{DataLabels, Text};
+use marks::{Line, Marker, painted};
+
+const MAX_POINTS: usize = 4096;
+const MAX_SERIES: usize = 64;
+const MAX_TOTAL: usize = 32768;
 const PALETTE: [Pixel; 6] = [
-    [79, 129, 189, 255],
-    [192, 80, 77, 255],
-    [155, 187, 89, 255],
-    [128, 100, 162, 255],
-    [75, 172, 198, 255],
-    [247, 150, 70, 255],
+    [68, 114, 196, 255],
+    [237, 125, 49, 255],
+    [165, 165, 165, 255],
+    [255, 192, 0, 255],
+    [91, 155, 213, 255],
+    [112, 173, 71, 255],
 ];
-const AXIS: Pixel = [150, 150, 150, 255];
-struct Series {
-    name: String,
-    color: Pixel,
-    values: Vec<Option<f32>>,
-    xs: Vec<Option<f32>>,
-    special: HashMap<usize, Pixel>,
+
+pub struct Label {
+    pub after: usize,
+    pub origin: Matrix,
+    pub font: Arc<Font>,
+    pub glyphs: Vec<lines::Glyph>,
 }
+
+#[derive(Default)]
+pub struct Chart {
+    pub nodes: Vec<Node>,
+    pub labels: Vec<Label>,
+    glyph_count: usize,
+    plot_commands: usize,
+}
+
+impl Chart {
+    pub fn commands(&self) -> usize {
+        self.nodes.len() + self.plot_commands
+    }
+
+    // Only the data series are clipped here. Axis ticks need to extend
+    // beyond the plot, and the page painter clips the complete object.
+    fn clip_plot(&mut self, start: usize, r: Rect) {
+        let children = self.nodes.split_off(start);
+        if children.is_empty() {
+            return;
+        }
+        self.plot_commands += children.len();
+        self.nodes.push(Node::new(Kind::Group(Group {
+            clip: Some(Arc::new([Node::fill(Path::rect(r), WHITE)])),
+            children: children.into(),
+            ..Default::default()
+        })));
+    }
+
+    pub fn cost(&self) -> usize {
+        fn paths(nodes: &[Node]) -> usize {
+            nodes
+                .iter()
+                .map(|n| match &n.op {
+                    Kind::Fill(p, ..) | Kind::Stroke(p, ..) => {
+                        p.0.capacity() * size_of::<crate::vector::Verb>()
+                    }
+                    Kind::Group(g) => paths(&g.children),
+                    _ => 0,
+                })
+                .sum()
+        }
+        paths(&self.nodes)
+            + self.commands() * 256
+            + self.labels.len() * 128
+            + self.glyph_count * size_of::<lines::Glyph>()
+    }
+
+    fn put(&mut self, text: Text, at: Matrix) {
+        if text.glyphs.is_empty()
+            || self.labels.len() >= 512
+            || self.glyph_count + text.glyphs.len() > 16384
+        {
+            return;
+        }
+        self.glyph_count += text.glyphs.len();
+        self.labels.push(Label {
+            after: usize::MAX,
+            font: text.font,
+            glyphs: text.glyphs,
+            origin: at,
+        });
+    }
+
+    // Reserve the text budget in reading order but preserve the paint
+    // order. For example, a radar series can cover part of a grid label.
+    fn layer(&mut self, from: usize) {
+        for label in &mut self.labels[from..] {
+            label.after = label.after.min(self.nodes.len());
+        }
+    }
+
+    fn background(&mut self, parent: &E<'_>, theme: &style::Theme, r: Rect, default: Pixel) {
+        let props = parent.child("spPr");
+        let color = props.and_then(|e| fill(e, theme)).unwrap_or(default);
+        let edge = Line::read(props, theme, [191, 191, 191, 255]);
+        painted(&mut self.nodes, Path::rect(r), color, edge.as_ref());
+    }
+}
+
+fn fill(props: &E<'_>, theme: &style::Theme) -> Option<Pixel> {
+    if props.child("noFill").is_some() {
+        Some(EMPTY)
+    } else {
+        draw::solid(props, theme)
+    }
+}
+
+fn inset(r: Rect, left: f32, top: f32, right: f32, bottom: f32) -> Rect {
+    Rect::new(
+        r.x + left,
+        r.y + top,
+        (r.w - left - right).max(1.),
+        (r.h - top - bottom).max(1.),
+    )
+}
+
 fn values(n: Option<&E<'_>>) -> Vec<String> {
     let Some(n) = n else { return vec![] };
     let src = ["numCache", "strCache", "numLit", "strLit", "lvl"]
         .iter()
         .find_map(|name| n.find(name))
         .unwrap_or(n);
-    let mut out = vec![];
-    for pt in src.all("pt").take(4096) {
-        let i = pt.int("idx").unwrap_or(out.len() as i32);
-        if !(0..4096).contains(&i) {
-            continue;
-        }
-        let i = i as usize;
-        if out.len() <= i {
-            out.resize(i + 1, String::new())
-        }
-        if let Some(v) = pt.child("v") {
-            out[i] = v.text.chars().take(256).collect()
-        }
-    }
-    out
-}
-fn nums(n: Option<&E<'_>>) -> Vec<Option<f32>> {
-    values(n)
-        .into_iter()
-        .map(|s| {
-            s.parse::<f32>()
-                .ok()
-                .filter(|n| n.is_finite() && n.abs() < 1e20)
+    // A cache may omit empty cells. Keep holes in ordinary sequences,
+    // but never allocate by ptCount or by a distant point's index.
+    let mut pairs: Vec<_> = src
+        .all("pt")
+        .take(MAX_POINTS)
+        .enumerate()
+        .map(|(i, pt)| {
+            let idx = pt.int("idx").unwrap_or(i as i32);
+            let value = pt
+                .child("v")
+                .map_or_else(String::new, |v| v.text.chars().take(256).collect());
+            (idx, value)
         })
-        .collect()
+        .collect();
+    let Some(max) = pairs.iter().map(|(i, _)| *i).max() else {
+        return vec![];
+    };
+    if max < MAX_POINTS as i32
+        && max <= 2 * pairs.len() as i32 + 64
+        && pairs.iter().all(|(i, _)| *i >= 0)
+    {
+        let mut out = vec![String::new(); max as usize + 1];
+        for (i, v) in pairs {
+            out[i as usize] = v;
+        }
+        out
+    } else {
+        pairs.sort_by_key(|(i, _)| *i);
+        pairs.into_iter().map(|(_, s)| s).collect()
+    }
 }
-fn series(n: &E<'_>, k: usize, theme: &style::Theme) -> Series {
+
+fn number(s: &str) -> Option<f64> {
+    s.trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && v.abs() < 1e20)
+}
+fn nums(n: Option<&E<'_>>) -> Vec<Option<f64>> {
+    values(n).into_iter().map(|s| number(&s)).collect()
+}
+
+#[derive(Default)]
+struct PointStyle {
+    fill: Option<Pixel>,
+    line: Option<Line>,
+    explosion: Option<f32>,
+}
+
+struct Series {
+    name: String,
+    order: i32,
+    color: Pixel,
+    fill: Pixel,
+    line: Option<Line>,
+    marker: Marker,
+    smooth: bool,
+    values: Vec<Option<f64>>,
+    xs: Vec<Option<f64>>,
+    sizes: Vec<Option<f64>>,
+    explicit_fill: bool,
+    special: HashMap<usize, PointStyle>,
+    explosion: f32,
+    labels: Option<DataLabels>,
+}
+
+impl Series {
+    fn shaded(&self, opacity: f32) -> Pixel {
+        if self.explicit_fill {
+            return self.fill;
+        }
+        let mut color = self.color;
+        color[3] = (color[3] as f32 * opacity).round() as u8;
+        color
+    }
+    fn point(&self, i: usize, vary: bool, palette: &[Pixel; 6]) -> Pixel {
+        self.special
+            .get(&i)
+            .and_then(|p| p.fill)
+            .unwrap_or(if vary { palette[i % 6] } else { self.fill })
+    }
+    fn outline(&self, i: usize) -> Option<&Line> {
+        self.special
+            .get(&i)
+            .and_then(|p| p.line.as_ref())
+            .or(self.line.as_ref())
+    }
+    fn offset(&self, i: usize) -> f32 {
+        self.special
+            .get(&i)
+            .and_then(|p| p.explosion)
+            .unwrap_or(self.explosion)
+    }
+}
+
+fn series(
+    n: &E<'_>,
+    k: usize,
+    plot: &E<'_>,
+    sheet: &mut Sheet<'_>,
+    font: &Arc<Font>,
+    palette: &[Pixel; 6],
+) -> Series {
+    let idx = n.num("idx").unwrap_or(k as i32).unsigned_abs() as usize;
+    let auto = palette[idx % 6];
+    let theme = &sheet.theme;
     let mut special = HashMap::new();
-    for pt in n.all("dPt").take(4096) {
+    let explosion = |e: &E<'_>| e.num("explosion").map(|v| v.clamp(0, 400) as f32 * 0.01);
+    for pt in n.all("dPt").take(MAX_POINTS) {
         if let Some(i) = pt.num("idx")
-            && i >= 0
-            && let Some(color) = pt.child("spPr").and_then(|p| draw::solid(p, theme))
+            && (0..MAX_POINTS as i32).contains(&i)
         {
-            special.insert(i as usize, color);
+            let props = pt.child("spPr");
+            special.insert(
+                i as usize,
+                PointStyle {
+                    fill: props.and_then(|p| fill(p, theme)),
+                    line: Line::read(props, theme, auto),
+                    explosion: explosion(pt),
+                },
+            );
         }
     }
-    let name = n.child("tx").and_then(|t| t.find("v")).map_or_else(
-        || format!("Series {}", k + 1),
-        |t| t.text.chars().take(128).collect(),
-    );
-    let color = n
-        .child("spPr")
-        .and_then(|p| draw::solid(p, theme).or_else(|| draw::solid(p.child("ln")?, theme)))
-        .unwrap_or_else(|| accent(theme, k));
+    let name = n
+        .child("tx")
+        .and_then(|t| t.find("v"))
+        .map_or_else(String::new, |t| t.text.chars().take(256).collect());
+    let props = n.child("spPr");
+    let line = Line::read(props, theme, auto);
+    let pigment = props.and_then(|p| fill(p, theme));
+    let color = pigment
+        .filter(|c| c[3] != 0)
+        .or_else(|| line.as_ref().map(|l| l.color).filter(|c| c[3] != 0))
+        .unwrap_or(auto);
+    let scatter = plot.get("scatterStyle");
+    let auto_marker = plot.name == "scatterChart" && !matches!(scatter.as_ref(), "line" | "smooth")
+        || plot.name == "radarChart" && plot.get("radarStyle") == "marker";
+    let val = n.child("val").or_else(|| n.child("yVal"));
     Series {
         name,
         color,
-        values: nums(n.child("val").or_else(|| n.child("yVal"))),
-        xs: nums(n.child("xVal")),
+        line,
         special,
+        order: n.num("order").unwrap_or(k as i32),
+        fill: pigment.unwrap_or(auto),
+        explicit_fill: pigment.is_some(),
+        explosion: explosion(n).unwrap_or(0.),
+        marker: Marker::read(n, idx, auto_marker, theme, color),
+        smooth: n
+            .flag("smooth")
+            .unwrap_or(matches!(scatter.as_ref(), "smooth" | "smoothMarker")),
+        values: nums(val),
+        xs: nums(n.child("xVal")),
+        sizes: nums(n.child("bubbleSize")),
+        labels: n
+            .child("dLbls")
+            .or_else(|| plot.child("dLbls"))
+            .and_then(|e| DataLabels::read(e, val, font, sheet)),
     }
 }
-fn accent(theme: &style::Theme, k: usize) -> Pixel {
-    theme
-        .get(&format!("accent{}", k % 6 + 1))
-        .unwrap_or(PALETTE[k % 6])
+
+struct Plot<'a> {
+    source: &'a E<'a>,
+    axes: Option<[u32; 2]>,
+    stacked: bool,
+    percent: bool,
+    totals: Vec<[f64; 2]>,
+    data: Vec<Series>,
+    categories: Vec<String>,
+    palette: [Pixel; 6],
+    n: usize,
+    vary: bool,
+    pie: bool,
+    line: bool,
 }
-fn tick(range: f32) -> f32 {
-    let target = range.max(1e-12) / 7.;
-    let mag = 10f32.powf(target.log10().floor());
-    let scale = [1., 2., 2.5, 5., 10.]
-        .into_iter()
-        .find(|n| n * mag >= target)
-        .unwrap_or(10.);
-    scale * mag
-}
-fn title_font(base: &Format, e: &E<'_>, sheet: &mut Sheet<'_>, default: f32) -> Arc<Font> {
-    let mut fmt = base.clone();
-    fmt.size = default;
-    if let Some(pr) = e.find("rPr").or_else(|| e.find("defRPr")) {
-        if let Some(n) = pr.number("sz") {
-            fmt.size = (n * 0.01).clamp(2., 80.)
+impl<'a> Plot<'a> {
+    fn read(
+        source: &'a E<'a>,
+        sheet: &mut Sheet<'_>,
+        font: &Arc<Font>,
+        palette: [Pixel; 6],
+        remaining_series: usize,
+        remaining_points: usize,
+    ) -> Option<Self> {
+        let pie = matches!(
+            source.name,
+            "pieChart" | "pie3DChart" | "ofPieChart" | "doughnutChart"
+        );
+        let line = matches!(source.name, "lineChart" | "line3DChart" | "scatterChart");
+        if !pie
+            && !line
+            && !matches!(
+                source.name,
+                "barChart"
+                    | "bar3DChart"
+                    | "areaChart"
+                    | "area3DChart"
+                    | "bubbleChart"
+                    | "radarChart"
+            )
+        {
+            return None;
         }
-        if let Some(f) = pr.child("latin") {
-            fmt.family = style::key(&f.attr("typeface"))
+        let mut data = Vec::new();
+        let categories = values(
+            source
+                .all("ser")
+                .take(remaining_series)
+                .find_map(|s| s.child("cat")),
+        );
+        let mut n = 0;
+        for (k, s) in source.all("ser").take(remaining_series + 1).enumerate() {
+            if k >= remaining_series {
+                return None;
+            }
+            let item = series(s, k, source, sheet, font, &palette);
+            n = n.max(item.values.len());
+            if n * (k + 1) > remaining_points {
+                return None;
+            }
+            data.push(item);
         }
-        fmt.style.bold = matches!(pr.attr("b").as_ref(), "1" | "true");
-        fmt.color = draw::solid(pr, &sheet.theme).unwrap_or(BLACK)
+        if n == 0 {
+            return None;
+        }
+        data.sort_by_key(|s| s.order);
+        if !pie && source.name != "radarChart" {
+            n = n.max(categories.len());
+            if n * data.len() > remaining_points {
+                return None;
+            }
+        }
+        let percent = source.get("grouping") == "percentStacked";
+        let stacked = percent || source.get("grouping") == "stacked";
+        let mut totals = vec![];
+        if stacked {
+            totals.resize(n, [0., 0.]);
+            for s in &data {
+                for (i, v) in s.values.iter().enumerate() {
+                    if let Some(v) = v {
+                        totals[i][usize::from(*v < 0.)] += v;
+                    }
+                }
+            }
+        }
+        // Axis IDs are references, not lengths. Producers may use the
+        // full unsigned range, including IDs beyond the geometry cap.
+        let mut ids = source
+            .all("axId")
+            .take(8)
+            .filter_map(|v| v.val().parse::<u32>().ok());
+        let axes = ids
+            .next()
+            .zip(ids.next())
+            .map(|(a, b)| [a.min(b), a.max(b)]);
+        Some(Self {
+            source,
+            axes,
+            data,
+            categories,
+            n,
+            palette,
+            pie,
+            line,
+            stacked,
+            percent,
+            totals,
+            vary: source.flag("varyColors").unwrap_or(pie),
+        })
     }
-    sheet.font(fmt)
-}
-fn label(obj: &mut Object, font: &Arc<Font>, x: f32, y: f32, w: f32, text: &str, align: Align) {
-    if obj.labels.len() >= 512 || text.is_empty() {
-        return;
+
+    fn category(&self, i: usize) -> String {
+        self.categories
+            .get(i)
+            .cloned()
+            .unwrap_or_else(|| (i + 1).to_string())
     }
-    let size = font.size();
-    obj.labels.push(Label {
-        rect: Rect::new(x, y, w.max(1.), size * 1.3),
-        align,
-        font: font.clone(),
-        text: text.chars().take(256).collect::<String>().into(),
-    });
 }
+
 pub fn render(obj: &mut Object, root: &E<'_>, sheet: &mut Sheet<'_>) -> bool {
     let Some(chart) = root.child("chart") else {
         return false;
@@ -125,285 +418,131 @@ pub fn render(obj: &mut Object, root: &E<'_>, sheet: &mut Sheet<'_>) -> bool {
     let Some(area) = chart.child("plotArea") else {
         return false;
     };
-    let Some(plot) = area.children.iter().find(|c| c.name.ends_with("Chart")) else {
-        return false;
-    };
-    let data: Vec<_> = plot
-        .all("ser")
-        .take(64)
-        .enumerate()
-        .map(|(i, v)| series(v, i, &sheet.theme))
-        .collect();
-    let n = data.iter().map(|s| s.values.len()).max().unwrap_or(0);
-    if n == 0 || n * data.len() > 32768 || obj.w < 8. || obj.h < 8. {
+    if obj.w < 8. || obj.h < 8. {
         return false;
     }
-    let categories = values(plot.child("ser").and_then(|s| s.child("cat")));
     let base = Format {
         family: "Calibri".into(),
         size: 10.,
         ..Default::default()
     };
-    let font = title_font(&base, root.child("txPr").unwrap_or(root), sheet, 10.);
-    let mut nodes = vec![];
-    let (w, h) = (obj.w, obj.h);
-    let pad = (0.03 * w.min(h)).min(8.);
-    let mut top = pad;
-    let mut bottom = h - pad;
-    if let Some(title) = chart.child("title") {
-        let heading = title_font(&base, title, sheet, 14.);
-        let title = title.words();
-        label(obj, &heading, pad, pad, w - 2. * pad, &title, Align::Center);
-        top += heading.size() * 1.16 + 6.
-    }
-    let pie = matches!(plot.name, "pieChart" | "pie3DChart" | "doughnutChart");
-    if chart.child("legend").is_some() {
-        let entries: Vec<_> = if pie {
-            categories
-                .iter()
-                .enumerate()
-                .take(64)
-                .map(|(i, s)| (s, accent(&sheet.theme, i)))
-                .collect()
-        } else {
-            data.iter().map(|v| (&v.name, v.color)).collect()
-        };
-        let widths: Vec<_> = entries
-            .iter()
-            .map(|(s, _)| font.shape(s).iter().map(|g| g.width()).sum::<f32>() + 23.)
-            .collect();
-        let mut left = ((w - widths.iter().sum::<f32>()) * 0.5 + 5.).max(pad);
-        for ((s, c), width) in entries.into_iter().zip(widths) {
-            if left + width > w + 8. {
-                break;
-            }
-            nodes.push(Node::fill(
-                Path::rect(Rect::new(left, bottom - 9., 7., 7.)),
-                c,
-            ));
-            label(
-                obj,
-                &font,
-                left + 13.,
-                bottom - 11.5,
-                width - 10.,
-                s,
-                Align::Left,
-            );
-            left += width;
-        }
-        bottom -= 20.;
-    }
-    if pie {
-        let series = &data[0];
-        let sum = series.values.iter().flatten().map(|v| v.abs()).sum::<f32>();
-        let center = Point::new(w * 0.5, (top + bottom) * 0.5);
-        let radius = (((bottom - top).min(w - 2. * pad) - 8.) * 0.44).max(1.);
-        let inner = if plot.name == "doughnutChart" {
-            radius * plot.num("holeSize").unwrap_or(50).clamp(10, 90) as f32 / 100.
-        } else {
-            0.
-        };
-        let mut angle = (plot.num("firstSliceAng").unwrap_or(0) as f32).to_radians() - FRAC_PI_2;
-        for (i, v) in series.values.iter().enumerate() {
-            let Some(v) = v else { continue };
-            if sum <= 0. || *v == 0. {
-                continue;
-            }
-            let sweep = TAU * v.abs() / sum;
-            let count = (sweep * radius * 0.15).ceil().clamp(2., 180.) as usize;
-            let point = |k: usize, r: f32| {
-                let a = angle + sweep * k as f32 / count as f32;
-                center + Point::new(a.cos(), a.sin()) * r
-            };
-            let points: Vec<_> = (0..=count)
-                .map(|k| point(k, radius))
-                .chain((0..=count).rev().map(|k| point(k, inner)))
-                .collect();
-            let c = series
-                .special
-                .get(&i)
-                .copied()
-                .unwrap_or_else(|| accent(&sheet.theme, i));
-            let slice = Path::polygon(&points, true);
-            nodes.push(Node::fill(slice.clone(), c));
-            nodes.push(Node::stroke(slice, WHITE, 0.75));
-            if let Some(options) = plot.child("dLbls")
-                && options.flag("showVal") == Some(true)
-            {
-                let at = point(count / 2, radius * 0.65);
-                label(
-                    obj,
-                    &font,
-                    at.x - 22.,
-                    at.y - 5.,
-                    44.,
-                    &v.to_string(),
-                    Align::Center,
-                )
-            }
-            angle += sweep;
-        }
-    } else {
-        let horizontal = plot.get("barDir") == "bar";
-        let bars = matches!(plot.name, "barChart" | "bar3DChart");
-        let stacked = matches!(plot.get("grouping").as_ref(), "stacked" | "percentStacked");
-        let normalized = plot.get("grouping") == "percentStacked";
-        let mut sums = vec![[0f32, 0f32]; n];
-        let (mut lo, mut hi) = (0f32, 0f32);
-        for series in &data {
-            for (i, v) in series.values.iter().enumerate() {
-                let Some(v) = v else { continue };
-                sums[i][usize::from(*v < 0.)] += v;
-                lo = lo.min(*v);
-                hi = hi.max(*v)
-            }
-        }
-        if stacked {
-            for [up, down] in &sums {
-                hi = hi.max(*up);
-                lo = lo.min(*down)
-            }
-        }
-        if normalized {
-            hi = 1.;
-            lo = if lo < 0. { -1. } else { 0. }
-        }
-        let axis = area.child("valAx");
-        let scaling = axis.and_then(|a| a.child("scaling"));
-        let unit = axis
-            .map(|a| a.get("majorUnit"))
-            .and_then(|s| s.parse::<f32>().ok())
-            .filter(|&v| v.is_finite() && v > 0. && (hi - lo) / v <= 100.)
-            .unwrap_or_else(|| tick(hi - lo));
-        let bound = |k| {
-            scaling
-                .and_then(|a| a.get(k).parse::<f32>().ok())
-                .filter(|v| v.is_finite() && v.abs() < 1e20)
-        };
-        lo = bound("min").unwrap_or_else(|| (lo / unit).floor() * unit);
-        hi = bound("max")
-            .unwrap_or_else(|| ((hi * 1.06) / unit).ceil() * unit)
-            .max(lo + unit);
-        if hi <= lo || !hi.is_finite() {
+    let font = labels::font(&base, root.child("txPr"), sheet);
+    let palette = std::array::from_fn(|k| {
+        sheet
+            .theme
+            .get(&format!("accent{}", k + 1))
+            .unwrap_or(PALETTE[k])
+    });
+    let mut graphs = vec![];
+    let (mut series_left, mut points_left) = (MAX_SERIES, MAX_TOTAL);
+    for element in area
+        .children
+        .iter()
+        .filter(|e| e.name.ends_with("Chart"))
+        .take(17)
+    {
+        if graphs.len() == 16 {
             return false;
         }
-        let left = pad + 21.;
-        let r = Rect::new(
-            left,
-            top + 4.,
-            (w - left - pad - 6.).max(1.),
-            (bottom - top - 24.).max(1.),
-        );
-        let coord = |v: f32| ((v - lo) / (hi - lo)).clamp(0., 1.);
-        let pos = |x: f32, v: f32| {
-            if horizontal {
-                Point::new(r.x + r.w * coord(v), r.y + r.h * (1. - x))
-            } else {
-                Point::new(r.x + r.w * x, r.bottom() - r.h * coord(v))
-            }
+        let Some(g) = Plot::read(element, sheet, &font, palette, series_left, points_left) else {
+            return false;
         };
-        for i in 0..=(((hi - lo) / unit).round() as usize).min(100) {
-            let v = lo + i as f32 * unit;
-            let a = pos(0., v);
-            if axis.is_none_or(|ax| ax.child("majorGridlines").is_some()) || v.abs() < 1e-7 {
-                nodes.push(Node::stroke(
-                    Path::polygon(&[a, pos(1., v)], false),
-                    if v == 0. { AXIS } else { [214, 214, 214, 255] },
-                    0.7,
-                ))
-            }
-            let value = if normalized {
-                format!("{:.0}%", v * 100.)
-            } else {
-                format!("{}", (v * 1000.).round() / 1000.)
-            };
-            if horizontal {
-                label(obj, &font, a.x - 18., a.y + 4., 36., &value, Align::Center)
-            } else {
-                label(obj, &font, 0., a.y - 6., left - 5., &value, Align::Right)
-            }
-        }
-        nodes.push(Node::stroke(
-            Path::polygon(&[pos(0., lo), pos(0., hi)], false),
-            AXIS,
-            0.8,
-        ));
-        let mut stacked_at = vec![[0.; 2]; n];
-        let gap = plot.num("gapWidth").unwrap_or(150).clamp(0, 500) as f32 / 100.;
-        let group = if stacked { 1. } else { data.len() as f32 };
-        let step = 1. / n as f32;
-        let thickness = step / (group + gap);
-        let skip = ((n as f32 * 23. / r.w) as usize).max(1);
-        for i in (0..n).step_by(skip) {
-            let a = pos((i as f32 + 0.5) * step, lo);
-            let s = categories
-                .get(i)
-                .cloned()
-                .unwrap_or_else(|| (i + 1).to_string());
-            if horizontal {
-                label(obj, &font, 0., a.y - 6., left - 4., &s, Align::Right)
-            } else {
-                label(
-                    obj,
-                    &font,
-                    a.x - step * r.w * 0.5,
-                    a.y + 4.,
-                    step * r.w,
-                    &s,
-                    Align::Center,
-                )
-            }
-        }
-        for (k, ser) in data.iter().enumerate() {
-            let mut line = vec![];
-            let xs = &ser.xs;
-            let min_x = xs.iter().flatten().copied().fold(f32::INFINITY, f32::min);
-            let max_x = xs
-                .iter()
-                .flatten()
-                .copied()
-                .fold(f32::NEG_INFINITY, f32::max);
-            for (i, val) in ser.values.iter().enumerate() {
-                let Some(mut v) = *val else { continue };
-                let side = usize::from(v < 0.);
-                if normalized {
-                    v /= sums[i][side].abs().max(1e-10)
-                }
-                let mut at = (i as f32 + 0.5) * step;
-                if let Some(Some(x)) = xs.get(i)
-                    && max_x > min_x
-                {
-                    at = (x - min_x) / (max_x - min_x)
-                }
-                let from = if stacked { stacked_at[i][side] } else { 0. };
-                stacked_at[i][side] += v;
-                let color = ser.special.get(&i).copied().unwrap_or(ser.color);
-                if bars {
-                    let x = at - group * thickness * 0.5
-                        + if stacked { 0. } else { k as f32 * thickness };
-                    if let Some(rect) = Rect::points([pos(x, from), pos(x + thickness, from + v)]) {
-                        nodes.push(Node::fill(Path::rect(rect), color))
-                    }
-                } else {
-                    let pt = pos(at, from + v);
-                    line.push(pt);
-                    if plot.name != "areaChart" {
-                        nodes.push(Node::fill(Path::ellipse(pt, 2.8, 2.8), color))
-                    }
-                }
-            }
-            if line.len() >= 2 {
-                if plot.name == "areaChart" {
-                    line.push(pos(1. - step * 0.5, 0.));
-                    line.push(pos(step * 0.5, 0.));
-                    nodes.push(Node::fill(Path::polygon(&line, true), ser.color).alpha(0.8))
-                } else {
-                    nodes.push(Node::stroke(Path::polygon(&line, false), ser.color, 2.))
-                }
-            }
-        }
+        series_left -= g.data.len();
+        points_left -= g.n * g.data.len();
+        graphs.push(g);
     }
-    obj.graphic = Graphic::Shape(nodes);
+    let Some(graph) = graphs.first() else {
+        return false;
+    };
+    if graphs.len() > 1
+        && graphs
+            .iter()
+            .any(|g| g.pie || g.source.name == "radarChart")
+    {
+        return false;
+    }
+    let mut output = Chart::default();
+    let frame = Rect::new(0., 0., obj.w, obj.h);
+    output.background(root, &sheet.theme, frame, WHITE);
+    let pad = (obj.w.min(obj.h) * 0.03).min(8.);
+    let mut work = inset(frame, pad, pad, pad, pad);
+    labels::heading(&mut output, &graphs, chart, sheet, &font, &mut work);
+    // Reserve title and legend glyphs before allocating data labels.
+    let legend_start = output.nodes.len();
+    let title_end = output.labels.len();
+    if let Some(lg) = chart.child("legend") {
+        labels::legend(&mut output, &graphs, lg, sheet, &font, &mut work);
+    }
+    let legend = output.nodes.split_off(legend_start);
+    let headings = output.labels.len();
+    if graph.pie {
+        let r = inset(work, 4., 4., 4., 4.);
+        output.background(area, &sheet.theme, r, EMPTY);
+        plots::pie(&mut output, graph, graph.source, r);
+    } else if graph.source.name == "radarChart" {
+        let r = inset(work, 4., 4., 4., 4.);
+        output.background(area, &sheet.theme, r, EMPTY);
+        let axes = axes::Axes::new(graph, &graphs, area, &font, sheet);
+        let mut fmt = font.fmt.clone();
+        fmt.size = (fmt.size - 1.).max(7.);
+        plots::radar(&mut output, graph, graph.source, axes, sheet.font(fmt), r);
+    } else {
+        // Resolve shared axes once across all attached plots. A secondary
+        // pair still uses the same physical plot rectangle.
+        let mut pairs = Vec::new();
+        let mut attached = Vec::new();
+        let mut r = work;
+        for g in &graphs {
+            let index = pairs
+                .iter()
+                .position(|(id, _)| *id == g.axes)
+                .unwrap_or_else(|| {
+                    let axes = axes::Axes::new(g, &graphs, area, &font, sheet);
+                    r = r.intersection(axes.rect(work));
+                    pairs.push((g.axes, axes));
+                    pairs.len() - 1
+                });
+            attached.push(index);
+        }
+        output.background(area, &sheet.theme, r, EMPTY);
+        for (_, axes) in &pairs {
+            axes.grid(&mut output, r);
+        }
+        let start = output.nodes.len();
+        for (_, axes) in &mut pairs {
+            axes.draw(&mut output, r);
+        }
+        let axes_ink = output.nodes.split_off(start);
+        for (g, idx) in graphs.iter().zip(attached) {
+            let start = output.nodes.len();
+            plots::cartesian(&mut output, g, g.source, &pairs[idx].1, chart, r);
+            output.clip_plot(start, r);
+        }
+        output.nodes.extend(axes_ink);
+    }
+    output.labels.rotate_left(headings);
+    let legend_labels = headings - title_end;
+    let text_end = output.labels.len() - legend_labels;
+    for label in &mut output.labels[..text_end] {
+        label.after = label.after.min(output.nodes.len());
+    }
+    output.nodes.extend(legend);
+    output.layer(text_end);
+    output.labels.sort_by_key(|l| l.after);
+    obj.graphic = Graphic::Chart(Arc::new(output));
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn sparse_chart_caches_keep_gaps_but_do_not_allocate_by_untrusted_indices() {
+        let ordinary =
+            node::tree(r#"<numLit><pt idx="2"><v>7</v></pt><pt idx="0"><v>4</v></pt></numLit>"#)
+                .unwrap();
+        assert_eq!(nums(Some(&ordinary)), [Some(4.), None, Some(7.)]);
+        let hostile=node::tree(r#"<numLit><ptCount val="4294967295"/><pt idx="2147483647"><v>1</v></pt><pt idx="4"><v>NaN</v></pt><pt idx="2"><v>3</v></pt></numLit>"#).unwrap();
+        assert_eq!(nums(Some(&hostile)), [Some(3.), None, Some(1.)]);
+    }
 }

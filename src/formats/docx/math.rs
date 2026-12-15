@@ -429,7 +429,6 @@ impl Composer<'_, '_> {
                         float: None,
                         rotate: 0.,
                         boxes: vec![],
-                        labels: vec![],
                         graphic: Graphic::Shape(vec![Node::stroke(Path::rect(r), color, t)]),
                     };
                     out.body

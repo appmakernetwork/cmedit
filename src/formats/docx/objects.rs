@@ -71,7 +71,6 @@ pub fn parse(
         h,
         descent: 0.,
         graphic: Graphic::Placeholder,
-        labels: vec![],
         boxes: vec![],
         float: floating,
         rotate,

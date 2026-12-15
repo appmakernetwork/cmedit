@@ -251,6 +251,12 @@ Thin borders, column dividers and footnote separators stay visible when
 zoomed out. A split table row closes at the foot of the page.
 Inline equations follow the text baseline. Display equations use their
 own alignment, with space for roots, fractions, scripts and large operators.
+Word charts use the values saved inside the document. The editor never
+opens a linked workbook. It can draw columns, bars, lines, areas, pies,
+doughnuts, scatter plots, bubbles, radar charts and combined plots with
+a second scale. Reversed category axes keep all labels that fit.
+Some 3D charts are drawn flat. Unsupported or oversized charts use a
+placeholder. See [chart comparisons](docs/parity/rendering.md#word-charts).
 
 In Word's reflowed view, ordinary paragraphs have a blank line between
 them. Lists use bullets and hanging indents, and table cells use tab stops.

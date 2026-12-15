@@ -303,6 +303,37 @@ impl Painter<'_, '_> {
         let mut missing = false;
         match &o.graphic {
             Graphic::Equation(_) => (), // Composed runs and paths live in boxes.
+            Graphic::Chart(chart) => {
+                // Keep chart labels out of prose selections and clip both
+                // their ink and the plot to the drawing's allocated box.
+                let start = self.nodes.len();
+                if self.steps < chart.commands() || (self.stop)() {
+                    self.limited = true;
+                    return;
+                }
+                self.steps -= chart.commands();
+                let mut from = 0;
+                for label in &chart.labels {
+                    if self.limited || (self.stop)() {
+                        self.limited = true;
+                        return;
+                    }
+                    self.nodes
+                        .extend_from_slice(&chart.nodes[from..label.after]);
+                    from = label.after;
+                    self.text(label.origin, &label.font, &label.glyphs, TextRole::Drawing);
+                }
+                self.nodes.extend_from_slice(&chart.nodes[from..]);
+                let children = self.nodes.split_off(start);
+                self.nodes.push(
+                    Node::new(Kind::Group(Group {
+                        children: children.into(),
+                        clip: Some(Arc::new([Node::fill(Path::rect(area), WHITE)])),
+                        ..Default::default()
+                    }))
+                    .at(m),
+                );
+            }
             Graphic::Shape(nodes) => {
                 self.steps = self.steps.saturating_sub(nodes.len());
                 self.nodes.push(Node::group(nodes.clone()).at(m))
@@ -359,51 +390,6 @@ impl Painter<'_, '_> {
                     )
                     .at(m),
                 )
-            }
-        }
-        for label in &o.labels {
-            let font = &label.font;
-            let rect = label.rect;
-            let glyphs = font.shape(&label.text);
-            let mut y = rect.y + font.size() * font.face.metrics.ascent;
-            let mut start = 0;
-            while start < glyphs.len() && y < rect.bottom() + 0.5 {
-                let mut end = start;
-                let mut width = 0.;
-                let mut last = None;
-                while end < glyphs.len() {
-                    let g = glyphs[end];
-                    if g.ch == '\n' {
-                        end += 1;
-                        break;
-                    }
-                    if g.width() + width > rect.w && end > start {
-                        if let Some((i, w)) = last {
-                            end = i;
-                            width = w
-                        }
-                        break;
-                    }
-                    width += g.width();
-                    end += 1;
-                    if g.ch == ' ' {
-                        last = Some((end, width))
-                    }
-                }
-                let x = rect.x
-                    + match label.align {
-                        Align::Right => rect.w - width,
-                        Align::Center => (rect.w - width) * 0.5,
-                        _ => 0.,
-                    };
-                self.text(
-                    m * Matrix::translate(x, y),
-                    font,
-                    &glyphs[start..end],
-                    TextRole::Drawing,
-                );
-                start = end;
-                y += font.size() * 1.16;
             }
         }
     }

@@ -319,7 +319,7 @@ parity-lint: oracle
 	python3 tools/lint_parity.py
 
 .PHONY: verify-rendering hintcheck
-verify-rendering: check-artwork svg-icons pdf-parity pdf-images pdf-selection docx-parity docx-hostile fontcheck hintcheck
+verify-rendering: check-artwork svg-icons pdf-parity pdf-images pdf-selection docx-charts docx-hostile fontcheck hintcheck
 	python3 -B tools/hint_parity.py --reuse --all
 
 hintcheck:
@@ -360,13 +360,16 @@ pdf-images:
 	$(CARGO) build --release --example pdfimagecheck
 	python3 -B tools/pdf_images.py --generate
 
-.PHONY: pty-docx docx-parity docx-hostile
+.PHONY: pty-docx docx-parity docx-charts docx-hostile
 pty-docx: all
 	python3 -B tools/pty_docx.py
 
 docx-parity:
 	$(CARGO) build --release --example docxcheck
 	python3 -B tools/docx_parity.py
+
+docx-charts: docx-parity
+	python3 -B tools/docx_charts.py
 
 docx-hostile:
 	$(CARGO) build --release --example docxcheck

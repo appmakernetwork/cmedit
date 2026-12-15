@@ -677,9 +677,8 @@ fn math_relations_are_spaced_and_an_initial_minus_is_unary() {
     assert_eq!(eq("x = y + z"), eq("x=y+z"));
 }
 
-#[test]
-fn chart_uses_cached_points_and_ignores_declared_point_count() {
-    let data = zip(&[
+fn chart_file(xml: &str) -> Vec<u8> {
+    zip(&[
         (
             "word/document.xml",
             r#"<w:document><w:body><w:p><w:r><w:drawing><wp:inline><wp:extent cx="3810000" cy="2286000"/><c:chart r:id="A"/></wp:inline></w:drawing></w:r></w:p></w:body></w:document>"#,
@@ -688,11 +687,15 @@ fn chart_uses_cached_points_and_ignores_declared_point_count() {
             "word/_rels/document.xml.rels",
             r#"<Relationships><Relationship Id="A" Type="c/chart" Target="charts/plot.xml"/></Relationships>"#,
         ),
-        (
-            "word/charts/plot.xml",
-            r#"<c:chartSpace><c:chart><c:plotArea><c:barChart><c:ser><c:spPr><a:solidFill><a:srgbClr val="118833"/></a:solidFill></c:spPr><c:val><c:numRef><c:f>External.xlsx!A2</c:f><c:numCache><c:ptCount val="1000000000"/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>3</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"#,
-        ),
-    ]);
+        ("word/charts/plot.xml", xml),
+    ])
+}
+
+#[test]
+fn chart_uses_cached_points_and_ignores_declared_point_count() {
+    let data = chart_file(
+        r#"<c:chartSpace><c:chart><c:plotArea><c:barChart><c:ser><c:spPr><a:solidFill><a:srgbClr val="118833"/></a:solidFill></c:spPr><c:val><c:numRef><c:f>External.xlsx!A2</c:f><c:numCache><c:ptCount val="1000000000"/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>3</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"#,
+    );
     let s = page(&open(&data), 0);
     let img = render(&s, 400, 270, Matrix::ID, [0; 4], &|| false)
         .unwrap()
@@ -883,4 +886,56 @@ fn reflow_at_a_short_last_page_returns_to_that_page() {
     e.update(Key::Nav(Nav::Home, Default::default()));
     e.update(Key::Alt('t'));
     assert_eq!(e.doc().pages().unwrap().index, 0);
+}
+
+#[test]
+fn word_combination_chart_preserves_the_line_and_columns_on_separate_scales() {
+    let data = chart_file(
+        r#"<c:chartSpace><c:chart><c:plotArea>
+        <c:barChart><c:barDir val="col"/><c:ser><c:tx><c:v>Temperature</c:v></c:tx>
+        <c:spPr><a:solidFill><a:srgbClr val="3040CC"/></a:solidFill></c:spPr>
+        <c:val><c:numLit><c:pt idx="0"><c:v>2</c:v></c:pt><c:pt idx="1"><c:v>4</c:v></c:pt></c:numLit></c:val>
+        </c:ser><c:axId val="3000000001"/><c:axId val="3000000002"/></c:barChart>
+        <c:lineChart><c:ser><c:tx><c:v>Visitors</c:v></c:tx>
+        <c:spPr><a:ln w="38100"><a:solidFill><a:srgbClr val="DD2020"/></a:solidFill></a:ln></c:spPr>
+        <c:marker><c:symbol val="diamond"/><c:size val="12"/></c:marker>
+        <c:val><c:numLit><c:pt idx="0"><c:v>2200</c:v></c:pt><c:pt idx="1"><c:v>300</c:v></c:pt></c:numLit></c:val>
+        </c:ser><c:axId val="4000000001"/><c:axId val="4000000002"/></c:lineChart>
+        <c:catAx><c:axId val="3000000001"/><c:axPos val="b"/></c:catAx>
+        <c:valAx><c:axId val="3000000002"/><c:axPos val="l"/></c:valAx>
+        <c:catAx><c:axId val="4000000001"/><c:axPos val="t"/></c:catAx>
+        <c:valAx><c:axId val="4000000002"/><c:axPos val="r"/></c:valAx>
+        </c:plotArea><c:legend><c:legendPos val="b"/></c:legend></c:chart></c:chartSpace>"#,
+    );
+    let s = page(&open(&data), 0);
+    assert!(text(&s).is_empty(), "chart labels are not body text");
+    let img = render(&s, 400, 270, Matrix::ID, [0; 4], &|| false)
+        .unwrap()
+        .image;
+    let count = |color| img.pixels.iter().filter(|p| **p == color).count();
+    assert!(
+        count([48, 64, 204, 255]) > 2000,
+        "missing or rescaled columns"
+    );
+    assert!(count([221, 32, 32, 255]) > 180, "missing line");
+}
+
+#[test]
+fn chart_point_limit_is_shared_by_all_plots() {
+    let values = (0..2049)
+        .map(|i| format!(r#"<c:pt idx="{i}"><c:v>{i}</c:v></c:pt>"#))
+        .collect::<String>();
+    let plot = format!(
+        r#"<c:barChart><c:ser><c:spPr><a:solidFill><a:srgbClr val="118833"/></a:solidFill></c:spPr>
+          <c:val><c:numLit>{values}</c:numLit></c:val></c:ser></c:barChart>"#
+    );
+    let file = chart_file(&format!(
+        "<c:chartSpace><c:chart><c:plotArea>{}</c:plotArea></c:chart></c:chartSpace>",
+        plot.repeat(16)
+    ));
+    let s = page(&open(&file), 0);
+    assert!(
+        s.retained_bytes() < 128 * 1024,
+        "an over-budget chart must stay a small placeholder"
+    );
 }
