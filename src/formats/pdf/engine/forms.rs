@@ -27,6 +27,10 @@ pub(super) struct Cached {
     pub glyphs: Arc<[text::Span]>,
     cost: usize,
     letters: usize,
+    // Reuse vector-only forms at any scale. A form that retained reduced
+    // images or selected interpolation must see the same linear transform.
+    has_images: bool,
+    axes: Option<[f32; 4]>,
 }
 impl Engine<'_> {
     pub(super) fn is_hidden(&self, ref_: &Value) -> bool {
@@ -38,6 +42,7 @@ impl Engine<'_> {
         resources: &Value,
         mut gs: State,
         stencil: bool,
+        to_scene: Option<Matrix>,
     ) -> Option<Cached> {
         let file = self.file;
         if self.depth.len() >= MAX_DEPTH || self.depth.contains(&id) {
@@ -88,9 +93,12 @@ impl Engine<'_> {
                 blend: gs.blend as u8,
             })
         })();
+        let axes = to_scene.map(|m| [m.0, m.1, m.2, m.3]);
         if let Some(k) = &key
             && let Some(hit) = self.forms.get(k)
+            && (!hit.has_images || hit.axes == axes)
         {
+            self.image_uses += usize::from(hit.has_images);
             if !self.extracting {
                 self.commands = self.commands.saturating_sub(hit.cost);
             }
@@ -105,6 +113,8 @@ impl Engine<'_> {
             bbox.unwrap_or(Rect::new(-10000., -10000., 20000., 20000.)),
         );
         f.stencil = stencil;
+        f.to_scene = to_scene;
+        let image_uses = self.image_uses;
         self.depth.push(id);
         let before = self.commands;
         let letters = self.letters;
@@ -124,6 +134,8 @@ impl Engine<'_> {
         let cached = Cached {
             cost: (before - self.commands).max(1),
             letters: letters - self.letters,
+            has_images: image_uses != self.image_uses,
+            axes,
             node,
             glyphs: f.glyphs.into(),
         };
@@ -137,7 +149,13 @@ impl Engine<'_> {
     fn place_form(&mut self, f: &mut Frame, id: usize, m: Matrix) {
         let obj = self.file.lookup(id);
         let transparent = self.file.field(obj, "Group").get("S").name() == "Transparency";
-        if let Some(c) = self.subscene(id, &f.resources, f.gs.clone(), f.stencil) {
+        if let Some(c) = self.subscene(
+            id,
+            &f.resources,
+            f.gs.clone(),
+            f.stencil,
+            f.to_scene.map(|s| s * m),
+        ) {
             f.glyphs.extend(c.glyphs.iter().cloned().map(|g| g.at(m)));
             if self.extracting {
                 return;
@@ -202,9 +220,15 @@ impl Engine<'_> {
         if sm.name() == "None" {
             gs.mask = None
         } else if let Some(id) = sm.get("G").id() {
-            let mask = self.subscene(id, &f.resources, State::default(), false);
             let form = file.lookup(id);
             let m = gs.m * file.field(form, "Matrix").matrix();
+            let mask = self.subscene(
+                id,
+                &f.resources,
+                State::default(),
+                false,
+                f.to_scene.map(|s| s * m),
+            );
             if let Some(mask) = mask {
                 let mut nodes = vec![];
                 let bc = file.field(sm, "BC");

@@ -256,10 +256,18 @@ struct Window<'a> {
     remaining: usize,
     threshold: usize,
     emit: Option<&'a mut Consumer<'a>>,
+    stop: &'a dyn Fn() -> bool,
 }
+const CANCEL_INTERVAL: usize = 256 * 1024;
 impl Window<'_> {
     fn deliver(&mut self, out: &mut Vec<u8>) -> Result<()> {
         let Some(emit) = self.emit.as_mut() else {
+            // A single Huffman block can expand to an entire scanned
+            // page. Poll between bounded batches without shifting history.
+            if (self.stop)() {
+                return Err("Image decoding cancelled");
+            }
+            self.threshold = out.len().saturating_add(CANCEL_INTERVAL);
             return Ok(());
         };
         let n = out.len() - 32768;
@@ -522,13 +530,14 @@ fn inflate<'a, const FAST: bool>(
     input: &mut Bits<'_>,
     max: usize,
     emit: Option<&'a mut Consumer<'a>>,
-    stop: &dyn Fn() -> bool,
+    stop: &'a dyn Fn() -> bool,
 ) -> Result<Vec<u8>> {
     let streaming = emit.is_some();
     let mut window = Window {
         remaining: max,
-        threshold: if streaming { 65536 } else { usize::MAX },
+        threshold: if streaming { 65536 } else { CANCEL_INTERVAL },
         emit,
+        stop,
     };
     let mut out = Vec::with_capacity(max.min(if streaming { 65536 + 258 } else { 65536 }));
     let mut fixed_table = None;
@@ -628,12 +637,19 @@ fn adler_portable(seed: u32, data: &[u8]) -> u32 {
     b << 16 | a
 }
 pub fn zlib(bytes: &[u8], max: usize) -> Result<Vec<u8>> {
+    zlib_with_cancel(bytes, max, &|| false)
+}
+pub(super) fn zlib_with_cancel(
+    bytes: &[u8],
+    max: usize,
+    stop: &dyn Fn() -> bool,
+) -> Result<Vec<u8>> {
     if bytes.len() < 6 {
         return Err("Bad zlib header");
     }
     header(bytes[0], bytes[1])?;
     let end = bytes.len() - 4;
-    let result = raw(&bytes[2..end], max)?;
+    let result = inflate::<true>(&mut Bits::new(&bytes[2..end]), max, None, stop)?;
     let checksum = u32::from_be_bytes(bytes[end..].try_into().unwrap());
     if adler32(1, &result) != checksum {
         return Err("Bad zlib checksum");
@@ -900,6 +916,20 @@ mod tests {
 mod segment_tests {
     use super::*;
     use crate::formats::deflate::Zlib;
+
+    #[test]
+    fn document_decode_can_stop_before_the_next_block_poll() {
+        let bytes = vec![b'A'; CANCEL_INTERVAL + 65536];
+        let mut writer = Zlib::default();
+        let mut z = writer.feed(&bytes);
+        z.extend(writer.finish());
+        let started = std::cell::Cell::new(false);
+        assert_eq!(
+            zlib_with_cancel(&z, bytes.len(), &|| started.replace(true)),
+            Err("Image decoding cancelled")
+        );
+        assert_eq!(zlib(&z, bytes.len()).unwrap(), bytes);
+    }
 
     #[test]
     fn segmented_inflate_flushes_bounded_history_and_checks_the_trailer() {

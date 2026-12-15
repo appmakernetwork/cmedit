@@ -22,6 +22,9 @@ impl Paint {
     pub fn at(&self, m: Matrix) -> Brush {
         match &self.brush {
             Brush::Solid(c) => Brush::Solid(*c),
+            Brush::Sampled(img, transform) => {
+                Brush::Sampled(img.clone(), m.inverse().unwrap_or_default() * *transform)
+            }
             Brush::Gradient(g) => Brush::Gradient(Arc::new(Gradient {
                 transform: m.inverse().unwrap_or_default() * g.transform,
                 ..(**g).clone()
@@ -127,6 +130,9 @@ pub(in crate::formats::pdf) struct Frame {
     pub resources: Value,
     pub gs: State,
     pub visible: Rect,
+    /// Local content coordinates to page points. A repeating tile's
+    /// final size depends on the paint, so only absolute image caps apply.
+    pub to_scene: Option<Matrix>,
     pub nodes: Vec<Node>,
     pub glyphs: Vec<text::Span>,
     pub marked: Vec<bool>,
@@ -147,6 +153,7 @@ impl Frame {
             resources,
             gs,
             visible,
+            to_scene: None,
             nodes: vec![],
             glyphs: vec![],
             saved: vec![],

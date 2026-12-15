@@ -256,7 +256,7 @@ impl Pdf {
         budget: &mut usize,
     ) -> Result<std::borrow::Cow<'a, [u8]>> {
         let data = self.raw(id).ok_or("Missing PDF stream")?;
-        super::stream::decode(self, self.lookup(id), data, budget, false)
+        super::stream::decode(self, self.lookup(id), data, budget, false, &|| false)
     }
     pub fn open(data: Vec<u8>) -> Result<Self> {
         Self::open_checked(data, &|| false)

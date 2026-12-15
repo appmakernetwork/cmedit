@@ -185,7 +185,13 @@ impl Engine<'_> {
                     } else {
                         resources
                     };
-                    if let Some(sub) = self.subscene(id, res, state, false) {
+                    if let Some(sub) = self.subscene(
+                        id,
+                        res,
+                        state,
+                        false,
+                        f.to_scene.map(|s| s * device * *scale),
+                    ) {
                         f.push(sub.node.at(device * *scale), f.gs.fill.alpha)
                     }
                 }

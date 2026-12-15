@@ -269,6 +269,11 @@ An accent stays with its base letter. A superscript keeps its position
 on the page and copies with the original line. The reader uses the
 document's Unicode mappings for composite fonts and skips unmapped
 glyph numbers when copying.
+Embedded PDF pictures use up to 600 dpi of their placed size, capped
+at eight million pixels per picture. A larger placement can request
+more detail. Zooming out averages the pixels of a scan and respects
+transparency. `make pdf-raster-bench` compares three synthetic scans
+with the Haskell renderer and requires identical RGBA pixels.
 Repeated table rows can share character data on the same page. The
 [Word benchmark](docs/parity/rendering.md#word-layout-measurements)
 measures time and peak memory through the last page.

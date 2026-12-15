@@ -406,8 +406,15 @@ pub fn stored(bytes: &[u8], den: usize, stop: &dyn Fn() -> bool) -> Result<Image
     transform::pixels(frame, meta, stop)
 }
 pub fn samples(bytes: &[u8], convert: Option<bool>) -> Result<(usize, usize, usize, Vec<u8>)> {
-    let (frame, meta) = parse_as(bytes, 1, true, false, &|| false)?;
-    transform::samples(frame, meta.jfif, meta.adobe, convert)
+    document_samples(bytes, convert, &|| false)
+}
+pub(crate) fn document_samples(
+    bytes: &[u8],
+    convert: Option<bool>,
+    stop: &dyn Fn() -> bool,
+) -> Result<(usize, usize, usize, Vec<u8>)> {
+    let (frame, meta) = parse_as(bytes, 1, true, false, stop)?;
+    transform::samples(frame, meta.jfif, meta.adobe, convert, stop)
 }
 fn parse_as(
     bytes: &[u8],

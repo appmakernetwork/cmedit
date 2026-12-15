@@ -102,6 +102,7 @@ pub(super) fn samples(
     jfif: bool,
     adobe: Option<u8>,
     convert: Option<bool>,
+    stop: &dyn Fn() -> bool,
 ) -> Result<(usize, usize, usize, Vec<u8>)> {
     let n = frame.parts.len();
     let transform = adobe.map_or_else(
@@ -114,26 +115,36 @@ pub(super) fn samples(
     );
     frame.prepare(false)?;
     for c in &mut frame.parts {
-        c.reconstruct(frame.progressive, &|| false)?;
+        c.reconstruct(frame.progressive, stop)?;
     }
     let (w, h) = (frame.width, frame.height);
     // Raw document streams need the original sample count. Write directly
     // into their final storage, without an intermediate RGBA image.
     let mut raw = vec![0; w * h * n];
+    let check = |y: usize| {
+        if y.is_multiple_of(16) && stop() {
+            Err("Image decoding cancelled")
+        } else {
+            Ok(())
+        }
+    };
     match n {
         1 => {
             for (y, dst) in raw.chunks_exact_mut(w).enumerate() {
+                check(y)?;
                 dst.copy_from_slice(frame.gray(y));
             }
         }
         3 => {
             let mut colour = Colour::new(w, !transform);
             for (y, dst) in raw.as_chunks_mut::<3>().0.chunks_exact_mut(w).enumerate() {
+                check(y)?;
                 colour.draw(&frame, y, dst);
             }
         }
         _ => {
             for (y, dst) in raw.as_chunks_mut::<4>().0.chunks_exact_mut(w).enumerate() {
+                check(y)?;
                 let [a, b, c, k] = frame.rows(y);
                 for (x, px) in dst.iter_mut().enumerate() {
                     let [u, v, w] = [a, b, c].map(|row| row.sample(x));

@@ -7,7 +7,9 @@ use super::{
 };
 use crate::formats::image::Mode;
 
+mod bitmap;
 mod glyph;
+pub(crate) use bitmap::prescale;
 const MAX_PIXELS: usize = 16 * 1024 * 1024;
 const MAX_DEPTH: usize = 48;
 const SAMPLES: i32 = 8;
@@ -229,12 +231,14 @@ impl Scan {
 enum Ink<'a> {
     Color(Pixel),
     Gradient(&'a Gradient, Matrix),
+    Sampled(bitmap::Texture<'a>),
     Tile(Image, Matrix),
 }
 impl Ink<'_> {
     fn sample(&self, p: Point) -> Pixel {
         match self {
             Self::Color(c) => *c,
+            Self::Sampled(t) => t.sample(p, false),
             Self::Gradient(g, inv) => g.sample(inv.map(p)),
             Self::Tile(img, inv) => {
                 let q = inv.map(p);
@@ -374,6 +378,13 @@ impl Context<'_> {
                     };
                     let ink = match brush {
                         Brush::Solid(c) => Ink::Color(*c),
+                        Brush::Sampled(src, transform) => {
+                            match self.texture(img, m * *transform, src, true) {
+                                Ok(Some(t)) => Ink::Sampled(t),
+                                Ok(None) => continue,
+                                Err(()) => return false,
+                            }
+                        }
                         Brush::Gradient(g) => {
                             let Some(inv) = (m * g.transform).inverse() else {
                                 continue;
@@ -455,36 +466,8 @@ impl Context<'_> {
                     }
                 }
                 Kind::Image(src, smooth) => {
-                    let Some(inv) = m.inverse() else { continue };
-                    let r = Rect::new(0., 0., 1., 1.).map(m).intersection(viewport);
-                    if r.w <= 0. || r.h <= 0. || src.width == 0 || src.height == 0 {
-                        continue;
-                    }
-                    let mut budget = Budget {
-                        fuel: &mut self.fuel,
-                        stop: self.stop,
-                    };
-                    for y in r.y as usize..(r.bottom().ceil() as usize).min(img.height) {
-                        if !budget.spend(5 * r.w.ceil() as usize) {
-                            return false;
-                        }
-                        for x in r.x as usize..(r.right().ceil() as usize).min(img.width) {
-                            let p = inv.map(Point::new(x as f32 + 0.5, y as f32 + 0.5));
-                            if p.x >= 0. && p.y >= 0. && p.x < 1. && p.y < 1. {
-                                let color = paint::bitmap(
-                                    src,
-                                    p.x * src.width as f32,
-                                    p.y * src.height as f32,
-                                    *smooth,
-                                    false,
-                                );
-                                node.blend.over(
-                                    &mut img.pixels[y * img.width + x],
-                                    color,
-                                    node.opacity,
-                                )
-                            }
-                        }
+                    if !self.bitmap(img, node, m, src, *smooth) {
+                        return false;
                     }
                 }
                 Kind::Group(g) => {

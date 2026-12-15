@@ -282,3 +282,88 @@ fn fractional_mesh_grid_keeps_the_area_of_its_union() {
     assert!((area(&image) - 1600.).abs() < 0.5);
     assert_eq!(alpha(&image, 20, 20), 255);
 }
+
+fn bitmap(w: usize, h: usize, f: impl Fn(usize, usize) -> Pixel) -> std::sync::Arc<Image> {
+    let mut src = paint(w, h, vec![]);
+    for (i, p) in src.pixels.iter_mut().enumerate() {
+        *p = f(i % w, i / w);
+    }
+    std::sync::Arc::new(src)
+}
+
+#[test]
+fn minified_images_average_fractional_spans_in_premultiplied_colour() {
+    let check = |w, h, src| {
+        paint(
+            w,
+            h,
+            vec![Node::new(Kind::Image(src, false)).at(Matrix::scale(w as f32, h as f32))],
+        )
+    };
+    let stripes = bitmap(9, 9, |x, _| if x % 3 == 0 { [255; 4] } else { BLACK });
+    assert!(
+        check(3, 3, stripes)
+            .pixels
+            .iter()
+            .all(|p| *p == [85, 85, 85, 255])
+    );
+    let rows = bitmap(1, 3, |_, y| if y == 1 { BLACK } else { [255; 4] });
+    assert_eq!(check(1, 2, rows).pixels, [[170, 170, 170, 255]; 2]);
+    let mask = bitmap(3, 1, |x, _| {
+        if x == 1 {
+            [255, 0, 0, 0]
+        } else {
+            [0, 0, 255, 255]
+        }
+    });
+    assert_eq!(check(2, 1, mask).pixels, [[0, 0, 255, 170]; 2]);
+}
+
+#[test]
+fn a_minified_crop_matches_the_same_region_of_a_full_render() {
+    let src = bitmap(733, 451, |x, y| {
+        [x as u8, y as u8, (x + y) as u8, ((2 * x + y) % 256) as u8]
+    });
+    for m in [
+        Matrix(201.5, 0., 0., 119.25, 0.5, 0.),
+        Matrix(160., 41., -28., 80., 29., 3.),
+    ] {
+        let picture = Node::new(Kind::Image(src.clone(), true)).at(m);
+        let full = paint(240, 140, vec![picture.clone()]);
+        let crop = paint(74, 42, vec![picture.at(Matrix::translate(-61., -43.))]);
+        for y in 0..42 {
+            for x in 0..74 {
+                let a = full.pixels[(y + 43) * 240 + x + 61];
+                let b = crop.pixels[y * 74 + x];
+                assert!(
+                    a.iter().zip(b).all(|(&p, q)| p.abs_diff(q) <= 1),
+                    "{m:?} {x},{y} {a:?} {b:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn image_coverage_is_geometric_and_magnification_respects_interpolation() {
+    let bw = bitmap(2, 1, |x, _| if x == 0 { BLACK } else { [255; 4] });
+    let draw = |smooth, m| {
+        paint(
+            20,
+            20,
+            vec![Node::new(Kind::Image(bw.clone(), smooth)).at(m)],
+        )
+    };
+    let sharp = draw(false, Matrix::scale(20., 20.));
+    assert_eq!(sharp.pixels[9], BLACK);
+    assert_eq!(sharp.pixels[10], [255; 4]);
+    let smooth = draw(true, Matrix::scale(20., 20.));
+    assert!((100..130).contains(&smooth.pixels[9][0]));
+    for m in [
+        Matrix(10., 0., 0., 7., 1.25, 1.5),
+        Matrix(9., 2., -3., 6., 4., 1.),
+    ] {
+        let image = draw(false, m);
+        assert!((area(&image) - m.det().abs()).abs() < 0.15);
+    }
+}

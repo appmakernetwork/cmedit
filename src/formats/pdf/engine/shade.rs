@@ -66,7 +66,7 @@ impl Engine<'_> {
                     state.fill.brush = c.into();
                     state.stroke.brush = c.into()
                 }
-                let tile = self.subscene(reference.id()?, &f.resources, state, stencil)?;
+                let tile = self.subscene(reference.id()?, &f.resources, state, stencil, None)?;
                 Some(Brush::Pattern {
                     transform,
                     tile: Rect::new(r.x, r.y, w, h),
@@ -82,6 +82,7 @@ impl Engine<'_> {
         let d = file.resolve(source);
         let coords = file.field(d, "Coords");
         let kind = match file.field(d, "ShadingType").int()? {
+            1 => return self.sample(f, d, transform),
             2 => {
                 let [x, y, a, b] = coords.nums()?;
                 GradientKind::Linear(Point::new(x, y), Point::new(a, b))
@@ -132,13 +133,16 @@ impl Engine<'_> {
             stops: stops.into(),
         })))
     }
-    fn sample(&mut self, f: &Frame, d: &Value) -> Option<Node> {
+    fn sample(&mut self, f: &Frame, d: &Value, transform: Matrix) -> Option<Brush> {
         let file = self.file;
         let space = Space::read(file, &f.resources, d.get("ColorSpace"), &mut self.streams);
         let func = Function::read(file, d.get("Function"), &mut self.streams)?;
         let [x, a, y, b] = file.field(d, "Domain").nums().unwrap_or([0., 1., 0., 1.]);
         let m = file.field(d, "Matrix").matrix();
-        let n = 256.min(
+        if x == a || y == b {
+            return None;
+        }
+        let n = 128.min(
             ((self.tokens as f32 / (func.cost() + space.cost()) as f32).sqrt() as usize).max(1),
         );
         self.tokens = self
@@ -166,7 +170,10 @@ impl Engine<'_> {
             zoom: 0,
             kind: "PDF shading",
         };
-        Some(Node::image(Arc::new(img), Rect::new(x, y, a - x, b - y)).at(m))
+        Some(Brush::Sampled(
+            Arc::new(img),
+            transform * m * Rect::new(x, y, a - x, b - y).matrix(),
+        ))
     }
     pub(super) fn shade(&mut self, f: &mut Frame, name: &str) {
         let Some(inv) = f.gs.m.inverse() else { return };
@@ -176,8 +183,7 @@ impl Engine<'_> {
         let bbox = file.field(d, "BBox").rect();
         let kind = file.field(d, "ShadingType").int().unwrap_or(0);
         let node = match kind {
-            1 => self.sample(f, d),
-            2 | 3 => self.gradient(f, &source, Matrix::ID).map(|brush| {
+            1..=3 => self.gradient(f, &source, Matrix::ID).map(|brush| {
                 Node::fill(
                     Path::rect(bbox.unwrap_or_else(|| f.visible.map(inv))),
                     brush,
@@ -189,7 +195,7 @@ impl Engine<'_> {
         if let Some(n) = node {
             self.commands = self.commands.saturating_sub(1);
             let n = if let Some(r) = bbox
-                && !matches!(kind, 2 | 3)
+                && !matches!(kind, 1..=3)
             {
                 clip(n, r)
             } else {

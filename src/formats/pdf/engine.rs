@@ -38,7 +38,9 @@ pub(super) struct Engine<'a> {
     font_cache: HashMap<usize, Arc<PdfFont>>,
     outlines: HashMap<(usize, usize), Arc<Path>>,
     forms: HashMap<CacheKey, Cached>,
-    images: HashMap<usize, Arc<crate::formats::image::Image>>,
+    images: HashMap<usize, images::SavedImage>,
+    image_uses: usize,
+    retained_pixels: usize,
 }
 impl Pdf {
     pub fn render(
@@ -79,6 +81,7 @@ impl Pdf {
             State::default(),
             visible,
         );
+        frame.to_scene = Some(page_data.to_scene);
         let mut args = vec![];
         for id in self.contents(page) {
             if stop() {
@@ -155,6 +158,8 @@ impl<'a> Engine<'a> {
             outlines: HashMap::new(),
             forms: HashMap::new(),
             images: HashMap::new(),
+            image_uses: 0,
+            retained_pixels: 0,
         }
     }
     fn warn(&mut self, msg: &str) {

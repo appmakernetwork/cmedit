@@ -10,7 +10,7 @@ tests also compare layout data.
 | --- | --- | ---: |
 | [17 SVG fixtures](svg.tsv) | All within 1% | 0.545% on text along a path |
 | 2,404 SVG icons under `/usr/share/icons` | All within 1% at 256 × 256 | 0.62% |
-| [13 PDF fixtures](pdf.tsv) | All within 1% | 0.581% on images |
+| [13 PDF fixtures](pdf.tsv) | All within 1% | 0.134% on tiling patterns |
 | [37 DOCX fixtures](docx.tsv) | All 98 pages matched in size and met the pixel threshold | 0.6479% on a line chart |
 
 ## What the numbers mean
@@ -24,6 +24,13 @@ tests also compare layout data.
 - PDF meshes with a colour function interpolate their input parameter
   before consulting a 256-entry ramp. Extra tests exercise reversed
   intervals, curved patches, translucent shared edges and raster budgets.
+- The PDF image, Type 3 font and shading fixtures have no pixels above
+  threshold. Sampled paints are transparent outside the function domain.
+  The rasteriser averages premultiplied samples over each output pixel
+  and takes partial edge coverage into account. Tests compare cropped
+  and full-page rendering, including a rotated scan.
+  [Three synthetic scans](../benchmarks/pdf-raster.json) also require
+  exact equality of every RGBA byte with the Haskell output.
 
 - For SVG and PDF fixtures, ImageMagick counts different pixels with
   `-fuzz 15% -metric AE`. The icon and DOCX checks use the equivalent
@@ -143,6 +150,34 @@ Build `cargo build --release --example docxcheck` and run
 pass `--previous` and the path of a saved `docxcheck` binary with
 `DOCX_LAYOUT_ONLY` support. The earlier build in this comparison had
 only the layout-only print and return added to the existing example.
+
+## Scanned PDF measurements
+
+`make pdf-raster-bench` runs the [scan benchmark](../../tools/pdf_raster_bench.py).
+It generates fine lines, bars and gradients, then renders at 144 dpi through
+the same page adapters used by the fixture comparisons. Each run must
+produce the same RGBA bytes in Haskell and Rust. Page preparation plus
+raster time excludes writing the file. Linux `wait4` measures the peak RSS
+of the whole process.
+
+The [recorded medians](../benchmarks/pdf-raster.json) are from five runs
+per input on the same Intel i9-10850K, CPUs 2–5, using Cargo release and
+GHC `-O2 -threaded`. The order rotates with each run. These measurements
+are specific to the generated pages.
+
+| Scanned image | Rust | Haskell | Rust peak RSS | Haskell peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Grayscale, 3,072 × 4,096 | 176 ms | 402 ms | 47.0 MiB | 372.1 MiB |
+| RGB inset, 3,072 × 4,096 | 27 ms | 266 ms | 40.9 MiB | 173.1 MiB |
+| RGB landscape, 2,400 × 1,800 | 49 ms | 136 ms | 33.5 MiB | 203.1 MiB |
+
+The same run includes a release adapter from before the image changes
+(`--previous`). Its pixels exceeded the 15% threshold on 15–24% of the
+page. Its median peak RSS on the landscape page was slightly lower at
+32.8 MiB. The port now stores at most 8 million pixels per image using
+600 dpi of the placed size. An existing decode budget also counts the
+unreduced source and masks. Repeated uses at larger sizes can exhaust
+that budget, in which case an available lower-resolution copy is reused.
 
 ## PDF selection measurements
 

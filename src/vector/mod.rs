@@ -15,8 +15,8 @@ use crate::formats::image::Image;
 pub use filter::{Filter, Op, Primitive, Source};
 pub use geom::{Contour, Matrix, Path, Point, Rect, Verb};
 pub use paint::{Blend, Brush, Gradient, GradientKind, Pixel, Spread};
-pub(crate) use raster::render_limited;
 pub use raster::{Output, render};
+pub(crate) use raster::{prescale, render_limited};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -291,6 +291,7 @@ impl Scene {
                         }
                         match brush {
                             Brush::Solid(_) => (),
+                            Brush::Sampled(i, _) => *total += i.pixels.capacity() * 4,
                             Brush::Gradient(g) => {
                                 *total += size_of::<Gradient>() + g.stops.len() * 8
                             }

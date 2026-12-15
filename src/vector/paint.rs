@@ -8,6 +8,8 @@ pub type Pixel = [u8; 4];
 pub enum Brush {
     Solid(Pixel),
     Gradient(Arc<Gradient>),
+    /// A sampled function on a transformed unit square, transparent outside.
+    Sampled(Arc<Image>, Matrix),
     Pattern {
         transform: Matrix,
         tile: Rect,
@@ -125,6 +127,12 @@ pub(super) fn bitmap(img: &Image, x: f32, y: f32, smooth: bool, wrap: bool) -> P
     let (x, y) = (x - 0.5, y - 0.5);
     let (u, v) = (x - x.floor(), y - y.floor());
     let (x, y) = (x.floor() as i32, y.floor() as i32);
+    // After area filtering, an aligned scan often maps texel centres
+    // exactly onto device pixels. The three other taps have zero weight.
+    if u == 0. && v == 0. {
+        let p = at(x, y);
+        return if p[3] == 0 { [0; 4] } else { p };
+    }
     let mut sum = [0.; 4];
     for (c, w) in [
         (at(x, y), (1. - u) * (1. - v)),

@@ -34,6 +34,7 @@ pub(super) fn decode<'a>(
     src: &'a [u8],
     budget: &mut usize,
     image: bool,
+    stop: &dyn Fn() -> bool,
 ) -> Result<Cow<'a, [u8]>> {
     const LARGE: &str = "PDF stream limit";
     if src.len() > (*budget).min(MAX_STREAM) {
@@ -48,7 +49,7 @@ pub(super) fn decode<'a>(
     for (key, params) in stages {
         let limit = (*budget).min(MAX_STREAM);
         let stage = match key {
-            "FlateDecode" | "Fl" => crate::formats::inflate::zlib(&data, limit),
+            "FlateDecode" | "Fl" => crate::formats::inflate::zlib_with_cancel(&data, limit, stop),
             "LZWDecode" | "LZW" => lzw(
                 &data,
                 limit,
@@ -71,7 +72,7 @@ pub(super) fn decode<'a>(
         total = total.max(stage.len());
         data = Cow::Owned(
             if matches!(key, "FlateDecode" | "Fl" | "LZWDecode" | "LZW") {
-                predictor(file, params, stage)?
+                predictor(file, params, stage, stop)?
             } else {
                 stage
             },
@@ -237,7 +238,7 @@ pub(super) fn bits(s: &[u8], bit: usize, n: usize) -> Option<u16> {
     }
     Some(((*s.get(pos)? as u16) >> (8 - n - bit % 8)) & ((1 << n) - 1))
 }
-fn predictor(file: &Pdf, d: &Value, mut src: Vec<u8>) -> Result<Vec<u8>> {
+fn predictor(file: &Pdf, d: &Value, mut src: Vec<u8>, stop: &dyn Fn() -> bool) -> Result<Vec<u8>> {
     let get = |k, default| file.field(d, k).int().unwrap_or(default);
     let method = get("Predictor", 1);
     if method <= 1 {
@@ -257,7 +258,10 @@ fn predictor(file: &Pdf, d: &Value, mut src: Vec<u8>) -> Result<Vec<u8>> {
         if !src.len().is_multiple_of(width) {
             return Err(BAD);
         }
-        for row in src.chunks_exact_mut(width) {
+        for (i, row) in src.chunks_exact_mut(width).enumerate() {
+            if (width >= 65536 || i.is_multiple_of(32)) && stop() {
+                return Err("Cancelled");
+            }
             for k in n..w * n {
                 let i = k * b;
                 let val = bits(row, i, b)
@@ -279,7 +283,10 @@ fn predictor(file: &Pdf, d: &Value, mut src: Vec<u8>) -> Result<Vec<u8>> {
     }
     let mut prev = vec![0; width];
     let mut out = 0;
-    for start in (0..src.len()).step_by(width + 1) {
+    for (i, start) in (0..src.len()).step_by(width + 1).enumerate() {
+        if (width >= 65536 || i.is_multiple_of(32)) && stop() {
+            return Err("Cancelled");
+        }
         let filter = src[start];
         let row = &mut src[start + 1..start + 1 + width];
         crate::formats::image::unfilter(filter, row, &prev, step)?;

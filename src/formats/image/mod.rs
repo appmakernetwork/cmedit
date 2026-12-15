@@ -3,6 +3,7 @@
 use crate::document::Place;
 mod gif;
 mod jpeg;
+pub(crate) use jpeg::document_samples as jpeg_document_samples;
 mod jxl;
 pub use jpeg::{
     dimensions as jpeg_dimensions, fit_scale as jpeg_fit_scale, samples as jpeg_samples,
@@ -440,6 +441,29 @@ fn pnm(data: &[u8], stop: &dyn Fn() -> bool) -> Result<Image> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn document_jpegs_remain_cancellable_through_the_last_sample_row() {
+        for data in [
+            include_bytes!("../../../tests/fixtures/images/jpegGray8.jpg").as_slice(),
+            include_bytes!("../../../tests/fixtures/images/jpegColour420.jpg").as_slice(),
+            include_bytes!("../../../tests/fixtures/images/jpegProgressive.jpg").as_slice(),
+            include_bytes!("../../../tests/fixtures/images/jpegYcck420.jpg").as_slice(),
+        ] {
+            let calls = std::cell::Cell::new(0);
+            let samples = jpeg_document_samples(data, None, &|| {
+                calls.set(calls.get() + 1);
+                false
+            })
+            .unwrap();
+            assert_eq!(samples, jpeg_samples(data, None).unwrap());
+            assert!(calls.get() > 1);
+            let cancelled = jpeg_document_samples(data, None, &|| {
+                calls.set(calls.get() - 1);
+                calls.get() == 0
+            });
+            assert_eq!(cancelled.unwrap_err(), "Image decoding cancelled");
+        }
+    }
     #[test]
     fn cancelled_webp_stops_inside_the_codec() {
         for data in [

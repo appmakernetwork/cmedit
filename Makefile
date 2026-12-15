@@ -333,7 +333,7 @@ svg-icons: svg-parity
 svg-parity:
 	$(CARGO) build --release --example svgcheck
 	python3 tools/svg_parity.py
-.PHONY: pty-pdf pdf-parity pdf-images pdf-selection
+.PHONY: pty-pdf pdf-parity pdf-images pdf-selection pdf-raster-bench
 pty-pdf: all
 	python3 tools/pty_pdf.py
 	python3 tools/pty_pdf.py strip
@@ -342,6 +342,11 @@ pty-pdf: all
 pdf-parity:
 	$(CARGO) build --release --example pdfcheck
 	python3 tools/pdf_parity.py
+
+pdf-raster-bench:
+	$(CARGO) build --release --example pdfcheck
+	python3 -B tools/pdf_raster_bench.py
+
 pdf-selection: oracle
 	$(CARGO) build --release --example pdfselect
 	python3 -B tools/pdf_selection.py

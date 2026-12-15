@@ -11,10 +11,42 @@ use crate::formats::{
 };
 use std::borrow::Cow;
 
+// Keep the raw decode budget independent of retained scene pixels.
+// In particular, a second larger placement still pays for the re-decode.
+pub(super) struct SavedImage {
+    pixels: Arc<Image>,
+    original: (usize, usize),
+}
+
+fn placement(f: &Frame) -> Option<(f32, f32)> {
+    let m = f.to_scene? * f.gs.m;
+    m.valid().then(|| (m.0.hypot(m.1), m.2.hypot(m.3)))
+}
+
+fn target((w, h): (usize, usize), placed: Option<(f32, f32)>, used: usize) -> (usize, usize) {
+    // Allow for close zoom up to 600 dpi, without enlarging a small image.
+    let at_600 = |points: f32| ((points * (600. / 72.)).ceil() as usize).max(1);
+    let (w, h) = if let Some((x, y)) = placed {
+        (w.min(at_600(x)), h.min(at_600(y)))
+    } else {
+        (w, h)
+    };
+    let cap = 32_000_000usize
+        .saturating_sub(used)
+        .clamp(1_000_000, 8_000_000);
+    if w * h <= cap {
+        return (w, h);
+    }
+    let scale = (cap as f64 / (w * h) as f64).sqrt();
+    let w = ((w as f64 * scale) as usize).clamp(1, cap);
+    let h = ((h as f64 * scale) as usize).clamp(1, cap / w);
+    (w, h)
+}
+
 fn dimensions(file: &Pdf, d: &Value) -> Option<(usize, usize)> {
     let w = file.field(d, "Width").int()?;
     let h = file.field(d, "Height").int()?;
-    (w > 0 && h > 0 && w <= 65536 && h <= 65536 && w * h <= 16 * 1024 * 1024).then_some((w, h))
+    (w > 0 && h > 0 && w <= 65536 && h <= 65536 && w <= 16 * 1024 * 1024 / h).then_some((w, h))
 }
 fn inline<'a>(lex: &mut Lexer<'a>, left: &mut usize) -> Option<(Value, &'a [u8])> {
     let mut d = Dict::new();
@@ -99,6 +131,17 @@ impl Engine<'_> {
         raw: &[u8],
         stencil: bool,
     ) -> Result<Image> {
+        self.decode_picture(resources, d, raw, stencil, None)
+            .map(|(image, _)| image)
+    }
+    fn decode_picture(
+        &mut self,
+        resources: &Value,
+        d: &Value,
+        raw: &[u8],
+        stencil: bool,
+        frame: Option<&Frame>,
+    ) -> Result<(Image, (usize, usize))> {
         let file = self.file;
         let (mut w, mut h) = dimensions(file, d).ok_or("Invalid PDF image size")?;
         if w * h > self.pixels {
@@ -114,7 +157,7 @@ impl Engine<'_> {
         } else {
             file.field(d, "BitsPerComponent").int().unwrap_or(8)
         };
-        let mut data = stream::decode(file, d, raw, &mut self.streams, true)?;
+        let mut data = stream::decode(file, d, raw, &mut self.streams, true, self.stop)?;
         let (codec, params) = stream::filters(file, d)
             .last()
             .copied()
@@ -122,7 +165,8 @@ impl Engine<'_> {
         match codec {
             "DCTDecode" | "DCT" => {
                 let convert = file.field(params, "ColorTransform").num().map(|v| v != 0.);
-                let (width, height, channels, samples) = image::jpeg_samples(&data, convert)?;
+                let (width, height, channels, samples) =
+                    image::jpeg_document_samples(&data, convert, self.stop)?;
                 w = width;
                 h = height;
                 bpc = 8;
@@ -164,6 +208,31 @@ impl Engine<'_> {
             .collect();
         let keys = file.field(d, "Mask");
         let color_key = keys.array().len() == 2 * n;
+        let direct = bpc == 8
+            && !color_key
+            && !stencil
+            && ranges.iter().all(|&r| r == (0., 1.))
+            && matches!(space, Space::Gray | Space::Rgb);
+        // Avoid the full RGBA allocation when the PDF supplies simple
+        // samples. A colour key, explicit mask or matte must be applied
+        // at source resolution before any averaging takes place.
+        if direct
+            && let Some(f) = frame
+            && d.get("Mask").id().is_none()
+            && d.get("SMask").id().is_none()
+        {
+            let size = target((w, h), placement(f), self.retained_pixels);
+            if size != (w, h) {
+                let mut image = if n == 1 {
+                    prescale(data.as_chunks::<1>().0, (w, h), size, self.stop)
+                } else {
+                    prescale(data.as_chunks::<3>().0, (w, h), size, self.stop)
+                }
+                .ok_or("Cancelled")?;
+                image.kind = "PDF";
+                return Ok((image, (w, h)));
+            }
+        }
         let mut img = Image {
             width: w,
             height: h,
@@ -182,6 +251,19 @@ impl Engine<'_> {
         for row in data.chunks_exact(stride).take(h) {
             if (self.stop)() {
                 return Err("Cancelled");
+            }
+            if direct {
+                if n == 1 {
+                    img.pixels.extend(row.iter().map(|&g| [g, g, g, 255]));
+                } else {
+                    img.pixels.extend(
+                        row.as_chunks::<3>()
+                            .0
+                            .iter()
+                            .map(|&[r, g, b]| [r, g, b, 255]),
+                    );
+                }
+                continue;
             }
             for x in 0..w {
                 let mut masked = color_key;
@@ -208,14 +290,15 @@ impl Engine<'_> {
                 img.pixels.push(pixel)
             }
         }
-        Ok(img)
+        Ok((img, (w, h)))
     }
-    fn with_mask(&mut self, resources: &Value, d: &Value, raw: &[u8]) -> Result<Arc<Image>> {
+    fn with_mask(&mut self, f: &Frame, d: &Value, raw: &[u8]) -> Result<(Image, (usize, usize))> {
         let file = self.file;
+        let resources = &f.resources;
         let stencil = file.field(d, "ImageMask").flag();
-        let mut img = self.raw_image(resources, d, raw, stencil)?;
+        let (mut img, original) = self.decode_picture(resources, d, raw, stencil, Some(f))?;
         if stencil {
-            return Ok(Arc::new(img));
+            return Ok((img, original));
         }
         let soft = d.get("SMask").id();
         if let Some(id) = soft.or_else(|| d.get("Mask").id())
@@ -260,19 +343,78 @@ impl Engine<'_> {
                 self.warn("Unsupported PDF image mask")
             }
         }
-        Ok(Arc::new(img))
+        Ok((img, original))
+    }
+    fn picture(
+        &mut self,
+        f: &Frame,
+        d: &Value,
+        raw: &[u8],
+        id: Option<usize>,
+    ) -> Result<Arc<Image>> {
+        self.image_uses += 1;
+        let placed = placement(f);
+        if let Some(saved) = id.and_then(|k| self.images.get(&k)) {
+            let (w, h) = target(saved.original, placed, self.retained_pixels);
+            if saved.pixels.width >= w && saved.pixels.height >= h {
+                return Ok(saved.pixels.clone());
+            }
+        }
+        let (src, original) = match self.with_mask(f, d, raw) {
+            Ok(img) => img,
+            Err(reason) => {
+                // A previous placement can still be drawn at its original
+                // detail level when a refinement runs out of decode work.
+                if reason != "Cancelled"
+                    && let Some(img) = id
+                        .and_then(|k| self.images.get(&k))
+                        .map(|v| v.pixels.clone())
+                {
+                    self.warn(reason);
+                    return Ok(img);
+                }
+                return Err(reason);
+            }
+        };
+        let (w, h) = target(original, placed, self.retained_pixels);
+        let pixels = if (w, h) == (src.width, src.height) {
+            Arc::new(src)
+        } else {
+            let mut image =
+                prescale(&src.pixels, original, (w, h), self.stop).ok_or("Cancelled")?;
+            image.kind = src.kind;
+            Arc::new(image)
+        };
+        self.retained_pixels += w * h;
+        if let Some(id) = id
+            && (self.images.len() < 1024 || self.images.contains_key(&id))
+        {
+            self.images.insert(
+                id,
+                SavedImage {
+                    pixels: pixels.clone(),
+                    original,
+                },
+            );
+        }
+        Ok(pixels)
     }
     fn placed(&mut self, f: &mut Frame, d: &Value, result: Result<Arc<Image>>) {
         let place = f.gs.m * Matrix(1., 0., 0., -1., 0., 1.);
         self.commands = self.commands.saturating_sub(1);
         let node = match result {
             Ok(img) => {
-                let smooth = self.file.field(d, "Interpolate").flag();
+                // The interpolation threshold refers to the declared
+                // source pixels, even if the scene retains a smaller copy.
+                let (w, h) = dimensions(self.file, d).unwrap_or((img.width, img.height));
+                let smooth = self.file.field(d, "Interpolate").flag()
+                    || placement(f)
+                        .is_none_or(|(x, y)| (x / w as f32).min(y / h as f32) * (100. / 72.) < 4.);
                 let bitmap = Node::new(Kind::Image(img, smooth)).at(place);
                 if self.file.field(d, "ImageMask").flag() {
-                    let ink =
-                        Node::fill(Path::rect(Rect::new(0., 0., 1., 1.)), f.gs.fill.at(f.gs.m))
-                            .at(f.gs.m);
+                    // The stencil already contains edge coverage. Clipping
+                    // a second unit-square fill would square that coverage.
+                    let ink = Node::fill(Path::rect(f.visible), f.gs.fill.at(Matrix::ID));
                     Node::new(Kind::Group(Group {
                         children: Arc::new([ink]),
                         clip: Some(Arc::new([bitmap])),
@@ -329,17 +471,7 @@ impl Engine<'_> {
         let Some(data) = self.file.raw(id) else {
             return;
         };
-        let result = if let Some(img) = self.images.get(&id) {
-            Ok(img.clone())
-        } else {
-            let res = self.with_mask(&f.resources, d, data);
-            if let Ok(img) = &res
-                && self.images.len() < 1024
-            {
-                self.images.insert(id, img.clone());
-            }
-            res
-        };
+        let result = self.picture(f, d, data, Some(id));
         self.placed(f, d, result);
     }
     pub(super) fn inline_image(&mut self, f: &mut Frame, lex: &mut Lexer<'_>) {
@@ -347,7 +479,7 @@ impl Engine<'_> {
             if self.extracting || f.hidden() > 0 {
                 return;
             }
-            let result = self.with_mask(&f.resources, &d, data);
+            let result = self.picture(f, &d, data, None);
             self.placed(f, &d, result)
         } else {
             self.warn("Invalid inline PDF image")
@@ -445,6 +577,27 @@ impl Pdf {
                     raw,
                 )
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::target;
+
+    #[test]
+    fn placement_limits_respect_both_axes_and_the_remaining_page_budget() {
+        let scan = (3072, 4096);
+        assert_eq!(target(scan, Some((9., 4.5)), 0), (75, 38));
+        assert_eq!(target((8, 4), Some((400., 400.)), 0), (8, 4));
+        for (used, cap) in [
+            (0, 8_000_000),
+            (29_000_000, 3_000_000),
+            (33_000_000, 1_000_000),
+        ] {
+            let (w, h) = target(scan, None, used);
+            assert!((cap - 10_000..=cap).contains(&(w * h)));
+            assert!((w as f64 / h as f64 - 0.75).abs() < 0.002);
         }
     }
 }

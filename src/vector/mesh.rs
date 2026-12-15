@@ -1,7 +1,7 @@
 //! Gouraud shading. Integrate coverage across all triangles and composite
 //! the mesh once. Otherwise a shared edge leaves a seam through translucent
 //! shading. The scratch space covers only a bounded band of visible pixels.
-use super::{Image, Kind, Matrix, Node, Pixel, Point, Rect, raster::Budget};
+use super::{Image, Kind, Matrix, Node, Pixel, Point, Rect, geom::RowEdge, raster::Budget};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Triangle<C = Pixel> {
@@ -20,52 +20,6 @@ const ROOM_PER_SAMPLE: usize = size_of::<Sample>().div_ceil(size_of::<Pixel>());
 
 pub(super) fn fits_row(width: usize, room: usize) -> bool {
     width <= room / ROOM_PER_SAMPLE
-}
-
-/// Portion of one oriented edge inside a row. Keep the same arithmetic
-/// on a shared edge in both directions, including at high zoom.
-struct Edge {
-    left: f32,
-    right: f32,
-    height: f32,
-}
-impl Edge {
-    fn row(a: Point, b: Point, y: f32) -> Option<Self> {
-        let (a, b, sign) = if a.y < b.y { (a, b, -1.) } else { (b, a, 1.) };
-        let lo = a.y.max(y);
-        let hi = b.y.min(y + 1.);
-        if hi <= lo {
-            return None;
-        }
-        let slope = (f64::from(b.x) - f64::from(a.x)) / (f64::from(b.y) - f64::from(a.y));
-        let at = |v: f32| (f64::from(a.x) + (f64::from(v) - f64::from(a.y)) * slope) as f32;
-        let (u, v) = (at(lo), at(hi));
-        Some(Self {
-            left: u.min(v),
-            right: u.max(v),
-            height: (hi - lo) * sign,
-        })
-    }
-    // Signed area to the right of the edge within this pixel. The
-    // part left of the column contributes its full height, the part
-    // inside contributes a trapezoid, the rest contributes nothing.
-    #[inline]
-    fn area(&self, x: f32) -> f32 {
-        if x >= self.right {
-            return self.height;
-        }
-        if x + 1. <= self.left {
-            return 0.;
-        }
-        let (lo, hi) = (self.left - x, self.right - x);
-        // Includes vertical edges at fractional x, where hi == lo.
-        if lo >= 0. && hi <= 1. {
-            return self.height * (1. - 0.5 * (hi + lo));
-        }
-        let (start, end) = (lo.max(0.), hi.min(1.));
-        let trapezoid = (end - start) * (1. - 0.5 * (start + end));
-        self.height * ((-lo).max(0.) + trapezoid) / (hi - lo)
-    }
 }
 
 pub(super) fn draw(
@@ -138,7 +92,7 @@ fn shade<C: Copy>(
             let y1 = end.min(a.y.max(b.y).max(c.y).ceil() as usize);
             let inv = area.recip();
             for y in y0..y1 {
-                let edges = [(a, b), (b, c), (c, a)].map(|(p, q)| Edge::row(p, q, y as f32));
+                let edges = [(a, b), (b, c), (c, a)].map(|(p, q)| RowEdge::row(p, q, y as f32));
                 let mut x0 = right;
                 let mut x1 = left;
                 for edge in edges.iter().flatten() {

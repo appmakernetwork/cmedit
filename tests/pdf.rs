@@ -140,7 +140,7 @@ fn embedded_font_tj_and_tounicode() {
 }
 #[test]
 fn images_indirect_lengths_and_inline_masks() {
-    let content = "q 10 0 0 10 10 10 cm /I Do Q q 1 0 0 rg 16 0 0 16 40 10 cm BI /W 8 /H 1 /IM true ID\nA\nEI Q";
+    let content = "q 10 0 0 10 10 10 cm /I Do Q q 1 0 0 rg 16 0 0 16 40 10 cm BI /W 8 /H 1 /IM true ID\nA\nEI Q q 1 0 0 rg 32 0 0 16 80 10 cm BI /W 8 /H 1 /IM true ID\nA\nEI Q";
     let data=document(content,"/XObject <</I 5 0 R>>","",&[
         b"<< /Type /XObject /Subtype /Image /Width 2 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length 6 0 R >>stream\n\xff\0\0\0\0\xff\nendstream".to_vec(),
         b"6".to_vec()]);
@@ -148,8 +148,12 @@ fn images_indirect_lengths_and_inline_masks() {
     let px = render(&sc);
     assert_eq!(px[85 * 200 + 11], [255, 0, 0, 255]);
     assert_eq!(px[85 * 200 + 19], [0, 0, 255, 255]);
-    assert_eq!(px[85 * 200 + 41], [255, 0, 0, 255]);
-    assert_eq!(px[85 * 200 + 43], [255; 4])
+    // PdfRender interpolates the 2× stencil and keeps the 4× one sharp.
+    assert_eq!(px[85 * 200 + 40], [255, 0, 0, 255]);
+    assert_eq!(px[85 * 200 + 41], [255, 64, 64, 255]);
+    assert_eq!(px[85 * 200 + 43], [255, 191, 191, 255]);
+    assert_eq!(px[85 * 200 + 83], [255, 0, 0, 255]);
+    assert_eq!(px[85 * 200 + 84], [255; 4])
 }
 #[test]
 fn recursive_forms_and_hostile_repetition_are_bounded() {
@@ -469,5 +473,118 @@ fn patch_mesh_reuses_the_edge_and_discards_an_incomplete_final_patch() {
         render(&shading(6, params, &[&shared[..], &[255, 0]].concat()))
             .iter()
             .all(|p| *p == [255; 4])
+    );
+}
+
+// The same gradients, placements and mask sizes as PdfRenderSpec.
+fn placements(content: &str, attrs: &str) -> Scene {
+    let big: Vec<_> = (0..200u8)
+        .flat_map(|y| (0..200u8).flat_map(move |x| [x, y, 128]))
+        .collect();
+    page(document(
+        content,
+        "/XObject << /I 5 0 R /M 6 0 R /F 7 0 R >>",
+        attrs,
+        &[
+            stream(
+                &big,
+                "/Type /XObject /Subtype /Image /Width 200 /Height 200 /ColorSpace /DeviceRGB /BitsPerComponent 8",
+            ),
+            stream(
+                &vec![15; 20 * 160],
+                "/Type /XObject /Subtype /Image /Width 160 /Height 160 /ImageMask true /BitsPerComponent 1",
+            ),
+            stream(b"/I Do", "/Type /XObject /Subtype /Form /BBox [0 0 1 1]"),
+        ],
+    ))
+}
+
+fn retained_images(scene: &Scene) -> Vec<&cmedit_rs::formats::image::Image> {
+    use cmedit_rs::{
+        formats::image::Image,
+        vector::{Kind, Node},
+    };
+    fn collect<'a>(items: &'a [Node], out: &mut Vec<&'a Image>) {
+        for n in items {
+            match &n.op {
+                Kind::Image(pic, _) => out.push(pic),
+                Kind::Group(g) => {
+                    collect(&g.children, out);
+                    if let Some(clip) = &g.clip {
+                        collect(clip, out)
+                    }
+                }
+                _ => (),
+            }
+        }
+    }
+    let mut out = vec![];
+    collect(&scene.nodes, &mut out);
+    out
+}
+#[test]
+fn pdf_limits_placed_images_and_masks_without_discarding_zoom_detail() {
+    let scene = placements(
+        "q 9 0 0 4.5 0 0 cm /I Do Q q 200 0 0 100 0 0 cm /I Do Q q 9 0 0 9 0 0 cm /M Do Q",
+        "",
+    );
+    let saved = retained_images(&scene);
+    assert_eq!(
+        saved
+            .iter()
+            .map(|i| (i.width, i.height))
+            .collect::<Vec<_>>(),
+        [(75, 38), (200, 200), (75, 75)]
+    );
+    let small = placements("q 0.96 0 0 0.96 0 0 cm /I Do Q", "");
+    let img = retained_images(&small)[0];
+    assert_eq!((img.width, img.height), (8, 8));
+    assert_eq!(img.pixels[0], [12, 12, 128, 255]);
+    let rotated = placements("q 0 -4.5 9 0 0 0 cm /I Do Q", "/UserUnit 2");
+    let img = retained_images(&rotated)[0];
+    assert_eq!((img.width, img.height), (75, 150));
+}
+#[test]
+fn larger_placements_refine_the_cache_including_inside_forms() {
+    for name in ["I", "F"] {
+        let s = placements(
+            &format!(
+                "q 9 0 0 9 0 0 cm /{name} Do Q q 18 0 0 18 0 0 cm /{name} Do Q q 9 0 0 9 45 50 cm /{name} Do Q"
+            ),
+            "",
+        );
+        let saved = retained_images(&s);
+        assert_eq!(
+            saved.iter().map(|i| i.width).collect::<Vec<_>>(),
+            [75, 150, 150]
+        );
+        assert!(std::ptr::eq(saved[1], saved[2]));
+        assert_eq!(saved[0].pixels[0][2], 128);
+    }
+}
+
+#[test]
+fn sampled_function_uses_its_domain_for_shading_and_pattern_paints() {
+    let res = "/Shading << /S 5 0 R >> /Pattern << /P 6 0 R >>";
+    let objects=[
+        b"<</ShadingType 1 /ColorSpace /DeviceRGB /Domain [0 1 0 1] /Matrix [100 0 0 50 20 20] /Function 7 0 R>>".to_vec(),
+        b"<</PatternType 2 /Shading 5 0 R>>".to_vec(),
+        stream(b"{ 2 copy mul 3 1 roll }","/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1]"),
+    ];
+    let direct = render(&page(document("/S sh", res, "", &objects)));
+    let painted = render(&page(document(
+        "2 0 0 2 0 0 cm /Pattern cs /P scn 0 0 100 50 re f",
+        res,
+        "",
+        &objects,
+    )));
+    assert_eq!(direct, painted);
+    for x in [0, 19, 120, 199] {
+        assert_eq!(direct[55 * 200 + x], [255; 4])
+    }
+    let center = direct[55 * 200 + 69];
+    assert!(
+        center[0].abs_diff(63) <= 3 && center[1].abs_diff(126) <= 3 && center[2].abs_diff(125) <= 3,
+        "{center:?}"
     );
 }

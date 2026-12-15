@@ -10,10 +10,10 @@ flags = "LambdaCase OverloadedStrings BangPatterns TupleSections ScopedTypeVaria
 build = Path("target").resolve()
 
 
-def reference(name, output):
+def reference(name, output, *, optimization="-O1"):
     folder = output.parent / "obj"
     folder.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["ghc", "-O1", "-j4", "-threaded", "-isrc", "-outputdir", folder,
+    subprocess.run(["ghc", optimization, "-j4", "-threaded", "-isrc", "-outputdir", folder,
                     *["-X" + flag for flag in flags.split()], bench / name, "-o", output],
                    cwd=ref, check=True)
 
