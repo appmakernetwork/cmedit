@@ -6,6 +6,7 @@ mod entropy;
 mod pipeline;
 mod plane;
 mod reduced;
+mod restart;
 mod tables;
 pub(super) use encode::write;
 #[cfg(test)]
@@ -84,6 +85,28 @@ struct Component {
     blocks: Vec<[i16; 64]>,
     plane: plane::Plane,
     progression: [u8; 64],
+}
+#[derive(Clone, Copy)]
+enum Target<'a> {
+    Display(&'a (dyn Fn() -> bool + Sync)),
+    Stored(&'a dyn Fn() -> bool),
+    Samples(&'a dyn Fn() -> bool),
+}
+impl Target<'_> {
+    fn stop(&self) -> &dyn Fn() -> bool {
+        match self {
+            Self::Display(f) => *f,
+            Self::Stored(f) | Self::Samples(f) => *f,
+        }
+    }
+}
+#[derive(Clone, Copy)]
+struct Scan<'a> {
+    order: &'a [(usize, &'a Huff, &'a Huff)],
+    band: Band,
+    cols: usize,
+    rows: usize,
+    restart: usize,
 }
 struct Frame {
     width: usize,
@@ -179,9 +202,10 @@ impl Frame {
         header: &[u8],
         tables: &Tables,
         data: &mut &[u8],
-        display: Option<Metadata>,
-        stop: &dyn Fn() -> bool,
+        meta: Metadata,
+        target: Target<'_>,
     ) -> Result<()> {
+        let stop = target.stop();
         if header.len() < 6
             || !(1..=4).contains(&header[0])
             || header.len() != 4 + header[0] as usize * 2
@@ -259,10 +283,24 @@ impl Frame {
         }
         // Single-scan sequential images need no image-sized coefficient
         // allocation. Decode, IDCT and retire one MCU row at a time.
-        let mut output = if let Some(meta) = display
+        let info = Scan {
+            order: &scan,
+            band,
+            cols,
+            rows,
+            restart: tables.restart,
+        };
+        let output = if !matches!(target, Target::Samples(_))
             && !self.progressive
             && n == self.parts.len()
         {
+            if self.den == 8
+                && let Target::Display(check) = target
+                && let Some(image) = restart::decode(self, meta, info, data, check)?
+            {
+                self.streamed = Some(image);
+                return Ok(());
+            }
             if let Some(image) = pipeline::stream(self, meta, &scan, tables.restart, data, stop)? {
                 self.streamed = Some(image);
                 return Ok(());
@@ -282,6 +320,24 @@ impl Frame {
             }
             None
         };
+        self.decode_units(info, 0, data, output, stop)
+    }
+    fn decode_units(
+        &mut self,
+        info: Scan<'_>,
+        first: usize,
+        data: &mut &[u8],
+        mut output: Option<Output>,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        let Scan {
+            order,
+            band,
+            cols,
+            rows,
+            restart,
+        } = info;
+        let n = order.len();
         let row_step = if n > 1 { self.v } else { 1 } * (8 / self.den);
         let mut pred = [0; 4];
         let mut eob = 0;
@@ -290,12 +346,12 @@ impl Frame {
             if i % 512 == 0 && stop() {
                 return Err("Image decoding cancelled");
             }
-            if tables.restart != 0 && i > 0 && i % tables.restart == 0 {
-                bits.restart(i / tables.restart - 1)?;
+            if restart != 0 && i > 0 && i % restart == 0 {
+                bits.restart((first + i) / restart - 1)?;
                 pred = [0; 4];
                 eob = 0;
             }
-            for &(id, dc, ac) in &scan {
+            for &(id, dc, ac) in order {
                 let c = &mut self.parts[id];
                 let (nx, ny) = if n > 1 { (c.h, c.v) } else { (1, 1) };
                 let base = i / cols * ny * c.cols + (i % cols) * nx;
@@ -402,7 +458,7 @@ pub fn scaled(bytes: &[u8], den: usize, stop: &(dyn Fn() -> bool + Sync)) -> Res
             seen.push(bytes.to_vec());
         }
     });
-    let (frame, meta) = parse_as(bytes, den, false, true, stop)?;
+    let (frame, meta) = parse_as(bytes, den, Target::Display(stop))?;
     transform::display(frame, meta, stop)
 }
 /// Word drawings carry their own transforms and need the file as stored.
@@ -410,7 +466,7 @@ pub fn stored(bytes: &[u8], den: usize, stop: &dyn Fn() -> bool) -> Result<Image
     if !matches!(den, 1 | 2 | 4 | 8) {
         return Err("Unsupported JPEG scale");
     }
-    let (frame, meta) = parse_as(bytes, den, false, false, stop)?;
+    let (frame, meta) = parse_as(bytes, den, Target::Stored(stop))?;
     transform::pixels(frame, meta, stop)
 }
 pub fn samples(bytes: &[u8], convert: Option<bool>) -> Result<(usize, usize, usize, Vec<u8>)> {
@@ -421,22 +477,19 @@ pub(crate) fn document_samples(
     convert: Option<bool>,
     stop: &dyn Fn() -> bool,
 ) -> Result<(usize, usize, usize, Vec<u8>)> {
-    let (frame, meta) = parse_as(bytes, 1, true, false, stop)?;
+    let (frame, meta) = parse_as(bytes, 1, Target::Samples(stop))?;
     transform::samples(frame, meta.jfif, meta.adobe, convert, stop)
 }
 #[cfg(test)]
 pub(crate) fn metadata(bytes: &[u8]) -> Result<(usize, usize, u8)> {
-    let (frame, meta) = parse_as(bytes, 1, false, true, &|| false)?;
+    let (frame, meta) = parse_as(bytes, 1, Target::Display(&|| false))?;
     Ok((frame.width, frame.height, meta.orientation))
 }
 
-fn parse_as(
-    bytes: &[u8],
-    den: usize,
-    raw: bool,
-    upright: bool,
-    stop: &dyn Fn() -> bool,
-) -> Result<(Frame, Metadata)> {
+fn parse_as(bytes: &[u8], den: usize, target: Target<'_>) -> Result<(Frame, Metadata)> {
+    let stop = target.stop();
+    let raw = matches!(target, Target::Samples(_));
+    let upright = matches!(target, Target::Display(_));
     if bytes.len() > MAX_FILE {
         return Err("Image exceeds 64 MiB");
     }
@@ -519,13 +572,10 @@ fn parse_as(
                 if scans > 128 {
                     return Err("Too many JPEG scans");
                 }
-                frame.as_mut().ok_or("JPEG scan before frame")?.scan(
-                    body,
-                    &tables,
-                    &mut data,
-                    (!raw).then_some(meta),
-                    stop,
-                )?;
+                frame
+                    .as_mut()
+                    .ok_or("JPEG scan before frame")?
+                    .scan(body, &tables, &mut data, meta, target)?;
             }
             0xe0 if body.starts_with(b"JFIF\0") => meta.jfif = true,
             0xe1 if upright && !have_exif && scans == 0 && body.starts_with(b"Exif\0\0") => {

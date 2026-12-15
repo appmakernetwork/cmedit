@@ -15,7 +15,7 @@ thread_local! {
     pub(super) static OVERRIDE:std::cell::Cell<Option<usize>>=const{std::cell::Cell::new(None)};
 }
 
-fn cores() -> usize {
+pub(super) fn cores() -> usize {
     #[cfg(test)]
     if let Some(n) = OVERRIDE.get() {
         return n;

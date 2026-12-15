@@ -856,27 +856,6 @@ id	reason	observed
 8653	A slightly enlarged camera preview is not used. The main JPEG is decoded.	expected ((50, 38), true), saw ((50, 38), false)
 8656	No EXIF thumbnail is selected, so the letterboxed camera preview is not cropped.	expected ((40, 27), true), saw ((40, 27), false)
 8658	Rust rotates the main image correctly but does not show the rotated camera thumbnail.	expected ((30, 40), (120, 160), true), saw ((30, 40), (120, 160), false)
-8672	The JPEG strip pipeline bypasses 1/8 decoding even when restart markers are present.	expected true, saw false
-8673	The pixels agree with the serial decode. The 1/8 decoder never splits at restart markers.	expected (true, true), saw (false, true)
-8674	The pixels agree with the serial decode. The 1/8 decoder never splits at restart markers.	expected (true, true), saw (false, true)
-8675	The pixels agree with the serial decode. The 1/8 decoder never splits at restart markers.	expected (true, true), saw (false, true)
-8676	The pixels agree with the serial decode. The 1/8 decoder never splits at restart markers.	expected (true, true), saw (false, true)
-8677	The pixels agree with the serial decode. The 1/8 decoder never splits at restart markers.	expected (true, true), saw (false, true)
-8678	The pixels agree with the serial decode. The 1/8 decoder never splits at restart markers.	expected (true, true), saw (false, true)
-8679	The pixels agree with the serial decode. The 1/8 decoder never splits at restart markers.	expected (true, true), saw (false, true)
-8680	The pixels agree with the serial decode. The 1/8 decoder never splits at restart markers.	expected (true, true), saw (false, true)
-8681	The JPEG strip pipeline bypasses 1/8 decoding even when restart markers are present.	expected true, saw false
-8682	The pixels agree with the serial decode. The 1/8 decoder never splits at restart markers.	expected (true, true), saw (false, true)
-8683	The pixels agree with the serial decode. The 1/8 decoder never splits at restart markers.	expected (true, true), saw (false, true)
-8684	The pixels agree with the serial decode. The 1/8 decoder never splits at restart markers.	expected (true, true), saw (false, true)
-8685	The JPEG strip pipeline bypasses 1/8 decoding even when restart markers are present.	expected true, saw false
-8686	The pixels agree with the serial decode. The 1/8 decoder never splits at restart markers.	expected (true, true), saw (false, true)
-8687	The pixels agree with the serial decode. The 1/8 decoder never splits at restart markers.	expected (true, true), saw (false, true)
-8688	The pixels agree with the serial decode. The 1/8 decoder never splits at restart markers.	expected (true, true), saw (false, true)
-8689	The JPEG strip pipeline bypasses 1/8 decoding even when restart markers are present.	expected true, saw false
-8690	The pixels agree with the serial decode. The 1/8 decoder never splits at restart markers.	expected (true, true), saw (false, true)
-8691	The pixels agree with the serial decode. The 1/8 decoder never splits at restart markers.	expected (true, true), saw (false, true)
-8692	The pixels agree with the serial decode. The 1/8 decoder never splits at restart markers.	expected (true, true), saw (false, true)
 8705	The PNG decoder scales a full Adam7 decode instead of returning the first pass for an eighth-size box.	expected true, saw false
 8728	The Lanczos GIF thumbnail differs by at least one channel level on average from the box-filtered full decode.	expected Ok((true, true, true, true)), saw Ok((true, true, true, false))
 8729	The Lanczos WebP thumbnail differs by at least one channel level on average from the box-filtered full decode.	expected Ok((true, true, true, true)), saw Ok((true, true, true, false))

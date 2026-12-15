@@ -34,7 +34,7 @@ pub(crate) fn run(t: &mut Checks) {
         );
     }
     let meta = |data| {
-        parse_as(data, 1, true, false, &|| false)
+        parse_as(data, 1, super::Target::Samples(&|| false))
             .ok()
             .and_then(|(_, m)| m.adobe)
     };
