@@ -19,13 +19,15 @@ PARITY = ROOT / "docs/parity"
 TAG = "CMEDIT-CHECK\t"
 
 
-def instrument(src):
+def verify_sources(src):
     hashes = (PARITY / "inventory.tsv").read_text().splitlines()[1:]
     for row in hashes:
         path, _, digest, _ = row.split("\t")
         if sha256((src / path).read_bytes()).hexdigest() != digest:
             raise ValueError(f"Unexpected reference input {path}")
 
+
+def instrument(src):
     # Pass the location of each invocation through the callback's type.
     # Check can be passed through several layers of helpers. GHC adds
     # the forwarding sites to the front, so the last frame is the call.
@@ -81,7 +83,7 @@ def trace_callback(code):
     )
 
 
-def run(reference, root, target, jobs):
+def run(reference, root, target, jobs, check_inputs=False):
     commit = (PARITY / "reference.txt").read_text().strip()
     if not re.fullmatch("[a-f0-9]{40}", commit):
         raise ValueError("Invalid reference commit")
@@ -91,7 +93,7 @@ def run(reference, root, target, jobs):
     # Use the exact tree even if the adjacent checkout has local edits.
     archive = subprocess.check_output(["git", "-C", reference, "archive", commit])
     subprocess.run(["tar", "-xf", "-", "-C", src], input=archive, check=True)
-    sites = instrument(src)
+    verify_sources(src)
     env = dict(
         PATH=os.environ["PATH"],
         HOME=home,
@@ -102,6 +104,16 @@ def run(reference, root, target, jobs):
         XDG_CACHE_HOME=home / ".cache",
         XDG_RUNTIME_DIR=runtime,
     )
+    if check_inputs:
+        # Use the same unmodified archive for the fixture builders and
+        # assertion trace, even if the live checkout has unrelated edits.
+        subprocess.run(
+            ["make", "check-original-inputs", f"REFERENCE={src}"],
+            cwd=ROOT,
+            env={**env, "CMEDIT_ORIGINAL_BUILD": root / "fixtures"},
+            check=True,
+        )
+    sites = instrument(src)
     dest = env["XDG_CACHE_HOME"] / "cmedit-work/p43/docx"
     dest.mkdir(parents=True)
     bench = Path("docs/plans/bench/docx")
@@ -181,12 +193,19 @@ def main():
     )
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument(
+        "--check-inputs",
+        action="store_true",
+        help="also verify the committed fixtures against this exact Git revision",
+    )
+    parser.add_argument(
         "--unoptimized", action="store_true", help="use the test-full build"
     )
     args = parser.parse_args()
     target = "cmedit-test-o0" if args.unoptimized else "cmedit-test"
     with TemporaryDirectory(prefix="cm-trace-") as root:
-        trace = run(args.reference.resolve(), Path(root), target, args.jobs)
+        trace = run(
+            args.reference.resolve(), Path(root), target, args.jobs, args.check_inputs
+        )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(trace, encoding="utf-8")
     print(args.output)

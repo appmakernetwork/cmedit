@@ -14,7 +14,7 @@ import re
 import subprocess
 import tempfile
 
-from original_docx import compile_source
+from original_docx import BUILD, compile_source
 
 # The squares are controlled outlines made with FontSpec's TrueType builder.
 # One font covers printable ASCII, the other only the lowercase letter a.
@@ -243,7 +243,7 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch) / "tests"
-        generate(args.reference, Path("target/input-oracle"), root)
+        generate(args.reference, BUILD / "input-oracle", root)
         paths = sorted(p for p in root.rglob("*") if p.is_file())
         for folder in {p.parent for p in paths}:
             dst = Path("tests") / folder.relative_to(root)

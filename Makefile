@@ -58,9 +58,9 @@ check-original-inputs:
 	python3 -B tools/original_docx.py --reference "$(REFERENCE)" --check
 	python3 -B tools/original_objects.py --reference "$(REFERENCE)" --check
 
-audit-original: test-original check-original-inputs
+audit-original: test-original
 	python3 -B tools/test_original_summary.py
-	python3 -B tools/original_trace.py --reference "$(REFERENCE)"
+	python3 -B tools/original_trace.py --reference "$(REFERENCE)" --check-inputs
 	python3 -B tools/original_summary.py --check --fresh-trace target/haskell-assertions.tsv --html target/original.html
 
 test-full: test

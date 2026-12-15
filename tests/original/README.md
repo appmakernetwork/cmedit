@@ -73,10 +73,11 @@ invalid source locations and drift in an expected failure.
 
 `make audit-original` runs the Rust checks, verifies the [generated
 inputs](../data/README.md) and builds the Haskell suite in a disposable
-directory with private configuration, cache and runtime paths. It uses
-the commit in [reference.txt](../../docs/parity/reference.txt) from the
-local `REFERENCE` repository. Git, GHC, Make, Python 3 and the pinned
-reference sources are needed for the audit. See the
+directory with private configuration, cache and runtime paths. Both
+the fixtures and the trace come from a fresh archive of the commit in
+[reference.txt](../../docs/parity/reference.txt). Local edits in the
+`REFERENCE` repository stay outside the audit. It requires Git, GHC, Make,
+Python 3 and the pinned reference sources. See the
 [baseline instructions](../../docs/parity/README.md#reproducing-the-haskell-test-count)
 for the Word corpus generators and ordinary reference runs.
 

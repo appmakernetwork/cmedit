@@ -1,5 +1,8 @@
 """Negative checks for the published assertion counts and trace comparison."""
 
+from contextlib import redirect_stdout
+from hashlib import sha256
+from io import StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,6 +10,50 @@ from unittest import TestCase, main
 from unittest.mock import patch
 
 import original_summary as summary
+import original_trace as trace
+
+
+class TraceTests(TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.object(trace, "PARITY", self.root))
+
+    def test_source_hashes_are_byte_exact(self):
+        source = self.root / "Spec.hs"
+        source.write_bytes(b"main = pure ()\n")
+        digest = sha256(source.read_bytes()).hexdigest()
+        (self.root / "inventory.tsv").write_text(
+            f"source\tlines\tsha256\timports\nSpec.hs\t1\t{digest}\t\n"
+        )
+        trace.verify_sources(self.root)
+        source.write_bytes(b"main = pure ()\r\n")
+        with self.assertRaisesRegex(ValueError, "Spec.hs"):
+            trace.verify_sources(self.root)
+
+    def test_only_a_complete_passing_run_can_provide_locations(self):
+        self.enterContext(redirect_stdout(StringIO()))
+        (self.root / "checks.tsv").write_text(
+            "source\tline\tlabel\nSpec.hs\t12\tone\nSpec.hs\t15\ttwo\n"
+        )
+        sites = {("Spec.hs", 12), ("Spec.hs", 15)}
+        output = (
+            "CMEDIT-CHECK\t1\tSpec.hs\t12\tone (got 7)\n"
+            "CMEDIT-CHECK\t2\tSpec.hs\t15\ttwo\n"
+            "Passed 2, failed 0\n"
+        )
+        self.assertEqual(
+            trace.numbered(output, sites).splitlines()[1:],
+            ["1\tSpec.hs\t12\tone", "2\tSpec.hs\t15\ttwo"],
+        )
+        for changed in [
+            output.replace("failed 0", "failed 1"),
+            output.replace("Passed 2", "Passed 3"),
+            output.replace("2\tSpec", "1\tSpec"),
+            output.replace("15\t", "99\t"),
+            output.replace("15\t", "12\t"),
+        ]:
+            with self.subTest(text=changed), self.assertRaises(ValueError):
+                trace.numbered(changed, sites)
 
 
 class ReportTests(TestCase):

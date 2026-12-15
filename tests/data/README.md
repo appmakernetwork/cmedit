@@ -1,9 +1,11 @@
 # Inputs for the original assertions
 
 Run `make check-original-inputs` at the Rust repository root on Linux
-with the pinned Haskell source in `../cmedit`. The checks read the committed
-files and build comparison data in temporary directories or under `target`.
-Cargo tests use the committed copies directly and work offline.
+to compare these files with the Haskell working tree in `../cmedit`.
+Use `make audit-original` to verify both fixtures and assertions against
+the same pinned Git archive. It builds the fixture tools from scratch in
+a disposable directory. Cargo tests use the committed copies directly
+and work offline.
 
 Some files contain deliberately damaged, oversized or incomplete structures.
 Keep them as test inputs. Do not install the fonts, open the documents with

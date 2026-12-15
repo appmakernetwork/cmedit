@@ -8,6 +8,7 @@ application, or resolve a part name as a filesystem path.
 
 import argparse
 import io
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -17,7 +18,8 @@ import zipfile
 import zlib
 
 DEST = Path("tests/data/docx")
-TARGET = Path("target/docx-oracle")
+BUILD = Path(os.environ.get("CMEDIT_ORIGINAL_BUILD", "target"))
+TARGET = BUILD / "docx-oracle"
 
 # Run the original Haskell *input builders*. Each pair names an input for
 # the Rust tests and a Package expression in the corresponding local scope.
@@ -247,7 +249,8 @@ if __name__ == "__main__":
     parser.add_argument("--check", action="store_true")
     options = parser.parse_args()
     TARGET.mkdir(exist_ok=True, parents=True)
-    DEST.mkdir(exist_ok=True, parents=True)
+    if not options.check:
+        DEST.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
         for file, data in generate(options.reference, Path(tmp)):
             path = DEST / file
