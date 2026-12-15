@@ -41,9 +41,10 @@ fn random(mut seed: u64, mut b: &[u8]) -> Vec<&[u8]> {
     out
 }
 fn split_cases(b: &[u8], n: usize) -> bool {
-    let equal = |parts: Vec<&[u8]>, start: usize, max: usize| {
+    let equal = |parts: Vec<&[u8]>, start: usize, base: usize, max: usize| {
         let flat = parts.concat();
         segmented(&parts, start, max) == raw(&flat[start..], max)
+            && windows::same_output(parts, start, base, max)
     };
     let prefix = [&[0x78, 0x9c][..], b].concat();
     let mut empty = vec![&[][..]];
@@ -51,24 +52,24 @@ fn split_cases(b: &[u8], n: usize) -> bool {
         empty.push(part);
         empty.push(&[])
     }
-    let mut pass = [1, 7, 8]
+    let mut pass = [(1, 0), (7, 17), (8, 0)]
         .into_iter()
-        .all(|k| equal(b.chunks(k).collect(), 0, n));
-    pass &= equal(empty, 2, n)
-        && equal(random(1, b), 0, n)
-        && equal(random(42, &prefix), 2, n)
-        && equal(random(99, b), 0, n + 33)
-        && equal(random(123, b), 0, (n / 2).max(1));
+        .all(|(k, base)| equal(b.chunks(k).collect(), 0, base, n));
+    pass &= equal(empty, 2, 13, n)
+        && equal(random(1, b), 0, 0, n)
+        && equal(random(42, &prefix), 2, 31, n)
+        && equal(random(99, b), 0, 7, n + 33)
+        && equal(random(123, b), 0, 5, (n / 2).max(1));
     for i in [0, 1, 2, 7, 8, 9, b.len() / 3, b.len() - 1] {
         if i <= b.len() {
-            pass &= equal(random(1000 + i as u64, &b[..i]), 0, n)
+            pass &= equal(random(1000 + i as u64, &b[..i]), 0, 9, n)
         }
     }
     for i in [0, 1, 3, 7, 8, b.len() / 4, b.len() / 2, b.len() - 2] {
         if i < b.len() {
             let mut corrupt = b.to_vec();
             corrupt[i] ^= 0x55;
-            pass &= equal(random(2000 + i as u64, &corrupt), 0, n)
+            pass &= equal(random(2000 + i as u64, &corrupt), 0, 3, n)
         }
     }
     pass
@@ -124,7 +125,7 @@ pub(crate) fn run(t: &mut Checks) {
         check(t, id + 15, segmented(&[&prefixed], 2, n), expected)
     }
     t.ok(477, raw(&[7], 32).is_err());
-    t.ok(478, raw(&[7], 32).is_err());
+    t.ok(478, segmented(&[&[7]], 0, 32).is_err());
     let mut expected = vec![0; 64];
     expected[..5].copy_from_slice(&[0, 1, 2, 3, 4]);
     check(t, 479, raw(&stream[..10], 64), &expected);

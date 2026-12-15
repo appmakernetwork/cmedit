@@ -58,24 +58,31 @@ pub(crate) fn run(t: &mut Checks) {
     }
     const BOOK: &str = r#"<workbook><sheets><sheet name="Data" r:id="rId1"/><sheet name="Extra" r:id="rId2"/></sheets></workbook>"#;
     const RELS: &str = r#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="/xl/worksheets/other.xml"/></Relationships>"#;
-    let mut parts = vec![
-        ("xl/workbook.xml", BOOK),
-        ("xl/worksheets/sheet1.xml", ROWS[0]),
-        ("xl/worksheets/other.xml", ROWS[2]),
-        ("xl/worksheets/sheet2.xml", ROWS[4]),
-        ("xl/_rels/workbook.xml.rels", RELS),
-    ];
+    // Rust resolves the member inside xlsx(). Identify exactly which path
+    // it read by placing the member name in that sheet's first cell.
+    let sheets = [
+        "xl/worksheets/sheet1.xml",
+        "xl/worksheets/other.xml",
+        "xl/worksheets/sheet2.xml",
+    ]
+    .map(|path| {
+        let row = format!(r#"<row r="1"><c r="A1" t="inlineStr"><is><t>{path}</t></is></c></row>"#);
+        (path, row)
+    });
+    let mut parts = vec![("xl/workbook.xml", BOOK)];
+    parts.extend(sheets.iter().map(|(path, xml)| (*path, xml.as_str())));
+    parts.push(("xl/_rels/workbook.xml.rels", RELS));
     let b = xlsx(&mut archive(&parts), &|| false).unwrap();
     t.eq(
         1081,
         b.parts.iter().map(|p| p.title.as_str()).collect::<Vec<_>>(),
         ["Data", "Extra"],
     );
-    t.eq(1082, b.parts[0].body.text(), "3.5");
-    t.eq(1083, b.parts[1].body.text(), "hi");
+    t.eq(1082, b.parts[0].body.text(), "xl/worksheets/sheet1.xml");
+    t.eq(1083, b.parts[1].body.text(), "xl/worksheets/other.xml");
     parts.pop();
     let b = xlsx(&mut archive(&parts), &|| false).unwrap();
-    t.eq(1084, b.parts[1].body.text(), "42");
+    t.eq(1084, b.parts[1].body.text(), "xl/worksheets/sheet2.xml");
     t.eq(
         1085,
         shared_strings("<sst><si><t>a</t></si><si><r><t>b</t></r><r><t>c</t></r></si></sst>"),

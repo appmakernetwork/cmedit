@@ -1,4 +1,4 @@
-//! Spec.hs 1380–1501. Recreate the fixed and stored streams bit for bit.
+//! Spec.hs 1293–1508. Recreate the fixed and stored streams bit for bit.
 //! The Rust decoder runs to completion and pushes to a consumer. Exercise
 //! its delivery boundaries, including the buffer retained on early failure.
 use super::super::{CANCEL_INTERVAL, Window, inflate_blocks};
@@ -170,6 +170,13 @@ impl<'a> Case<'a> {
         self.run(Bits::new(&self.parts.concat()), Mode::Flat)
     }
 }
+// The public decoder discards partial bytes on error. Spec.hs compares
+// those bytes too, including untouched space in and around the output.
+pub(super) fn same_output(parts: Vec<&[u8]>, start: usize, base: usize, size: usize) -> bool {
+    let c = Case::new(parts, start, base, size);
+    c.run(windows(&c.parts, 0), Mode::Flat) == c.flat()
+}
+
 fn corrupt(stream: &[u8]) -> Vec<u8> {
     let mut b = stream.to_vec();
     b[stream.len() / 2] ^= 0x55;

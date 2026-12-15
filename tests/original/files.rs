@@ -41,8 +41,10 @@ fn save_matrix(t: &mut Checks, tmp: &Scratch) {
     {
         let id = 1481 + 6 * i;
         let path = tmp.0.join(format!("save-{i}.txt"));
+        // Spec.hs uses fromText, which separates one terminating newline
+        // from the body. The case supplies its own final-newline flag.
         let d = Document::new(
-            Buffer::new(text),
+            Buffer::from_file(text).0,
             Format {
                 eol,
                 bom,
@@ -56,13 +58,25 @@ fn save_matrix(t: &mut Checks, tmp: &Scratch) {
         let loaded = file::open(&path, false).unwrap();
         t.eq(id + 2, loaded.format.bom, bom);
         t.eq(id + 3, loaded.format.final_newline, final_newline);
-        t.eq(
-            id + 4,
-            loaded.buffer.text(),
-            text.replace("\r\n", "\n").replace('\r', "\n"),
-        );
+        t.eq(id + 4, loaded.buffer.text(), d.buffer.text());
         let saved = file::save(&loaded, &path, loaded.stamp).is_ok();
         t.ok(id + 5, saved && fs::read(&path).unwrap() == raw);
+    }
+}
+
+// The two numbered fixtures ending in LF differ from inserting a blank
+// line in the editor. Pin both encodings independently of the round-trip.
+#[test]
+fn terminating_newline_and_trailing_empty_line() {
+    for (source, with_blank) in [("a\n", "a\n\n"), ("\n\nx\n", "\n\nx\n\n")] {
+        for (buffer, expected) in [
+            (Buffer::from_file(source).0, source),
+            (Buffer::new(source), with_blank),
+        ] {
+            let mut encoded = Vec::new();
+            file::encode(&Document::new(buffer, Format::default()), &mut encoded).unwrap();
+            assert_eq!(encoded, expected.as_bytes());
+        }
     }
 }
 

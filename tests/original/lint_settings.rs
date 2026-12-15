@@ -112,11 +112,12 @@ fn choice_dialog(t: &mut Checks) {
         prev.focus >= prev.fields.len() && prev.focus < prev.buttons_start(),
     );
 
-    // Exercise the real choice row. The Rust theme list has more than the
-    // three original entries, so use its actual last index for wrap-around.
-    let theme = ROWS.iter().position(|r| r.key == "theme").unwrap();
-    let row = &ROWS[theme];
-    let last = row.choices.len() - 1;
+    // The original Theme fixture has three choices. Exercise both an
+    // actual three-choice row and the longer theme list, starting at auto.
+    let index = |key| ROWS.iter().position(|r| r.key == key).unwrap();
+    let theme = index("theme");
+    let choices = [index("pdf-view"), theme];
+    let last = [2, ROWS[theme].choices.len() - 1];
     let page = |index| {
         let mut e = editor("");
         let mut s = Settings::new(&e.config);
@@ -124,30 +125,31 @@ fn choice_dialog(t: &mut Checks) {
         e.settings = Some(s);
         e
     };
-    let cycle = |start, next| {
-        let mut s = Settings::new(&Config::default());
-        s.focus(theme);
-        s.choose(start);
-        s.cycle(next);
-        row.current(&s.draft)
+    let cycle = |start: [usize; 2], next| -> [usize; 2] {
+        std::array::from_fn(|i| {
+            let mut s = Settings::new(&Config::default());
+            s.focus(choices[i]);
+            s.choose(start[i]);
+            s.cycle(next);
+            ROWS[choices[i]].current(&s.draft)
+        })
     };
-    t.eq(135, cycle(0, true), 1);
-    t.eq(136, cycle(last, true), 0);
-    t.eq(137, cycle(0, false), last);
+    t.eq(135, cycle([0, 0], true), [1, 1]);
+    t.eq(136, cycle(last, true), [0, 0]);
+    t.eq(137, cycle([0, 0], false), last);
     let right = Key::Nav(Nav::Right, Mods::default());
     for (id, k, n) in [
-        (138, right.clone(), 1),
+        (138, right.clone(), [1, 1]),
         (139, Key::Nav(Nav::Left, Mods::default()), last),
-        (140, Key::Char(' '), 1),
-        (141, Key::Enter, 1),
+        (140, Key::Char(' '), [1, 1]),
+        (141, Key::Enter, [1, 1]),
     ] {
-        let mut e = page(theme);
-        e.update(k);
-        t.eq(
-            id,
-            e.settings.as_ref().map(|s| row.current(&s.draft)),
-            Some(n),
-        );
+        let after = choices.map(|i| {
+            let mut e = page(i);
+            e.update(k.clone());
+            e.settings.as_ref().map(|s| ROWS[i].current(&s.draft))
+        });
+        t.eq(id, after, n.map(Some));
     }
     let mut e = page(theme);
     e.update(Key::Enter);

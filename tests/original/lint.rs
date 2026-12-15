@@ -246,8 +246,12 @@ fn gating(t: &mut Checks) {
     t.ok(3798, Version::get(&e).is_none());
 }
 fn editor_checks(t: &mut Checks) {
-    let mut e = editor("");
-    load(&mut e, "/w/n.txt", "hello\nworld");
+    let plain = || {
+        let mut e = editor("");
+        load(&mut e, "/w/n.txt", "hello\nworld");
+        e
+    };
+    let mut e = plain();
     for (i, key) in [Key::Char('z'), Key::Ctrl('z'), Key::Ctrl('y')]
         .into_iter()
         .enumerate()
@@ -256,15 +260,18 @@ fn editor_checks(t: &mut Checks) {
         e.update(key);
         t.ok(3799 + i, e.doc().revision > seq);
     }
-    let seq = e.doc().revision;
-    e.update(Key::Nav(Nav::Down, Mods::default()));
-    t.eq(3802, e.doc().revision, seq);
+    // Navigation branches from the typed document, before undo and redo.
+    let mut nav = plain();
+    nav.update(Key::Char('z'));
+    let seq = nav.doc().revision;
+    nav.update(Key::Nav(Nav::Down, Mods::default()));
+    t.eq(3802, nav.doc().revision, seq);
     let menu = |e: &Editor| {
         e.menu_items(2)
             .iter()
             .any(|item| item.action == Action::Key(Key::Function(8, Mods::default())))
     };
-    t.ok(3811, !menu(&e));
+    t.ok(3811, !menu(&plain()));
     let mut py = python();
     t.ok(3812, menu(&py));
     py.config.lint = false;

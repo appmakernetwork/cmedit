@@ -84,11 +84,20 @@ fn containers(t: &mut Checks) {
     t.ok(1129, book.doc().buffer.is_empty());
     t.ok(1130, book.doc().reader.is_some());
     t.ok(1131, wb.doc().reader.is_some());
-    t.ok(1132, archive(&book) && archive(&wb));
+    // The RTF preview has an editable source. A binary container keeps
+    // its reader on the source, even before the archive menu is built.
+    let container = |e: &Editor| {
+        e.doc()
+            .source_document()
+            .reader
+            .as_ref()
+            .is_some_and(|r| r.listing.is_some())
+    };
+    t.ok(1132, container(&book) && container(&wb));
     let mut r = editor(r"{\rtf1 hi}");
     r.doc_mut().path = Some("/tmp/x.rtf".into());
     r.update(Key::Alt('t'));
-    t.ok(1133, r.doc().is_rtf_preview() && !archive(&r));
+    t.ok(1133, r.doc().is_rtf_preview() && !container(&r));
     book.doc_mut().revision = 999;
     book.ensure_visible();
     t.ok(
