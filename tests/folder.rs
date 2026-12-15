@@ -219,7 +219,9 @@ fn renamed_directories_retarget_inactive_views_history_and_clipboard() {
 
 #[test]
 fn multiple_marks_remove_single_file_rename_everywhere() {
-    let mut e = Editor::new(32, 120, Config::default());
+    // F2 follows the layout, zoom and clipboard buttons. Give them
+    // all room so a clipped button cannot masquerade as a disabled one.
+    let mut e = Editor::new(32, 210, Config::default());
     e.folder_ready("/home/editor/proj".into(), entries(), Visit::Open);
     e.update(Key::Ctrl('a'));
     assert!(!cmedit_rs::editor::hint_positions(&e).any(|(_, _, label)| label == "Rename"));

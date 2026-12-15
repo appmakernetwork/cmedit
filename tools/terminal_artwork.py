@@ -271,6 +271,19 @@ def grid(name, output, folder):
             s.capture(label)
         restored('grid')
         assert count(s, (208, 59, 122)) > 400, 'IMG tile missing'
+        # The header shares its last six cells with [-][+]. Measure the
+        # actual terminal, then verify replacement *placements* and pixels.
+        ch, cw = map(int, re.findall(rb'\x1b\[6;(\d+);(\d+)t', data.read_bytes())[-1])
+        cols = s.capture().width // cw
+        y = ch + ch // 2
+        pointer_ready(s, data, (cols - 3) * cw, y, cw)
+        for offset, pixels, label in ((3, 128, 'grid-bigger'), (6, 96, 'grid-smaller')):
+            mark = wire.stat().st_size
+            s.click((cols - offset) * cw + cw // 2, y)
+            pat = rb'i=300\d+,p=\d+,c=%d,r=%d\x1b' % (
+                (pixels + cw - 1) // cw, (pixels + ch - 1) // ch)
+            until(label, lambda: re.search(pat, wire.read_bytes()[mark:]))
+            restored(label)
         s.key('Right', 'Right', 'Down', 'Up')
         restored('selection')
         s.key('ctrl+2')
@@ -289,7 +302,7 @@ def grid(name, output, folder):
         s.capture('menu')
         s.key('Escape')
         restored('dismissed')
-        print(name, 'shared icons, selection, details, resize and menu passed', flush=True)
+        print(name, 'shared icons, header zoom, selection, details, resize and menu passed', flush=True)
         document(name, s, data, wire)
 
 

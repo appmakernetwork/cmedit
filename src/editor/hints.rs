@@ -237,44 +237,81 @@ fn items(e: &Editor) -> Vec<Hint> {
             ]);
         } else if f.search_focused() {
             items.extend([
-                key("Enter", "Open", Enter),
-                key("Tab", "Results", Tab),
-                key("^C", "Copy", Ctrl('c')),
-                paste(),
-                key("Esc", "Close Search", Esc),
-                quit(),
+                key("↵", "Open", Enter),
+                nav("↓", "Results", Nav::Down),
+                key("Esc", "Close", Esc),
                 menu(),
             ]);
-        } else if f.location.is_some() {
-            items.extend([
-                key("Tab", "Complete", Tab),
-                key("Enter", "Go", Enter),
-                nav("↓", "List", Nav::Down),
-                key("Esc", "Cancel", Esc),
-                menu(),
-            ]);
+        } else if let Some(field) = &f.location {
+            items.extend([key("Tab", "Complete", Tab), key("↵", "Go", Enter)]);
+            if !field.open {
+                items.push(nav("↓", "List", Nav::Down));
+            }
+            items.push(key(
+                "Esc",
+                if field.open { "CloseList" } else { "Cancel" },
+                Esc,
+            ));
+            items.push(menu());
         } else {
+            items.extend([inert("←↑→↓", "Move"), key("↵", "Open", Enter)]);
+            if f.active().is_some() {
+                items.push(key("Space", "QuickLook", Char(' ')));
+            }
+            items.push(key("Bksp", "Up", Key::Backspace));
+            if e.folder_history().0 {
+                items.push(key(
+                    "A+←",
+                    "Back",
+                    Key::Nav(
+                        Nav::Left,
+                        Mods {
+                            alt: true,
+                            ..Default::default()
+                        },
+                    ),
+                ));
+            }
             items.extend([
-                key("Enter", "Open", Enter),
-                key("Space", "QuickLook", Char(' ')),
-                if !f.marks.is_empty() {
-                    key("Esc", "Unmark", Esc)
-                } else if f.search.is_some() {
-                    key("Esc", "Close Search", Esc)
-                } else {
-                    key("F2", "Rename", function(2))
-                },
-                key("^L", "Go To", Ctrl('l')),
-                key("A+S", "Sort", Alt('s')),
-                if f.details {
-                    key("^1", "Icons", Ctrl('1'))
-                } else {
-                    key("^2", "Details", Ctrl('2'))
-                },
-                paste(),
-                quit(),
-                menu(),
+                key("^L", "Path", Ctrl('l')),
+                key("/", "Search", Char('/')),
+                key("^A", "All", Ctrl('a')),
             ]);
+            if !f.marks.is_empty() {
+                items.push(key("Esc", "Clear", Esc));
+            }
+            if !f.searching() {
+                items.push(key("A+S", "Sort", Alt('s')));
+            }
+            if f.details {
+                items.push(key(
+                    if e.caps.extended_keys { "^1" } else { "⊞" },
+                    "Grid",
+                    Ctrl('1'),
+                ));
+            } else {
+                items.extend([
+                    key(
+                        if e.caps.extended_keys { "^2" } else { "☰" },
+                        "Details",
+                        Ctrl('2'),
+                    ),
+                    key("+", "Bigger", Char('+')),
+                    key("-", "Smaller", Char('-')),
+                ]);
+            }
+            items.extend([key("^X", "Cut", Ctrl('x')), copy()]);
+            if e.explorer.clip.is_some() {
+                items.push(paste());
+            }
+            items.extend([
+                key(".", "Hidden", Char('.')),
+                nav("Ins", "New", Nav::Insert),
+            ]);
+            if f.marks.len() <= 1 {
+                items.push(key("F2", "Rename", function(2)));
+            }
+            items.extend([nav("Del", "Delete", Nav::Delete), menu()]);
         }
     } else if e.editing_picture() {
         let p = doc.picture.as_ref().unwrap();

@@ -570,7 +570,11 @@ impl Editor {
                 if let Action::Subfolder(p) = &m.items[0].action
                     && let Some(parent) = p.parent()
                 {
-                    return self.next_crumb(parent, nav == Nav::Right);
+                    if let Some(effects) = self.next_crumb(parent, nav == Nav::Right) {
+                        return effects;
+                    }
+                    self.menu = Some(m);
+                    return vec![];
                 }
                 if let Some(i) = m.bar {
                     let len = self.menu_count();

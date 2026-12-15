@@ -285,6 +285,7 @@ impl Tiles {
             .as_ref()
             .filter(|_| !e.graphical_ui())
             .map(|d| d.rect(e.rows, e.cols));
+        let candidates = f.location.as_ref().and_then(|p| p.popup(l));
         let start = g.cols * f.top;
         for i in start
             ..(start + g.cols * g.rows)
@@ -337,7 +338,7 @@ impl Tiles {
                 // Kitty keeps the transparent icon above the selection
                 // cells. Only Sixel has to repair the painted-over pixels.
                 selected: selected && protocol == Protocol::Sixel,
-                visible: !f.location.as_ref().is_some_and(|p| r.y < 2 + p.rows(l))
+                visible: !candidates.is_some_and(|p| overlaps(p, r))
                     && !menu.is_some_and(|m| overlaps(m, r))
                     && !dialog.is_some_and(|d| overlaps(d, r)),
             };
@@ -361,7 +362,7 @@ impl Tiles {
                     slot: 100_000 + i + 1,
                     image: id,
                     key: (e.doc().id, f.revision),
-                    visible: !f.location.as_ref().is_some_and(|p| r.y < 2 + p.rows(l))
+                    visible: !candidates.is_some_and(|p| overlaps(p, r))
                         && !menu.is_some_and(|m| overlaps(m, r))
                         && !dialog.is_some_and(|d| overlaps(d, r)),
                     ..tile

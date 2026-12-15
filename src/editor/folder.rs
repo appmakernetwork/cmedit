@@ -8,6 +8,7 @@ use crate::{
     browser::Operation,
     dialog::{Dialog, Kind, Rect},
     document::Document,
+    folder::header::Hit,
     folder::{Action, Entry, Folder, Grid, Kind as FileKind, Order, ScrollBar, Visit, git::Badge},
     input::{Button, Key, Mouse, Nav},
     menu::{Action as MenuAction, Item, Menu},
@@ -25,6 +26,14 @@ pub(crate) struct FolderHover {
 }
 
 impl Editor {
+    pub(crate) fn folder_history(&self) -> (bool, bool) {
+        let f = self.doc().folder.as_deref();
+        (
+            self.navigation.can_back() || f.is_some_and(|f| !f.back.is_empty()),
+            self.navigation.can_forward() || f.is_some_and(|f| !f.forward.is_empty()),
+        )
+    }
+
     pub fn grid(&self) -> Option<Grid> {
         self.doc()
             .folder
@@ -297,6 +306,9 @@ impl Editor {
         {
             return vec![];
         }
+        if f.details && matches!(action, Zoom(_)) {
+            return vec![];
+        }
         if action != Look {
             f.look = None;
         }
@@ -311,7 +323,12 @@ impl Editor {
         let entry = f.active();
         let parent = entry.is_none_or(|e| e.kind == FileKind::Parent);
         let dir = f.dir.clone();
-        let clip = f.paths();
+        // Zoom and layout controls must not clone a whole marked listing.
+        let clip = if matches!(action, Open | Copy(_) | Delete | Path(_)) {
+            f.paths()
+        } else {
+            vec![]
+        };
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         match action {
             Open if entry.is_some_and(Entry::dir) => return self.visit_folder(path),
@@ -693,7 +710,14 @@ impl Editor {
         let Some(f) = self.docs[self.active].folder.as_mut() else {
             return vec![];
         };
-        let query = f.search_field(l).is_some_and(|r| r.contains(m.x, m.y));
+        let header = f.header(l);
+        let crumbs = if m.y == l.top { f.crumbs(l) } else { vec![] };
+        let control = if m.y == l.top {
+            header.hit(m.x, &crumbs)
+        } else {
+            Hit::None
+        };
+        let query = control == Hit::Search;
         if m.pressed
             && !m.drag
             && matches!(m.button, Button::Left | Button::Right)
@@ -711,11 +735,8 @@ impl Editor {
                 .and_then(|tree| tree.rows.get(tree.top + m.y - 2))
                 .filter(|n| n.entry.dir)
                 .map(|n| n.entry.path.clone())
-        } else if m.y == 1 && !query {
-            f.crumbs(l)
-                .into_iter()
-                .find(|(x, label, _)| (*x..*x + width::cells(label) + 2).contains(&m.x))
-                .map(|(_, _, p)| p)
+        } else if let Hit::Crumb(index) = control {
+            Some(crumbs[index].2.clone())
         } else {
             None
         };
@@ -775,26 +796,29 @@ impl Editor {
                     return self.folder_action(Sort(order));
                 }
             }
-            Button::Left if m.y == 1 => {
-                if query {
-                    return self.folder_action(Search);
-                }
-                if m.x < l.left + 4 {
-                    return self.folder_action(Back);
-                }
-                if m.x < l.left + 8 {
-                    return self.folder_action(Forward);
-                }
-                if let Some(dir) = crumb {
-                    if f.crumbs(l)
-                        .iter()
-                        .any(|(x, name, _)| *x + width::cells(name) + 1 == m.x)
-                    {
-                        return self.crumb_list(dir);
+            Button::Left if m.y == l.top => {
+                return match control {
+                    Hit::Back => self.folder_action(Back),
+                    Hit::Forward => self.folder_action(Forward),
+                    Hit::ZoomIn => self.folder_action(Zoom(1)),
+                    Hit::ZoomOut => self.folder_action(Zoom(-1)),
+                    Hit::Search => {
+                        if let (Some(r), Some(search)) = (header.search, f.search.as_mut()) {
+                            let field = &mut search.picker.field;
+                            let w = r.w.saturating_sub(3).max(1);
+                            let (start, _) = width::input_window(&field.text, field.cursor, w);
+                            let shown = &field.text[crate::buffer::byte_at(&field.text, start)..];
+                            field.cursor =
+                                start + width::column(shown, m.x.saturating_sub(r.x + 2), 1);
+                            field.pristine = false;
+                        }
+                        self.folder_action(Search)
                     }
-                    return self.visit_folder(dir);
-                }
-                return self.folder_action(Location);
+                    Hit::Crumb(i) if crumbs[i].2 != f.dir => self.visit_folder(crumbs[i].2.clone()),
+                    Hit::Separator(i) => self.crumb_list(crumbs[i].2.clone()),
+                    Hit::Path => self.folder_action(Location),
+                    _ => vec![],
+                };
             }
             Button::Right => {
                 let empty = hit.is_none_or(|i| f.entries[i].kind == FileKind::Parent);

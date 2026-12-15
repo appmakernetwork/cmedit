@@ -2,12 +2,13 @@
 //! placements and keyboard paging. Navigation retains paths, never listings.
 pub mod details;
 pub mod git;
+pub(crate) mod header;
 mod label;
 pub mod location;
 pub mod naming;
 pub mod preview;
 pub mod search;
-use crate::{dialog::Rect, editor::Layout, formats::image::Image, icons::Icon, width};
+use crate::{dialog::Rect, editor::Layout, formats::image::Image, icons::Icon};
 use std::{
     cmp::Ordering,
     collections::{BTreeSet, VecDeque},
@@ -403,10 +404,14 @@ impl Folder {
             Visit::Push | Visit::Select(_) => {
                 let target = if let Visit::Select(ref p) = visit {
                     Some(p.clone())
-                } else if self.dir.parent() == Some(&dir) {
-                    Some(self.dir.clone())
                 } else {
-                    None
+                    // A breadcrumb can skip several directory levels.
+                    // Reveal the child on the old path in the new view.
+                    self.dir
+                        .strip_prefix(&dir)
+                        .ok()
+                        .and_then(|path| path.iter().next())
+                        .map(|child| dir.join(child))
                 };
                 if self.dir != dir {
                     remember(&mut self.back, previous);
@@ -617,43 +622,6 @@ impl Folder {
             self.clear_marks();
         }
         self.selected = i
-    }
-    pub fn crumbs(&self, l: Layout) -> Vec<(usize, String, PathBuf)> {
-        let mut n = l
-            .view
-            .width
-            .saturating_sub(14 + self.search_field(l).map_or(11, |r| r.w));
-        let mut items = vec![];
-        for path in self.dir.ancestors() {
-            let home = self.home.as_deref() == Some(path);
-            let label = if home {
-                "~".to_owned()
-            } else {
-                path.file_name().map_or_else(
-                    || path.display().to_string(),
-                    |n| n.to_string_lossy().into_owned(),
-                )
-            };
-            let w = width::cells(&label) + 3;
-            if w > n && !items.is_empty() {
-                break;
-            }
-            n = n.saturating_sub(w);
-            items.push((label, path.into()));
-            if home {
-                break;
-            }
-        }
-        let mut x = l.left + 10;
-        items
-            .into_iter()
-            .rev()
-            .map(|(label, path)| {
-                let start = x;
-                x += width::cells(&label) + 3;
-                (start, label, path)
-            })
-            .collect()
     }
 }
 

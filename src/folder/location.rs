@@ -1,6 +1,10 @@
 //! The path editor stores the user's spelling, including relative prefixes.
 //! Only the IO shell resolves paths and lists directories.
-use crate::{dialog::Field, editor::Layout};
+use crate::{
+    dialog::{Field, Rect},
+    editor::Layout,
+    width,
+};
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
 pub fn display(dir: &Path, home: Option<&Path>) -> String {
@@ -114,6 +118,7 @@ pub struct Location {
     pub field: Field,
     pub pending: bool,
     pub matches: Matches,
+    list_width: usize,
     prefix: String,
     pub open: bool,
     pub selected: Option<usize>,
@@ -128,6 +133,7 @@ impl Location {
             open: false,
             selected: None,
             matches: Matches::default(),
+            list_width: 0,
             prefix: String::new(),
             pending: false,
             note: String::new(),
@@ -166,6 +172,14 @@ impl Location {
             n => {
                 self.set(format!("{}{}", self.prefix, found.common));
                 self.note = format!("{n} matches: Tab again lists them");
+                self.list_width = found
+                    .values
+                    .iter()
+                    .map(|v| width::cells(&v.name) + usize::from(v.folder))
+                    .max()
+                    .unwrap_or(0)
+                    .max(8)
+                    + 2;
                 self.matches = found;
             }
         }
@@ -192,13 +206,24 @@ impl Location {
             .map_or(if delta > 0 { -1 } else { 0 }, |n| n as isize);
         self.choose((start + delta).rem_euclid(n as isize) as usize)
     }
+    pub(crate) fn popup(&self, l: Layout) -> Option<Rect> {
+        let path = super::header::Header::new(l).path;
+        let h = self.rows(l);
+        let w = path.w.min(self.list_width);
+        (h > 0 && w > 0).then_some(Rect {
+            x: path.x,
+            y: path.y + 1,
+            w,
+            h,
+        })
+    }
     pub fn rows(&self, l: Layout) -> usize {
         if self.open {
             self.matches
                 .values
                 .len()
                 .min(10)
-                .min(l.terminal_top.saturating_sub(2))
+                .min(l.terminal_top.saturating_sub(l.top + 1))
         } else {
             0
         }

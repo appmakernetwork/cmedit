@@ -33,6 +33,10 @@ fn push(q: &mut VecDeque<Stop>, stop: Stop) {
 }
 
 impl Navigation {
+    pub fn can_back(&self) -> bool {
+        !self.back.is_empty()
+    }
+
     pub fn can_forward(&self) -> bool {
         !self.forward.is_empty()
     }

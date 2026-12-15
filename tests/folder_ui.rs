@@ -42,6 +42,125 @@ fn bar(e: &Editor) -> String {
         .collect()
 }
 
+fn header(e: &Editor) -> String {
+    let mut s = Screen::default();
+    draw(e, &mut s);
+    s.cells[s.cols..s.cols * 2 - usize::from(e.layout().vbar)]
+        .iter()
+        .map(|c| c.ch)
+        .collect()
+}
+
+#[test]
+fn folder_header_zoom_search_and_path_controls_stay_independently_clickable() {
+    let mut e = listing(36);
+    let click = |x| mouse(x, 1, Button::Left, true, false);
+    let end = e.cols - 1;
+    let row = header(&e);
+    assert!(row.contains("[‹][›]") && row.contains("/ Search…"));
+    assert!(row.trim_end().ends_with("[-][+]"));
+    let g = e.grid().unwrap();
+    e.update(click(end - 2));
+    assert_eq!(folder(&e).zoom, 3);
+    assert!(e.grid().unwrap().cols < g.cols);
+    e.update(click(end - 5));
+    assert_eq!(folder(&e).zoom, 2);
+    e.update(Key::Ctrl('2'));
+    e.update(click(end - 2));
+    e.update(Key::Char('+'));
+    assert_eq!(folder(&e).zoom, 2);
+    e.update(Key::Ctrl('1'));
+    e.update(Key::Ctrl('l'));
+    assert!(header(&e).trim_end().ends_with("[-][+]"));
+    assert!(folder(&e).location.is_some());
+    e.update(click(end - 1));
+    assert_eq!(folder(&e).zoom, 3);
+    assert!(folder(&e).location.is_some());
+    e.update(click(end - 20));
+    assert!(folder(&e).location.is_none());
+    assert!(folder(&e).search_focused());
+    e.update(Key::Paste("sample".into()));
+    let r = folder(&e).search_field(e.layout()).unwrap();
+    e.update(click(r.x + 4));
+    assert_eq!(folder(&e).search.as_ref().unwrap().picker.field.cursor, 2);
+    e.update(Key::Esc);
+    e.resize(14, 25);
+    assert!(!header(&e).contains("[-]"));
+    e.update(Key::Char('/'));
+    assert!(folder(&e).search_focused());
+    assert!(header(&e).contains("/ "));
+}
+
+#[test]
+fn folder_hints_offer_a_mouse_layout_button_without_enhanced_keys() {
+    use cmedit_rs::editor::hint_positions;
+    let mut e = listing(20);
+    e.resize(32, 210);
+    let item = |e: &Editor, name: &str| hint_positions(e).find(|(_, _, label)| label == name);
+    let click = |e: &mut Editor, label: &str| {
+        let x = item(e, label).unwrap().0;
+        e.update(mouse(x, e.rows - 1, Button::Left, true, false));
+    };
+    assert!(!e.caps.extended_keys);
+    assert_eq!(item(&e, "Details").unwrap().1, "☰");
+    assert!(item(&e, "Paste").is_none());
+    click(&mut e, "Bigger");
+    assert_eq!(folder(&e).zoom, 3);
+    click(&mut e, "Smaller");
+    assert_eq!(folder(&e).zoom, 2);
+    click(&mut e, "Details");
+    assert!(folder(&e).details);
+    assert_eq!(item(&e, "Grid").unwrap().1, "⊞");
+    assert!(item(&e, "Bigger").is_none());
+    e.update(Key::Reply("[?1u".into()));
+    assert_eq!(item(&e, "Grid").unwrap().1, "^1");
+    click(&mut e, "Grid");
+    assert!(!folder(&e).details);
+    assert_eq!(item(&e, "Details").unwrap().1, "^2");
+    click(&mut e, "All");
+    assert_eq!(folder(&e).marks.len(), 20);
+    assert!(item(&e, "Rename").is_none());
+    click(&mut e, "Clear");
+    assert!(folder(&e).marks.is_empty());
+}
+
+#[test]
+fn path_candidates_take_clicks_only_inside_their_visible_box() {
+    use cmedit_rs::folder::location::{Candidate, complete};
+    let mut e = listing(12);
+    let fill = |e: &mut Editor| {
+        e.update(Key::Ctrl('l'));
+        e.update(Key::Tab);
+        let names = ["alpha", "alpine"].map(|s| Candidate {
+            name: s.into(),
+            folder: true,
+        });
+        e.path_candidates(complete(names.into(), "", false));
+        e.update(Key::Tab);
+        assert!(folder(e).location.as_ref().unwrap().open);
+    };
+    fill(&mut e);
+    e.update(mouse(9, 2, Button::Left, true, false));
+    let field = folder(&e).location.as_ref().unwrap();
+    assert!(!field.open && field.field.text.ends_with("alpha/"));
+    fill(&mut e);
+    e.update(mouse(85, 2, Button::Left, true, false));
+    assert!(folder(&e).location.is_none());
+}
+
+#[test]
+fn an_ancestor_click_follows_the_old_branch_across_multiple_levels() {
+    let mut f = Folder::new("/work/project/src/views".into());
+    f.install(
+        "/work".into(),
+        ["/work/archive", "/work/project"]
+            .map(|p| Entry::new(p.into(), true, 0, 0))
+            .into(),
+        Visit::Push,
+    );
+    assert_eq!(f.active_path(), std::path::Path::new("/work/project"));
+}
+
 #[test]
 fn right_edge_measures_rows_not_entries_and_disappears_when_they_fit() {
     let mut e = listing(49); // 50 entries including the parent, 10 by 3 visible.

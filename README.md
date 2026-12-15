@@ -95,7 +95,10 @@ it or press Ctrl+L and Tab to complete a path. Alt+Left and Alt+Right
 navigate history. F5 refreshes the listing.
 
 - The grid, Details and Quick Look use the original CMeDit file artwork.
-  The grid opens at 96 px. Press `+` or `-` to change size. Folder names
+  The grid opens at 96 px. Use `[-][+]` in the header or press `-` and `+` to
+  resize the icons. On narrow screens the header drops zoom first, then
+  Search and finally Back and Forward. The footer switches between Grid
+  and Details even on terminals without Ctrl+number support. Folder names
   use CMeDit Fine Bold, with cell labels for names the face cannot set.
   Files can acquire thumbnails after their type icons appear.
 - The grid and Details show a scrollbar at the right edge when there are
@@ -464,7 +467,7 @@ The [artwork and fonts](assets/README.md) are embedded, so builds need
 neither the Haskell checkout nor installed fonts. `make check-artwork`
 compares the bundle, filename mapping and rasterisation with the reference.
 `make terminal-artwork` uses real Kitty and Ghostty windows on a private
-Xvfb display to check folder icons, dragging both scrollbars across
+Xvfb display to check folder icons, header zoom, dragging both scrollbars across
 text and table views, folder scrolling, Git hover tips,
 resizing, font zoom, palette layering, mouse input, and PDF and Word
 pages under menus. It requires Git, xdotool,

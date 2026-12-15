@@ -287,6 +287,7 @@ impl Strips {
                         c.style,
                         Style::Keyword
                             | Style::Hot
+                            | Style::MenuStrong
                             | Style::Focus
                             | Style::Notice
                             | Style::Key
@@ -637,7 +638,7 @@ impl Strips {
                 }
                 if let Some(f) = &d.folder {
                     let preview = super::preview::plan(e);
-                    let header = f.location.as_ref().map_or(3, |p| 2 + p.rows(l).max(1));
+                    let candidates = f.location.as_ref().and_then(|p| p.popup(l));
                     let grid = f.grid(l, Some((cw, ch)));
                     for y in l.top..l.terminal_top {
                         // Details has a separate 2x1 icon in each row. Quick
@@ -645,12 +646,15 @@ impl Strips {
                         if preview.is_some_and(|p| (p.rect.y..p.rect.y + p.rect.h).contains(&y)) {
                             continue;
                         }
-                        let (role, skip) = if y < header || f.details && y < grid.y {
+                        let (role, skip) = if y < l.top + 2 || f.details && y < grid.y {
                             (Role::Bar, 0)
                         } else if f.look.is_some() {
                             (Role::Grid, 0)
                         } else if f.details {
                             (Role::Grid, 3)
+                        } else if let Some(r) = candidates.filter(|r| r.contains(r.x, y)) {
+                            line(Role::Bar, y, r.x, r.w, cw, ch, y * ch, 0, ch);
+                            continue;
                         } else {
                             continue;
                         };

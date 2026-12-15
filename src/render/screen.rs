@@ -12,6 +12,8 @@ pub enum Style {
     #[default]
     Text,
     Menu,
+    MenuDim,
+    MenuStrong,
     Hot,
     Focus,
     Gutter,
@@ -49,6 +51,8 @@ impl Style {
             Self::Issue(crate::lint::Severity::Warning) => "0;4;93",
             Self::Issue(crate::lint::Severity::Info) => "0;4;96",
             Self::Menu => "0;30;47",
+            Self::MenuDim => "0;2;30;47",
+            Self::MenuStrong => "0;1;30;47",
             Self::Hot => "0;1;34;47",
             Self::Focus => "0;1;97;44",
             Self::Gutter | Self::Marker | Self::Scroll => "0;90",

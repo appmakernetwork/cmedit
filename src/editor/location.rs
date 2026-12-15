@@ -1,10 +1,7 @@
 use super::{Editor, Effect};
 use crate::{
     buffer::byte_at,
-    folder::{
-        Action,
-        location::{Location, Matches, Request},
-    },
+    folder::location::{Location, Matches, Request},
     input::{Button, Key, Nav},
     menu::{Action as MenuAction, Item, Menu},
     width,
@@ -27,6 +24,7 @@ impl Editor {
     pub(super) fn location_key(&mut self, key: &Key) -> Option<Vec<Effect>> {
         let l = self.layout();
         let f = self.docs[self.active].folder.as_mut()?;
+        let header = f.header(l);
         let field = f.location.as_mut()?;
         let mut go = false;
         match key {
@@ -78,15 +76,21 @@ impl Editor {
                 self.status.clear();
             }
             Key::Mouse(m) if m.pressed && m.button == Button::Left => {
-                if m.y == 1 && m.x > l.left {
-                    let w = l.view.width.saturating_sub(2).max(1);
-                    let (start, _) = width::input_window(&field.field.text, field.field.cursor, w);
+                if header.path.contains(m.x, m.y) {
+                    let r = header.path;
+                    let (start, _) =
+                        width::input_window(&field.field.text, field.field.cursor, r.w);
                     let s = &field.field.text[byte_at(&field.field.text, start)..];
-                    field.field.cursor = start + width::column(s, m.x - l.left - 1, 1);
+                    field.field.cursor = start + width::column(s, m.x - r.x, 1);
                     field.field.pristine = false;
-                } else if m.x >= l.left && (2..2 + field.rows(l)).contains(&m.y) {
-                    field.choose(field.first(l) + m.y - 2);
+                } else if let Some(r) = field.popup(l).filter(|r| r.contains(m.x, m.y)) {
+                    field.choose(field.first(l) + m.y - r.y);
                     go = m.clicks >= 2;
+                    if !go {
+                        field.clear();
+                    }
+                } else if header.zoom.is_some_and(|r| r.contains(m.x, m.y)) {
+                    return None;
                 } else {
                     f.location = None;
                     self.status.clear();
@@ -206,18 +210,15 @@ impl Editor {
         menu.selected = selected;
         self.menu = Some(menu);
     }
-    pub(super) fn next_crumb(&mut self, current: &std::path::Path, forward: bool) -> Vec<Effect> {
-        if let Some(f) = self.doc().folder.as_ref() {
-            let crumbs = f.crumbs(self.layout());
-            if let Some(i) = crumbs.iter().position(|(_, _, p)| p == current) {
-                let i = if forward {
-                    (i + 1) % crumbs.len()
-                } else {
-                    (i + crumbs.len() - 1) % crumbs.len()
-                };
-                return self.crumb_list(crumbs[i].2.clone());
-            }
-        }
-        self.folder_action(Action::Location)
+    pub(super) fn next_crumb(
+        &mut self,
+        current: &std::path::Path,
+        forward: bool,
+    ) -> Option<Vec<Effect>> {
+        let f = self.doc().folder.as_ref()?;
+        let crumbs = f.crumbs(self.layout());
+        let i = crumbs.iter().position(|(_, _, p)| p == current)?;
+        let next = if forward { i + 1 } else { i.checked_sub(1)? };
+        Some(self.crumb_list(crumbs.get(next)?.2.clone()))
     }
 }

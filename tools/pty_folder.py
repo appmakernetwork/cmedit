@@ -100,7 +100,40 @@ def ranked_search(reply):
         shutil.rmtree(root,ignore_errors=True)
 
 
-cases.extend(["search_kitty","search_sixel"])
+def header_zoom(reply):
+    root, s = home(), None
+    try:
+        s = fv.fo_start(root, fv.make_folder(root), reply)
+
+        def press(label, row):
+            x = "".join(s.screen.grid[row]).find(label)
+            fv.check(x >= 0, f"missing {label!r}\n{fv.screen_text(s)}")
+            fv.click_at(s, (x + 2, row + 1))
+
+        def alpha():
+            return fv.tile_label(s, "alpha")
+
+        original = alpha()
+        fv.check(original is not None, fv.screen_text(s))
+        press("[+]", 1)
+        fv.check(s.until(lambda: alpha() and alpha()[1] == original[1] + 2, 4),
+                 "zoom did not increase icon height\n" + fv.screen_text(s))
+        press("[-]", 1)
+        fv.check(s.until(lambda: alpha() == original, 4), fv.screen_text(s))
+        # Neither reply advertises Ctrl+digit. The footer button should
+        # still switch layouts and the disabled zoom should stay inert.
+        press("Details", fv.ROWS - 1)
+        fv.check(s.until(lambda: fv.has(s, "Modified"), 4), fv.screen_text(s))
+        press("[+]", 1)
+        press("Grid", fv.ROWS - 1)
+        fv.check(s.until(lambda: alpha() == original, 4), fv.screen_text(s))
+    finally:
+        if s:
+            s.close()
+        shutil.rmtree(root, ignore_errors=True)
+
+
+cases.extend(["search_kitty","search_sixel","header_kitty","header_sixel"])
 if __name__=="__main__":
     with tempfile.TemporaryDirectory() as root:
         fv.WORK=root
@@ -109,6 +142,8 @@ if __name__=="__main__":
             print(f"PTY folder {name}",flush=True)
             if name in ("search_kitty","search_sixel"):
                 ranked_search(fv.ie.KITTY_REPLY if name=="search_kitty" else fv.ie.SIXEL_REPLY)
+            elif name in ("header_kitty", "header_sixel"):
+                header_zoom(fv.ie.KITTY_REPLY if name=="header_kitty" else fv.ie.SIXEL_REPLY)
             else:
                 getattr(fv,"scenario_"+name)()
     print("Folder tests passed")

@@ -18,30 +18,68 @@ pub(super) fn draw(
     let g = f.grid(l, e.caps.cell_size());
     let x = l.left;
     let w = l.view.width;
-    s.fill(1, x, w, ' ', Style::Menu);
-    s.clip(1, x, w, " [‹][›]  ", Style::Hot);
-    for (cx, name, _) in f.crumbs(l) {
-        s.clip(
-            1,
-            cx,
-            (x + w).saturating_sub(cx),
-            &format!("{name} › "),
-            Style::Menu,
-        )
+    let hd = f.header(l);
+    s.fill(l.top, x, w, ' ', Style::Menu);
+    if let Some(r) = hd.nav {
+        let button = |enabled| if enabled { Style::Menu } else { Style::MenuDim };
+        let (back, forward) = e.folder_history();
+        s.string(r.y, r.x, "[‹]", button(back));
+        s.string(r.y, r.x + 3, "[›]", button(forward));
+    }
+    if f.location.is_none() {
+        let crumbs = f.crumbs(l);
+        let open = e
+            .menu
+            .as_ref()
+            .and_then(|menu| menu.items.first())
+            .and_then(|item| {
+                if let crate::menu::Action::Subfolder(p) = &item.action {
+                    p.parent()
+                } else {
+                    None
+                }
+            });
+        let drop = e
+            .terminal
+            .pointer
+            .filter(|&(_, y)| y == l.top && matches!(f.drag, Some((_, Some(_), _))))
+            .map(|(x, _)| hd.hit(x, &crumbs));
+        for (i, (cx, name, path)) in crumbs.iter().enumerate() {
+            let last = i + 1 == crumbs.len();
+            let style = if drop == Some(crate::folder::header::Hit::Crumb(i)) {
+                Style::Find
+            } else if last {
+                Style::MenuStrong
+            } else {
+                Style::Menu
+            };
+            s.clip(l.top, *cx, (x + w).saturating_sub(*cx), name, style);
+            let sep = *cx + width::cells(name);
+            s.clip(
+                l.top,
+                sep,
+                (x + w).saturating_sub(sep),
+                if last { " ›" } else { " › " },
+                if open == Some(path.as_path()) {
+                    Style::Focus
+                } else {
+                    Style::MenuDim
+                },
+            );
+        }
     }
     let mut query_cursor = None;
-    if let Some(r) = f.search_field(l) {
-        if let Some(search) = &f.search {
+    if let Some(r) = hd.search {
+        let focus = f.search_focused();
+        let style = if focus { Style::Input } else { Style::Panel };
+        s.fill(r.y, r.x, r.w, ' ', style);
+        if let Some(search) = &f.search
+            && (focus || !search.picker.field.text.is_empty())
+        {
             let field = &search.picker.field;
-            let prompt = if r.w > 14 { " Search " } else { "/ " };
+            let prompt = if r.w > 2 { "/ " } else { "" };
             let available = r.w.saturating_sub(prompt.len() + 1).max(1);
             let (start, at) = width::input_window(&field.text, field.cursor, available);
-            let style = if search.focused {
-                Style::Input
-            } else {
-                Style::Panel
-            };
-            s.fill(r.y, r.x, r.w, ' ', style);
             s.clip(r.y, r.x, r.w, prompt, style);
             let left = r.x + prompt.len();
             s.clip(
@@ -51,13 +89,46 @@ pub(super) fn draw(
                 &field.text[crate::buffer::byte_at(&field.text, start)..],
                 style,
             );
-            if search.focused && !e.explorer.focused && left + at < l.cols {
+            if focus && !e.explorer.focused && left + at < r.x + r.w {
                 query_cursor = Some((r.y, left + at))
             }
         } else {
-            s.string(1, r.x, " Search / ", Style::Input);
+            s.clip(r.y, r.x, r.w, "/ Search…", Style::Panel);
         }
     }
+    if let Some(r) = hd.zoom {
+        let style = |enabled| {
+            if enabled && !f.details {
+                Style::Menu
+            } else {
+                Style::MenuDim
+            }
+        };
+        s.string(r.y, r.x, "[-]", style(f.zoom > 0));
+        s.string(r.y, r.x + 3, "[+]", style(f.zoom < 4));
+    }
+    if let Some(p) = &f.location
+        && hd.path.w > 0
+    {
+        let r = hd.path;
+        let field = &p.field;
+        let (start, at) = width::input_window(&field.text, field.cursor, r.w);
+        let text = &field.text[crate::buffer::byte_at(&field.text, start)..];
+        s.fill(r.y, r.x, r.w, ' ', Style::Input);
+        s.clip(
+            r.y,
+            r.x,
+            r.w,
+            text,
+            if field.pristine {
+                Style::Selected
+            } else {
+                Style::Input
+            },
+        );
+        query_cursor = Some((r.y, r.x + at.min(r.w - 1)));
+    }
+    s.cursor = query_cursor;
     if l.view.height < 2 {
         return;
     }
@@ -278,7 +349,6 @@ pub(super) fn draw(
             }
         }
     }
-    s.cursor = query_cursor;
     if let Some(field) = &f.naming
         && let Some(r) = f.name_rect(g)
         && r.x < s.cols
@@ -302,41 +372,24 @@ pub(super) fn draw(
         }
     }
     if let Some(p) = &f.location {
-        let field = &p.field;
-        let width = w.saturating_sub(2).max(1);
-        let (start, at) = width::input_window(&field.text, field.cursor, width);
-        let text = &field.text[crate::buffer::byte_at(&field.text, start)..];
-        s.fill(1, x, w, ' ', Style::Input);
-        s.clip(
-            1,
-            x + 1,
-            width,
-            text,
-            if field.pristine {
-                Style::Selected
-            } else {
-                Style::Input
-            },
-        );
-        s.cursor = Some((1, (x + 1 + at).min(l.cols - 1)));
         s.fill(2, x, w, ' ', Style::Panel);
-        s.clip(2, x + 1, width, &p.note, Style::Notice);
-        for (i, v) in p
-            .matches
-            .values
-            .iter()
-            .enumerate()
-            .skip(p.first(l))
-            .take(p.rows(l))
-        {
-            let y = 2 + i - p.first(l);
-            let style = if Some(i) == p.selected {
-                Style::Focus
-            } else {
-                Style::Panel
-            };
-            s.fill(y, x, w, ' ', style);
-            s.clip(y, x + 1, width, &v.label(), style);
+        let note = if p.note.is_empty() {
+            "Tab completes · Enter goes there · Esc cancels"
+        } else {
+            &p.note
+        };
+        s.clip(2, x + 1, w.saturating_sub(1), note, Style::Notice);
+        if let Some(r) = p.popup(l) {
+            let first = p.first(l);
+            for (j, v) in p.matches.values.iter().skip(first).take(r.h).enumerate() {
+                let style = if Some(first + j) == p.selected {
+                    Style::Focus
+                } else {
+                    Style::Panel
+                };
+                s.fill(r.y + j, r.x, r.w, ' ', style);
+                s.clip(r.y + j, r.x + 1, r.w.saturating_sub(2), &v.label(), style);
+            }
         }
     }
 }

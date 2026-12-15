@@ -22,21 +22,7 @@ pub struct Search {
 
 impl Folder {
     pub fn search_field(&self, l: Layout) -> Option<Rect> {
-        let available = l.view.width;
-        if available <= 20 && self.search.is_none() {
-            return None;
-        }
-        let w = if self.search.is_some() {
-            (available / 3).clamp(20, 42).min(available)
-        } else {
-            11
-        };
-        Some(Rect {
-            x: l.left + available - w,
-            y: 1,
-            w,
-            h: 1,
-        })
+        self.header(l).search
     }
     pub fn searching(&self) -> bool {
         self.search.as_ref().is_some_and(|s| s.listing.is_some())

@@ -221,7 +221,8 @@ impl Theme {
     fn colors(p: &Palette, style: Style) -> (Rgb, Rgb) {
         use Style::*;
         match style {
-            Menu | Status => (p.text, p.bar),
+            Menu | MenuStrong | Status => (p.text, p.bar),
+            MenuDim => (p.muted, p.bar),
             Panel => (p.text, p.panel),
             Border | Hot => (p.accent, p.panel),
             Error => (p.error, p.panel),
@@ -258,7 +259,7 @@ impl Theme {
             let _ = write!(out, "\x1b[0;38;2;{r};{g};{b};48;2;{x};{y};{z}");
             if matches!(
                 style,
-                Focus | Notice | Hot | Border | ActiveNumber | Keyword
+                Focus | Notice | Hot | MenuStrong | Border | ActiveNumber | Keyword
             ) {
                 out.push_str(";1")
             }
