@@ -6018,70 +6018,70 @@ id	source	rust	assertion
 6017	test/ImageEditSpec.hs	frames	sixel: an unchanged frame repaints no cell
 6018	test/ImageEditSpec.hs	frames	sixel: a damaged rectangle is repainted from the new frame
 6019	test/ImageEditSpec.hs	frames	sixel: damage off the screen is clipped (nothing to repaint)
-6020	test/ImageEditSpec.hs	-	hist: interleaved steps advance dims and annotations
-6021	test/ImageEditSpec.hs	-	hist: undo resize restores rotated pixels bit-exactly
-6022	test/ImageEditSpec.hs	-	hist: undo lossless turn restores cropped pixels bit-exactly
-6023	test/ImageEditSpec.hs	-	hist: undo crop restores retouched base + vector annotation
-6024	test/ImageEditSpec.hs	-	hist: undo retouch restores original base pixels bit-exactly while keeping annotation
-6025	test/ImageEditSpec.hs	-	hist: undo annotation returns to original clean picture
-6026	test/ImageEditSpec.hs	-	hist: redo walks all 5 interleaved steps back to the final pixels
-6027	test/ImageEditSpec.hs	-	hist: byte budget keeps steps while within budget
-6028	test/ImageEditSpec.hs	-	hist: byte budget evicts oldest steps once exceeded
-6029	test/ImageEditSpec.hs	-	hist: undo after budget eviction stops with clear message
-6030	test/ImageEditSpec.hs	-	dirty: save -> retouch -> undo -> clean -> redo -> dirty
-6031	test/ImageEditSpec.hs	-	dirty: save -> turn -> undo -> clean -> redo -> dirty
-6032	test/ImageEditSpec.hs	-	dirty: save -> resize -> undo -> clean -> redo -> dirty
-6033	test/ImageEditSpec.hs	-	dirty: save -> crop -> undo -> clean -> redo -> dirty
-6034	test/ImageEditSpec.hs	-	retouch: S picks Clone and H picks Heal
-6035	test/ImageEditSpec.hs	-	retouch: Clone without source refuses press and starts no draft
-6036	test/ImageEditSpec.hs	-	retouch: Clone without source shows not-allowed pointer, Alt shows cell
-6037	test/ImageEditSpec.hs	-	retouch: Alt+click sets SrcPoint and enables crosshair pointer
-6038	test/ImageEditSpec.hs	-	retouch: G arms pick-source mode with cell pointer and status
-6039	test/ImageEditSpec.hs	-	retouch: Esc cancels pick-source without leaving edit mode
-6040	test/ImageEditSpec.hs	-	retouch: clicking while armed sets source and disarms
-6041	test/ImageEditSpec.hs	-	retouch: dragging Clone shows live clone preview tiles; the aligned offset waits in the draft
-6042	test/ImageEditSpec.hs	-	retouch: release emits EffRetouchImage with OpClone offset ~ (+30, 0)
-6043	test/ImageEditSpec.hs	-	retouch: Esc during retouch emits cancel and clears busy + draft
-6044	test/ImageEditSpec.hs	-	retouch: stale retouchDone is dropped
-6045	test/ImageEditSpec.hs	-	retouch: valid retouchDone applies blue patch onto green side and preserves zoom
-6046	test/ImageEditSpec.hs	-	retouch: second Clone stroke keeps aligned offset
-6047	test/ImageEditSpec.hs	-	retouch: Heal without source says Heal: auto on status bar
-6048	test/ImageEditSpec.hs	-	retouch: Spot Heal uses translucent vector mask (no clone preview tiles) and emits OpSpot
-6049	test/ImageEditSpec.hs	-	retouch: Heal with source says Heal: from source and emits OpHeal
-6050	test/ImageEditSpec.hs	-	retouch: Backspace clears source and returns Heal to auto
-6051	test/ImageEditSpec.hs	-	retouch: reduced JPEG with refineComing refuses retouch
-6052	test/ImageEditSpec.hs	-	xform: Rotate Right emits EffTransformImage without flatten when no annotations
-6053	test/ImageEditSpec.hs	-	xform: Esc cancels transform job
-6054	test/ImageEditSpec.hs	-	xform: stale transformDone is dropped
-6055	test/ImageEditSpec.hs	-	xform: Rotate Right swaps dims (60x80), uses 0 snapshots, and undo restores bit-exactly
-6056	test/ImageEditSpec.hs	-	xform: Flip H with annotations sets trFlatten=True, snapshots, and undo restores annotations
-6057	test/ImageEditSpec.hs	-	xform: pending crop + Rotate Right applies crop first with crThen = Just MARotateCW
-6058	test/ImageEditSpec.hs	-	xform: cropResult carries on into EffTransformImage
-6059	test/ImageEditSpec.hs	-	xform: pending crop + Resize opens Resize dialog with cropped dims
-6060	test/ImageEditSpec.hs	-	xform: untouched crop frame + Flip V drops frame and transforms directly
-6061	test/ImageEditSpec.hs	-	resize: dialog seeds original dims and 100% with Keep aspect ratio on
-6062	test/ImageEditSpec.hs	-	resize: editing Width with keep-aspect updates Height (30) and Percent (50)
-6063	test/ImageEditSpec.hs	-	resize: editing Height with keep-aspect updates Width (120) and Percent (150)
-6064	test/ImageEditSpec.hs	-	resize: editing Percent updates both Width (20) and Height (15)
-6065	test/ImageEditSpec.hs	-	resize: unchecking keep-aspect lets Width edit independently
-6066	test/ImageEditSpec.hs	-	resize: re-enabling keep-aspect snaps Height to aspect ratio
-6067	test/ImageEditSpec.hs	-	resize: validateResizeDims rejects 0, non-numeric, >8x up, >256x down, >maxPixels
-6068	test/ImageEditSpec.hs	-	resize: Enter on valid dialog closes it and emits EffTransformImage (OpResize 40 30)
-6069	test/ImageEditSpec.hs	-	resize: Enter on out-of-cap dims keeps dialog open and reports error
-6070	test/ImageEditSpec.hs	-	ctx: right-click opens image-edit context menu with point, transform, output & Done items
-6071	test/ImageEditSpec.hs	-	ctx: graphics overlay yields while context menu is open and returns on Esc
-6072	test/ImageEditSpec.hs	-	ctx: Shift+F10 opens image context menu without point-only actions
-6073	test/ImageEditSpec.hs	-	ctx: shows labelled Undo/Redo and Clear Source when applicable
-6074	test/ImageEditSpec.hs	-	ctx: crop mode shows Cancel Crop when untouched, and Apply/Reset/Cancel when pending
-6075	test/ImageEditSpec.hs	-	ctx: Set Source Here, Clear Source, Rotate Right and Cancel Crop execute cleanly
-6076	test/ImageEditSpec.hs	-	eyedropper: samples base colours and composited vector annotation on top
-6077	test/ImageEditSpec.hs	-	menu: Edit menu shows transforms and Resize while editing, prunes them when viewing
-6078	test/ImageEditSpec.hs	-	toolbar: 120-col bar spells out Clone and Heal and both are clickable
-6079	test/ImageEditSpec.hs	-	toolbar: 80-col bar keeps S and H clickable
-6080	test/ImageEditSpec.hs	-	hints: Clone hints change with source and offer actionable G Source / Bksp Clear
-6081	test/ImageEditSpec.hs	-	hints: Heal hints say Heal: auto or Heal: from source in words
-6082	test/ImageEditSpec.hs	-	hints: pick-source mode shows click Set source and actionable Esc Cancel
-6083	test/ImageEditSpec.hs	-	hints: the Clone, Heal and pick-source rows fit 120 columns whole (wheel Size/Zoom fit 80)
+6020	test/ImageEditSpec.hs	image_actions	hist: interleaved steps advance dims and annotations
+6021	test/ImageEditSpec.hs	image_actions	hist: undo resize restores rotated pixels bit-exactly
+6022	test/ImageEditSpec.hs	image_actions	hist: undo lossless turn restores cropped pixels bit-exactly
+6023	test/ImageEditSpec.hs	image_actions	hist: undo crop restores retouched base + vector annotation
+6024	test/ImageEditSpec.hs	image_actions	hist: undo retouch restores original base pixels bit-exactly while keeping annotation
+6025	test/ImageEditSpec.hs	image_actions	hist: undo annotation returns to original clean picture
+6026	test/ImageEditSpec.hs	image_actions	hist: redo walks all 5 interleaved steps back to the final pixels
+6027	test/ImageEditSpec.hs	annotation	hist: byte budget keeps steps while within budget
+6028	test/ImageEditSpec.hs	annotation	hist: byte budget evicts oldest steps once exceeded
+6029	test/ImageEditSpec.hs	annotation	hist: undo after budget eviction stops with clear message
+6030	test/ImageEditSpec.hs	image_actions	dirty: save -> retouch -> undo -> clean -> redo -> dirty
+6031	test/ImageEditSpec.hs	image_actions	dirty: save -> turn -> undo -> clean -> redo -> dirty
+6032	test/ImageEditSpec.hs	image_actions	dirty: save -> resize -> undo -> clean -> redo -> dirty
+6033	test/ImageEditSpec.hs	image_actions	dirty: save -> crop -> undo -> clean -> redo -> dirty
+6034	test/ImageEditSpec.hs	image_actions	retouch: S picks Clone and H picks Heal
+6035	test/ImageEditSpec.hs	image_actions	retouch: Clone without source refuses press and starts no draft
+6036	test/ImageEditSpec.hs	image_actions	retouch: Clone without source shows not-allowed pointer, Alt shows cell
+6037	test/ImageEditSpec.hs	image_actions	retouch: Alt+click sets SrcPoint and enables crosshair pointer
+6038	test/ImageEditSpec.hs	image_actions	retouch: G arms pick-source mode with cell pointer and status
+6039	test/ImageEditSpec.hs	image_actions	retouch: Esc cancels pick-source without leaving edit mode
+6040	test/ImageEditSpec.hs	image_actions	retouch: clicking while armed sets source and disarms
+6041	test/ImageEditSpec.hs	image_actions	retouch: dragging Clone shows live clone preview tiles; the aligned offset waits in the draft
+6042	test/ImageEditSpec.hs	image_actions	retouch: release emits EffRetouchImage with OpClone offset ~ (+30, 0)
+6043	test/ImageEditSpec.hs	image_actions	retouch: Esc during retouch emits cancel and clears busy + draft
+6044	test/ImageEditSpec.hs	image_actions	retouch: stale retouchDone is dropped
+6045	test/ImageEditSpec.hs	image_actions	retouch: valid retouchDone applies blue patch onto green side and preserves zoom
+6046	test/ImageEditSpec.hs	image_actions	retouch: second Clone stroke keeps aligned offset
+6047	test/ImageEditSpec.hs	image_actions	retouch: Heal without source says Heal: auto on status bar
+6048	test/ImageEditSpec.hs	image_actions	retouch: Spot Heal uses translucent vector mask (no clone preview tiles) and emits OpSpot
+6049	test/ImageEditSpec.hs	image_actions	retouch: Heal with source says Heal: from source and emits OpHeal
+6050	test/ImageEditSpec.hs	image_actions	retouch: Backspace clears source and returns Heal to auto
+6051	test/ImageEditSpec.hs	image_actions	retouch: reduced JPEG with refineComing refuses retouch
+6052	test/ImageEditSpec.hs	image_actions	xform: Rotate Right emits EffTransformImage without flatten when no annotations
+6053	test/ImageEditSpec.hs	image_actions	xform: Esc cancels transform job
+6054	test/ImageEditSpec.hs	image_actions	xform: stale transformDone is dropped
+6055	test/ImageEditSpec.hs	image_actions	xform: Rotate Right swaps dims (60x80), uses 0 snapshots, and undo restores bit-exactly
+6056	test/ImageEditSpec.hs	image_actions	xform: Flip H with annotations sets trFlatten=True, snapshots, and undo restores annotations
+6057	test/ImageEditSpec.hs	image_actions	xform: pending crop + Rotate Right applies crop first with crThen = Just MARotateCW
+6058	test/ImageEditSpec.hs	image_actions	xform: cropResult carries on into EffTransformImage
+6059	test/ImageEditSpec.hs	image_actions	xform: pending crop + Resize opens Resize dialog with cropped dims
+6060	test/ImageEditSpec.hs	image_actions	xform: untouched crop frame + Flip V drops frame and transforms directly
+6061	test/ImageEditSpec.hs	image_actions	resize: dialog seeds original dims and 100% with Keep aspect ratio on
+6062	test/ImageEditSpec.hs	image_actions	resize: editing Width with keep-aspect updates Height (30) and Percent (50)
+6063	test/ImageEditSpec.hs	image_actions	resize: editing Height with keep-aspect updates Width (120) and Percent (150)
+6064	test/ImageEditSpec.hs	image_actions	resize: editing Percent updates both Width (20) and Height (15)
+6065	test/ImageEditSpec.hs	image_actions	resize: unchecking keep-aspect lets Width edit independently
+6066	test/ImageEditSpec.hs	image_actions	resize: re-enabling keep-aspect snaps Height to aspect ratio
+6067	test/ImageEditSpec.hs	image_actions	resize: validateResizeDims rejects 0, non-numeric, >8x up, >256x down, >maxPixels
+6068	test/ImageEditSpec.hs	image_actions	resize: Enter on valid dialog closes it and emits EffTransformImage (OpResize 40 30)
+6069	test/ImageEditSpec.hs	image_actions	resize: Enter on out-of-cap dims keeps dialog open and reports error
+6070	test/ImageEditSpec.hs	image_actions	ctx: right-click opens image-edit context menu with point, transform, output & Done items
+6071	test/ImageEditSpec.hs	image_actions	ctx: graphics overlay yields while context menu is open and returns on Esc
+6072	test/ImageEditSpec.hs	image_actions	ctx: Shift+F10 opens image context menu without point-only actions
+6073	test/ImageEditSpec.hs	image_actions	ctx: shows labelled Undo/Redo and Clear Source when applicable
+6074	test/ImageEditSpec.hs	image_actions	ctx: crop mode shows Cancel Crop when untouched, and Apply/Reset/Cancel when pending
+6075	test/ImageEditSpec.hs	image_actions	ctx: Set Source Here, Clear Source, Rotate Right and Cancel Crop execute cleanly
+6076	test/ImageEditSpec.hs	image_actions	eyedropper: samples base colours and composited vector annotation on top
+6077	test/ImageEditSpec.hs	image_actions	menu: Edit menu shows transforms and Resize while editing, prunes them when viewing
+6078	test/ImageEditSpec.hs	image_actions	toolbar: 120-col bar spells out Clone and Heal and both are clickable
+6079	test/ImageEditSpec.hs	image_actions	toolbar: 80-col bar keeps S and H clickable
+6080	test/ImageEditSpec.hs	image_actions	hints: Clone hints change with source and offer actionable G Source / Bksp Clear
+6081	test/ImageEditSpec.hs	image_actions	hints: Heal hints say Heal: auto or Heal: from source in words
+6082	test/ImageEditSpec.hs	image_actions	hints: pick-source mode shows click Set source and actionable Esc Cancel
+6083	test/ImageEditSpec.hs	image_actions	hints: the Clone, Heal and pick-source rows fit 120 columns whole (wheel Size/Zoom fit 80)
 6084	test/ImageEditSpec.hs	-	resize #1: a reduced JPEG's dialog offers its full size (80x60) and asks 60x45
 6085	test/ImageEditSpec.hs	-	resize #1: the result is exactly 60x45 pixels at scale 1 (what Save writes)
 6086	test/ImageEditSpec.hs	-	resize #1: nothing is refined over the resized pixels, and undo brings back the 1/2 decode

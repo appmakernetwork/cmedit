@@ -318,3 +318,38 @@ fn tokens(t: &mut Checks) {
     apply(&mut e, esc, &mut jobs);
     t.ok(5734, e.picture_busy && e.status.contains("too late"));
 }
+
+// Request identity here is the channel held by Jobs. Keep a sender from
+// the previous raster request, replace that request with a real one, then
+// try to publish its late result while the current job is still outstanding.
+pub(crate) fn stale_raster(e: &mut Editor, effects: Vec<Effect>) -> bool {
+    let mut jobs = Jobs::default();
+    let (tx, rx) = mpsc::channel();
+    jobs.raster.start(move |_, old| tx.send(old).unwrap());
+    let late = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let (tx, rx) = mpsc::channel();
+    jobs.raster.notify_on_finish(Arc::new(move || {
+        let _ = tx.send(());
+    }));
+    let result = match effects.as_slice() {
+        [Effect::Raster(w @ crate::picture::Work::Rotate(_))] => {
+            e.raster_plan(*w).unwrap().run(|| false)
+        }
+        _ => Err("ignored"),
+    };
+    apply(e, effects, &mut jobs);
+    let stale_discarded = late.send(result).is_err() && e.picture_busy;
+    rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    let result = jobs.raster.receive().unwrap();
+    let correct = result.is_ok();
+    e.raster_done(result);
+    stale_discarded && correct && !e.picture_busy
+}
+pub(crate) fn cancel_raster(e: &mut Editor, effects: Vec<Effect>) -> bool {
+    let mut jobs = Jobs::default();
+    apply(e, effects, &mut jobs);
+    let stop = e.update(Key::Esc);
+    let cancelled = stop == [Effect::CancelPicture];
+    apply(e, stop, &mut jobs);
+    cancelled && !e.picture_busy && !jobs.raster.running()
+}

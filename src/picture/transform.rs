@@ -401,6 +401,9 @@ impl Picture {
     }
 }
 impl Plan {
+    pub(crate) fn flattens(&self) -> bool {
+        !self.layers.is_empty() && !matches!(self.work, Work::History(..) | Work::Stroke)
+    }
     pub fn run(self, stop: impl Fn() -> bool) -> Result<Product, &'static str> {
         if stop() {
             return Err("Cancelled");
@@ -410,21 +413,20 @@ impl Plan {
             return Err("Invalid image dimensions");
         }
         let flat;
-        let presented =
-            if self.layers.is_empty() || matches!(self.work, Work::History(..) | Work::Stroke) {
-                base
-            } else {
-                let mut next = base.clone();
-                let mut paint = Canvas::new(&mut next);
-                for layer in &self.layers {
-                    if stop() {
-                        return Err("Cancelled");
-                    }
-                    paint.shape(layer, None)
+        let presented = if !self.flattens() {
+            base
+        } else {
+            let mut next = base.clone();
+            let mut paint = Canvas::new(&mut next);
+            for layer in &self.layers {
+                if stop() {
+                    return Err("Cancelled");
                 }
-                flat = next;
-                &flat
-            };
+                paint.shape(layer, None)
+            }
+            flat = next;
+            &flat
+        };
         let output = match self.work {
             Work::History(_, t) | Work::Rotate(t) => Output::Image(turn(presented, t)),
             Work::Resize(w, h) => {

@@ -543,6 +543,29 @@ id	reason	observed
 6008	The crop readouts hit as Size(0).	expected true, saw false
 6013	The toolbar has no Reset button to restore the whole image.	expected true, saw false
 6016	The crop hints omit the reference Alt+drag and Esc wording.	expected true, saw false
+6027	A reversible Rust patch retains only one side of each 10×10 edit, 400 bytes instead of 800.	expected ([false, false], 2, 1600), saw ([false, false], 2, 800)
+6028	All four single-sided patches fit in 2,000 bytes. The reference evicts two.	expected ([true, true], 2, true, [4, 3]), saw ([false, false], 4, true, [4, 3, 2, 1])
+6029	Undo stops at the oldest retained step but says Nothing to undo without the trim notice or MiB limit.	expected true, saw false
+6035	Clone refuses the stroke with Alt+click sets the source.	expected true, saw false
+6036	Clone leaves the default pointer on a missing source and Alt hover.	expected ["not-allowed", "cell"], saw ["default", "default"]
+6037	Alt+click sets the source, but Clone hover does not request the crosshair pointer.	expected true, saw false
+6038	G arms source picking without the cell pointer and Pick source status.	expected true, saw false
+6051	The pending JPEG blocks editing with Loading picture detail instead of the still being read message.	expected true, saw false
+6057	Rotate discards the pending crop and starts a turn immediately.	expected true, saw false
+6058	With no intermediate crop job there is no rotation to resume on its completion.	expected true, saw false
+6059	Resize opens on the current base without first applying the pending crop.	expected true, saw false
+6066	Tab through Percent resynchronises both dimensions before the checkbox is re-enabled.	expected ["50", "38"], saw ["20", "15"]
+6067	The Resize dialog submits invalid dimensions including zero, invalid text parsed as zero and ratios beyond the reference caps. Some requests fail later on the worker.	expected [None, None, None, None, None, Some((40, 30))], saw [Some((0, 60)), Some((0, 60)), Some((700, 60)), Some((1, 1000)), Some((20000, 20000)), Some((40, 30))]
+6069	The dialog closes and submits the requested upscale above 8×.	expected true, saw false
+6070	The picture popup includes Clear Source and Undo even without a source or history.	expected true, saw false
+6072	Shift+F10 opens the main menu instead of a point-free image popup.	expected true, saw false
+6073	The image popup always says Undo and Redo without the step names.	expected true, saw false
+6074	Crop mode has no contextual Apply, Reset and Cancel entries.	expected true, saw false
+6075	The popup can sample, clear and rotate but lacks Cancel Crop.	expected [true, true, true, true], saw [true, true, true, false]
+6080	Clone uses the generic editing footer without source or clear actions.	expected true, saw false
+6081	Heal uses the generic editing footer without the source mode labels.	expected true, saw false
+6082	Pick-source mode lacks click and Esc footer hints.	expected true, saw false
+6083	The generic retouch footer lacks the Size and Zoom hints at 80 columns.	expected true, saw false
 6334	The aspect-locked resize dialog leaves zero width for validation on submit.	expected Some((1, 1)), saw Some((0, 50))
 6335	Negative height leaves width unchanged until validation.	expected Some((2, 1)), saw Some((100, -10))
 6336	A negative height is not clamped when linked fields refresh.	expected Some((1, 1)), saw Some((10, -10))

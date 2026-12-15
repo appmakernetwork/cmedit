@@ -442,6 +442,9 @@ impl Picture {
         (self.history.len(), self.future.len())
     }
     fn record(&mut self, name: &'static str, change: Change) {
+        self.record_within(name, change, 64 * 1024 * 1024);
+    }
+    fn record_within(&mut self, name: &'static str, change: Change, budget: usize) {
         let step = Step {
             name,
             state: self.state,
@@ -453,7 +456,7 @@ impl Picture {
         self.snapshots += usize::from(matches!(step.change, Change::Snapshot(_)));
         self.history.push_back(step);
         while self.history.len() > 1
-            && (self.retained > 64 * 1024 * 1024 || self.snapshots > 3 || self.history.len() > 2500)
+            && (self.retained > budget || self.snapshots > 3 || self.history.len() > 2500)
         {
             let step = self.history.pop_front().unwrap();
             self.retained -= step.bytes();

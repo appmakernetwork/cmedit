@@ -545,3 +545,14 @@ fn ownership(t: &mut Checks) {
         selecting && matches!(e.drag, Drag::None) && e.doc().buffer.text() == "hello world",
     );
 }
+
+pub(crate) fn image_hints(e: &Editor, cols: usize) -> Vec<(String, bool)> {
+    fit(cols, super::items(e).into_iter())
+        .map(|(_, n, h)| {
+            (
+                h.label.to_string(),
+                n == width::cells(&h.key) + 1 + width::cells(&h.label),
+            )
+        })
+        .collect()
+}

@@ -790,3 +790,7 @@ fn refused_undo_preserves_the_patch_and_the_saved_state() {
     assert_eq!(old, (p.generation, p.state, p.history.len(), p.retained));
     assert!(p.future.is_empty() && img.pixels.iter().all(|&v| v == [0; 4]));
 }
+
+pub(crate) fn queued(p: &Picture) -> Option<(Tool, Option<Point>)> {
+    p.strokes.back().map(|s| (s.shape.tool, s.offset))
+}

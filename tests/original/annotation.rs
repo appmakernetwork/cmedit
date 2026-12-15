@@ -179,6 +179,7 @@ pub(crate) fn run(t: &mut Checks) {
     history(t);
     geometry(t);
     flatten(t);
+    budgets(t);
 }
 
 pub(crate) fn saved_id(p: &Picture) -> u64 {
@@ -192,4 +193,72 @@ pub(crate) fn snapshot_sizes(p: &Picture) -> Vec<usize> {
             matches!(step.change, super::Change::Snapshot(_)).then_some(step.layers.len())
         })
         .collect()
+}
+
+// A Rust patch swaps sides in place. Compare the original 2,000 byte
+// budget literally, then force the same two evictions for the status test.
+fn budgets(t: &mut Checks) {
+    use crate::editor::original_picture_ui::{actions::pattern, pic};
+    use crate::input::Key;
+    let img = pattern(20, 20);
+    let push = |p: &mut Picture, budget| {
+        let before = p.history.len();
+        let data = img
+            .pixels
+            .as_chunks::<20>()
+            .0
+            .iter()
+            .take(10)
+            .flat_map(|r| r[..10].iter().copied())
+            .collect::<Vec<_>>()
+            .into_boxed_slice()
+            .into_vec();
+        let patch = super::Patch {
+            x: 0,
+            y: 0,
+            width: 10,
+            data,
+        };
+        p.record_within(
+            "Heal",
+            super::Change::Pixels(super::retouch::Edits::Rectangle(patch)),
+            budget,
+        );
+        p.history.len() <= before
+    };
+    let mut p = Picture::default();
+    let first = [push(&mut p, 2000), push(&mut p, 2000)];
+    t.eq(
+        6027,
+        (first, p.depth().0, p.retained),
+        ([false, false], 2, 1600),
+    );
+    let last = [push(&mut p, 2000), push(&mut p, 2000)];
+    // state is the *before* ID. No branches in this history.
+    let after = |p: &Picture| {
+        p.history
+            .iter()
+            .rev()
+            .map(|s| s.state + 1)
+            .collect::<Vec<_>>()
+    };
+    t.eq(
+        6028,
+        (last, p.depth().0, p.retained <= 2000, after(&p)),
+        ([true, true], 2, true, vec![4, 3]),
+    );
+    let mut e = crate::editor::original_picture_ui::actions::base();
+    let p = e.doc_mut().picture.as_mut().unwrap();
+    let evictions = std::array::from_fn(|_| push(p, 1000));
+    assert_eq!(evictions, [false, false, true, true]);
+    assert_eq!(after(p), [4, 3]);
+    for _ in 0..3 {
+        e.update(Key::Ctrl('z'));
+    }
+    t.ok(
+        6029,
+        pic(&e).state == 2
+            && e.status.contains("older history was trimmed")
+            && e.status.contains("MiB"),
+    );
 }

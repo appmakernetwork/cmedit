@@ -92,6 +92,7 @@ pub(crate) fn run(t: &mut Checks) {
     labels::run(t);
     palette::run(t);
     crop::run(t);
+    actions::run(t);
 }
 
 use crate::{
@@ -897,3 +898,6 @@ fn kitty_edit(i: crate::formats::image::Image) -> Editor {
 
 #[path = "crop.rs"]
 mod crop;
+
+#[path = "image_actions.rs"]
+pub(crate) mod actions;
