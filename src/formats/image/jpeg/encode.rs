@@ -90,12 +90,25 @@ fn fdct(source: &Matrix, basis: &Matrix, q: &[u8; 64]) -> [i32; 64] {
     }
     result
 }
+pub(crate) const DEFAULT_QUALITY: i32 = 90;
 pub fn write(img: &Image, out: &mut impl Write, stop: impl Fn() -> bool) -> io::Result<()> {
+    write_quality(img, out, stop, DEFAULT_QUALITY)
+}
+
+pub(crate) fn write_quality(
+    img: &Image,
+    out: &mut impl Write,
+    stop: impl Fn() -> bool,
+    quality: i32,
+) -> io::Result<()> {
     let w = u16::try_from(img.width).map_err(|_| io::Error::other("JPEG width exceeds 65535"))?;
     let h = u16::try_from(img.height).map_err(|_| io::Error::other("JPEG height exceeds 65535"))?;
     out.write_all(b"\xff\xd8\xff\xe0\x00\x10JFIF\0\x01\x01\0\x00\x01\x00\x01\x00\x00")?;
+    // IJG quality scaling. At the editor default this is the original 20%.
+    let q = quality.clamp(1, 100);
+    let scale = if q < 50 { 5000 / q } else { 200 - 2 * q };
     let quant = [STD_LUMA_QUANT, STD_CHROMA_QUANT]
-        .map(|q| q.map(|v| ((v as u16 * 20 + 50) / 100).max(1) as u8));
+        .map(|q| q.map(|v| ((i32::from(v) * scale + 50) / 100).clamp(1, 255) as u8));
     for (n, q) in quant.iter().enumerate() {
         out.write_all(&[255, 219, 0, 67, n as u8])?;
         out.write_all(&ZZ.map(|i| q[i]))?

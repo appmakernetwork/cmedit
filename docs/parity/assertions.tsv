@@ -5468,68 +5468,68 @@ id	source	rust	assertion
 5467	test/GfxTransportSpec.hs	-	double unlinkKittyLocal is safe
 5468	test/GfxTransportSpec.hs	-	4 MiB POSIX shm round-trips exact length and bytes
 5469	test/GfxTransportSpec.hs	-	4 MiB POSIX shm unlinked cleanly
-5470	test/ImageEncodeSpec.hs	-	imgenc: crc32 empty
-5471	test/ImageEncodeSpec.hs	-	imgenc: crc32 123456789
-5472	test/ImageEncodeSpec.hs	-	imgenc: crc32 IEND
-5473	test/ImageEncodeSpec.hs	-	imgenc: crc32 single zero
-5474	test/ImageEncodeSpec.hs	-	imgenc: crc32 single 0xFF
-5475	test/ImageEncodeSpec.hs	-	imgenc: defaultJpegQuality
-5476	test/ImageEncodeSpec.hs	-	imgenc: png Left on w=0
-5477	test/ImageEncodeSpec.hs	-	imgenc: png Left on h=0
-5478	test/ImageEncodeSpec.hs	-	imgenc: png Left on w<0
-5479	test/ImageEncodeSpec.hs	-	imgenc: png Left on h<0
-5480	test/ImageEncodeSpec.hs	-	imgenc: png Left on short buf
-5481	test/ImageEncodeSpec.hs	-	imgenc: png Left on long buf
-5482	test/ImageEncodeSpec.hs	-	imgenc: png Left on mismatch
-5483	test/ImageEncodeSpec.hs	-	imgenc: jpeg Left on w=0
-5484	test/ImageEncodeSpec.hs	-	imgenc: jpeg Left on h=0
-5485	test/ImageEncodeSpec.hs	-	imgenc: jpeg Left on w<0
-5486	test/ImageEncodeSpec.hs	-	imgenc: jpeg Left on h<0
-5487	test/ImageEncodeSpec.hs	-	imgenc: jpeg Left on short buf
-5488	test/ImageEncodeSpec.hs	-	imgenc: jpeg Left on long buf
-5489	test/ImageEncodeSpec.hs	-	imgenc: jpeg Left on w>65535
-5490	test/ImageEncodeSpec.hs	-	imgenc: jpeg Left on h>65535
-5491	test/ImageEncodeSpec.hs	-	imgenc: png 1x1 opaque RGB (ct=2)
-5492	test/ImageEncodeSpec.hs	-	imgenc: png 1x1 translucent RGBA (ct=6)
-5493	test/ImageEncodeSpec.hs	-	imgenc: png 16x12 opaque RGB (ct=2)
-5494	test/ImageEncodeSpec.hs	-	imgenc: png 20x15 varied alpha RGBA (ct=6)
-5495	test/ImageEncodeSpec.hs	-	imgenc: png single alpha=254 forces ct=6
-5496	test/ImageEncodeSpec.hs	-	imgenc: png 17x5 odd gradient (ct=2)
-5497	test/ImageEncodeSpec.hs	-	imgenc: png 5x17 odd RGBA (ct=6)
-5498	test/ImageEncodeSpec.hs	-	imgenc: png 1x19 thin vertical
-5499	test/ImageEncodeSpec.hs	-	imgenc: png 19x1 thin horizontal
-5500	test/ImageEncodeSpec.hs	-	imgenc: png 64x64 gradient exact
-5501	test/ImageEncodeSpec.hs	-	imgenc: png 32x32 pseudo-random exact
-5502	test/ImageEncodeSpec.hs	-	imgenc: png deterministic
-5503	test/ImageEncodeSpec.hs	-	imgenc: png signature
-5504	test/ImageEncodeSpec.hs	-	imgenc: png IEND trailer
-5505	test/ImageEncodeSpec.hs	-	imgenc: jpeg SOI + JFIF APP0
-5506	test/ImageEncodeSpec.hs	-	imgenc: jpeg EOI trailer
-5507	test/ImageEncodeSpec.hs	-	imgenc: jpeg SOF0 4:4:4 sampling
-5508	test/ImageEncodeSpec.hs	-	imgenc: jpeg 64x64 gradient dims
-5509	test/ImageEncodeSpec.hs	-	imgenc: jpeg 64x64 gradient MAE < 3
-5510	test/ImageEncodeSpec.hs	-	imgenc: jpeg flat white
-5511	test/ImageEncodeSpec.hs	-	imgenc: jpeg flat black
-5512	test/ImageEncodeSpec.hs	-	imgenc: jpeg flat mid-gray
-5513	test/ImageEncodeSpec.hs	-	imgenc: jpeg flat red
-5514	test/ImageEncodeSpec.hs	-	imgenc: jpeg flat green
-5515	test/ImageEncodeSpec.hs	-	imgenc: jpeg flat blue
-5516	test/ImageEncodeSpec.hs	-	imgenc: jpeg 1x1 edge replication
-5517	test/ImageEncodeSpec.hs	-	imgenc: jpeg 17x5 edge replication
-5518	test/ImageEncodeSpec.hs	-	imgenc: jpeg 5x17 edge replication
-5519	test/ImageEncodeSpec.hs	-	imgenc: jpeg 9x9 edge replication
-5520	test/ImageEncodeSpec.hs	-	imgenc: jpeg 4:4:4 sharp 1px red line on blue
-5521	test/ImageEncodeSpec.hs	-	imgenc: jpeg quality clamp low (0 == 1, -50 == 1)
-5522	test/ImageEncodeSpec.hs	-	imgenc: jpeg quality clamp high (101 == 100, 999 == 100)
-5523	test/ImageEncodeSpec.hs	-	imgenc: jpeg q95 larger than q20
-5524	test/ImageEncodeSpec.hs	-	imgenc: jpeg q95 lower MAE than q20
-5525	test/ImageEncodeSpec.hs	-	imgenc: jpeg alpha=0 over white -> white
-5526	test/ImageEncodeSpec.hs	-	imgenc: jpeg alpha=128 black over white -> gray
-5527	test/ImageEncodeSpec.hs	-	imgenc: jpeg alpha=128 red over white -> pink
-5528	test/ImageEncodeSpec.hs	-	imgenc: jpeg 0xFF byte stuffing + noisy decode
-5529	test/ImageEncodeSpec.hs	-	imgenc: jpeg q100 extreme checkerboard
-5530	test/ImageEncodeSpec.hs	-	imgenc: jpeg q1 extreme checkerboard decodes
-5531	test/ImageEncodeSpec.hs	-	imgenc: jpeg deterministic
+5470	test/ImageEncodeSpec.hs	encode	imgenc: crc32 empty
+5471	test/ImageEncodeSpec.hs	encode	imgenc: crc32 123456789
+5472	test/ImageEncodeSpec.hs	encode	imgenc: crc32 IEND
+5473	test/ImageEncodeSpec.hs	encode	imgenc: crc32 single zero
+5474	test/ImageEncodeSpec.hs	encode	imgenc: crc32 single 0xFF
+5475	test/ImageEncodeSpec.hs	encode	imgenc: defaultJpegQuality
+5476	test/ImageEncodeSpec.hs	encode	imgenc: png Left on w=0
+5477	test/ImageEncodeSpec.hs	encode	imgenc: png Left on h=0
+5478	test/ImageEncodeSpec.hs	encode	imgenc: png Left on w<0
+5479	test/ImageEncodeSpec.hs	encode	imgenc: png Left on h<0
+5480	test/ImageEncodeSpec.hs	encode	imgenc: png Left on short buf
+5481	test/ImageEncodeSpec.hs	encode	imgenc: png Left on long buf
+5482	test/ImageEncodeSpec.hs	encode	imgenc: png Left on mismatch
+5483	test/ImageEncodeSpec.hs	encode	imgenc: jpeg Left on w=0
+5484	test/ImageEncodeSpec.hs	encode	imgenc: jpeg Left on h=0
+5485	test/ImageEncodeSpec.hs	encode	imgenc: jpeg Left on w<0
+5486	test/ImageEncodeSpec.hs	encode	imgenc: jpeg Left on h<0
+5487	test/ImageEncodeSpec.hs	encode	imgenc: jpeg Left on short buf
+5488	test/ImageEncodeSpec.hs	encode	imgenc: jpeg Left on long buf
+5489	test/ImageEncodeSpec.hs	encode	imgenc: jpeg Left on w>65535
+5490	test/ImageEncodeSpec.hs	encode	imgenc: jpeg Left on h>65535
+5491	test/ImageEncodeSpec.hs	encode	imgenc: png 1x1 opaque RGB (ct=2)
+5492	test/ImageEncodeSpec.hs	encode	imgenc: png 1x1 translucent RGBA (ct=6)
+5493	test/ImageEncodeSpec.hs	encode	imgenc: png 16x12 opaque RGB (ct=2)
+5494	test/ImageEncodeSpec.hs	encode	imgenc: png 20x15 varied alpha RGBA (ct=6)
+5495	test/ImageEncodeSpec.hs	encode	imgenc: png single alpha=254 forces ct=6
+5496	test/ImageEncodeSpec.hs	encode	imgenc: png 17x5 odd gradient (ct=2)
+5497	test/ImageEncodeSpec.hs	encode	imgenc: png 5x17 odd RGBA (ct=6)
+5498	test/ImageEncodeSpec.hs	encode	imgenc: png 1x19 thin vertical
+5499	test/ImageEncodeSpec.hs	encode	imgenc: png 19x1 thin horizontal
+5500	test/ImageEncodeSpec.hs	encode	imgenc: png 64x64 gradient exact
+5501	test/ImageEncodeSpec.hs	encode	imgenc: png 32x32 pseudo-random exact
+5502	test/ImageEncodeSpec.hs	encode	imgenc: png deterministic
+5503	test/ImageEncodeSpec.hs	encode	imgenc: png signature
+5504	test/ImageEncodeSpec.hs	encode	imgenc: png IEND trailer
+5505	test/ImageEncodeSpec.hs	encode	imgenc: jpeg SOI + JFIF APP0
+5506	test/ImageEncodeSpec.hs	encode	imgenc: jpeg EOI trailer
+5507	test/ImageEncodeSpec.hs	encode	imgenc: jpeg SOF0 4:4:4 sampling
+5508	test/ImageEncodeSpec.hs	encode	imgenc: jpeg 64x64 gradient dims
+5509	test/ImageEncodeSpec.hs	encode	imgenc: jpeg 64x64 gradient MAE < 3
+5510	test/ImageEncodeSpec.hs	encode	imgenc: jpeg flat white
+5511	test/ImageEncodeSpec.hs	encode	imgenc: jpeg flat black
+5512	test/ImageEncodeSpec.hs	encode	imgenc: jpeg flat mid-gray
+5513	test/ImageEncodeSpec.hs	encode	imgenc: jpeg flat red
+5514	test/ImageEncodeSpec.hs	encode	imgenc: jpeg flat green
+5515	test/ImageEncodeSpec.hs	encode	imgenc: jpeg flat blue
+5516	test/ImageEncodeSpec.hs	encode	imgenc: jpeg 1x1 edge replication
+5517	test/ImageEncodeSpec.hs	encode	imgenc: jpeg 17x5 edge replication
+5518	test/ImageEncodeSpec.hs	encode	imgenc: jpeg 5x17 edge replication
+5519	test/ImageEncodeSpec.hs	encode	imgenc: jpeg 9x9 edge replication
+5520	test/ImageEncodeSpec.hs	encode	imgenc: jpeg 4:4:4 sharp 1px red line on blue
+5521	test/ImageEncodeSpec.hs	encode	imgenc: jpeg quality clamp low (0 == 1, -50 == 1)
+5522	test/ImageEncodeSpec.hs	encode	imgenc: jpeg quality clamp high (101 == 100, 999 == 100)
+5523	test/ImageEncodeSpec.hs	encode	imgenc: jpeg q95 larger than q20
+5524	test/ImageEncodeSpec.hs	encode	imgenc: jpeg q95 lower MAE than q20
+5525	test/ImageEncodeSpec.hs	encode	imgenc: jpeg alpha=0 over white -> white
+5526	test/ImageEncodeSpec.hs	encode	imgenc: jpeg alpha=128 black over white -> gray
+5527	test/ImageEncodeSpec.hs	encode	imgenc: jpeg alpha=128 red over white -> pink
+5528	test/ImageEncodeSpec.hs	encode	imgenc: jpeg 0xFF byte stuffing + noisy decode
+5529	test/ImageEncodeSpec.hs	encode	imgenc: jpeg q100 extreme checkerboard
+5530	test/ImageEncodeSpec.hs	encode	imgenc: jpeg q1 extreme checkerboard decodes
+5531	test/ImageEncodeSpec.hs	encode	imgenc: jpeg deterministic
 5532	test/ImageEditSpec.hs	-	anno: commits append, with fresh ids
 5533	test/ImageEditSpec.hs	-	anno: unsaved annotations are dirty
 5534	test/ImageEditSpec.hs	-	anno: an untouched picture is clean

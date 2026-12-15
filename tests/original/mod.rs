@@ -8,6 +8,7 @@ use std::{
 mod buffer;
 mod csv;
 pub(crate) mod editor;
+mod encode;
 mod files;
 mod globs;
 mod icons;
@@ -223,6 +224,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    encode::run(&mut t);
     crate::app::original_photo::run(&mut t);
     image_view::run(&mut t);
     globs::run(&mut t);

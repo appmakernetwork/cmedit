@@ -8,6 +8,8 @@ mod plane;
 mod reduced;
 mod tables;
 pub(super) use encode::write;
+#[cfg(test)]
+pub(crate) use encode::{DEFAULT_QUALITY, write_quality};
 mod transform;
 use super::{Image, MAX_FILE, Result, area};
 use entropy::{Band, Bits, Huff};

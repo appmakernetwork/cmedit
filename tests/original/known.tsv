@@ -92,6 +92,13 @@ id	reason	observed
 3313	After dropping the unsolicited full-size result Rust still accepts the requested 1/2.	expected 1, saw 2
 3314	Since the full-size result was discarded, further zoom can still request it.	expected None, saw Some(1)
 3316	Rust ignores the second unsolicited refinement while 1/2 already covers this view.	expected 2, saw 1
+5491	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
+5493	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
+5496	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
+5498	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
+5499	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
+5500	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
+5501	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
 7233	Vt::line reads the active alternate grid instead of the retained primary grid.	expected Some("prompt$"), saw Some("line")
 7254	SGR 58 is consumed without retaining the child terminal's underline colour.	expected ["\u{1b}[0;4:3;58:2::9:8:7m", "\u{1b}[0;58:5:4m", "\u{1b}[0;4m", "\u{1b}[0m", "\u{1b}[0;4m", "\u{1b}[0;4m"], saw ["\u{1b}[0;4:3m", "\u{1b}[0m", "\u{1b}[0;4m", "\u{1b}[0m", "\u{1b}[0;4m", "\u{1b}[0;4m"]
 7257	The emulator retains hidden glyphs in cell and line text with SGR 8.	expected true, saw false
