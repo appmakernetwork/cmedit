@@ -1,0 +1,215 @@
+//! Executable counterparts of the numbered checks in CMeDit's test/*.hs.
+//! Each original ID can be reached once. An empty slot is never a pass.
+use std::{
+    fmt::{Debug, Write},
+    panic::Location,
+};
+
+mod buffer;
+mod files;
+mod search;
+
+const INVENTORY: &str = include_str!("../../docs/parity/assertions.tsv");
+const KNOWN: &str = include_str!("known.tsv");
+const COUNT: usize = 10_412;
+
+/// One directory per invocation. Never reuse an existing file or directory.
+struct Scratch(std::path::PathBuf);
+
+impl Scratch {
+    fn new() -> Self {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("cmedit-original-{}-{stamp}", std::process::id()));
+        std::fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+    fn file(&self, name: &str, bytes: impl AsRef<[u8]>) -> std::path::PathBuf {
+        let path = self.0.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+struct ResultRow {
+    module: &'static str,
+    line: u32,
+    difference: Option<String>,
+}
+
+struct Checks {
+    results: Vec<Option<ResultRow>>,
+}
+
+impl Checks {
+    #[track_caller]
+    fn eq<T: Debug + PartialEq<U>, U: Debug>(&mut self, id: usize, got: T, want: U) {
+        let at = Location::caller();
+        let module = at
+            .file()
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap()
+            .trim_end_matches(".rs");
+        assert!((1..=COUNT).contains(&id), "unknown reference ID {id}");
+        let slot = &mut self.results[id - 1];
+        assert!(slot.is_none(), "duplicate result for reference ID {id}");
+        let difference = (got != want).then(|| {
+            let display = |s: String| {
+                let mut text = s
+                    .replace('\t', "\\t")
+                    .replace('\n', "\\n")
+                    .replace('\r', "\\r");
+                if text.len() > 200 {
+                    let end = text.floor_char_boundary(200);
+                    text.replace_range(end.., "…");
+                }
+                text
+            };
+            format!(
+                "expected {}, saw {}",
+                display(format!("{want:?}")),
+                display(format!("{got:?}"))
+            )
+        });
+        *slot = Some(ResultRow {
+            module,
+            line: at.line(),
+            difference,
+        });
+    }
+
+    #[track_caller]
+    fn ok(&mut self, id: usize, predicate: bool) {
+        self.eq(id, predicate, true);
+    }
+
+    fn finish(&self, mode: &str) {
+        let mut known = vec![None; COUNT];
+        for row in KNOWN.lines().skip(1) {
+            let mut parts = row.splitn(3, '\t');
+            let id: usize = parts.next().unwrap().parse().unwrap();
+            let issue = parts.next().unwrap();
+            let difference = parts.next().unwrap();
+            assert!(!issue.is_empty() && !difference.is_empty());
+            assert!(
+                known[id - 1].replace((issue, difference)).is_none(),
+                "duplicate exception {id}"
+            );
+        }
+
+        let update = mode == "map-original";
+        let strict = mode == "test-original-strict";
+        let publish = update || strict || mode == "test-original";
+        let mut map = String::from("id\tsource\trust\tassertion\n");
+        let mut report = String::from("id\tsource\trust\tstatus\tassertion\tdifference\treason\n");
+        let (mut passed, mut failed, mut problems, mut added) = (0, 0, 0, 0);
+        let rows = INVENTORY.lines().skip(1);
+        assert_eq!(rows.clone().count(), COUNT);
+        for (i, row) in rows.enumerate() {
+            let id = i + 1;
+            let mut fields = row.splitn(4, '\t');
+            assert_eq!(fields.next().unwrap().parse::<usize>().unwrap(), id);
+            let (file, old, label) = (
+                fields.next().unwrap(),
+                fields.next().unwrap(),
+                fields.next().unwrap(),
+            );
+            let case = self.results[i].as_ref();
+            let module = case.map_or("-", |r| r.module);
+            let location =
+                case.map_or_else(|| "-".to_owned(), |r| format!("{module}.rs:{}", r.line));
+            if old != module {
+                if old == "-" {
+                    added += 1;
+                } else if !update || case.is_none() {
+                    problems += 1;
+                    eprintln!("Missing or moved #{id} {old} -> {module} ({label})");
+                }
+            }
+            let diff = case.and_then(|r| r.difference.as_deref());
+            let issue = known[i].map_or("", |(note, _)| note);
+            let status = match (case, diff, known[i]) {
+                (None, _, None) => "pending",
+                (Some(_), None, None) => {
+                    passed += 1;
+                    "pass"
+                }
+                (Some(_), Some(actual), Some((_, expected))) if actual == expected => {
+                    failed += 1;
+                    "known failure"
+                }
+                (_, _, _) => {
+                    problems += 1;
+                    if diff.is_some() {
+                        failed += 1;
+                    }
+                    if case.is_none() {
+                        "stale exception"
+                    } else if diff.is_none() {
+                        "unexpected pass"
+                    } else {
+                        "new failure"
+                    }
+                }
+            };
+            if !matches!(status, "pending" | "pass") && (publish || status != "known failure") {
+                eprintln!(
+                    "{status} #{id} {file} {label} [{location}] {} {issue}",
+                    diff.unwrap_or("")
+                );
+            }
+            if update {
+                writeln!(map, "{id}\t{file}\t{module}\t{label}").unwrap();
+            }
+            if publish {
+                writeln!(
+                    report,
+                    "{id}\t{file}\t{location}\t{status}\t{label}\t{}\t{issue}",
+                    diff.unwrap_or("")
+                )
+                .unwrap();
+            }
+        }
+        if publish {
+            std::fs::create_dir_all("target").unwrap();
+            std::fs::write("target/original.tsv", report).unwrap();
+        }
+        let mapped = self.results.iter().flatten().count();
+        println!(
+            "Haskell assertions: {mapped}/{COUNT} executed, {passed} passed, {failed} failed, {} pending",
+            COUNT - mapped
+        );
+        assert_eq!(problems, 0, "unexpected results in the reference suite");
+        if strict {
+            assert_eq!(failed, 0, "strict mode includes known failures");
+        }
+        if update {
+            std::fs::write("docs/parity/assertions.tsv", map).unwrap();
+        } else {
+            assert_eq!(
+                added, 0,
+                "new checks must be registered with make map-original"
+            );
+        }
+    }
+}
+
+#[test]
+fn reference_assertions() {
+    let mut t = Checks {
+        results: (0..COUNT).map(|_| None).collect(),
+    };
+    search::run(&mut t);
+    files::run(&mut t);
+    buffer::run(&mut t);
+    t.finish(&std::env::var("CMEDIT_ORIGINAL").unwrap_or_default());
+}

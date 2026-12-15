@@ -43,6 +43,12 @@ check:
 test:
 	$(CARGO) test
 
+# The ordinary Cargo suite checks every ported assertion, including
+# expected mismatches. These targets also write target/original.tsv.
+.PHONY: test-original test-original-strict map-original
+test-original test-original-strict map-original:
+	CMEDIT_ORIGINAL=$@ $(CARGO) test --offline --lib original::reference_assertions -- --exact --nocapture
+
 test-full: test
 	$(CARGO) test --release
 

@@ -40,3 +40,7 @@ pub mod vector;
 pub mod vt;
 pub mod width;
 pub mod workspace;
+
+#[cfg(test)]
+#[path = "../tests/original/mod.rs"]
+mod original;
