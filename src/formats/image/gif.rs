@@ -315,7 +315,7 @@ pub(super) fn read(data: &[u8], stop: &dyn Fn() -> bool) -> Result<Image> {
 
 /// Refuse a broken first frame, but keep the complete prefix if a download
 /// stops mid-animation. Cancellation always wins, even after a good frame.
-pub(super) fn frames(
+pub(crate) fn frames(
     bytes: &[u8],
     limit: usize,
     stop: &dyn Fn() -> bool,

@@ -310,53 +310,53 @@ id	source	rust	assertion
 309	test/Spec.hs	-	endLoading clears the flag
 310	test/Spec.hs	-	tickLoading advances the frame
 311	test/Spec.hs	-	spinner overlay shows Loading
-312	test/Spec.hs	-	sniff BMP
-313	test/Spec.hs	-	sniff PNM
-314	test/Spec.hs	-	sniff PNG
-315	test/Spec.hs	-	sniff JPEG
-316	test/Spec.hs	-	sniff GIF
-317	test/Spec.hs	-	sniff WebP
-318	test/Spec.hs	-	sniff none
-319	test/Spec.hs	-	bmp dims
-320	test/Spec.hs	-	bmp TL red
-321	test/Spec.hs	-	bmp TR green
-322	test/Spec.hs	-	bmp BL blue
-323	test/Spec.hs	-	bmp BR yellow
-324	test/Spec.hs	-	ppm dims
-325	test/Spec.hs	-	ppm TL red
-326	test/Spec.hs	-	ppm TR green
-327	test/Spec.hs	-	ppm BL blue
-328	test/Spec.hs	-	ppm BR yellow
-329	test/Spec.hs	-	png dims
-330	test/Spec.hs	-	png TL red
-331	test/Spec.hs	-	png TR green
-332	test/Spec.hs	-	png BL blue
-333	test/Spec.hs	-	png BR yellow
-334	test/Spec.hs	-	webp dims
-335	test/Spec.hs	-	webp TL red
-336	test/Spec.hs	-	webp TR green
-337	test/Spec.hs	-	webp BL blue
-338	test/Spec.hs	-	webp BR yellow
-339	test/Spec.hs	-	webp alpha TL
-340	test/Spec.hs	-	webp alpha TR
-341	test/Spec.hs	-	webp alpha BL
-342	test/Spec.hs	-	webp alpha BR
-343	test/Spec.hs	-	webp lossy dims
-344	test/Spec.hs	-	webp lossy TL
-345	test/Spec.hs	-	webp lossy TR
-346	test/Spec.hs	-	webp lossy BL
-347	test/Spec.hs	-	webp lossy BR
-348	test/Spec.hs	-	webp ALPH left
-349	test/Spec.hs	-	webp ALPH right
-350	test/Spec.hs	-	truncated WebP -> error
-351	test/Spec.hs	-	sniff JPEG XL container
-352	test/Spec.hs	-	sniff JPEG XL codestream
-353	test/Spec.hs	-	jxl lossless dims
-354	test/Spec.hs	-	jxl lossless pixels
-355	test/Spec.hs	-	jxl lossy dims
-356	test/Spec.hs	-	jxl lossy samples
-357	test/Spec.hs	-	truncated JPEG XL -> error
-358	test/Spec.hs	-	corrupt JPEG XL never throws
+312	test/Spec.hs	images	sniff BMP
+313	test/Spec.hs	images	sniff PNM
+314	test/Spec.hs	images	sniff PNG
+315	test/Spec.hs	images	sniff JPEG
+316	test/Spec.hs	images	sniff GIF
+317	test/Spec.hs	images	sniff WebP
+318	test/Spec.hs	images	sniff none
+319	test/Spec.hs	images	bmp dims
+320	test/Spec.hs	images	bmp TL red
+321	test/Spec.hs	images	bmp TR green
+322	test/Spec.hs	images	bmp BL blue
+323	test/Spec.hs	images	bmp BR yellow
+324	test/Spec.hs	images	ppm dims
+325	test/Spec.hs	images	ppm TL red
+326	test/Spec.hs	images	ppm TR green
+327	test/Spec.hs	images	ppm BL blue
+328	test/Spec.hs	images	ppm BR yellow
+329	test/Spec.hs	images	png dims
+330	test/Spec.hs	images	png TL red
+331	test/Spec.hs	images	png TR green
+332	test/Spec.hs	images	png BL blue
+333	test/Spec.hs	images	png BR yellow
+334	test/Spec.hs	images	webp dims
+335	test/Spec.hs	images	webp TL red
+336	test/Spec.hs	images	webp TR green
+337	test/Spec.hs	images	webp BL blue
+338	test/Spec.hs	images	webp BR yellow
+339	test/Spec.hs	images	webp alpha TL
+340	test/Spec.hs	images	webp alpha TR
+341	test/Spec.hs	images	webp alpha BL
+342	test/Spec.hs	images	webp alpha BR
+343	test/Spec.hs	images	webp lossy dims
+344	test/Spec.hs	images	webp lossy TL
+345	test/Spec.hs	images	webp lossy TR
+346	test/Spec.hs	images	webp lossy BL
+347	test/Spec.hs	images	webp lossy BR
+348	test/Spec.hs	images	webp ALPH left
+349	test/Spec.hs	images	webp ALPH right
+350	test/Spec.hs	images	truncated WebP -> error
+351	test/Spec.hs	images	sniff JPEG XL container
+352	test/Spec.hs	images	sniff JPEG XL codestream
+353	test/Spec.hs	images	jxl lossless dims
+354	test/Spec.hs	images	jxl lossless pixels
+355	test/Spec.hs	images	jxl lossy dims
+356	test/Spec.hs	images	jxl lossy samples
+357	test/Spec.hs	images	truncated JPEG XL -> error
+358	test/Spec.hs	images	corrupt JPEG XL never throws
 359	test/Spec.hs	-	parOrdered: results in index order
 360	test/Spec.hs	-	parOrdered: first failing job in index order
 361	test/Spec.hs	-	parOrdered (workers parked in jobs): caller dies of ThreadKilled
@@ -372,45 +372,45 @@ id	source	rust	assertion
 371	test/Spec.hs	-	JPEG XL spline area: zero colour still costs its length
 372	test/Spec.hs	-	JPEG XL spline area: sigma 1 weighs 1, not (1+1)^2
 373	test/Spec.hs	-	JPEG XL spline area: huge coefficients do not wrap
-374	test/Spec.hs	-	webp ALPH filter 1 alpha
-375	test/Spec.hs	-	webp ALPH filter 2 alpha
-376	test/Spec.hs	-	webp ALPH filter 3 alpha
-377	test/Spec.hs	-	cyclic GIF LZW chain decodes without an exception
+374	test/Spec.hs	images	webp ALPH filter 1 alpha
+375	test/Spec.hs	images	webp ALPH filter 2 alpha
+376	test/Spec.hs	images	webp ALPH filter 3 alpha
+377	test/Spec.hs	images	cyclic GIF LZW chain decodes without an exception
 378	test/Spec.hs	-	truncated DEFLATE terminates (dynamic)
 379	test/Spec.hs	-	truncated DEFLATE terminates (known size)
-380	test/Spec.hs	-	corrupt PNG -> error
-381	test/Spec.hs	-	png ct0-bd1-adam1: dimensions
-382	test/Spec.hs	-	png ct0-bd1-adam1: all RGBA bytes
-383	test/Spec.hs	-	png ct0-bd2-adam1: dimensions
-384	test/Spec.hs	-	png ct0-bd2-adam1: all RGBA bytes
-385	test/Spec.hs	-	png ct0-bd4-adam1: dimensions
-386	test/Spec.hs	-	png ct0-bd4-adam1: all RGBA bytes
-387	test/Spec.hs	-	png ct0-bd8-adam1: dimensions
-388	test/Spec.hs	-	png ct0-bd8-adam1: all RGBA bytes
-389	test/Spec.hs	-	png ct0-bd16-adam1: dimensions
-390	test/Spec.hs	-	png ct0-bd16-adam1: all RGBA bytes
-391	test/Spec.hs	-	png ct2-bd8-adam1: dimensions
-392	test/Spec.hs	-	png ct2-bd8-adam1: all RGBA bytes
-393	test/Spec.hs	-	png ct2-bd16-adam1: dimensions
-394	test/Spec.hs	-	png ct2-bd16-adam1: all RGBA bytes
-395	test/Spec.hs	-	png ct3-bd1-adam1: dimensions
-396	test/Spec.hs	-	png ct3-bd1-adam1: all RGBA bytes
-397	test/Spec.hs	-	png ct3-bd2-adam1: dimensions
-398	test/Spec.hs	-	png ct3-bd2-adam1: all RGBA bytes
-399	test/Spec.hs	-	png ct3-bd4-adam1: dimensions
-400	test/Spec.hs	-	png ct3-bd4-adam1: all RGBA bytes
-401	test/Spec.hs	-	png ct3-bd8-adam1: dimensions
-402	test/Spec.hs	-	png ct3-bd8-adam1: all RGBA bytes
-403	test/Spec.hs	-	png ct4-bd8-adam1: dimensions
-404	test/Spec.hs	-	png ct4-bd8-adam1: all RGBA bytes
-405	test/Spec.hs	-	png ct4-bd16-adam1: dimensions
-406	test/Spec.hs	-	png ct4-bd16-adam1: all RGBA bytes
-407	test/Spec.hs	-	png ct6-bd8-adam0: dimensions
-408	test/Spec.hs	-	png ct6-bd8-adam0: all RGBA bytes
-409	test/Spec.hs	-	png ct6-bd8-adam1: dimensions
-410	test/Spec.hs	-	png ct6-bd8-adam1: all RGBA bytes
-411	test/Spec.hs	-	png ct6-bd16-adam1: dimensions
-412	test/Spec.hs	-	png ct6-bd16-adam1: all RGBA bytes
+380	test/Spec.hs	images	corrupt PNG -> error
+381	test/Spec.hs	images	png ct0-bd1-adam1: dimensions
+382	test/Spec.hs	images	png ct0-bd1-adam1: all RGBA bytes
+383	test/Spec.hs	images	png ct0-bd2-adam1: dimensions
+384	test/Spec.hs	images	png ct0-bd2-adam1: all RGBA bytes
+385	test/Spec.hs	images	png ct0-bd4-adam1: dimensions
+386	test/Spec.hs	images	png ct0-bd4-adam1: all RGBA bytes
+387	test/Spec.hs	images	png ct0-bd8-adam1: dimensions
+388	test/Spec.hs	images	png ct0-bd8-adam1: all RGBA bytes
+389	test/Spec.hs	images	png ct0-bd16-adam1: dimensions
+390	test/Spec.hs	images	png ct0-bd16-adam1: all RGBA bytes
+391	test/Spec.hs	images	png ct2-bd8-adam1: dimensions
+392	test/Spec.hs	images	png ct2-bd8-adam1: all RGBA bytes
+393	test/Spec.hs	images	png ct2-bd16-adam1: dimensions
+394	test/Spec.hs	images	png ct2-bd16-adam1: all RGBA bytes
+395	test/Spec.hs	images	png ct3-bd1-adam1: dimensions
+396	test/Spec.hs	images	png ct3-bd1-adam1: all RGBA bytes
+397	test/Spec.hs	images	png ct3-bd2-adam1: dimensions
+398	test/Spec.hs	images	png ct3-bd2-adam1: all RGBA bytes
+399	test/Spec.hs	images	png ct3-bd4-adam1: dimensions
+400	test/Spec.hs	images	png ct3-bd4-adam1: all RGBA bytes
+401	test/Spec.hs	images	png ct3-bd8-adam1: dimensions
+402	test/Spec.hs	images	png ct3-bd8-adam1: all RGBA bytes
+403	test/Spec.hs	images	png ct4-bd8-adam1: dimensions
+404	test/Spec.hs	images	png ct4-bd8-adam1: all RGBA bytes
+405	test/Spec.hs	images	png ct4-bd16-adam1: dimensions
+406	test/Spec.hs	images	png ct4-bd16-adam1: all RGBA bytes
+407	test/Spec.hs	images	png ct6-bd8-adam0: dimensions
+408	test/Spec.hs	images	png ct6-bd8-adam0: all RGBA bytes
+409	test/Spec.hs	images	png ct6-bd8-adam1: dimensions
+410	test/Spec.hs	images	png ct6-bd8-adam1: all RGBA bytes
+411	test/Spec.hs	images	png ct6-bd16-adam1: dimensions
+412	test/Spec.hs	images	png ct6-bd16-adam1: all RGBA bytes
 413	test/Spec.hs	-	inflate fixed stored limit 1
 414	test/Spec.hs	-	inflate dynamic stored limit 1
 415	test/Spec.hs	-	inflate fixed stored limit 31
@@ -493,24 +493,24 @@ id	source	rust	assertion
 492	test/Spec.hs	-	font discovery: killing the claimer does not stop the walk
 493	test/Spec.hs	-	font discovery: the delayed thread runs the walk when nobody asks
 494	test/Spec.hs	-	font discovery: a walk slower than the caller's timeout completes once, onDone once
-495	test/Spec.hs	-	png 1-byte IDAT chunks (ct0-bd1-adam1)
-496	test/Spec.hs	-	gif anim frame count
-497	test/Spec.hs	-	gif anim delays (50cs, clamp 0 -> 100ms, 30cs)
-498	test/Spec.hs	-	gif f1 TL red
-499	test/Spec.hs	-	gif f1 TR green
-500	test/Spec.hs	-	gif f1 BL blue
-501	test/Spec.hs	-	gif f1 BR yellow
-502	test/Spec.hs	-	gif f2 TL painted
-503	test/Spec.hs	-	gif f2 TR sees f1
-504	test/Spec.hs	-	gif f2 BL untouched
-505	test/Spec.hs	-	gif f3 TL cleared
-506	test/Spec.hs	-	gif f3 TR cleared
-507	test/Spec.hs	-	gif f3 BL survives
-508	test/Spec.hs	-	gif f3 BR survives
-509	test/Spec.hs	-	gif decodeImage = frame 1
-510	test/Spec.hs	-	gif frame cap truncates
-511	test/Spec.hs	-	gif truncated keeps whole frames
-512	test/Spec.hs	-	gif huge header refused
+495	test/Spec.hs	images	png 1-byte IDAT chunks (ct0-bd1-adam1)
+496	test/Spec.hs	images	gif anim frame count
+497	test/Spec.hs	images	gif anim delays (50cs, clamp 0 -> 100ms, 30cs)
+498	test/Spec.hs	images	gif f1 TL red
+499	test/Spec.hs	images	gif f1 TR green
+500	test/Spec.hs	images	gif f1 BL blue
+501	test/Spec.hs	images	gif f1 BR yellow
+502	test/Spec.hs	images	gif f2 TL painted
+503	test/Spec.hs	images	gif f2 TR sees f1
+504	test/Spec.hs	images	gif f2 BL untouched
+505	test/Spec.hs	images	gif f3 TL cleared
+506	test/Spec.hs	images	gif f3 TR cleared
+507	test/Spec.hs	images	gif f3 BL survives
+508	test/Spec.hs	images	gif f3 BR survives
+509	test/Spec.hs	images	gif decodeImage = frame 1
+510	test/Spec.hs	images	gif frame cap truncates
+511	test/Spec.hs	images	gif truncated keeps whole frames
+512	test/Spec.hs	images	gif huge header refused
 513	test/Spec.hs	-	render grid bounds
 514	test/Spec.hs	-	image opened from the panel keeps panel focus
 515	test/Spec.hs	-	image opened elsewhere focuses the view

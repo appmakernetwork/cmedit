@@ -1,4 +1,9 @@
 id	reason	observed
+329	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok((2, 2)), saw Err("Bad PNG checksum")
+330	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok([255, 0, 0, 255]), saw Err("Bad PNG checksum")
+331	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok([0, 255, 0, 255]), saw Err("Bad PNG checksum")
+332	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok([0, 0, 255, 255]), saw Err("Bad PNG checksum")
+333	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok([255, 255, 0, 255]), saw Err("Bad PNG checksum")
 1352	Synthetic pending entry for a populated cell. Rust inserts the answer after 999. The production reader excludes cached cells, as checked by 1348.	expected "10,20,30,30", saw "10,20,99930,30"
 2463	At terminal EOF the Rust driver ends the batch without flushing an unfinished bracketed paste.	expected [Paste("tail")], saw []
 2787	Table::build supplies one editable empty cell. The Haskell parser returns zero records before making a view.	expected [], saw [[""]]

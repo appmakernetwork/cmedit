@@ -2,6 +2,8 @@
 //! straight alpha. No filename, process, terminal or filesystem access here.
 use crate::document::Place;
 mod gif;
+#[cfg(test)]
+pub(crate) use gif::frames as gif_frames;
 mod jpeg;
 pub(crate) use jpeg::document_samples as jpeg_document_samples;
 mod jxl;

@@ -9,6 +9,7 @@ mod buffer;
 mod csv;
 mod files;
 mod icons;
+mod images;
 mod input;
 mod search;
 mod sixel;
@@ -216,6 +217,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    images::run(&mut t);
     csv::run(&mut t);
     syntax::run(&mut t);
     vt_screen::run(&mut t);
