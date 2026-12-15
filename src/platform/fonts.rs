@@ -246,8 +246,12 @@ pub(crate) fn fallbacks(stop: &dyn Fn() -> bool) -> Vec<Arc<Face>> {
     for group in [
         &["dejavusans", "notosans", "arial", "freesans"][..],
         &["droidsansfallbackfull", "notosanscjk", "msyh", "unifont"],
-        &["notosanssymbols2", "seguisym", "symbola"],
-        &["freeserif", "notosansmath", "dejavuserif"],
+        // Debian's Symbola is installed as Symbola_hint.ttf. It includes
+        // many pictographs outside the coverage of Noto Sans Symbols 2.
+        &["symbola", "symbolahint", "notosanssymbols2", "seguisym"],
+        // Droid covers kana and Han but lacks Hangul. Unifont supplies
+        // those cells without retaining a second large CJK collection.
+        &["unifont", "freeserif", "notosansmath", "dejavuserif"],
     ] {
         for &family in group {
             if stop() {
@@ -255,6 +259,7 @@ pub(crate) fn fallbacks(stop: &dyn Fn() -> bool) -> Vec<Arc<Face>> {
             }
             if let Some(f) = match_family(family, false, false)
                 && f.bytes() <= left
+                && !result.iter().any(|loaded| Arc::ptr_eq(loaded, &f))
             {
                 left -= f.bytes();
                 result.push(f);

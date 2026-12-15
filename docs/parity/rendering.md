@@ -110,9 +110,16 @@ For the two terminal themes, the compositor reads the host's palette and
 background. The test checks actual pixels against those replies in the
 text area, menu bar, dropdown, Settings switches, Git tooltips and scrollbars.
 It clicks Word wrap and a named theme in Settings and verifies both
-values in an isolated configuration file. These checks
-cover selected interactions and sizes. Font fallback and antialiasing
-can still vary by host.
+values in an isolated configuration file. The mixed-script case includes
+CJK, combining marks, joiners and a private-use code point. It verifies
+continuous pixel coverage after scrolling by a fraction of a row, clicks
+on a row containing the unsupported symbol and checks the saved bytes.
+Kitty also runs this case at 160% editor zoom. The terminal cursor is
+hidden when the graphical row paints the caret.
+
+These checks cover selected interactions and sizes. Font availability
+and antialiasing vary by host. Joined emoji may still appear as separate
+glyphs. The four-face, 20 MiB fallback limit is unchanged.
 
 ## Fonts and input limits
 

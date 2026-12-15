@@ -51,6 +51,11 @@ impl TextFaces {
         if let Some(g) = self.face(preferred).glyph(c) {
             return (preferred, g);
         }
+        // Keep a character available in the regular family when a bold
+        // or italic variant has a narrower repertoire.
+        if matches!(preferred,1..=3|5..=7) {
+            return self.select(preferred & 4, c);
+        }
         for (i, f) in self.fallback.iter().take(4).enumerate() {
             if let Some(g) = f.glyph(c) {
                 return (9 + i as u8, g);

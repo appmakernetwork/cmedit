@@ -112,7 +112,9 @@ struct Card {
 }
 enum Source {
     Card(Card),
-    Cells(Key, Box<[Cell]>),
+    // A row painted with substitutions can return to native text when
+    // it is again exactly aligned with the terminal's cell grid.
+    Cells(Key, Box<[Cell]>, bool),
     Prose(Box<super::prose::Key>),
 }
 struct Cached {
@@ -123,7 +125,7 @@ struct Cached {
 impl Cached {
     fn bytes(&self) -> usize {
         match &self.source {
-            Source::Cells(key, cells) => key.w * key.h * cells.len() * 4,
+            Source::Cells(key, cells, _) => key.w * key.h * cells.len() * 4,
             Source::Prose(key) => key.bytes(),
             Source::Card(c) => c.cells.len() * (4 * c.key.w * c.key.h + size_of::<Cell>()),
         }
@@ -218,9 +220,23 @@ impl Strips {
     }
     fn mask(&mut self, c: char, w: usize, h: usize, preferred: u8) -> &[u8] {
         let (id, gid) = self.faces.select(preferred, c);
-        if gid == 0 {
+        let (id, c) = if matches!(c as u32,0x200c|0x200d|0xfe00..=0xfe0f|0xe0100..=0xe01ef) {
+            // Joiners and selectors reserve their original editor
+            // positions but have no independent ink.
+            (preferred, ' ')
+        } else if gid == 0 {
             self.missing = true;
-        }
+            // Keep the original advance, even for a double-width cell.
+            // A missing mark must not overwrite a readable base glyph.
+            let fallback = if crate::width::combining(c) {
+                ' '
+            } else {
+                '\u{fffd}'
+            };
+            (if preferred >= 4 { 4 } else { 0 }, fallback)
+        } else {
+            (id, c)
+        };
         if self.glyphs.len() >= 512 && !self.glyphs.contains_key(&(c, w, h, id)) {
             self.glyphs.clear();
         }
@@ -400,35 +416,41 @@ impl Strips {
         &mut self,
         key: Key,
         cells: &[Cell],
+        aligned: bool,
         tx: &mut Transport,
         out: &mut String,
     ) -> Option<u32> {
         if let Some(cached) = self
             .rows
             .iter_mut()
-            .find(|r| matches!(&r.source,Source::Cells(k,c) if *k==key && &**c==cells))
+            .find(|r| matches!(&r.source,Source::Cells(k,c,_) if *k==key && &**c==cells))
         {
+            if aligned && matches!(cached.source, Source::Cells(_, _, true)) {
+                return None;
+            }
             cached.last = self.frame;
             return Some(cached.id);
         }
         let face = style(key.role.mono(), false, false);
-        if key.role.mono()
+        let missing = key.role.mono()
             && cells.iter().any(|c| {
                 c.ch != '\0' && self.faces.select(face, c.ch).1 == 0
                     || c.marks.as_ref().is_some_and(|marks| {
                         marks.chars().any(|m| self.faces.select(face, m).1 == 0)
                     })
-            })
-        {
+            });
+        if missing {
             self.missing = true;
-            return None;
+            if aligned {
+                return None;
+            }
         }
         let img = self.raster(key, cells);
         self.seq = (self.seq + 1) % 9_999_999;
         let id = key.role.first() + self.seq;
         tx.upload(out, id, &img);
         self.rows.push(Cached {
-            source: Source::Cells(key, cells.into()),
+            source: Source::Cells(key, cells.into(), missing),
             id,
             last: self.frame,
         });
@@ -588,6 +610,7 @@ impl Strips {
         let (cw, ch) = e.caps.cell_size().unwrap();
         let l = e.layout();
         let mut next = vec![];
+        let mut caret_covered = false;
         self.frame += 1;
         let draw = e.loading.is_none();
         let modal = e.has_modal();
@@ -628,7 +651,16 @@ impl Strips {
                     h,
                     caret,
                 };
-                if let Some(id) = self.resident(key, cells, tx, out) {
+                // At fractional scroll positions or a different zoom,
+                // the cells underneath may belong to another line.
+                let aligned = y < s.rows
+                    && at_y == y * ch
+                    && crop == 0
+                    && visible == ch
+                    && h == ch
+                    && w == cw;
+                if let Some(id) = self.resident(key, cells, aligned, tx, out) {
+                    caret_covered |= caret.is_some();
                     next.push(Place {
                         id,
                         slot: if role == Role::Grid {
@@ -823,6 +855,7 @@ impl Strips {
                         caret: None,
                     },
                     &[Cell::default()],
+                    false,
                     tx,
                     out,
                 )
@@ -860,6 +893,7 @@ impl Strips {
             let popup = super::popup_sheet(e, s);
             let start = next.len();
             self.cards(&popup, cw, ch, &mut next, tx, out);
+            caret_covered |= popup.cursor.is_some() && next.len() > start;
             if raised {
                 for p in &mut next[start..] {
                     p.z = 12;
@@ -891,6 +925,11 @@ impl Strips {
         }
         self.placed = next;
         self.evict(out);
+        if caret_covered {
+            // The cell cursor is at the wrong pixel on a zoomed row.
+            // A native fallback row still needs its hardware cursor.
+            out.push_str("\x1b[?25l");
+        }
         out.push_str(END)
     }
 }

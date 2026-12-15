@@ -128,6 +128,69 @@ def pointer_ready(session, data, x, y, step):
     until('mouse motion report', reported)
 
 
+def mixed_rows(name, output, path):
+    """Shift a line even the system fallback fonts cannot cover."""
+    samples = ["Café e\u0301", "left \U0010fffd right", "漢字 カフェ 中文 한국어",
+               "A👨\u200d👩\u200d👧B ❄️", "✓ ← ↑ → ↓", "plain text"]
+    lines = [f'Row {i:03} | {samples[i % len(samples)]} | end {i:03}\n' for i in range(90)]
+    path.write_text(''.join(lines))
+    with terminal(name, output, path, graphics=True) as (s, data, wire):
+        dims = until('cell dimensions', lambda: re.findall(rb'\x1b\[6;(\d+);(\d+)t', data.read_bytes()))
+        ch, cw = map(int, dims[-1])
+        until('graphics text', lambda: b'i=210' in wire.read_bytes())
+        until('pixel mouse', lambda: b'[?1016;1$y' in data.read_bytes())
+        pointer_ready(s, data, 9 * cw, 2 * ch + ch // 2, cw)
+        s.click(9 * cw, 2 * ch + ch // 2)
+        until('second row click', lambda: b'\x1b[<0;' in data.read_bytes())
+        zoom = 160 if name == 'kitty' else 100
+        tw, th = ((n * zoom + 50) // 100 for n in (cw, ch))
+        if zoom != 100:
+            s.key(*['ctrl+equal'] * 4)
+            until('text zoom', lambda: re.search(rb'i=210\d+,s=\d+,v=%d,' % th, wire.read_bytes()))
+        time.sleep(.25)
+        pointer_ready(s, data, 28 * cw, 6 * ch, cw)
+        mark = wire.stat().st_size
+        sent = data.stat().st_size
+        s.xdo('click', '5')
+        # A fractional scroll moves every placement. The first and
+        # last are cropped. There must be no gaps exposing other rows.
+        rows = re.compile(rb'\x1b7\x1b\[(\d+);\d+H\x1b_Ga=p,q=2,C=1,i=210\d+,p=(\d+),'
+                          rb'x=0,y=(\d+),w=\d+,h=(\d+),X=0,Y=(\d+),z=0')
+
+        def shifted():
+            for batch in reversed(wire.read_bytes()[mark:].split(b'\x1b[?2026l')[:-1]):
+                placements = [tuple(map(int, args)) for args in rows.findall(batch)]
+                if any(crop > 0 for _, _, crop, _, _ in placements):
+                    return placements
+
+        # Ghostty can translate a wheel notch to three reports. Derive
+        # the expected document line from those reports independently.
+        until('wheel report', lambda: b'\x1b[<65;' in data.read_bytes()[sent:])
+        time.sleep(.15)
+        steps = data.read_bytes()[sent:].count(b'\x1b[<65;')
+        top, cropped = divmod(steps * (th // 2), th)
+        assert cropped, 'test requires a fractional row'
+        places = until('fractional text placements', shifted)
+        intervals = sorted(((row - 1) * ch + offset, h, slot)
+                           for row, slot, _, h, offset in places)
+        assert intervals[0][:2] == (ch, th - cropped), intervals[:2]
+        assert all(y + h == nxt for (y, h, _), (nxt, _, _) in zip(intervals, intervals[1:])), intervals
+        y, h, slot = intervals[7 - top]
+        assert slot == 9 - top and h == th
+        pic = s.capture('mixed-scroll')
+        assert intervals[-1][0] + intervals[-1][1] >= pic.height - 4 * ch
+        last = wire.read_bytes()[mark:]
+        assert last.rfind(b'\x1b[?25l') > last.rfind(b'\x1b[?25h')
+        # Click the eighth line, whose unsupported symbol used to reveal
+        # a different document row, and verify the exact saved bytes.
+        s.click(5 * tw + tw // 2, y + h // 2)
+        s.type('z')
+        s.key('ctrl+s')
+        lines[7] = lines[7][:5] + 'z' + lines[7][5:]
+        until('mixed-script click and save', lambda: path.read_bytes() == ''.join(lines).encode())
+        print(name, 'mixed-script fractional scroll, caret, mouse and save passed', flush=True)
+
+
 def document_tracks(name, output, path):
     original = path.read_bytes()
     with terminal(name, output, path, graphics=True) as (s, data, wire):
@@ -547,6 +610,7 @@ def main():
         for name in ([args.only] if args.only else ['kitty', 'ghostty']):
             grid(name, args.output, folder)
             settings_sheet(name, args.output, folder / 'notes.md')
+            mixed_rows(name, args.output, Path(tmp) / 'mixed.txt')
             for path in tracks:
                 document_tracks(name, args.output, path)
             for graphics in (False, True):

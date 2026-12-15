@@ -469,8 +469,12 @@ When the host supplies only the size of the text area in pixels, CMeDit
 derives a cell size from the grid. It still requires an explicit graphics
 reply before sending pictures.
 Set `text-render = kitty` for future sessions or use `--text-render=kitty`
-for one launch. Unavailable graphics and unsupported glyph rows fall back
-to cells. Bundled CMeDit Mono and Fine faces work offline. Use
+for one launch. If graphics are unavailable the editor uses cells. At
+normal zoom an aligned row with an unsupported character can use native
+terminal text. At other zoom levels and while scrolling between rows,
+the editor keeps the row at its graphical position. If no font can
+draw a character, a replacement symbol occupies only its original space.
+This does not change the file. Bundled CMeDit Mono and Fine faces work offline. Use
 `--text-font system` or `--text-font "Family Name"` to change the graphical
 text font. Font lookup runs in the background. Graphical text accepts
 windows up to 512 columns, 240 rows and 8,388,608 pixels, with cells
@@ -558,7 +562,7 @@ compares the bundle, filename mapping and rasterisation with the reference.
 `make terminal-artwork` uses real Kitty and Ghostty windows on a private
 Xvfb display to check folder icons, header zoom, dragging both scrollbars across
 text and table views, folder scrolling, Git hover tips,
-resizing, font zoom, palette layering, mouse input, and PDF and Word
+resizing, mixed-script scrolling and editing, font zoom, palette layering, mouse input, and PDF and Word
 pages under menus. It requires Git, xdotool,
 Pillow and util-linux `script`. Set `KITTY`
 or `GHOSTTY` to an executable path if needed. Run

@@ -229,7 +229,7 @@ fn a_late_palette_update_repaints_text_and_menus_only_for_terminal_themes() {
 }
 
 #[test]
-fn unsupported_glyph_rows_stay_native() {
+fn unsupported_glyph_rows_stay_native_when_aligned_with_the_terminal() {
     let mut e = editor("👑e\u{301}");
     e.config.graphics = true;
     e.caps.receive("_Gi=31;OK");
@@ -243,6 +243,51 @@ fn unsupported_glyph_rows_stay_native() {
             .skip(1)
             .any(|line| line.split("\x1b\\").next().unwrap().contains(",p=2,"))
     )
+}
+
+#[test]
+fn missing_glyphs_do_not_expose_an_unrelated_row_during_zoom_or_scroll() {
+    let line = "x\u{10fffd}漢字e\u{301}y";
+    let mut e = zoomed_editor(&format!("{line}\n").repeat(90));
+    let mut renderer = Renderer::default();
+    let has_row = |frame: &str, slot: usize| {
+        frame.split("\x1b_Ga=p,q=2,C=1,i=210").skip(1).any(|p| {
+            p.split("\x1b\\")
+                .next()
+                .unwrap()
+                .contains(&format!(",p={slot},"))
+        })
+    };
+    let hardware = |frame: &str| frame.rfind("\x1b[?25h") > frame.rfind("\x1b[?25l");
+    let first = renderer.frame(&e);
+    assert!(has_row(first, 2));
+    assert!(!hardware(first));
+    assert!(first.contains(line));
+    assert!(!renderer.frame(&e).contains("a=t,"));
+
+    e.update(Key::Ctrl('0'));
+    let aligned = renderer.frame(&e);
+    assert!(!has_row(aligned, 2));
+    assert!(hardware(aligned));
+    e.caps.receive("[?1016;1$y");
+    e.update(press(41, 80, Button::WheelDown));
+    assert_eq!(e.doc().scroll_px, 9);
+    let shifted = renderer.frame(&e);
+    assert!(has_row(shifted, 2));
+    assert!(has_row(shifted, e.rows + 1));
+    assert!(shifted.contains(",p=2,x=0,y=9,"));
+    assert!(!renderer.frame(&e).contains("a=t,"));
+
+    // Same row key and dimensions, but the cells now line up. The
+    // cached substitution must not displace the native glyph or caret.
+    e.update(Key::Ctrl('0'));
+    e.doc_mut().cursor = Pos::new(1, 0);
+    let back = renderer.frame(&e);
+    assert!(back.contains("a=d,d=i,q=2,i=210"));
+    assert!(!has_row(back, 2));
+    assert!(hardware(back));
+    assert!(!e.doc().modified());
+    assert_eq!(e.doc().buffer.line(1), line);
 }
 
 #[test]
