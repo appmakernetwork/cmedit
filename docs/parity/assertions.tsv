@@ -2978,57 +2978,57 @@ id	source	rust	assertion
 2977	test/Spec.hs	tree	typeAhead matches the reference
 2978	test/Spec.hs	tree	typeAhead wraps past the end
 2979	test/Spec.hs	tree	typeAhead miss keeps the selection
-2980	test/Spec.hs	-	word hops match the reference
-2981	test/Spec.hs	-	wordRight across a 300k token
-2982	test/Spec.hs	-	wordLeft across a 300k token
-2983	test/Spec.hs	-	double-click range on a 300k token
-2984	test/Spec.hs	-	whole-word lineMatches matches the reference
-2985	test/Spec.hs	-	whole-word search over a 440KB line is linear
-2986	test/Spec.hs	-	wrap-mode scroll matches the reference
-2987	test/Spec.hs	-	wrap Ctrl+End lands at the end instantly
-2988	test/Spec.hs	-	huge file: typing sets modified
-2989	test/Spec.hs	-	huge file: deleting back clears modified
-2990	test/Spec.hs	-	wrapLine matches the reference on random lines
-2991	test/Spec.hs	-	wrapLine is linear on a 200k-char line
-2992	test/Spec.hs	-	megaline threads lexer state through
-2993	test/Spec.hs	-	megaline itself is unstyled
-2994	test/Spec.hs	-	windowed expand: deep h-scroll shows the right slice
-2995	test/Spec.hs	-	windowed expand: a straddling wide glyph is a blank, not half a glyph
-2996	test/Spec.hs	-	windowed expand: next wide glyph starts after the boundary
-2997	test/Spec.hs	-	a CSV cell cannot put a control character on screen
-2998	test/Spec.hs	-	nor can a file name
-2999	test/Spec.hs	-	wide glyphs: plain frame is well formed
-3000	test/Spec.hs	-	wide glyphs: scrolled half a glyph in
-3001	test/Spec.hs	-	wide glyphs: under a dialog
-3002	test/Spec.hs	-	wide glyphs: under the menu
-3003	test/Spec.hs	-	a wide file name still shows in the status bar
-3004	test/Spec.hs	-	a combining mark adds no display column
-3005	test/Spec.hs	-	the column after a mark is the column after its glyph
-3006	test/Spec.hs	-	Thai vowel signs take no cells
-3007	test/Spec.hs	-	a mark with nothing before it gets a cell
-3008	test/Spec.hs	-	a click after an accented letter lands past its mark
-3009	test/Spec.hs	-	a line is never wrapped between a glyph and its mark
-3010	test/Spec.hs	-	a variation selector keeps its cell
-3011	test/Spec.hs	-	a zero width space keeps its cell in the text view
-3012	test/Spec.hs	-	the mark is drawn on its glyph's cell
-3013	test/Spec.hs	-	a leading mark is drawn on a blank cell
-3014	test/Spec.hs	-	an invisible format control is shown, not emitted
-3015	test/Spec.hs	-	the emitted frame carries the glyph and its mark together
-3016	test/Spec.hs	-	the cursor steps over a cluster to the next cell
-3017	test/Spec.hs	-	strCells counts cells
-3018	test/Spec.hs	-	takeCells never splits a wide glyph
-3019	test/Spec.hs	-	takeCells keeps the last glyph's mark
-3020	test/Spec.hs	-	fitCells pads to the exact width
-3021	test/Spec.hs	-	dropCellsEnd keeps the tail that fits
-3022	test/Spec.hs	-	an input window scrolls by cells
-3023	test/Spec.hs	-	an input window that fits does not scroll
-3024	test/Spec.hs	-	the cursor always lands inside its box
-3025	test/Spec.hs	-	a long CJK name leaves the status bar well formed
-3026	test/Spec.hs	-	a dialog naming a CJK file is well formed
-3027	test/Spec.hs	-	and its box is wide enough for the message
-3028	test/Spec.hs	-	quick open draws a CJK path whole
-3029	test/Spec.hs	-	the cursor stays inside a field full of wide text
-3030	test/Spec.hs	-	and the field is well formed
+2980	test/Spec.hs	width	word hops match the reference
+2981	test/Spec.hs	width	wordRight across a 300k token
+2982	test/Spec.hs	width	wordLeft across a 300k token
+2983	test/Spec.hs	width	double-click range on a 300k token
+2984	test/Spec.hs	width	whole-word lineMatches matches the reference
+2985	test/Spec.hs	width	whole-word search over a 440KB line is linear
+2986	test/Spec.hs	width	wrap-mode scroll matches the reference
+2987	test/Spec.hs	width	wrap Ctrl+End lands at the end instantly
+2988	test/Spec.hs	width	huge file: typing sets modified
+2989	test/Spec.hs	width	huge file: deleting back clears modified
+2990	test/Spec.hs	width	wrapLine matches the reference on random lines
+2991	test/Spec.hs	width	wrapLine is linear on a 200k-char line
+2992	test/Spec.hs	width	megaline threads lexer state through
+2993	test/Spec.hs	width	megaline itself is unstyled
+2994	test/Spec.hs	width	windowed expand: deep h-scroll shows the right slice
+2995	test/Spec.hs	width	windowed expand: a straddling wide glyph is a blank, not half a glyph
+2996	test/Spec.hs	width	windowed expand: next wide glyph starts after the boundary
+2997	test/Spec.hs	width	a CSV cell cannot put a control character on screen
+2998	test/Spec.hs	width	nor can a file name
+2999	test/Spec.hs	width	wide glyphs: plain frame is well formed
+3000	test/Spec.hs	width	wide glyphs: scrolled half a glyph in
+3001	test/Spec.hs	width	wide glyphs: under a dialog
+3002	test/Spec.hs	width	wide glyphs: under the menu
+3003	test/Spec.hs	width	a wide file name still shows in the status bar
+3004	test/Spec.hs	width	a combining mark adds no display column
+3005	test/Spec.hs	width	the column after a mark is the column after its glyph
+3006	test/Spec.hs	width	Thai vowel signs take no cells
+3007	test/Spec.hs	width	a mark with nothing before it gets a cell
+3008	test/Spec.hs	width	a click after an accented letter lands past its mark
+3009	test/Spec.hs	width	a line is never wrapped between a glyph and its mark
+3010	test/Spec.hs	width	a variation selector keeps its cell
+3011	test/Spec.hs	width	a zero width space keeps its cell in the text view
+3012	test/Spec.hs	width	the mark is drawn on its glyph's cell
+3013	test/Spec.hs	width	a leading mark is drawn on a blank cell
+3014	test/Spec.hs	width	an invisible format control is shown, not emitted
+3015	test/Spec.hs	width	the emitted frame carries the glyph and its mark together
+3016	test/Spec.hs	width	the cursor steps over a cluster to the next cell
+3017	test/Spec.hs	width	strCells counts cells
+3018	test/Spec.hs	width	takeCells never splits a wide glyph
+3019	test/Spec.hs	width	takeCells keeps the last glyph's mark
+3020	test/Spec.hs	width	fitCells pads to the exact width
+3021	test/Spec.hs	width	dropCellsEnd keeps the tail that fits
+3022	test/Spec.hs	width	an input window scrolls by cells
+3023	test/Spec.hs	width	an input window that fits does not scroll
+3024	test/Spec.hs	width	the cursor always lands inside its box
+3025	test/Spec.hs	width	a long CJK name leaves the status bar well formed
+3026	test/Spec.hs	width	a dialog naming a CJK file is well formed
+3027	test/Spec.hs	width	and its box is wide enough for the message
+3028	test/Spec.hs	width	quick open draws a CJK path whole
+3029	test/Spec.hs	width	the cursor stays inside a field full of wide text
+3030	test/Spec.hs	width	and the field is well formed
 3031	test/Spec.hs	input	CSI u with an impossible code point is an unknown key
 3032	test/Spec.hs	input	mouse button 8 is Back, never a left press
 3033	test/Spec.hs	input	mouse button 9 is Forward (its release too)

@@ -71,6 +71,13 @@ pub struct Cell {
     link: u16,
 }
 
+#[cfg(test)]
+impl Cell {
+    pub(crate) fn marks(&self) -> &str {
+        self.marks.as_deref().unwrap_or_default()
+    }
+}
+
 impl Default for Cell {
     fn default() -> Self {
         Self {

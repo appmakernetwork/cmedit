@@ -19,6 +19,7 @@ mod syntax;
 mod tree;
 mod vt_keys;
 mod vt_screen;
+mod width;
 
 const INVENTORY: &str = include_str!("../../docs/parity/assertions.tsv");
 const KNOWN: &str = include_str!("known.tsv");
@@ -220,6 +221,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    width::run(&mut t);
     tree::run(&mut t);
     editor::run(&mut t);
     jpeg::run(&mut t);

@@ -398,7 +398,7 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
                 } else if c == ' ' && markers {
                     s.put(y, screen_x, '·', style)
                 } else if width::invisible(c) {
-                    s.put(y, screen_x, ' ', style)
+                    s.put(y, screen_x, '\u{fffd}', style)
                 } else {
                     s.put(y, screen_x, c, style)
                 }
