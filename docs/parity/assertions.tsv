@@ -9323,30 +9323,30 @@ id	source	rust	assertion
 9322	test/FileOpsSpec.hs	file_clip	fileops: a folder into one inside it is refused
 9323	test/FileOpsSpec.hs	file_clip	fileops: a sibling folder is fine
 9324	test/FileOpsSpec.hs	file_clip	fileops: drops: not into a dragged folder or below it; a move needs somewhere new
-9325	test/FileOpsSpec.hs	-	plan: clashes are found and say what is in the way
-9326	test/FileOpsSpec.hs	-	plan: a move of something already there is skipped, a missing source noted
-9327	test/FileOpsSpec.hs	-	plan: the clashes wait for answers, in order
-9328	test/FileOpsSpec.hs	-	plan: a copy into its own folder is a duplicate, never asked
-9329	test/FileOpsSpec.hs	-	plan: what is in the way holds the source: Replace is not offered
-9330	test/FileOpsSpec.hs	-	plan: Keep Both is the first (default) choice
-9331	test/FileOpsSpec.hs	-	plan: an answer settles its own clash only
-9332	test/FileOpsSpec.hs	-	plan: 'do the same for the rest' answers every later clash
-9333	test/FileOpsSpec.hs	-	plan: Replace for all still asks about a clash it cannot replace
-9334	test/FileOpsSpec.hs	-	plan: steps carry the final names and the replace flag
-9335	test/FileOpsSpec.hs	-	plan: a skipped item has no step
-9336	test/FileOpsSpec.hs	-	plan: two sources of one name: the second gets a free name
-9337	test/FileOpsSpec.hs	-	plan: Replace never replaces what this paste just put there
-9338	test/FileOpsSpec.hs	-	names: files keep their extension, folders and dotfiles do not split
-9339	test/FileOpsSpec.hs	-	names: the first free copy name
-9340	test/FileOpsSpec.hs	-	names: duplicateName still names copies the same way
-9341	test/FileOpsSpec.hs	-	clash dialog: a folder replacing a folder says its contents go
-9342	test/FileOpsSpec.hs	-	clash dialog: a file over a folder says so
-9343	test/FileOpsSpec.hs	-	report: one item
-9344	test/FileOpsSpec.hs	-	report: several, with skips
-9345	test/FileOpsSpec.hs	-	report: partial failure names the first and counts the rest
-9346	test/FileOpsSpec.hs	-	report: a cancel says how far it got
-9347	test/FileOpsSpec.hs	-	report: a working name left on disk is named, even after a success
-9348	test/FileOpsSpec.hs	-	progress: items and bytes, and how to cancel
+9325	test/FileOpsSpec.hs	file_plan	plan: clashes are found and say what is in the way
+9326	test/FileOpsSpec.hs	file_plan	plan: a move of something already there is skipped, a missing source noted
+9327	test/FileOpsSpec.hs	file_plan	plan: the clashes wait for answers, in order
+9328	test/FileOpsSpec.hs	file_plan	plan: a copy into its own folder is a duplicate, never asked
+9329	test/FileOpsSpec.hs	file_plan	plan: what is in the way holds the source: Replace is not offered
+9330	test/FileOpsSpec.hs	file_plan	plan: Keep Both is the first (default) choice
+9331	test/FileOpsSpec.hs	file_plan	plan: an answer settles its own clash only
+9332	test/FileOpsSpec.hs	file_plan	plan: 'do the same for the rest' answers every later clash
+9333	test/FileOpsSpec.hs	file_plan	plan: Replace for all still asks about a clash it cannot replace
+9334	test/FileOpsSpec.hs	file_plan	plan: steps carry the final names and the replace flag
+9335	test/FileOpsSpec.hs	file_plan	plan: a skipped item has no step
+9336	test/FileOpsSpec.hs	file_plan	plan: two sources of one name: the second gets a free name
+9337	test/FileOpsSpec.hs	file_plan	plan: Replace never replaces what this paste just put there
+9338	test/FileOpsSpec.hs	file_plan	names: files keep their extension, folders and dotfiles do not split
+9339	test/FileOpsSpec.hs	file_plan	names: the first free copy name
+9340	test/FileOpsSpec.hs	file_plan	names: duplicateName still names copies the same way
+9341	test/FileOpsSpec.hs	file_plan	clash dialog: a folder replacing a folder says its contents go
+9342	test/FileOpsSpec.hs	file_plan	clash dialog: a file over a folder says so
+9343	test/FileOpsSpec.hs	file_run	report: one item
+9344	test/FileOpsSpec.hs	file_run	report: several, with skips
+9345	test/FileOpsSpec.hs	file_run	report: partial failure names the first and counts the rest
+9346	test/FileOpsSpec.hs	file_run	report: a cancel says how far it got
+9347	test/FileOpsSpec.hs	file_run	report: a working name left on disk is named, even after a success
+9348	test/FileOpsSpec.hs	file_run	progress: items and bytes, and how to cancel
 9349	test/FileOpsSpec.hs	file_drag	drag: a release where it was pressed is a click
 9350	test/FileOpsSpec.hs	file_drag	drag: moving a cell makes it a drag, with the target under it
 9351	test/FileOpsSpec.hs	file_drag	drag: a drop moves; with Ctrl it copies
@@ -9370,34 +9370,34 @@ id	source	rust	assertion
 9369	test/FileOpsSpec.hs	file_clip	hub: the explorer pastes the folder view's cut into its selected folder
 9370	test/FileOpsSpec.hs	file_clip	hub: Ctrl+X in the explorer cuts its selected row
 9371	test/FileOpsSpec.hs	file_clip	hub: the explorer's folder menu offers Cut, Copy and Paste into Folder
-9372	test/FileOpsSpec.hs	-	run: a clash opens the clash dialog before anything runs
-9373	test/FileOpsSpec.hs	-	run: Enter keeps both (the default) and starts the run
-9374	test/FileOpsSpec.hs	-	run: a cut is used up by its paste
-9375	test/FileOpsSpec.hs	-	run: Cancel at the clash dialog does nothing and keeps the cut
-9376	test/FileOpsSpec.hs	-	run: 'do the same for the other clashes' answers them all at once
-9377	test/FileOpsSpec.hs	-	run: progress shows on the status line, stale progress is ignored
-9378	test/FileOpsSpec.hs	-	run: Esc asks the run to stop
-9379	test/FileOpsSpec.hs	-	run: a second paste while one runs is refused
-9380	test/FileOpsSpec.hs	-	run: the result clears the run and reports
-9381	test/FileOpsSpec.hs	-	run: a failure is an error box in the folder view
-9382	test/FileOpsSpec.hs	-	run: closing the box gives the keys back to the folder view
-9383	test/FileOpsSpec.hs	-	run: a failure while a document has the keys goes to the status line
-9384	test/FileOpsSpec.hs	-	run: from the explorer, the box closes back to the explorer
-9385	test/FileOpsSpec.hs	-	run: Esc in a text document does not stop the run
-9386	test/FileOpsSpec.hs	-	run: Esc in the folder view clears marks before it stops the run
-9387	test/FileOpsSpec.hs	-	run: Esc in the explorer stops the run
-9388	test/FileOpsSpec.hs	-	run: once stopping, Esc does its usual job (the explorer gives up the keys)
-9389	test/FileOpsSpec.hs	-	run: quitting while a run goes asks first
-9390	test/FileOpsSpec.hs	-	run: Stop and Quit quits (the exit stops the run)
-9391	test/FileOpsSpec.hs	-	run: Cancel keeps the editor and the run
-9392	test/FileOpsSpec.hs	-	docs: the clash dialog says the file in the way is open with unsaved changes
-9393	test/FileOpsSpec.hs	-	docs: the replaced path's documents are found by id
-9394	test/FileOpsSpec.hs	-	docs: unsaved edits of a replaced file become an untitled document
-9395	test/FileOpsSpec.hs	-	docs: an unmodified twin left with the replaced file's path stays (one path, one document)
-9396	test/FileOpsSpec.hs	-	docs: an unmodified document of the replaced file is closed when a moved one has its path
-9397	test/FileOpsSpec.hs	-	plan: Replace is not offered when what is in the way holds another item of the batch
-9398	test/FileOpsSpec.hs	-	run: a stale result changes nothing
-9399	test/FileOpsSpec.hs	-	run: the context menu offers to cancel while it runs
+9372	test/FileOpsSpec.hs	file_run	run: a clash opens the clash dialog before anything runs
+9373	test/FileOpsSpec.hs	file_run	run: Enter keeps both (the default) and starts the run
+9374	test/FileOpsSpec.hs	file_run	run: a cut is used up by its paste
+9375	test/FileOpsSpec.hs	file_run	run: Cancel at the clash dialog does nothing and keeps the cut
+9376	test/FileOpsSpec.hs	file_run	run: 'do the same for the other clashes' answers them all at once
+9377	test/FileOpsSpec.hs	file_run	run: progress shows on the status line, stale progress is ignored
+9378	test/FileOpsSpec.hs	file_run	run: Esc asks the run to stop
+9379	test/FileOpsSpec.hs	file_run	run: a second paste while one runs is refused
+9380	test/FileOpsSpec.hs	file_run	run: the result clears the run and reports
+9381	test/FileOpsSpec.hs	file_run	run: a failure is an error box in the folder view
+9382	test/FileOpsSpec.hs	file_run	run: closing the box gives the keys back to the folder view
+9383	test/FileOpsSpec.hs	file_run	run: a failure while a document has the keys goes to the status line
+9384	test/FileOpsSpec.hs	file_run	run: from the explorer, the box closes back to the explorer
+9385	test/FileOpsSpec.hs	file_run	run: Esc in a text document does not stop the run
+9386	test/FileOpsSpec.hs	file_run	run: Esc in the folder view clears marks before it stops the run
+9387	test/FileOpsSpec.hs	file_run	run: Esc in the explorer stops the run
+9388	test/FileOpsSpec.hs	file_run	run: once stopping, Esc does its usual job (the explorer gives up the keys)
+9389	test/FileOpsSpec.hs	file_run	run: quitting while a run goes asks first
+9390	test/FileOpsSpec.hs	file_run	run: Stop and Quit quits (the exit stops the run)
+9391	test/FileOpsSpec.hs	file_run	run: Cancel keeps the editor and the run
+9392	test/FileOpsSpec.hs	file_run	docs: the clash dialog says the file in the way is open with unsaved changes
+9393	test/FileOpsSpec.hs	file_run	docs: the replaced path's documents are found by id
+9394	test/FileOpsSpec.hs	file_run	docs: unsaved edits of a replaced file become an untitled document
+9395	test/FileOpsSpec.hs	file_run	docs: an unmodified twin left with the replaced file's path stays (one path, one document)
+9396	test/FileOpsSpec.hs	file_run	docs: an unmodified document of the replaced file is closed when a moved one has its path
+9397	test/FileOpsSpec.hs	file_plan	plan: Replace is not offered when what is in the way holds another item of the batch
+9398	test/FileOpsSpec.hs	file_run	run: a stale result changes nothing
+9399	test/FileOpsSpec.hs	file_run	run: the context menu offers to cancel while it runs
 9400	test/FileOpsSpec.hs	file_drag	drag: a press on a file tile selects it and holds a press
 9401	test/FileOpsSpec.hs	file_drag	drag: released in place it was a click: no drag, nothing planned
 9402	test/FileOpsSpec.hs	file_drag	drag: over a folder tile it targets the folder and says what a drop does

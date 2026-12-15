@@ -26,9 +26,17 @@ pub fn listing(path: &Path) -> io::Result<Vec<Entry>> {
 }
 
 pub fn available_copy(path: &Path) -> io::Result<PathBuf> {
-    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let folder = path.symlink_metadata().is_ok_and(|m| m.is_dir());
+    let stem = if folder {
+        path.file_name()
+    } else {
+        path.file_stem()
+    }
+    .unwrap_or_default()
+    .to_string_lossy();
     let ext = path
         .extension()
+        .filter(|_| !folder)
         .map(|s| format!(".{}", s.to_string_lossy()))
         .unwrap_or_default();
     for i in 1..=1000 {

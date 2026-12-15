@@ -6,7 +6,11 @@ mod definitions;
 #[cfg(test)]
 pub(crate) use definitions::original as original_definitions;
 mod display;
+mod file_batch;
 mod filter;
+use file_batch::FileEvent;
+#[cfg(test)]
+pub(crate) use file_batch::original_file_plan;
 mod folder;
 #[cfg(test)]
 pub(crate) use folder::{Thumbs, original_folder_io};
@@ -144,50 +148,6 @@ fn list(e: &mut Editor, target: crate::browser::Target, path: PathBuf, reset: bo
     }
 }
 
-enum FileEvent {
-    Progress(u64, u64),
-    Done(Vec<FileResult>, bool),
-}
-type FileResult = (crate::browser::Operation, io::Result<PathBuf>);
-
-fn delete_report(results: &[FileResult]) -> Option<Result<String, String>> {
-    use crate::browser::Operation;
-    let mut failure = None;
-    let mut deleted = 0;
-    for (op, result) in results {
-        let Operation::Delete(path) = op else {
-            return None;
-        };
-        match result {
-            Ok(_) => deleted += 1,
-            Err(err) if failure.is_none() => failure = Some((path, err)),
-            Err(_) => {}
-        }
-    }
-    let name = |p: &Path| {
-        p.file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned()
-    };
-    if let Some((path, err)) = failure {
-        let why = match err.kind() {
-            io::ErrorKind::NotFound => "no longer exists".to_owned(),
-            io::ErrorKind::PermissionDenied => "permission denied".to_owned(),
-            _ => err.to_string(),
-        };
-        return Some(Err(format!(
-            "Deleted {deleted} of {}; could not delete {}: {why}",
-            results.len(),
-            name(path)
-        )));
-    }
-    match results {
-        [] => None,
-        [(Operation::Delete(path), _)] => Some(Ok(format!("Deleted {}", name(path)))),
-        _ => Some(Ok(format!("Deleted {deleted} items"))),
-    }
-}
 #[derive(Default)]
 pub struct Jobs {
     journals: journal::Journals,
@@ -342,91 +302,15 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
             Effect::Folder(path, visit) => folder::open(e, path, visit),
             Effect::Inspect(request) => jobs.location.start(e, request),
             Effect::FileOp(op) => pending.push_front(Effect::FileBatch(vec![op])),
-            Effect::KeepBoth(mut ops, i, path) => match crate::file_ops::available_copy(&path) {
-                Ok(dest) => {
-                    if let crate::browser::Operation::Copy(_, p)
-                    | crate::browser::Operation::Move(_, p) = &mut ops[i]
-                    {
-                        *p = dest
-                    }
-                    pending.push_front(Effect::FileBatch(ops))
-                }
+            Effect::KeepBoth(ops, i, path) => match file_batch::keep_both(ops, i, &path) {
+                Ok(updated) => pending.push_front(Effect::FileBatch(updated)),
                 Err(err) => e.error(err.to_string()),
             },
             Effect::CancelFiles => {
                 jobs.file.request_stop();
                 e.status = "Cancelling…".into()
             }
-            Effect::FileBatch(ops) => {
-                if jobs.file.running() {
-                    if e.naming().is_some_and(|n| n.busy) {
-                        e.name_finished(Some("A file operation is already running"), false);
-                    }
-                    e.status = "A file operation is already running".into();
-                    continue;
-                }
-                use crate::browser::Operation::{Copy, Move};
-                let collision = ops.iter().enumerate().find_map(|(i, op)| {
-                    if let Copy(p, d) | Move(p, d) = op
-                        && (d.exists() || d.is_symlink())
-                    {
-                        let can_replace = !d.is_symlink()
-                            && p.is_file()
-                            && !p.is_symlink()
-                            && !e.docs.iter().any(|open| open.path.as_ref() == Some(d));
-                        let stamp = if can_replace {
-                            file::stamp(d).ok().flatten()
-                        } else {
-                            None
-                        };
-                        Some((
-                            i,
-                            d.file_name()
-                                .unwrap_or_default()
-                                .to_string_lossy()
-                                .into_owned(),
-                            stamp,
-                        ))
-                    } else {
-                        None
-                    }
-                });
-                if let Some((i, name, stamp)) = collision {
-                    let buttons: &[&str] = if stamp.is_some() {
-                        &["Keep Both", "Replace", "Cancel"]
-                    } else {
-                        &["Keep Both", "Cancel"]
-                    };
-                    e.dialog = Some(crate::dialog::Dialog::new(
-                        crate::dialog::Kind::FileClash(ops, i, stamp),
-                        "File already exists",
-                        &format!("{name} already exists in the destination."),
-                        buttons,
-                    ));
-                    continue;
-                }
-                e.status = "Working…".into();
-                e.file_work = true;
-                jobs.file.start(move |stop, tx| {
-                    let mut last = None::<std::time::Instant>;
-                    let mut results = vec![];
-                    for op in ops {
-                        if stop.stopped() {
-                            break;
-                        }
-                        let result = crate::file_ops::perform(&op, &stop, |done, total| {
-                            if total > 1024 * 1024
-                                && last.is_none_or(|then| then.elapsed().as_millis() >= 75)
-                            {
-                                let _ = tx.try_send(FileEvent::Progress(done, total));
-                                last = Some(std::time::Instant::now())
-                            }
-                        });
-                        results.push((op, result));
-                    }
-                    let _ = tx.send(FileEvent::Done(results, stop.stopped()));
-                });
-            }
+            Effect::FileBatch(ops) => file_batch::start(e, jobs, ops),
             Effect::Open(path) => jobs.loader.open(e, path, Destination::File(0)),
             Effect::Reload(path) if e.doc().image.is_some() && e.doc().stamp.is_some() => {
                 let id = e.doc().id;
@@ -833,114 +717,7 @@ pub fn run_display(
         if !e.picture_busy && e.saving.is_none() && e.loading.is_none() {
             repaint |= polling.tick(&mut e);
         }
-        let event = jobs.file.receive();
-        if let Some(FileEvent::Progress(done, total)) = event {
-            e.status = format!(
-                "Copying {} of {}   Esc to cancel",
-                crate::file_ops::describe_bytes(done),
-                crate::file_ops::describe_bytes(total)
-            );
-            repaint = true
-        }
-        if let Some(FileEvent::Done(results, cancelled)) = event {
-            e.file_work = false;
-            jobs.file.cancel();
-            let mut refresh = vec![];
-            let mut last = None;
-            let mut error = None;
-            let deletion = delete_report(&results);
-            let mut done = 0;
-            let mut verb = "Updated";
-            for (op, result) in results {
-                use crate::browser::Operation;
-                verb = match op {
-                    Operation::Move(..) => "Moved",
-                    Operation::Copy(..) | Operation::Duplicate(_) => "Copied",
-                    Operation::Delete(_) => "Deleted",
-                    Operation::Rename(..) => "Renamed",
-                    _ => "Created",
-                };
-                match result {
-                    Ok(path) => {
-                        done += 1;
-                        if matches!(op, Operation::Move(..))
-                            && e.explorer.clip.as_ref().is_some_and(|(_, cut)| *cut)
-                        {
-                            e.explorer.clip = None;
-                            e.explorer.files.clear()
-                        }
-                        for effect in e.file_op_done(op, path.clone()) {
-                            if !refresh.contains(&effect) {
-                                refresh.push(effect)
-                            }
-                        }
-                        last = Some(path)
-                    }
-                    Err(err) => error = Some(err),
-                }
-            }
-            let naming = e.naming().is_some_and(|n| n.busy);
-            let mut name_status = None;
-            if naming {
-                let gone = error
-                    .as_ref()
-                    .is_some_and(|err| err.kind() == io::ErrorKind::NotFound);
-                let refusal = error.as_ref().map(|err| match err.kind() {
-                    io::ErrorKind::AlreadyExists => "That name is taken".to_string(),
-                    io::ErrorKind::NotFound => {
-                        "File is no longer there — nothing was renamed".to_string()
-                    }
-                    _ => format!("Could not change name: {err}"),
-                });
-                e.name_finished(refusal.as_deref(), gone);
-                name_status = refusal.or_else(|| {
-                    last.as_ref().map(|path| {
-                        let name = path.file_name().unwrap_or_default().to_string_lossy();
-                        if verb == "Renamed" {
-                            format!("Renamed to {name}")
-                        } else {
-                            format!("Created {name}")
-                        }
-                    })
-                });
-            }
-            apply(&mut e, refresh, &mut jobs);
-            if let Some(path) = &last
-                && let Some(t) = &mut e.explorer.panel
-            {
-                t.reveal(path)
-            }
-            if let Some(f) = e.doc().folder.as_ref()
-                && (!naming || f.naming.is_none())
-            {
-                let dir = f.dir.clone();
-                let focused = e.explorer.focused;
-                folder::open(&mut e, dir, crate::folder::Visit::Refresh);
-                e.explorer.focused = focused;
-                if let Some(path) = &last
-                    && let Some(f) = e.doc_mut().folder.as_mut()
-                    && path.exists()
-                {
-                    f.reveal(path);
-                    e.ensure_visible()
-                }
-            }
-            if cancelled {
-                e.status = "Cancelled".into()
-            } else if let Some(note) = name_status {
-                e.status = note;
-            } else if let Some(report) = deletion {
-                match report {
-                    Ok(message) => e.status = message,
-                    Err(message) => e.error(message),
-                }
-            } else if let Some(err) = error {
-                e.error(format!("File operation failed: {err}"))
-            } else if e.doc().folder.is_some() {
-                e.status = format!("{verb} {done} item(s)")
-            }
-            repaint = true;
-        }
+        repaint |= file_batch::tick(&mut e, &mut jobs);
         repaint |= jobs.location.tick(&mut e);
         repaint |= jobs.follow.tick(&mut e);
         repaint |= jobs.thumbs.tick(&mut e);

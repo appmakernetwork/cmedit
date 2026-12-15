@@ -252,7 +252,7 @@ fn deletions(t: &mut Checks) {
             .collect::<Vec<_>>(),
         [path("sub2/c.hs")],
     );
-    use super::super::delete_report;
+    use super::super::file_batch::delete_report;
     let good = |s: &str| (Operation::Delete(s.into()), Ok(s.into()));
     let bad = |s: &str, k: io::ErrorKind| (Operation::Delete(s.into()), Err(io::Error::from(k)));
     t.eq(
