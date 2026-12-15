@@ -148,6 +148,57 @@ fn optional_graphics_uses_resident_rows_and_falls_back_on_silent_terminals() {
     assert!(e.config.set("text-render", "invalid").is_err())
 }
 #[test]
+fn diagnostics_decorate_the_selection_and_every_cell_of_a_wide_glyph() {
+    use cmedit_rs::{
+        lint::{Diagnostic, Severity, Tool},
+        render::Style,
+    };
+    let mut e = editor("abc\n界xy\n");
+    e.config.numbers = true;
+    e.issues.attached = vec![Diagnostic {
+        tool: Tool::Ruff,
+        pos: Pos::new(1, 0),
+        span: (0, 2),
+        severity: Severity::Warning,
+        code: "W".into(),
+        message: "warning".into(),
+    }];
+    let mut s = Screen::default();
+    let l = e.layout();
+    draw(&e, &mut s);
+    let line = (l.top + 1) * s.cols;
+    assert_eq!(s.cells[line].style, Style::GutterIssue(Severity::Warning));
+    e.doc_mut().select(Pos::new(1, 0), Pos::new(1, 1));
+    draw(&e, &mut s);
+    assert_eq!(s.cells[line].style, Style::ActiveNumber);
+    let text = line + l.left;
+    let Style::Issue(Severity::Warning, base) = s.cells[text].style else {
+        panic!("lost underline")
+    };
+    assert_eq!((base.fg, base.bg), (16, 5));
+    assert_eq!(s.cells[text + 1].style, s.cells[text].style);
+    assert!(matches!(s.cells[text + 2].style, Style::Issue(Severity::Warning, p) if p.bg == 0));
+    assert_eq!(s.cells[text + 3].style, Style::Text);
+
+    let mut r = Renderer::default();
+    for reply in ["", "P>|MysteryTerm", "_Gi=31;OK"] {
+        e.update(Key::Reply(reply.into()));
+        r.invalidate();
+        let out = r.frame(&e);
+        assert!(out.contains("\x1b[0;4;97;44m界"));
+        assert!(!out.contains("4:3") && !out.contains(";58:"));
+    }
+    e.update(Key::Reply("P>|WezTerm 1.0".into()));
+    let out = r.frame(&e);
+    assert!(out.contains("\x1b[0;4:3;97;44;58:5:3m界"));
+    assert!(out.contains("\x1b[0;4:3;58:5:3mx"));
+    e.config.theme = "graphite".into();
+    assert!(r.frame(&e).contains(";58:2::204:167:0m界"));
+    e.issues.attached.clear();
+    assert!(!r.frame(&e).contains(";58:"));
+}
+
+#[test]
 fn a_late_palette_update_repaints_text_and_menus_only_for_terminal_themes() {
     let mut e = editor("line one\nline two");
     e.config.graphics = true;

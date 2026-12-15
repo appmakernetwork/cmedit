@@ -23,13 +23,6 @@ fn pixel(v: i64) -> i32 {
 fn rgb([r, g, b]: [u8; 3]) -> Color {
     [r, g, b, 255]
 }
-fn diagnostic(severity: Severity) -> Color {
-    match severity {
-        Severity::Error => [240, 75, 82, 255],
-        Severity::Warning => [230, 165, 45, 255],
-        Severity::Info => [84, 150, 245, 255],
-    }
-}
 pub(super) fn guides(e: &Editor, v: View<'_>, s: &mut Screen) {
     let l = e.layout();
     if l.hbar {
@@ -275,19 +268,13 @@ impl Painter {
                 slant: false,
             };
             let mut x = gut - pad;
-            let c = k
-                .issues
-                .iter()
-                .map(|v| v.0)
-                .min()
-                .map(diagnostic)
-                .unwrap_or_else(|| {
-                    color(if active {
-                        Style::ActiveNumber
-                    } else {
-                        Style::Gutter
-                    })
-                });
+            let c = color(if active {
+                Style::ActiveNumber
+            } else if let Some(level) = k.issues.iter().map(|v| v.0).min() {
+                Style::GutterIssue(level)
+            } else {
+                Style::Gutter
+            });
             for digit in number.to_string().chars().rev() {
                 let f = faces.face(4);
                 x -= (f.advance(f.glyph(digit).unwrap_or(0)) * size as f32).round() as i32;
@@ -357,17 +344,20 @@ impl Painter {
                 }
             }
             let y = (baseline + (base as i32 / 7).max(2)).min(h - stroke - 2);
-            for (x, severity) in spans.into_iter().enumerate() {
-                if let Some(severity) = severity {
-                    fill(
+            let mut x = 0;
+            for run in spans.chunk_by(|a, b| a == b) {
+                let end = x + run.len();
+                if let Some(level) = run[0] {
+                    super::strips::undercurl(
                         &mut out,
-                        x as i32,
-                        y + [0, 1, 2, 1][x % 4],
-                        1,
-                        stroke,
-                        diagnostic(severity),
-                    )
+                        x..end,
+                        (base * 0.6).round() as usize,
+                        y.max(0) as usize,
+                        m.stroke,
+                        k.theme.diagnostic_color(level),
+                    );
                 }
+                x = end;
             }
         }
         if let Some((x, width)) = k.cursor {

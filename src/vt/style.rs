@@ -50,12 +50,20 @@ impl Paint {
         }
     }
     pub fn sgr(self, out: &mut String) {
+        self.sgr_with(out, false, 0)
+    }
+    pub(crate) fn sgr_with(self, out: &mut String, undercurl: bool, color: u32) {
         out.push_str("\x1b[0");
+        let underline = if undercurl && self.flags & CURL != 0 {
+            ";4:3"
+        } else {
+            ";4"
+        };
         for (mask, value) in [
             (BOLD, ";1"),
             (DIM, ";2"),
             (ITALIC, ";3"),
-            (UNDERLINE | CURL, ";4"),
+            (UNDERLINE | CURL, underline),
             (BLINK, ";5"),
             (REVERSE, ";7"),
             (HIDDEN, ";8"),
@@ -67,6 +75,14 @@ impl Paint {
         }
         emit(out, true, self.fg);
         emit(out, false, self.bg);
+        if undercurl && color != 0 {
+            if color >= TRUE {
+                let [_, r, g, b] = color.to_be_bytes();
+                let _ = write!(out, ";58:2::{r}:{g}:{b}");
+            } else {
+                let _ = write!(out, ";58:5:{}", color - 1);
+            }
+        }
         out.push('m')
     }
     pub(super) fn apply(&mut self, raw: &str) {

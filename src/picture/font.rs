@@ -17,6 +17,53 @@ pub(crate) struct Font {
     face: Arc<Face>,
     size: RefCell<Option<(u32, Option<Size>)>>,
 }
+
+/// The line decoration positions and the glyph origin share a baseline.
+#[derive(Clone, Copy)]
+pub(crate) struct CellMetrics {
+    size: f32,
+    base: f32,
+    pub underline: usize,
+    pub strike: usize,
+    pub stroke: usize,
+}
+
+impl CellMetrics {
+    pub(crate) fn new(face: &Face, w: usize, h: usize, mono: bool) -> Self {
+        let asc = face.metrics.ascent.max(0.5);
+        let desc = (-face.metrics.descent).max(0.);
+        let size = if mono {
+            let step = face
+                .glyph('M')
+                .map(|g| face.advance(g))
+                .filter(|&a| a > 0.1)
+                .unwrap_or(0.6);
+            (h as f32 / (asc + desc).max(1.))
+                .min(w as f32 / step)
+                .floor()
+                .max(1.)
+        } else {
+            (h as f32 * 0.8).round().min(2. * w as f32).max(1.)
+        };
+        let base = ((h as f32 + (asc - desc) * size) * 0.5)
+            .round_ties_even()
+            .clamp(0., h.saturating_sub(1) as f32);
+        let stroke = (h as f32 / 14.).round_ties_even().clamp(1., 2.) as usize;
+        let last = h.saturating_sub(stroke);
+        let underline =
+            (base as usize + (desc * size * 0.45).round_ties_even().max(1.) as usize).min(last);
+        let strike = (base as usize)
+            .saturating_sub((asc * size * 0.36).round_ties_even() as usize)
+            .min(last);
+        Self {
+            size,
+            base,
+            underline,
+            strike,
+            stroke,
+        }
+    }
+}
 impl Font {
     pub(crate) fn fine(bold: bool) -> Self {
         let id = font::text::style(false, bold, false);
@@ -150,17 +197,8 @@ impl Font {
     // rasterisation. Cropping a glyph mask first loses the outer strokes.
     pub(crate) fn cell(&self, canvas: &mut Canvas<'_>, c: char, mono: bool) {
         let (w, h) = (canvas.w as f32, canvas.h as f32);
-        let metrics = &self.face.metrics;
-        let asc = metrics.ascent.max(0.5);
-        let desc = (-metrics.descent).max(0.);
+        let CellMetrics { size, base, .. } = CellMetrics::new(&self.face, canvas.w, canvas.h, mono);
         let advance = self.face.advance(self.id(c));
-        let size = if mono {
-            let step = self.face.advance(self.id('M')).max(0.1);
-            (h / (asc + desc).max(1.)).min(w / step).floor().max(1.)
-        } else {
-            (h * 0.8).round().min(2. * w).max(1.)
-        };
-        let base = ((h + (asc - desc) * size) * 0.5).round_ties_even();
         let mut edges = Vec::new();
         self.outline(
             self.id(c),

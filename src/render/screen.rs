@@ -21,7 +21,7 @@ pub enum Style {
     Hot,
     Focus,
     Gutter,
-    GutterIssue,
+    GutterIssue(crate::lint::Severity),
     ActiveNumber,
     Selected,
     Border,
@@ -41,7 +41,7 @@ pub enum Style {
     Find,
     Marker,
     Error,
-    Issue(crate::lint::Severity),
+    Issue(crate::lint::Severity, crate::vt::Paint),
     Badge(crate::folder::git::State),
     Terminal(crate::vt::Paint),
     Rich(crate::formats::Emphasis),
@@ -90,6 +90,7 @@ pub struct Screen {
     pub shape: Option<u8>,
     pub(super) theme: super::theme::Theme,
     pub(super) rep: bool,
+    pub(super) undercurl: bool,
     pub(super) can_scroll: bool,
     pub(super) scroll: Option<Scroll>,
     pub(super) vertical: Option<Bar>,
@@ -382,7 +383,10 @@ impl Screen {
     }
 
     pub(super) fn can_diff(&self, old: &Self) -> bool {
-        self.cols == old.cols && self.rows == old.rows && self.theme == old.theme
+        self.cols == old.cols
+            && self.rows == old.rows
+            && self.theme == old.theme
+            && self.undercurl == old.undercurl
     }
 
     pub fn emit(&self, previous: Option<&Self>, out: &mut String) {
@@ -442,7 +446,7 @@ impl Screen {
                             }
                         }
                         if current != Some(cell.style) {
-                            self.theme.emit(cell.style, out);
+                            self.theme.emit(cell.style, self.undercurl, out);
                             current = Some(cell.style);
                         }
                         out.push(cell.ch);

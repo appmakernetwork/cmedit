@@ -141,6 +141,9 @@ impl Theme {
             crate::lint::Severity::Info => p.info,
         }
     }
+    pub(super) fn diagnostic_color(&self, level: crate::lint::Severity) -> Rgb {
+        self.rgb(Style::Terminal(self.diagnostic(level))).0
+    }
 
     // The same paint reaches the VT emitter and the pixel compositor.
     pub(super) fn paint(&self, style: Style) -> Paint {
@@ -162,7 +165,11 @@ impl Theme {
         match style {
             Text => p.text,
             Gutter => p.gutter,
-            GutterIssue => p.gutter_issue,
+            GutterIssue(crate::lint::Severity::Error) => p.gutter_issue,
+            GutterIssue(_) => Paint {
+                fg: p.warning.fg,
+                ..p.gutter_issue
+            },
             ActiveNumber => p.active_number,
             Menu => p.menu,
             MenuDim => flagged(p.menu, DIM),
@@ -193,7 +200,7 @@ impl Theme {
                 flags: BOLD,
                 ..p.panel
             },
-            Issue(level) => flagged(ink(self.diagnostic(level)), vt::CURL),
+            Issue(_, base) => flagged(base, vt::CURL),
             Badge(state) => flagged(
                 ink(match state {
                     State::Untracked => p.info,
@@ -225,8 +232,13 @@ impl Theme {
             },
         }
     }
-    pub(super) fn emit(&self, style: Style, out: &mut std::string::String) {
-        self.paint(style).sgr(out)
+    pub(super) fn emit(&self, style: Style, undercurl: bool, out: &mut std::string::String) {
+        let color = if let Style::Issue(level, _) = style {
+            self.diagnostic(level).fg
+        } else {
+            0
+        };
+        self.paint(style).sgr_with(out, undercurl, color)
     }
 }
 

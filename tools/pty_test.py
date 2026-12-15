@@ -100,6 +100,13 @@ else:
         self.assertTrue(s.until(marker.exists,3),s.screen.text())
         pid=int(marker.read_text())
         self.send(b"x"+SAVE,"ruff: 1E 1W")
+        self.assertIn(b"\x1b[0;4m", s.received)
+        self.assertNotIn(b"4:3", s.received)
+        self.assertNotIn(b";58:", s.received)
+        before = len(s.received)
+        self.send(b"\x1bP>|Ghostty 1.3.1\x1b\\")
+        self.assertTrue(s.until(lambda: b"4:3;58:5:1m" in s.received[before:]
+                               and b"4:3;58:5:3m" in s.received[before:], 2))
         self.assertFalse((self.home/"flake-ran").exists())
         self.assertFalse(Path(f"/proc/{pid}").exists())
         self.assertEqual((self.home/"received").read_text(),"xfirst\nsecond")

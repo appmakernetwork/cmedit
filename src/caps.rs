@@ -48,6 +48,7 @@ pub struct Caps {
     fixed_pixels: bool,
     pub(crate) colors: TerminalColors,
     pub rep: bool,
+    pub(crate) undercurl: bool,
     pub scroll: bool,
     kitty: bool,
     zlib: bool,
@@ -117,6 +118,22 @@ impl Caps {
             self.extended_keys = true;
         }
         if let Some(v) = s.strip_prefix("P>|") {
+            // Keep colon SGR forms off unknown terminals. Some older
+            // parsers read 4:3 as underline followed by italic.
+            let name = v.to_ascii_lowercase();
+            self.undercurl |= [
+                "kitty",
+                "wezterm",
+                "ghostty",
+                "foot",
+                "iterm2",
+                "contour",
+                "vte",
+                "alacritty",
+                "cmedit",
+            ]
+            .iter()
+            .any(|supported| name.contains(supported));
             self.kitty_anim = v
                 .get(..5)
                 .is_some_and(|name| name.eq_ignore_ascii_case("kitty"));

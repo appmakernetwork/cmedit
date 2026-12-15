@@ -10,12 +10,41 @@ use crate::{
         scroll::{Axis, Bar},
     },
     formats::image::{Image, Mode},
-    picture::{font::Font, paint::Canvas},
+    picture::{
+        font::{CellMetrics, Font},
+        paint::Canvas,
+    },
 };
 use std::{collections::HashMap, fmt::Write};
 
 const MAX_BYTES: usize = 24 * 1024 * 1024;
 const MAX_ROWS: usize = 512;
+
+/// Draw one continuous anti-aliased wave in row coordinates. The phase
+/// does not restart at a diagnostic boundary, syntax change or selection.
+pub(super) fn undercurl(
+    dst: &mut Image,
+    span: std::ops::Range<usize>,
+    pitch: usize,
+    y: usize,
+    stroke: usize,
+    [r, g, b]: [u8; 3],
+) {
+    let omega = std::f64::consts::TAU / (pitch as f64 * 0.75).max(6.);
+    let amplitude = (dst.height as f64 * 0.075).clamp(1., 2.);
+    let radius = (stroke as f64 * 0.55).max(0.55) + 0.5;
+    let base = y.min(dst.height.saturating_sub(2)) as f64;
+    for x in span.start..span.end.min(dst.width) {
+        let cy = base + amplitude * (omega * x as f64).sin();
+        let lo = (cy - radius).ceil() as usize;
+        let hi = (cy + radius).floor() as usize;
+        for row in lo..(hi + 1).min(dst.height) {
+            let coverage = (radius - (row as f64 - cy).abs()).clamp(0., 1.);
+            let alpha = (coverage * 255.).round_ties_even() as u8;
+            Canvas::over(&mut dst.pixels[row * dst.width + x], [r, g, b, alpha]);
+        }
+    }
+}
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Role {
     Text,
@@ -226,6 +255,7 @@ impl Strips {
         let (cw, ch) = (key.w, key.h);
         let mut img = empty(cw * row.len(), ch);
         let mut file = None;
+        let mut decorations = None;
         let mut covered = 0;
         let horizontal = row
             .iter()
@@ -276,8 +306,6 @@ impl Strips {
             }
             let bold = flags & crate::vt::BOLD != 0;
             let italic = flags & crate::vt::ITALIC != 0;
-            let underline = flags & (crate::vt::UNDERLINE | crate::vt::CURL) != 0;
-            let strike = flags & crate::vt::STRIKE != 0;
             let face = style(
                 key.role.mono() && file.is_none(),
                 bold || file == Some(true),
@@ -313,14 +341,48 @@ impl Strips {
                 } else {
                     dst.fill([bg[0], bg[1], bg[2], 255])
                 }
-                if underline && y + 2 == ch || strike && y == ch / 2 {
-                    dst.fill([fg[0], fg[1], fg[2], 255]);
-                }
-                if key.caret.is_some_and(|(at, _)| at == x) {
-                    let overwrite = key.caret.unwrap().1;
-                    if !overwrite || y + 2 >= ch {
-                        dst[..if overwrite { w } else { 2 }].fill([fg[0], fg[1], fg[2], 255])
+            }
+            if flags & (crate::vt::UNDERLINE | crate::vt::CURL | crate::vt::STRIKE) != 0 {
+                let metrics = decorations.get_or_insert_with(|| {
+                    let mono = key.role.mono();
+                    let face = self.faces.face(if mono { 8 } else { 0 });
+                    CellMetrics::new(face, cw, ch, mono)
+                });
+                let mut line = |y: usize| {
+                    for row in y..(y + metrics.stroke).min(ch) {
+                        let i = row * img.width + x * cw;
+                        img.pixels[i..i + w].fill([fg[0], fg[1], fg[2], 255]);
                     }
+                };
+                if flags & crate::vt::STRIKE != 0 {
+                    line(metrics.strike);
+                }
+                if flags & crate::vt::CURL != 0 {
+                    let ink = if let Style::Issue(level, _) = c.style {
+                        key.theme.diagnostic_color(level)
+                    } else {
+                        fg
+                    };
+                    undercurl(
+                        &mut img,
+                        x * cw..x * cw + w,
+                        cw,
+                        metrics.underline,
+                        metrics.stroke,
+                        ink,
+                    );
+                } else if flags & crate::vt::UNDERLINE != 0 {
+                    line(metrics.underline);
+                }
+            }
+            if let Some((at, overwrite)) = key.caret
+                && at == x
+            {
+                let top = if overwrite { ch.saturating_sub(2) } else { 0 };
+                for y in top..ch {
+                    let i = y * img.width + x * cw;
+                    let left = if overwrite { w } else { w.min(2) };
+                    img.pixels[i..i + left].fill([fg[0], fg[1], fg[2], 255]);
                 }
             }
         }
@@ -822,5 +884,53 @@ impl Strips {
         self.placed = next;
         self.evict(out);
         out.push_str(END)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lint::Severity;
+
+    #[test]
+    fn a_raster_diagnostic_keeps_the_background_and_phase_across_cells() {
+        let theme = Theme::Midnight;
+        let mut fonts = Strips::default();
+        for (cw, ch) in [(4, 8), (9, 20), (12, 24), (20, 40)] {
+            let mut s = Screen::default();
+            s.reset(1, 8);
+            let selected = theme.paint(Style::Selected);
+            s.fill(0, 0, 8, ' ', Style::Selected);
+            s.fill(0, 1, 6, ' ', Style::Issue(Severity::Warning, selected));
+            let key = Key {
+                role: Role::Text,
+                theme,
+                w: cw,
+                h: ch,
+                caret: None,
+            };
+            let actual = fonts.raster(key, &s.cells);
+            let [r, g, b] = theme.rgb(Style::Selected).1;
+            let bg = [r, g, b, 255];
+            let mut expected = empty(cw * 8, ch);
+            expected.pixels.fill(bg);
+            let m = CellMetrics::new(fonts.faces.face(4), cw, ch, true);
+            undercurl(
+                &mut expected,
+                cw..7 * cw,
+                cw,
+                m.underline,
+                m.stroke,
+                [224, 175, 104],
+            );
+            assert_eq!(actual.pixels, expected.pixels);
+            let ink = actual
+                .pixels
+                .chunks_exact(actual.width)
+                .filter(|line| line.iter().any(|&p| p != bg))
+                .count();
+            assert!((2..=7).contains(&ink), "{cw}x{ch} height={ink}");
+            assert!(actual.pixels.iter().any(|p| p[0] > r && p[0] < 224));
+        }
     }
 }

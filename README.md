@@ -371,6 +371,11 @@ document through a shell command. Successful UTF-8 output replaces the input
 in one undo step. A failed command or a result for an older buffer leaves
 the current text intact.
 
+Diagnostics keep syntax and selection colours under the underline.
+Graphical text and supported terminals show a wave coloured by severity.
+Other terminals use a plain underline. The active line number keeps its
+highlight even when the line has a diagnostic.
+
 The Linux build recognises Ruff, Flake8, ESLint, Stylelint, Pyright and
 ShellCheck. Installed tools run against eligible named files after an idle
 interval or on save. Pyright is opt-in and runs on save. Set `lint = off`

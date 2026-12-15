@@ -52,6 +52,7 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) -> Vec<tiles::Ti
     let l = e.layout();
     s.reset(l.rows, l.cols);
     s.rep = e.caps.rep;
+    s.undercurl = e.caps.undercurl;
     // Hardware scrolling can move resident Kitty placements independently
     // of the strip cache. Only scroll the cell plane when it owns the view.
     s.can_scroll = e.caps.scroll && !e.graphics();
@@ -260,10 +261,10 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
         let issues = e.issues.at_line(i);
         let offset = d.row_x(row, v);
         if l.gutter > 0 && row.segment == 0 {
-            let style = if !issues.is_empty() {
-                Style::GutterIssue
-            } else if i == d.cursor.line {
+            let style = if i == d.cursor.line {
                 Style::ActiveNumber
+            } else if let Some(level) = issues.iter().map(|d| d.severity).min() {
+                Style::GutterIssue(level)
             } else {
                 Style::Gutter
             };
@@ -342,8 +343,6 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
                 Style::Selected
             } else if matches.peek().is_some_and(|span| span.start <= p.col) {
                 Style::Find
-            } else if let Some(level) = crate::editor::covering(issues, p.col) {
-                Style::Issue(level)
             } else if brackets.is_some_and(|(a, b)| p == a || p == b) {
                 Style::Bracket
             } else if let Some(span) = spans.first()
@@ -356,6 +355,12 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
                 tokens
                     .first()
                     .map_or(Style::Text, |run| s.theme.syntax(run.token))
+            };
+            // Apply diagnostics last so a selection, find match, bracket
+            // or syntax run keeps its own foreground and background.
+            let style = match crate::editor::covering(issues, p.col) {
+                Some(level) => Style::Issue(level, s.theme.paint(style)),
+                None => style,
             };
             let screen_x = l.left + x.saturating_sub(offset);
             if c == '\t' {
