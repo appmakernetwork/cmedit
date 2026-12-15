@@ -99,6 +99,20 @@ id	reason	observed
 5499	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
 5500	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
 5501	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
+5546	Rust caps the drawing at 1,024 layers; the reference accepts 2,000.	expected 2000, saw 1024
+5548	Placing a numbered layer directly does not advance the automatic badge counter.	expected 5, saw 1
+5556	Freehand paths keep distinct points even under half a display pixel apart.	expected 1, saw 2
+5557	The subpixel sample remains in the path after the next move.	expected 2, saw 3
+5565	C opens the colour dialog instead of cycling swatches.	expected [251, 140, 0, 255], saw [230, 40, 47, 255]
+5577	The text toolbar overflows small widths.	expected true, saw false
+5579	Done is first in Rust's text toolbar.	expected true, saw false
+5582	The text toolbar exceeds its allocation at the largest size.	expected true, saw false
+5656	Digit keys do not select annotation colours.	expected [253, 216, 53, 255], saw [230, 40, 47, 255]
+5684	The reduced text toolbar has no direct blue swatch.	expected [30, 136, 229, 255], saw [230, 40, 47, 255]
+5687	The colour well opens the dialog instead of recalling a custom swatch.	expected true, saw false
+5692	Middle press does not start a pan while editing a zoomed picture.	expected true, saw false
+5763	A fresh press after a lost release continues the old drag.	expected true, saw false
+5764	The stale drag consumes the next menu-bar press.	expected true, saw false
 6334	The aspect-locked resize dialog leaves zero width for validation on submit.	expected Some((1, 1)), saw Some((0, 50))
 6335	Negative height leaves width unchanged until validation.	expected Some((2, 1)), saw Some((100, -10))
 6336	A negative height is not clamped when linked fields refresh.	expected Some((1, 1)), saw Some((10, -10))

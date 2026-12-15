@@ -5530,58 +5530,58 @@ id	source	rust	assertion
 5529	test/ImageEncodeSpec.hs	encode	imgenc: jpeg q100 extreme checkerboard
 5530	test/ImageEncodeSpec.hs	encode	imgenc: jpeg q1 extreme checkerboard decodes
 5531	test/ImageEncodeSpec.hs	encode	imgenc: jpeg deterministic
-5532	test/ImageEditSpec.hs	-	anno: commits append, with fresh ids
-5533	test/ImageEditSpec.hs	-	anno: unsaved annotations are dirty
-5534	test/ImageEditSpec.hs	-	anno: an untouched picture is clean
-5535	test/ImageEditSpec.hs	-	anno: undo takes the last one back
-5536	test/ImageEditSpec.hs	-	anno: and keeps it for redo
-5537	test/ImageEditSpec.hs	-	anno: redo puts it back
-5538	test/ImageEditSpec.hs	-	anno: a new annotation clears the redo stack
-5539	test/ImageEditSpec.hs	-	anno: ids are never reused
-5540	test/ImageEditSpec.hs	-	anno: undo on nothing is Nothing
-5541	test/ImageEditSpec.hs	-	anno: every change moves the generation
-5542	test/ImageEditSpec.hs	-	anno: marking saved makes it clean
-5543	test/ImageEditSpec.hs	-	anno: and records that the file was written
-5544	test/ImageEditSpec.hs	-	anno: undoing past the saved point is dirty again
-5545	test/ImageEditSpec.hs	-	anno: an annotated picture is pinned
-5546	test/ImageEditSpec.hs	-	anno: a picture holds at most maxAnnotations
-5547	test/ImageEditSpec.hs	-	anno: one more is refused
-5548	test/ImageEditSpec.hs	-	anno: the next number is one past the highest
+5532	test/ImageEditSpec.hs	annotation	anno: commits append, with fresh ids
+5533	test/ImageEditSpec.hs	annotation	anno: unsaved annotations are dirty
+5534	test/ImageEditSpec.hs	annotation	anno: an untouched picture is clean
+5535	test/ImageEditSpec.hs	annotation	anno: undo takes the last one back
+5536	test/ImageEditSpec.hs	annotation	anno: and keeps it for redo
+5537	test/ImageEditSpec.hs	annotation	anno: redo puts it back
+5538	test/ImageEditSpec.hs	annotation	anno: a new annotation clears the redo stack
+5539	test/ImageEditSpec.hs	annotation	anno: ids are never reused
+5540	test/ImageEditSpec.hs	annotation	anno: undo on nothing is Nothing
+5541	test/ImageEditSpec.hs	annotation	anno: every change moves the generation
+5542	test/ImageEditSpec.hs	annotation	anno: marking saved makes it clean
+5543	test/ImageEditSpec.hs	annotation	anno: and records that the file was written
+5544	test/ImageEditSpec.hs	annotation	anno: undoing past the saved point is dirty again
+5545	test/ImageEditSpec.hs	annotation	anno: an annotated picture is pinned
+5546	test/ImageEditSpec.hs	annotation	anno: a picture holds at most maxAnnotations
+5547	test/ImageEditSpec.hs	annotation	anno: one more is refused
+5548	test/ImageEditSpec.hs	annotation	anno: the next number is one past the highest
 5549	test/ImageEditSpec.hs	-	anno: Shift keeps an arrow to 45 degrees (horizontal)
 5550	test/ImageEditSpec.hs	-	anno: ... and diagonal
 5551	test/ImageEditSpec.hs	-	anno: Shift makes a square
 5552	test/ImageEditSpec.hs	-	anno: and keeps the drag's direction
 5553	test/ImageEditSpec.hs	-	anno: a click with the line tool draws nothing
 5554	test/ImageEditSpec.hs	-	anno: a real drag is a line
-5555	test/ImageEditSpec.hs	-	anno: blank text is not placed
-5556	test/ImageEditSpec.hs	-	anno: a pen ignores a sub-pixel wiggle
-5557	test/ImageEditSpec.hs	-	anno: and keeps a real move
+5555	test/ImageEditSpec.hs	annotation	anno: blank text is not placed
+5556	test/ImageEditSpec.hs	annotation	anno: a pen ignores a sub-pixel wiggle
+5557	test/ImageEditSpec.hs	annotation	anno: and keeps a real move
 5558	test/ImageEditSpec.hs	-	anno: sizes are in full-resolution picture pixels
-5559	test/ImageEditSpec.hs	-	anno: #rgb parses
-5560	test/ImageEditSpec.hs	-	anno: #rrggbb parses, any case
-5561	test/ImageEditSpec.hs	-	anno: junk is not a colour
-5562	test/ImageEditSpec.hs	-	anno: hex round-trips
+5559	test/ImageEditSpec.hs	picture_ui	anno: #rgb parses
+5560	test/ImageEditSpec.hs	picture_ui	anno: #rrggbb parses, any case
+5561	test/ImageEditSpec.hs	picture_ui	anno: junk is not a colour
+5562	test/ImageEditSpec.hs	picture_ui	anno: hex round-trips
 5563	test/ImageEditSpec.hs	-	anno: contrast on yellow is black
 5564	test/ImageEditSpec.hs	-	anno: contrast on blue is white
-5565	test/ImageEditSpec.hs	-	anno: c moves to the next swatch
+5565	test/ImageEditSpec.hs	picture_ui	anno: c moves to the next swatch
 5566	test/ImageEditSpec.hs	-	anno: and wraps backwards
-5567	test/ImageEditSpec.hs	-	anno: a custom colour becomes a swatch
-5568	test/ImageEditSpec.hs	-	anno: the size is clamped
-5569	test/ImageEditSpec.hs	-	anno: .png saves PNG
-5570	test/ImageEditSpec.hs	-	anno: .jpg/.jpeg save JPEG
-5571	test/ImageEditSpec.hs	-	anno: .gif does not save
+5567	test/ImageEditSpec.hs	picture_ui	anno: a custom colour becomes a swatch
+5568	test/ImageEditSpec.hs	picture_ui	anno: the size is clamped
+5569	test/ImageEditSpec.hs	annotation	anno: .png saves PNG
+5570	test/ImageEditSpec.hs	annotation	anno: .jpg/.jpeg save JPEG
+5571	test/ImageEditSpec.hs	annotation	anno: .gif does not save
 5572	test/ImageEditSpec.hs	-	anno: a bare name becomes a PNG
 5573	test/ImageEditSpec.hs	-	anno: another extension is refused
-5574	test/ImageEditSpec.hs	-	anno: tools have their letters
-5575	test/ImageEditSpec.hs	-	anno: the toolbar fits a wide bar
-5576	test/ImageEditSpec.hs	-	anno: ... an 80-column one
-5577	test/ImageEditSpec.hs	-	anno: ... and a narrow one
-5578	test/ImageEditSpec.hs	-	anno: a wide bar spells the tools out
-5579	test/ImageEditSpec.hs	-	anno: and ends in Done
-5580	test/ImageEditSpec.hs	-	anno: a 120-column terminal (a 119-cell bar) still spells the tools out
-5581	test/ImageEditSpec.hs	-	anno: ... with a custom colour too
-5582	test/ImageEditSpec.hs	-	anno: toolbar fits 119 cells (spelt out) and 79 cells even at the largest size
-5583	test/ImageEditSpec.hs	-	anno: a narrow bar keeps the original toolbar tools
+5574	test/ImageEditSpec.hs	annotation	anno: tools have their letters
+5575	test/ImageEditSpec.hs	picture_ui	anno: the toolbar fits a wide bar
+5576	test/ImageEditSpec.hs	picture_ui	anno: ... an 80-column one
+5577	test/ImageEditSpec.hs	picture_ui	anno: ... and a narrow one
+5578	test/ImageEditSpec.hs	picture_ui	anno: a wide bar spells the tools out
+5579	test/ImageEditSpec.hs	picture_ui	anno: and ends in Done
+5580	test/ImageEditSpec.hs	picture_ui	anno: a 120-column terminal (a 119-cell bar) still spells the tools out
+5581	test/ImageEditSpec.hs	picture_ui	anno: ... with a custom colour too
+5582	test/ImageEditSpec.hs	picture_ui	anno: toolbar fits 119 cells (spelt out) and 79 cells even at the largest size
+5583	test/ImageEditSpec.hs	picture_ui	anno: a narrow bar keeps the original toolbar tools
 5584	test/ImageEditSpec.hs	-	anno: the hit test agrees with the layout
 5585	test/ImageEditSpec.hs	-	anno: separators are not buttons
 5586	test/ImageEditSpec.hs	-	text card: first click selects, second expands, third collapses
@@ -5629,68 +5629,68 @@ id	source	rust	assertion
 5628	test/ImageEditSpec.hs	-	filters: reversed clipped rectangle averages without transparent red fringes
 5629	test/ImageEditSpec.hs	-	pixelate: blocks restart at the selection origin
 5630	test/ImageEditSpec.hs	-	palette: every tool is reachable, with no overlapping hit targets
-5631	test/ImageEditSpec.hs	-	anno: a filled box is painted
-5632	test/ImageEditSpec.hs	-	anno: outside it the picture is untouched
-5633	test/ImageEditSpec.hs	-	anno: the size is kept
-5634	test/ImageEditSpec.hs	-	anno: at half scale the box lands at half the place
-5635	test/ImageEditSpec.hs	-	anno: nothing to flatten is the picture itself
+5631	test/ImageEditSpec.hs	annotation	anno: a filled box is painted
+5632	test/ImageEditSpec.hs	annotation	anno: outside it the picture is untouched
+5633	test/ImageEditSpec.hs	annotation	anno: the size is kept
+5634	test/ImageEditSpec.hs	annotation	anno: at half scale the box lands at half the place
+5635	test/ImageEditSpec.hs	annotation	anno: nothing to flatten is the picture itself
 5636	test/ImageEditSpec.hs	-	anno: a base not indexed from 0 is refused
-5637	test/ImageEditSpec.hs	-	anno: ... as is a base of the wrong size
-5638	test/ImageEditSpec.hs	-	anno: ... or a size that would overflow
-5639	test/ImageEditSpec.hs	-	anno: without pixel graphics E does not edit the picture
-5640	test/ImageEditSpec.hs	-	anno: ... and says why
-5641	test/ImageEditSpec.hs	-	anno: ... and the menu has no Edit Image
-5642	test/ImageEditSpec.hs	-	anno: Copy Image is there on any terminal
-5643	test/ImageEditSpec.hs	-	anno: a picture has no Cut, Paste or Select All
-5644	test/ImageEditSpec.hs	-	anno: on a pixel terminal the menu offers it
-5645	test/ImageEditSpec.hs	-	anno: not in image edit mode until asked
-5646	test/ImageEditSpec.hs	-	anno: E turns it on
-5647	test/ImageEditSpec.hs	-	anno: the toolbar takes the row above the picture
-5648	test/ImageEditSpec.hs	-	anno: no toolbar row outside the mode
-5649	test/ImageEditSpec.hs	-	anno: the menu entry says how to leave
-5650	test/ImageEditSpec.hs	-	anno: the menu entry toggles it
-5651	test/ImageEditSpec.hs	-	anno: E leaves
-5652	test/ImageEditSpec.hs	-	anno: Esc leaves
+5637	test/ImageEditSpec.hs	annotation	anno: ... as is a base of the wrong size
+5638	test/ImageEditSpec.hs	annotation	anno: ... or a size that would overflow
+5639	test/ImageEditSpec.hs	picture_ui	anno: without pixel graphics E does not edit the picture
+5640	test/ImageEditSpec.hs	picture_ui	anno: ... and says why
+5641	test/ImageEditSpec.hs	picture_ui	anno: ... and the menu has no Edit Image
+5642	test/ImageEditSpec.hs	picture_ui	anno: Copy Image is there on any terminal
+5643	test/ImageEditSpec.hs	picture_ui	anno: a picture has no Cut, Paste or Select All
+5644	test/ImageEditSpec.hs	picture_ui	anno: on a pixel terminal the menu offers it
+5645	test/ImageEditSpec.hs	picture_ui	anno: not in image edit mode until asked
+5646	test/ImageEditSpec.hs	picture_ui	anno: E turns it on
+5647	test/ImageEditSpec.hs	picture_ui	anno: the toolbar takes the row above the picture
+5648	test/ImageEditSpec.hs	picture_ui	anno: no toolbar row outside the mode
+5649	test/ImageEditSpec.hs	picture_ui	anno: the menu entry says how to leave
+5650	test/ImageEditSpec.hs	picture_ui	anno: the menu entry toggles it
+5651	test/ImageEditSpec.hs	picture_ui	anno: E leaves
+5652	test/ImageEditSpec.hs	picture_ui	anno: Esc leaves
 5653	test/ImageEditSpec.hs	-	anno: the font is wanted once the mode shows
-5654	test/ImageEditSpec.hs	-	anno: a picture is not shown read-only where it can be edited
-5655	test/ImageEditSpec.hs	-	anno: R picks the box
-5656	test/ImageEditSpec.hs	-	anno: 3 picks the third colour
-5657	test/ImageEditSpec.hs	-	anno: ] grows the size
-5658	test/ImageEditSpec.hs	-	anno: F fills
-5659	test/ImageEditSpec.hs	-	anno: # asks for a colour
-5660	test/ImageEditSpec.hs	-	anno: a typed colour becomes current
-5661	test/ImageEditSpec.hs	-	anno: a bad colour keeps the dialog open
-5662	test/ImageEditSpec.hs	-	anno: a text file has no Edit Image
-5663	test/ImageEditSpec.hs	-	anno: a drag draws a box where it went (pixel reports)
-5664	test/ImageEditSpec.hs	-	anno: in the current colour
-5665	test/ImageEditSpec.hs	-	anno: drawing marks the picture modified
-5666	test/ImageEditSpec.hs	-	anno: no draft is left behind
-5667	test/ImageEditSpec.hs	-	anno: an annotated animation stands still
-5668	test/ImageEditSpec.hs	-	anno: Ctrl+Z takes it back
-5669	test/ImageEditSpec.hs	-	anno: back to the saved point is unmodified
-5670	test/ImageEditSpec.hs	-	anno: Ctrl+Y puts it back
-5671	test/ImageEditSpec.hs	-	anno: undo works outside the mode too
-5672	test/ImageEditSpec.hs	-	anno: a drag in progress is a draft
-5673	test/ImageEditSpec.hs	-	anno: Esc drops the drag, not the mode
-5674	test/ImageEditSpec.hs	-	anno: a cell report lands on the cell's centre
-5675	test/ImageEditSpec.hs	-	anno: a press beside the picture draws nothing
-5676	test/ImageEditSpec.hs	-	anno: numbers count up click by click
+5654	test/ImageEditSpec.hs	picture_ui	anno: a picture is not shown read-only where it can be edited
+5655	test/ImageEditSpec.hs	picture_ui	anno: R picks the box
+5656	test/ImageEditSpec.hs	picture_ui	anno: 3 picks the third colour
+5657	test/ImageEditSpec.hs	picture_ui	anno: ] grows the size
+5658	test/ImageEditSpec.hs	picture_ui	anno: F fills
+5659	test/ImageEditSpec.hs	picture_ui	anno: # asks for a colour
+5660	test/ImageEditSpec.hs	picture_ui	anno: a typed colour becomes current
+5661	test/ImageEditSpec.hs	picture_ui	anno: a bad colour keeps the dialog open
+5662	test/ImageEditSpec.hs	picture_ui	anno: a text file has no Edit Image
+5663	test/ImageEditSpec.hs	picture_ui	anno: a drag draws a box where it went (pixel reports)
+5664	test/ImageEditSpec.hs	picture_ui	anno: in the current colour
+5665	test/ImageEditSpec.hs	picture_ui	anno: drawing marks the picture modified
+5666	test/ImageEditSpec.hs	picture_ui	anno: no draft is left behind
+5667	test/ImageEditSpec.hs	picture_ui	anno: an annotated animation stands still
+5668	test/ImageEditSpec.hs	picture_ui	anno: Ctrl+Z takes it back
+5669	test/ImageEditSpec.hs	picture_ui	anno: back to the saved point is unmodified
+5670	test/ImageEditSpec.hs	picture_ui	anno: Ctrl+Y puts it back
+5671	test/ImageEditSpec.hs	picture_ui	anno: undo works outside the mode too
+5672	test/ImageEditSpec.hs	picture_ui	anno: a drag in progress is a draft
+5673	test/ImageEditSpec.hs	picture_ui	anno: Esc drops the drag, not the mode
+5674	test/ImageEditSpec.hs	picture_ui	anno: a cell report lands on the cell's centre
+5675	test/ImageEditSpec.hs	picture_ui	anno: a press beside the picture draws nothing
+5676	test/ImageEditSpec.hs	picture_ui	anno: numbers count up click by click
 5677	test/ImageEditSpec.hs	-	anno: no font, no text tool
-5678	test/ImageEditSpec.hs	-	anno: typing builds the message
-5679	test/ImageEditSpec.hs	-	anno: letters type rather than pick tools
-5680	test/ImageEditSpec.hs	-	anno: Enter places it
-5681	test/ImageEditSpec.hs	-	anno: Esc drops a message
-5682	test/ImageEditSpec.hs	-	anno: Ctrl+Z drops a message being typed
-5683	test/ImageEditSpec.hs	-	anno: clicking a tool picks it
-5684	test/ImageEditSpec.hs	-	anno: clicking a swatch picks it
-5685	test/ImageEditSpec.hs	-	anno: clicking Done leaves
-5686	test/ImageEditSpec.hs	-	anno: the # well opens the colour dialog
-5687	test/ImageEditSpec.hs	-	anno: ... and picks the custom colour once there is one
-5688	test/ImageEditSpec.hs	-	anno: ... and edits it when it is the current colour
-5689	test/ImageEditSpec.hs	-	anno: an annotated picture is not parked
-5690	test/ImageEditSpec.hs	-	anno: Ctrl+wheel zooms in image edit mode
-5691	test/ImageEditSpec.hs	-	anno: Ctrl+press on a zoomed picture draws, it does not pan
-5692	test/ImageEditSpec.hs	-	anno: the middle button pans a zoomed picture
+5678	test/ImageEditSpec.hs	picture_ui	anno: typing builds the message
+5679	test/ImageEditSpec.hs	picture_ui	anno: letters type rather than pick tools
+5680	test/ImageEditSpec.hs	picture_ui	anno: Enter places it
+5681	test/ImageEditSpec.hs	picture_ui	anno: Esc drops a message
+5682	test/ImageEditSpec.hs	picture_ui	anno: Ctrl+Z drops a message being typed
+5683	test/ImageEditSpec.hs	picture_ui	anno: clicking a tool picks it
+5684	test/ImageEditSpec.hs	picture_ui	anno: clicking a swatch picks it
+5685	test/ImageEditSpec.hs	picture_ui	anno: clicking Done leaves
+5686	test/ImageEditSpec.hs	picture_ui	anno: the # well opens the colour dialog
+5687	test/ImageEditSpec.hs	picture_ui	anno: ... and picks the custom colour once there is one
+5688	test/ImageEditSpec.hs	picture_ui	anno: ... and edits it when it is the current colour
+5689	test/ImageEditSpec.hs	picture_ui	anno: an annotated picture is not parked
+5690	test/ImageEditSpec.hs	picture_ui	anno: Ctrl+wheel zooms in image edit mode
+5691	test/ImageEditSpec.hs	picture_ui	anno: Ctrl+press on a zoomed picture draws, it does not pan
+5692	test/ImageEditSpec.hs	picture_ui	anno: the middle button pans a zoomed picture
 5693	test/ImageEditSpec.hs	-	anno: Ctrl+S on the original asks before replacing it
 5694	test/ImageEditSpec.hs	-	anno: ... with Cancel focused
 5695	test/ImageEditSpec.hs	-	anno: Enter there cancels
@@ -5720,16 +5720,16 @@ id	source	rust	assertion
 5719	test/ImageEditSpec.hs	-	anno: quitting asks about the unsaved picture
 5720	test/ImageEditSpec.hs	-	anno: saving it asks before replacing the original
 5721	test/ImageEditSpec.hs	-	anno: once written the quit goes on
-5722	test/ImageEditSpec.hs	-	anno: a DECRPM reply parses
-5723	test/ImageEditSpec.hs	-	anno: 'reset' means the terminal knows the mode
-5724	test/ImageEditSpec.hs	-	anno: 'not recognised' does not
-5725	test/ImageEditSpec.hs	-	anno: 'set' means it can be switched
-5726	test/ImageEditSpec.hs	-	anno: 'permanently reset' (4) cannot be switched on
-5727	test/ImageEditSpec.hs	-	anno: 'permanently set' (3) cannot be switched off either: unsupported
-5728	test/ImageEditSpec.hs	-	anno: a later 4 takes back an earlier 2
-5729	test/ImageEditSpec.hs	-	anno: another mode's reply changes nothing
-5730	test/ImageEditSpec.hs	-	anno: Esc just before a terminal reply stays Esc, and the reply a reply
-5731	test/ImageEditSpec.hs	-	anno: a mouse report carries no pixels until the driver adds them
+5722	test/ImageEditSpec.hs	input	anno: a DECRPM reply parses
+5723	test/ImageEditSpec.hs	input	anno: 'reset' means the terminal knows the mode
+5724	test/ImageEditSpec.hs	input	anno: 'not recognised' does not
+5725	test/ImageEditSpec.hs	input	anno: 'set' means it can be switched
+5726	test/ImageEditSpec.hs	input	anno: 'permanently reset' (4) cannot be switched on
+5727	test/ImageEditSpec.hs	input	anno: 'permanently set' (3) cannot be switched off either: unsupported
+5728	test/ImageEditSpec.hs	input	anno: a later 4 takes back an earlier 2
+5729	test/ImageEditSpec.hs	input	anno: another mode's reply changes nothing
+5730	test/ImageEditSpec.hs	input	anno: Esc just before a terminal reply stays Esc, and the reply a reply
+5731	test/ImageEditSpec.hs	input	anno: a mouse report carries no pixels until the driver adds them
 5732	test/ImageEditSpec.hs	-	token: Esc names the write it stops
 5733	test/ImageEditSpec.hs	-	token: a cancel for another request changes nothing
 5734	test/ImageEditSpec.hs	-	token: too late to cancel: the write goes on, and says so
@@ -5741,29 +5741,29 @@ id	source	rust	assertion
 5740	test/ImageEditSpec.hs	-	token: B's own result lands
 5741	test/ImageEditSpec.hs	-	token: a copy's stale result is dropped too
 5742	test/ImageEditSpec.hs	-	token: ... its own lands
-5743	test/ImageEditSpec.hs	-	pix: nothing asked: reports are cells
-5744	test/ImageEditSpec.hs	-	pix: switch on pending: an in-grid report is still cells
-5745	test/ImageEditSpec.hs	-	pix: ... one off the grid cannot be cells: pixels
-5746	test/ImageEditSpec.hs	-	pix: the DECRPM reply is the fence (and passes on)
-5747	test/ImageEditSpec.hs	-	pix: after it, reports are pixels
-5748	test/ImageEditSpec.hs	-	pix: switching off: still pixels until the terminal says so
-5749	test/ImageEditSpec.hs	-	pix: 'reset' ends it
-5750	test/ImageEditSpec.hs	-	pix: another mode's reply is not the fence
-5751	test/ImageEditSpec.hs	-	pix: no cell size, no conversion
-5752	test/ImageEditSpec.hs	-	pix: keys pass untouched
-5753	test/ImageEditSpec.hs	-	pix: the canvas is live in image edit mode
-5754	test/ImageEditSpec.hs	-	pix: not outside the mode
-5755	test/ImageEditSpec.hs	-	pix: not while a menu is open
-5756	test/ImageEditSpec.hs	-	pix: not while a dialog is up
-5757	test/ImageEditSpec.hs	-	drag: a release over the toolbar ends the drag
-5758	test/ImageEditSpec.hs	-	drag: ... and does not press the button under it
-5759	test/ImageEditSpec.hs	-	drag: motion over the toolbar is part of the drag
-5760	test/ImageEditSpec.hs	-	drag: (fixture) the explorer is open beside the picture
-5761	test/ImageEditSpec.hs	-	drag: into the explorer it is still the drag's
-5762	test/ImageEditSpec.hs	-	drag: released there, it ends there
-5763	test/ImageEditSpec.hs	-	drag: a press after a lost release finishes the stroke
-5764	test/ImageEditSpec.hs	-	drag: ... and is handled as usual (the menu bar opens a menu)
-5765	test/ImageEditSpec.hs	-	drag: the wheel waits for the drag
+5743	test/ImageEditSpec.hs	picture_ui	pix: nothing asked: reports are cells
+5744	test/ImageEditSpec.hs	picture_ui	pix: switch on pending: an in-grid report is still cells
+5745	test/ImageEditSpec.hs	picture_ui	pix: ... one off the grid cannot be cells: pixels
+5746	test/ImageEditSpec.hs	picture_ui	pix: the DECRPM reply is the fence (and passes on)
+5747	test/ImageEditSpec.hs	picture_ui	pix: after it, reports are pixels
+5748	test/ImageEditSpec.hs	picture_ui	pix: switching off: still pixels until the terminal says so
+5749	test/ImageEditSpec.hs	picture_ui	pix: 'reset' ends it
+5750	test/ImageEditSpec.hs	picture_ui	pix: another mode's reply is not the fence
+5751	test/ImageEditSpec.hs	picture_ui	pix: no cell size, no conversion
+5752	test/ImageEditSpec.hs	picture_ui	pix: keys pass untouched
+5753	test/ImageEditSpec.hs	picture_ui	pix: the canvas is live in image edit mode
+5754	test/ImageEditSpec.hs	picture_ui	pix: not outside the mode
+5755	test/ImageEditSpec.hs	picture_ui	pix: not while a menu is open
+5756	test/ImageEditSpec.hs	picture_ui	pix: not while a dialog is up
+5757	test/ImageEditSpec.hs	picture_ui	drag: a release over the toolbar ends the drag
+5758	test/ImageEditSpec.hs	picture_ui	drag: ... and does not press the button under it
+5759	test/ImageEditSpec.hs	picture_ui	drag: motion over the toolbar is part of the drag
+5760	test/ImageEditSpec.hs	picture_ui	drag: (fixture) the explorer is open beside the picture
+5761	test/ImageEditSpec.hs	picture_ui	drag: into the explorer it is still the drag's
+5762	test/ImageEditSpec.hs	picture_ui	drag: released there, it ends there
+5763	test/ImageEditSpec.hs	picture_ui	drag: a press after a lost release finishes the stroke
+5764	test/ImageEditSpec.hs	picture_ui	drag: ... and is handled as usual (the menu bar opens a menu)
+5765	test/ImageEditSpec.hs	picture_ui	drag: the wheel waits for the drag
 5766	test/ImageEditSpec.hs	-	pending: (fixture) the JPEG is drawn on
 5767	test/ImageEditSpec.hs	-	pending: quitting asks about the picture
 5768	test/ImageEditSpec.hs	-	pending: its save is refused while the full size is read

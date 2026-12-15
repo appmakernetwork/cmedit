@@ -26,7 +26,7 @@ pub(crate) fn load(e: &mut Editor, path: &str, s: &str) {
     d.path = Some(path.into());
     e.loaded(d)
 }
-pub(super) fn keys(e: &mut Editor, ks: impl IntoIterator<Item = Key>) {
+pub(crate) fn keys(e: &mut Editor, ks: impl IntoIterator<Item = Key>) {
     for k in ks {
         e.update(k);
     }

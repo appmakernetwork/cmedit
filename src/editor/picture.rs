@@ -127,7 +127,7 @@ impl Editor {
             Key::Char('{') => Size(-2),
             Key::Char('}') => Size(2),
             Key::Char('f' | 'F') => Fill,
-            Key::Char('c' | 'C') => Color,
+            Key::Char('c' | 'C' | '#') => Color,
             Key::Char('e' | 'E') => Done,
             Key::Char('g' | 'G') => {
                 let p = self.doc_mut().picture.as_mut()?;
@@ -448,7 +448,13 @@ impl Editor {
             if !dragging && !(origin..origin + view.min(full) * cell).contains(&v) {
                 return None;
             }
-            let pos = v as f64 + 0.5 - origin as f64 + (pan * cell) as f64;
+            // Cell reports already include half the cell (rounded down).
+            let centre = if self.raw_pixel.is_some() || cell % 2 == 1 {
+                0.5
+            } else {
+                0.
+            };
+            let pos = v as f64 + centre - origin as f64 + (pan * cell) as f64;
             let v = pos * n as f64 / (full * cell) as f64;
             Some(if clamp {
                 v.clamp(0., n as f64 - 0.001) as f32
@@ -834,12 +840,22 @@ impl Editor {
                 return self.begin_raster(Work::Resize(w, h));
             }
             Kind::PictureColor => {
-                let hex = d.value(0).trim().trim_start_matches('#');
-                if let Ok(rgb) = u32::from_str_radix(hex, 16)
-                    && hex.len() == 6
+                let text = d.value(0).trim();
+                let hex = text.strip_prefix('#').unwrap_or(text);
+                if matches!(hex.len(), 3 | 6)
+                    && hex.bytes().all(|b| b.is_ascii_hexdigit())
+                    && let Ok(rgb) = u32::from_str_radix(hex, 16)
                 {
                     let p = self.doc_mut().picture.as_mut().unwrap();
-                    p.style.color = [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255];
+                    let channel = |n| {
+                        if hex.len() == 3 {
+                            ((rgb >> (4 * n)) as u8 & 15) * 17
+                        } else {
+                            (rgb >> (8 * n)) as u8
+                        }
+                    };
+                    p.style.color = [channel(2), channel(1), channel(0), 255];
+                    p.panel.remember(p.style.color);
                     if let Some(s) = p.draft.as_mut() {
                         s.style = p.style;
                         p.overlay += 1
@@ -849,7 +865,7 @@ impl Editor {
                     self.status = p.style.hex()
                 } else {
                     self.dialog = Some(Dialog {
-                        note: "Enter six hex digits".into(),
+                        note: "Enter three or six hex digits".into(),
                         ..d
                     });
                 }

@@ -554,7 +554,7 @@ impl Picture {
         }
     }
     pub fn place(&mut self, shape: Shape) {
-        if shape.tool == Tool::Text && shape.text.is_empty() {
+        if shape.tool == Tool::Text && shape.text.trim().is_empty() {
             self.cancel();
             return;
         }
@@ -612,3 +612,7 @@ use transform::turn;
 #[cfg(test)]
 #[path = "../../tests/original/transform.rs"]
 pub(crate) mod original_transform;
+
+#[cfg(test)]
+#[path = "../../tests/original/annotation.rs"]
+pub(crate) mod original_annotation;

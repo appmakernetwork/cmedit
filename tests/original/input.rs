@@ -131,4 +131,35 @@ pub(super) fn run(t: &mut Checks) {
     e.update(Truncated("abc".into()));
     t.eq(2466, e.doc().buffer.line(0), "abc");
     t.ok(2467, e.status.contains("too large"));
+    pixel_probe(t);
+}
+
+fn pixel_probe(t: &mut Checks) {
+    use crate::caps::Caps;
+    let reply = |n| Key::Reply(format!("[?1016;{n}$y"));
+    t.eq(5722, packet(b"\x1b[?1016;2$y", 64), [reply(2)]);
+    for (i, (n, supported)) in [(2, true), (0, false), (1, true), (4, false), (3, false)]
+        .into_iter()
+        .enumerate()
+    {
+        let mut c = Caps::default();
+        c.receive(&format!("[?1016;{n}$y"));
+        t.eq(5723 + i, c.pixel_mode.is_some(), supported);
+    }
+    let mut c = Caps::default();
+    c.receive("[?1016;2$y");
+    c.receive("[?1016;4$y");
+    t.eq(5728, c.pixel_mode, None);
+    let mut c = Caps::default();
+    c.receive("[?2026;2$y");
+    t.eq(5729, format!("{c:?}"), format!("{:?}", Caps::default()));
+    t.eq(
+        5730,
+        packet(b"\x1b\x1b[?1016;1$y", 64),
+        [Key::Esc, reply(1)],
+    );
+    t.ok(
+        5731,
+        matches!(&packet(b"\x1b[<0;101;41M",64)[..],[Key::Mouse(m)] if m.x==100&&m.y==40),
+    );
 }
