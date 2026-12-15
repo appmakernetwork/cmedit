@@ -20,7 +20,7 @@ mod graphics;
 mod hints;
 pub use hints::hint_positions;
 #[cfg(test)]
-pub(crate) use hints::test_hints;
+pub(crate) use hints::{original_hint_bar, test_hints};
 mod image;
 pub(crate) use image::Playback;
 mod lifecycle;

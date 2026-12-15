@@ -200,3 +200,6 @@ pub(crate) fn run(t: &mut Checks) {
         (1..=2).all(|i| swap.contains(&format!("a=t,f=32,q=2,o=z,i={i},s=4,v=4,m=0;"))),
     );
 }
+pub(crate) fn image_placed(e: &crate::editor::Editor) -> bool {
+    super::Placement::active(e).is_some()
+}

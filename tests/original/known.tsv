@@ -276,6 +276,7 @@ id	reason	observed
 6367	The resize worker permits a height increase past 8×.	expected false, saw true
 6369	The resize worker permits a reduction past 256×.	expected true, saw false
 6370	Rust enforces different side and area limits and allows a 20,001-pixel strip.	expected true, saw false
+6445	The bookmark is added. Rust appends its line number to the status text.	expected "Bookmark added", saw "Bookmark added at line 1"
 6494	The panel checks the current job state and closes idle tabs directly. There is no separate PTY busy query on Close.	expected true, saw false
 6523	Tab numbers use spaces where Haskell places colons.	expected true, saw false
 6551	OSC 9 updates the status even when the receiving terminal has keyboard focus.	expected true, saw false

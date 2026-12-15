@@ -345,7 +345,7 @@ fn send(e: &mut Editor, m: Mouse) {
     e.caps.receive("[?1016;1$y");
     e.update(Key::Mouse(m));
 }
-fn point(e: &mut Editor, x: usize, y: usize, pressed: bool, drag: bool) {
+pub(crate) fn point(e: &mut Editor, x: usize, y: usize, pressed: bool, drag: bool) {
     let m = at(e, x, y, pressed, drag);
     send(e, m);
 }

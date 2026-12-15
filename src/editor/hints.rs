@@ -361,6 +361,41 @@ fn items(e: &Editor) -> Vec<Hint> {
         }
     } else if e.editing_picture() {
         let p = doc.picture.as_ref().unwrap();
+        use crate::picture::Tool;
+        if p.text.is_none()
+            && !p.cropping
+            && p.selected.is_none()
+            && matches!(
+                p.tool,
+                Tool::Pen
+                    | Tool::Marker
+                    | Tool::Line
+                    | Tool::Arrow
+                    | Tool::Rect
+                    | Tool::Oval
+                    | Tool::Number
+            )
+        {
+            items.extend([
+                inert("drag", "Draw"),
+                key("Tab", "Tools", Tab),
+                inert("PMLAROTNSH", "Tool"),
+                key("X", "Crop", Char('x')),
+                key("C", "Colour", Char('c')),
+                inert("wheel", "Size"),
+                inert("^wheel", "Zoom"),
+                key("F", "Fill", Char('f')),
+                undo(),
+                save(),
+                key("E", "Done", Char('e')),
+                copy(),
+                key("^Y", "Redo", Ctrl('y')),
+                key("0", "Fit", Char('0')),
+                quit(),
+                menu(),
+            ]);
+            return items;
+        }
         let primary = if p.text.is_some() {
             key("Enter", "Place", Enter)
         } else if p.cropping {
@@ -415,23 +450,30 @@ fn items(e: &Editor) -> Vec<Hint> {
         }
     } else if let Some(img) = &doc.image {
         let pixels = e.image_protocol().is_some();
+        if pixels && !e.config.readonly {
+            items.push(key("E", "Edit", Char('e')));
+        }
+        let mode = if pixels {
+            img.mode.next(true).hint()
+        } else {
+            "ASCII/Colour"
+        };
+        items.extend([key("a", mode, Char('a')), key("^C", "CopyImage", Ctrl('c'))]);
+        if doc.modified() {
+            items.push(save());
+        }
         items.extend([
-            key("a", img.mode.next(pixels).hint(), Char('a')),
-            if pixels && !e.config.readonly {
-                key("E", "Edit", Char('e'))
-            } else {
-                key("w", "Width", Char('w'))
-            },
-            key("0", "Fit", Char('0')),
-            key("+", "Zoom In", Char('+')),
-            key("-", "Zoom Out", Char('-')),
             open(),
             close(),
             quit(),
             menu(),
-            key("^C", "CopyImage", Ctrl('c')),
-            mark(),
+            inert("+-", "Zoom"),
+            key("0", "Fit", Char('0')),
+            key("F2", "Mark", function(2)),
             next_mark(),
+            key("w", "Width", Char('w')),
+            key("+", "Zoom In", Char('+')),
+            key("-", "Zoom Out", Char('-')),
         ]);
     } else if doc.pager.is_some() {
         items.extend([
@@ -546,23 +588,29 @@ fn plain() -> [Hint; 9] {
 }
 
 fn layout(e: &Editor) -> impl Iterator<Item = (usize, usize, Hint)> + use<> {
-    let width = e.cols;
-    let mut x = 1;
     // Keep ordinary typing free of heap allocations for the footer.
     let items = items(e);
     let default = items.is_empty().then(plain);
-    items
-        .into_iter()
-        .chain(default.into_iter().flatten())
-        .map_while(move |h| {
-            if x >= width {
-                return None;
-            }
-            let start = x;
-            let size = width::cells(&h.key) + 1 + width::cells(&h.label);
-            x += size + 2;
-            Some((start, size.min(width - start), h))
-        })
+    fit(
+        e.cols,
+        items.into_iter().chain(default.into_iter().flatten()),
+    )
+}
+
+fn fit(
+    width: usize,
+    hints: impl Iterator<Item = Hint>,
+) -> impl Iterator<Item = (usize, usize, Hint)> {
+    let mut x = 1;
+    hints.map_while(move |h| {
+        if x >= width {
+            return None;
+        }
+        let start = x;
+        let size = width::cells(&h.key) + 1 + width::cells(&h.label);
+        x += size + 2;
+        Some((start, size.min(width - start), h))
+    })
 }
 
 pub fn hint_positions(e: &Editor) -> impl Iterator<Item = (usize, Text, Text)> + use<> {
@@ -596,12 +644,24 @@ impl Editor {
                 .is_none_or(|p| !p.dragging && p.panel.drag.is_none())
     }
     pub(super) fn hint_at(&self, col: usize) -> Option<Key> {
-        layout(self).find_map(|(x, w, h)| {
-            if (x..x + w).contains(&col) && x + width::cells(&h.key) <= self.cols {
-                h.action
-            } else {
-                None
-            }
-        })
+        hit(self.cols, col, layout(self))
     }
 }
+
+fn hit(
+    cols: usize,
+    col: usize,
+    mut entries: impl Iterator<Item = (usize, usize, Hint)>,
+) -> Option<Key> {
+    entries.find_map(|(x, w, h)| {
+        if (x..x + w).contains(&col) && x + width::cells(&h.key) <= cols {
+            h.action
+        } else {
+            None
+        }
+    })
+}
+
+#[cfg(test)]
+#[path = "../../tests/original/hint_bar.rs"]
+pub(crate) mod original_hint_bar;

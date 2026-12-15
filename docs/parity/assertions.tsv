@@ -6389,76 +6389,76 @@ id	source	rust	assertion
 6388	test/ImageTransformSpec.hs	-	cost resize exceeds flip on same size
 6389	test/ImageTransformSpec.hs	-	cost threshold positive
 6390	test/ImageTransformSpec.hs	-	cost overflow-safe on maxBound
-6391	test/HintBarSpec.hs	-	view: a picture opens in pixels on a pixel terminal
-6392	test/HintBarSpec.hs	-	view: a turns pixels into ASCII
-6393	test/HintBarSpec.hs	-	view: ... which the status line names
-6394	test/HintBarSpec.hs	-	view: ... and the overlay is neither wanted nor active
-6395	test/HintBarSpec.hs	-	view: a again is colour half-blocks, still no overlay
-6396	test/HintBarSpec.hs	-	view: a a third time is pixels again, the overlay back
-6397	test/HintBarSpec.hs	-	view: the status bar says which (IMAGE/pixels, IMAGE/ASCII, IMAGE/colour)
-6398	test/HintBarSpec.hs	-	view: sixel cycles the same way
-6399	test/HintBarSpec.hs	-	view: under pixels the cells are blank
-6400	test/HintBarSpec.hs	-	view: in ASCII the cells paint the picture
-6401	test/HintBarSpec.hs	-	view: in colour the cells paint the picture (half-blocks)
-6402	test/HintBarSpec.hs	-	view: a zoom drag over pixels draws no band in the cells
-6403	test/HintBarSpec.hs	-	view: ... in ASCII the cells draw it
-6404	test/HintBarSpec.hs	-	view: without pixels a picture opens as colour
-6405	test/HintBarSpec.hs	-	view: ... a toggles ASCII and colour, never pixels
-6406	test/HintBarSpec.hs	-	view: the cycle on its own
-6407	test/HintBarSpec.hs	-	view: the hint names what a turns it into (pixel terminal)
-6408	test/HintBarSpec.hs	-	view: ... and stays ASCII/Colour without pixels
-6409	test/HintBarSpec.hs	-	view: E is still offered in a cell view
-6410	test/HintBarSpec.hs	-	view: E from ASCII enters the mode in pixels
-6411	test/HintBarSpec.hs	-	view: ... with colour cells under a menu again, as when it opened
-6412	test/HintBarSpec.hs	-	view: ... and the picture stays in pixels after it
-6413	test/HintBarSpec.hs	-	view: the edit mode shows pixels whatever idPixels says
-6414	test/HintBarSpec.hs	-	view: a newly opened picture starts in pixels
-6415	test/HintBarSpec.hs	-	view: switching back finds the first still in ASCII
-6416	test/HintBarSpec.hs	-	view: native kitty animation needs no tick
-6417	test/HintBarSpec.hs	-	view: in ASCII the editor steps the animation
-6418	test/HintBarSpec.hs	-	view: back in pixels the terminal loops it again
-6419	test/HintBarSpec.hs	-	layout: entries start at column 1, key, space, label, two spaces
-6420	test/HintBarSpec.hs	-	layout: a wide key counts two cells, the arrows one
-6421	test/HintBarSpec.hs	-	layout: the row cuts the last entry to what shows
-6422	test/HintBarSpec.hs	-	layout: an entry starting past the edge is left out
-6423	test/HintBarSpec.hs	-	layout: a click inside an entry presses its key
-6424	test/HintBarSpec.hs	-	layout: the gaps, the inert entry and past the end press nothing
-6425	test/HintBarSpec.hs	-	layout: a cut key presses nothing (F1 of F10 would be the wrong key)
-6426	test/HintBarSpec.hs	-	layout: nothing past the drawn part of a cut entry
-6427	test/HintBarSpec.hs	-	layout: what is drawn is what the layout says, and what is pressed
-6428	test/HintBarSpec.hs	-	layout: the image view's bar as drawn
-6429	test/HintBarSpec.hs	-	layout: a narrow bar is cut at the edge, as before
-6430	test/HintBarSpec.hs	-	layout: ... the cut hint presses its key where it shows, nothing past the edge
-6431	test/HintBarSpec.hs	-	click: a (the view) does what a does
-6432	test/HintBarSpec.hs	-	click: ... and turns the picture to ASCII
-6433	test/HintBarSpec.hs	-	click: ^W Close closes the picture as Ctrl+W does
-6434	test/HintBarSpec.hs	-	click: E Edit enters image edit mode as E does
-6435	test/HintBarSpec.hs	-	click: F10 Menu opens the menu bar as F10 does
-6436	test/HintBarSpec.hs	-	click: ^O Open asks for the browser as Ctrl+O does
-6437	test/HintBarSpec.hs	-	click: ^C CopyImage copies as Ctrl+C does
-6438	test/HintBarSpec.hs	-	click: in a text file, ^G Go To opens the dialog
-6439	test/HintBarSpec.hs	-	click: ^Q Quit is Ctrl+Q
-6440	test/HintBarSpec.hs	-	click: E Done leaves the mode
-6441	test/HintBarSpec.hs	-	click: X Crop starts a frame as x does
-6442	test/HintBarSpec.hs	-	click: drag Draw does nothing
-6443	test/HintBarSpec.hs	-	click: PMLAROTN Tool does nothing (no tool is picked)
-6444	test/HintBarSpec.hs	-	click: [] Size does nothing
-6445	test/HintBarSpec.hs	-	click: a wide reader bar offers a working bookmark button
-6446	test/HintBarSpec.hs	-	click: the empty end of the row presses nothing
-6447	test/HintBarSpec.hs	-	click: a right press or a release presses nothing
-6448	test/HintBarSpec.hs	-	click: the search view's Esc Editor goes back to the editor
-6449	test/HintBarSpec.hs	-	click: ... A+C Case toggles the option as Alt+C does
-6450	test/HintBarSpec.hs	-	click: a hand over a hint, the arrow between and over inert ones
-6451	test/HintBarSpec.hs	-	click: with a menu open the bar takes no press
-6452	test/HintBarSpec.hs	-	click: ... a click on it closes the menu, as elsewhere, and closes no file
-6453	test/HintBarSpec.hs	-	click: ... and the pointer is the arrow
-6454	test/HintBarSpec.hs	-	click: with a dialog up the bar presses nothing
-6455	test/HintBarSpec.hs	-	drag: an edit stroke is under way
-6456	test/HintBarSpec.hs	-	drag: released over E Done, the stroke ends and the mode stays
-6457	test/HintBarSpec.hs	-	drag: released over ^Z Undo, the stroke is kept (no undo pressed)
-6458	test/HintBarSpec.hs	-	drag: the pointer over the bar mid-stroke is not a hand
-6459	test/HintBarSpec.hs	-	drag: a zoom box released over ^W Close zooms and closes nothing
-6460	test/HintBarSpec.hs	-	drag: a text selection released over ^V Paste ends, pasting nothing
+6391	test/HintBarSpec.hs	hint_bar	view: a picture opens in pixels on a pixel terminal
+6392	test/HintBarSpec.hs	hint_bar	view: a turns pixels into ASCII
+6393	test/HintBarSpec.hs	hint_bar	view: ... which the status line names
+6394	test/HintBarSpec.hs	hint_bar	view: ... and the overlay is neither wanted nor active
+6395	test/HintBarSpec.hs	hint_bar	view: a again is colour half-blocks, still no overlay
+6396	test/HintBarSpec.hs	hint_bar	view: a a third time is pixels again, the overlay back
+6397	test/HintBarSpec.hs	hint_bar	view: the status bar says which (IMAGE/pixels, IMAGE/ASCII, IMAGE/colour)
+6398	test/HintBarSpec.hs	hint_bar	view: sixel cycles the same way
+6399	test/HintBarSpec.hs	hint_bar	view: under pixels the cells are blank
+6400	test/HintBarSpec.hs	hint_bar	view: in ASCII the cells paint the picture
+6401	test/HintBarSpec.hs	hint_bar	view: in colour the cells paint the picture (half-blocks)
+6402	test/HintBarSpec.hs	hint_bar	view: a zoom drag over pixels draws no band in the cells
+6403	test/HintBarSpec.hs	hint_bar	view: ... in ASCII the cells draw it
+6404	test/HintBarSpec.hs	hint_bar	view: without pixels a picture opens as colour
+6405	test/HintBarSpec.hs	hint_bar	view: ... a toggles ASCII and colour, never pixels
+6406	test/HintBarSpec.hs	hint_bar	view: the cycle on its own
+6407	test/HintBarSpec.hs	hint_bar	view: the hint names what a turns it into (pixel terminal)
+6408	test/HintBarSpec.hs	hint_bar	view: ... and stays ASCII/Colour without pixels
+6409	test/HintBarSpec.hs	hint_bar	view: E is still offered in a cell view
+6410	test/HintBarSpec.hs	hint_bar	view: E from ASCII enters the mode in pixels
+6411	test/HintBarSpec.hs	hint_bar	view: ... with colour cells under a menu again, as when it opened
+6412	test/HintBarSpec.hs	hint_bar	view: ... and the picture stays in pixels after it
+6413	test/HintBarSpec.hs	hint_bar	view: the edit mode shows pixels whatever idPixels says
+6414	test/HintBarSpec.hs	hint_bar	view: a newly opened picture starts in pixels
+6415	test/HintBarSpec.hs	hint_bar	view: switching back finds the first still in ASCII
+6416	test/HintBarSpec.hs	hint_bar	view: native kitty animation needs no tick
+6417	test/HintBarSpec.hs	hint_bar	view: in ASCII the editor steps the animation
+6418	test/HintBarSpec.hs	hint_bar	view: back in pixels the terminal loops it again
+6419	test/HintBarSpec.hs	hint_bar	layout: entries start at column 1, key, space, label, two spaces
+6420	test/HintBarSpec.hs	hint_bar	layout: a wide key counts two cells, the arrows one
+6421	test/HintBarSpec.hs	hint_bar	layout: the row cuts the last entry to what shows
+6422	test/HintBarSpec.hs	hint_bar	layout: an entry starting past the edge is left out
+6423	test/HintBarSpec.hs	hint_bar	layout: a click inside an entry presses its key
+6424	test/HintBarSpec.hs	hint_bar	layout: the gaps, the inert entry and past the end press nothing
+6425	test/HintBarSpec.hs	hint_bar	layout: a cut key presses nothing (F1 of F10 would be the wrong key)
+6426	test/HintBarSpec.hs	hint_bar	layout: nothing past the drawn part of a cut entry
+6427	test/HintBarSpec.hs	hint_bar	layout: what is drawn is what the layout says, and what is pressed
+6428	test/HintBarSpec.hs	hint_bar	layout: the image view's bar as drawn
+6429	test/HintBarSpec.hs	hint_bar	layout: a narrow bar is cut at the edge, as before
+6430	test/HintBarSpec.hs	hint_bar	layout: ... the cut hint presses its key where it shows, nothing past the edge
+6431	test/HintBarSpec.hs	hint_bar	click: a (the view) does what a does
+6432	test/HintBarSpec.hs	hint_bar	click: ... and turns the picture to ASCII
+6433	test/HintBarSpec.hs	hint_bar	click: ^W Close closes the picture as Ctrl+W does
+6434	test/HintBarSpec.hs	hint_bar	click: E Edit enters image edit mode as E does
+6435	test/HintBarSpec.hs	hint_bar	click: F10 Menu opens the menu bar as F10 does
+6436	test/HintBarSpec.hs	hint_bar	click: ^O Open asks for the browser as Ctrl+O does
+6437	test/HintBarSpec.hs	hint_bar	click: ^C CopyImage copies as Ctrl+C does
+6438	test/HintBarSpec.hs	hint_bar	click: in a text file, ^G Go To opens the dialog
+6439	test/HintBarSpec.hs	hint_bar	click: ^Q Quit is Ctrl+Q
+6440	test/HintBarSpec.hs	hint_bar	click: E Done leaves the mode
+6441	test/HintBarSpec.hs	hint_bar	click: X Crop starts a frame as x does
+6442	test/HintBarSpec.hs	hint_bar	click: drag Draw does nothing
+6443	test/HintBarSpec.hs	hint_bar	click: PMLAROTN Tool does nothing (no tool is picked)
+6444	test/HintBarSpec.hs	hint_bar	click: [] Size does nothing
+6445	test/HintBarSpec.hs	hint_bar	click: a wide reader bar offers a working bookmark button
+6446	test/HintBarSpec.hs	hint_bar	click: the empty end of the row presses nothing
+6447	test/HintBarSpec.hs	hint_bar	click: a right press or a release presses nothing
+6448	test/HintBarSpec.hs	hint_bar	click: the search view's Esc Editor goes back to the editor
+6449	test/HintBarSpec.hs	hint_bar	click: ... A+C Case toggles the option as Alt+C does
+6450	test/HintBarSpec.hs	hint_bar	click: a hand over a hint, the arrow between and over inert ones
+6451	test/HintBarSpec.hs	hint_bar	click: with a menu open the bar takes no press
+6452	test/HintBarSpec.hs	hint_bar	click: ... a click on it closes the menu, as elsewhere, and closes no file
+6453	test/HintBarSpec.hs	hint_bar	click: ... and the pointer is the arrow
+6454	test/HintBarSpec.hs	hint_bar	click: with a dialog up the bar presses nothing
+6455	test/HintBarSpec.hs	hint_bar	drag: an edit stroke is under way
+6456	test/HintBarSpec.hs	hint_bar	drag: released over E Done, the stroke ends and the mode stays
+6457	test/HintBarSpec.hs	hint_bar	drag: released over ^Z Undo, the stroke is kept (no undo pressed)
+6458	test/HintBarSpec.hs	hint_bar	drag: the pointer over the bar mid-stroke is not a hand
+6459	test/HintBarSpec.hs	hint_bar	drag: a zoom box released over ^W Close zooms and closes nothing
+6460	test/HintBarSpec.hs	hint_bar	drag: a text selection released over ^V Paste ends, pasting nothing
 6461	test/TermPanelSpec.hs	panel	term: no panel, no rows
 6462	test/TermPanelSpec.hs	panel	term: the panel sits between the document and the status bar
 6463	test/TermPanelSpec.hs	panel	term: the document gives up the panel's rows

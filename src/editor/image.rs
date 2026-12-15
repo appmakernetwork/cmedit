@@ -33,7 +33,7 @@ impl Editor {
             return None;
         }
         let (protocol, cell_w, cell_h) = self.image_protocol()?;
-        if img.mode != Mode::Auto
+        if (img.mode != Mode::Auto && !self.editing_picture())
             || !self.graphical_ui() && (self.menu.is_some() || self.has_modal())
             || self.panel.visible
             || self.rows < 4
@@ -145,7 +145,12 @@ impl Editor {
             Key::Nav(Nav::Left, _) => img.x = img.x.saturating_sub(2),
             Key::Nav(Nav::PageDown, m) if !m.ctrl => img.y += h,
             Key::Nav(Nav::PageUp, m) if !m.ctrl => img.y = img.y.saturating_sub(h),
-            Key::Mouse(m) if m.y == 0 || m.x < l.sidebar || m.y + 1 == l.rows => return None,
+            Key::Mouse(m)
+                if (m.y == 0 || m.x < l.sidebar || m.y + 1 == l.rows)
+                    && (m.pressed || doc.image_drag.is_none()) =>
+            {
+                return None;
+            }
             Key::Mouse(m) if m.button == Button::WheelUp => img.y = img.y.saturating_sub(3),
             Key::Mouse(m) if m.button == Button::WheelDown => img.y += 3,
             Key::Mouse(m) if doc.picture.is_none() && (m.button == Button::Left || !m.pressed) => {
@@ -160,7 +165,14 @@ impl Editor {
                     } else if let Some((_, b)) = &mut doc.image_drag {
                         *b = point
                     }
-                } else if let Some((a, _)) = doc.image_drag.take() {
+                } else if let Some((a, last)) = doc.image_drag.take() {
+                    // Releasing in the footer completes the drag at its last
+                    // image position. The shortcut under it owns no press.
+                    let point = if m.y >= l.top + h || m.y < l.top || m.x < l.left {
+                        last
+                    } else {
+                        point
+                    };
                     let span = point - a;
                     if span.length() < 4. {
                         img.fit(0)
