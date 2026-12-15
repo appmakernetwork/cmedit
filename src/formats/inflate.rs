@@ -5,6 +5,8 @@ type Result<T> = std::result::Result<T, &'static str>;
 use std::borrow::Cow;
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 mod checksum;
+#[cfg(test)]
+mod parity;
 
 /// A consumer borrows chunks of an in-memory file or receives one
 /// bounded block at a time from the file driver.
@@ -95,7 +97,16 @@ impl<'a> Bits<'a> {
     }
 }
 
+// A twelve-bit prefix can determine two consecutive literals. Short
+// final reads, longer codes and all length/distance symbols continue
+// through the full canonical tables.
+const PREFIX_BITS: usize = 12;
+const PREFIX_SIZE: usize = 1 << PREFIX_BITS;
+type Pairs = [u32; PREFIX_SIZE];
+
 struct Huffman {
+    pairs: std::cell::OnceCell<Box<Pairs>>,
+    short_literals: bool,
     width: usize,
     table: Vec<u16>,
 }
@@ -137,7 +148,33 @@ impl Huffman {
                 }
             }
         }
-        Ok(Self { width, table })
+        Ok(Self {
+            width,
+            table,
+            pairs: Default::default(),
+            short_literals: lengths.iter().take(256).any(|&n| (1..=5).contains(&n)),
+        })
+    }
+    /// The low nibble counts bits consumed. Bit four says to discard
+    /// the second byte. Zero is reserved for the normal symbol decoder.
+    fn literals(&self) -> &Pairs {
+        self.pairs.get_or_init(|| {
+            let mut pairs = Box::new([0; PREFIX_SIZE]);
+            let mask = self.table.len() - 1;
+            for (prefix, slot) in pairs.iter_mut().enumerate() {
+                let first = self.table[prefix & mask] as usize;
+                let n = first & 15;
+                if !(1..(256 << 4)).contains(&first) || n > PREFIX_BITS {
+                    continue;
+                }
+                let second = self.table[(prefix >> n) & mask] as usize;
+                let both = (1..(256 << 4)).contains(&second) && n + (second & 15) <= PREFIX_BITS;
+                let used = n + usize::from(both) * (second & 15);
+                *slot = ((second >> 4) << 16 | (first >> 4) << 8 | usize::from(!both) << 4 | used)
+                    as u32;
+            }
+            pairs
+        })
     }
     #[inline]
     fn symbol(&self, input: &mut Bits<'_>) -> Result<usize> {
@@ -265,17 +302,53 @@ fn fast(
     trees: &(Huffman, Huffman),
     end: usize,
 ) -> Result<bool> {
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("bmi2") {
+        // SAFETY: the processor supports variable, independent shifts.
+        return unsafe { bmi2(input, out, trees, end) };
+    }
+    dispatch(input, out, trees, end)
+}
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "bmi2")]
+fn bmi2(
+    input: &mut Bits<'_>,
+    out: &mut Vec<u8>,
+    trees: &(Huffman, Huffman),
+    end: usize,
+) -> Result<bool> {
+    dispatch(input, out, trees, end)
+}
+#[inline(always)]
+fn dispatch(
+    input: &mut Bits<'_>,
+    out: &mut Vec<u8>,
+    trees: &(Huffman, Huffman),
+    end: usize,
+) -> Result<bool> {
+    if trees.0.short_literals {
+        decode::<true>(input, out, trees, end)
+    } else {
+        decode::<false>(input, out, trees, end)
+    }
+}
+#[inline(always)]
+fn decode<const PACK: bool>(
+    input: &mut Bits<'_>,
+    out: &mut Vec<u8>,
+    trees: &(Huffman, Huffman),
+    end: usize,
+) -> Result<bool> {
     let (lit, dist) = (&trees.0.table, &trees.1.table);
     let (lm, dm) = (lit.len() - 1, dist.len() - 1);
-    // A short code has the same entry for every high-bit suffix.
-    // Keep the common lookups inside a 2 KiB prefix of the table.
-    let small_mask = lm.min(1023);
+    let pairs = if PACK { Some(trees.0.literals()) } else { None };
+    let small_mask = lm.min(PREFIX_SIZE - 1);
     let mut word = input.word;
     let mut have = input.available;
     let mut bytes = input.tail();
     let initial = bytes.len();
     let mut done = false;
-    while out.len() <= end && bytes.len() >= 8 {
+    'decode: while out.len() <= end && bytes.len() >= 8 {
         // Load up to the last whole byte that fits. Lookahead in the
         // high bits overlaps the start of the next refill and is masked
         // off on exit. There are now 56..=63 usable bits.
@@ -283,12 +356,58 @@ fn fast(
         word |= u64::from_le_bytes(bytes[..8].try_into().unwrap()) << have;
         bytes = &bytes[n..];
         have |= 56;
-        let root = lit[word as usize & small_mask] as usize;
-        let e = if root == 0 || (root & 15) > 10 {
-            lit[word as usize & lm] as usize
-        } else {
-            root
-        };
+        // Nearly incompressible blocks often use eight bits per
+        // literal. Look up four candidates independently and commit
+        // only if all four have exactly that length.
+        if lm == 511 {
+            let b = word.to_le_bytes();
+            let codes = [
+                lit[b[0] as usize],
+                lit[b[1] as usize],
+                lit[b[2] as usize],
+                lit[b[3] as usize],
+            ];
+            if codes.iter().all(|v| *v & 0xf00f == 8) {
+                out.extend_from_slice(&codes.map(|v| (v >> 4) as u8));
+                word >>= 32;
+                have -= 32;
+                continue;
+            }
+        }
+        // Four lookups consume at most 48 of the 56 available bits
+        // and emit at most eight bytes. Refill before handling a match.
+        for i in 0..4 {
+            let bits = if let Some(pairs) = pairs {
+                let t = pairs[word as usize & (PREFIX_SIZE - 1)];
+                if t == 0 {
+                    0
+                } else {
+                    out.extend_from_slice(&((t >> 8) as u16).to_le_bytes());
+                    out.truncate(out.len() - ((t >> 4) & 1) as usize);
+                    (t & 15) as usize
+                }
+            } else {
+                let e = lit[word as usize & small_mask] as usize;
+                if !(1..4096).contains(&e) || e & 15 > PREFIX_BITS {
+                    0
+                } else {
+                    out.push((e >> 4) as u8);
+                    e & 15
+                }
+            };
+            if bits == 0 {
+                if i > 0 {
+                    continue 'decode;
+                }
+                break;
+            }
+            word >>= bits;
+            have -= bits;
+            if i == 3 {
+                continue 'decode;
+            }
+        }
+        let e = lit[word as usize & lm] as usize;
         if e == 0 {
             return Err("Invalid Huffman code");
         }
@@ -297,15 +416,6 @@ fn fast(
         let v = e >> 4;
         if v < 256 {
             out.push(v as u8);
-            for _ in 0..2 {
-                let pair = lit[word as usize & small_mask] as usize;
-                if !(1..4096).contains(&pair) || (pair & 15) > 10 {
-                    break;
-                }
-                out.push((pair >> 4) as u8);
-                word >>= pair & 15;
-                have -= pair & 15;
-            }
             continue;
         }
         if v == 256 {
@@ -334,7 +444,17 @@ fn fast(
             + (word as usize & ((1 << extra) - 1));
         word >>= extra;
         have -= extra;
-        repeat(out, distance, len)?;
+        let pos = out.len();
+        if len <= 8 && (8..=pos).contains(&distance) {
+            // The preceding eight bytes are all initialized, and the
+            // loop reserved at least 258 bytes of logical output space.
+            let src = pos - distance;
+            let bytes: [u8; 8] = out[src..src + 8].try_into().unwrap();
+            out.extend_from_slice(&bytes);
+            out.truncate(pos + len);
+        } else {
+            repeat(out, distance, len)?;
+        }
     }
     let used = initial - bytes.len();
     input.available = have;
@@ -343,19 +463,23 @@ fn fast(
     Ok(done)
 }
 
-fn compressed(
+fn compressed<const FAST: bool>(
     input: &mut Bits<'_>,
     out: &mut Vec<u8>,
     trees: &(Huffman, Huffman),
     window: &mut Window<'_>,
 ) -> Result<()> {
+    let block_start = window.remaining - out.len();
     loop {
         if out.len() >= window.threshold {
             window.deliver(out)?;
         }
         let max = window.remaining;
         let limit = max.min(window.threshold);
-        if limit - out.len() >= 258
+        // Avoid building a prefix table for tiny or empty blocks.
+        if FAST
+            && limit - out.len() >= 258
+            && (!trees.0.short_literals || block_start - (max - out.len()) >= 128)
             && input.tail().len() >= 8
             && fast(input, out, trees, limit - 258)?
         {
@@ -392,9 +516,9 @@ fn compressed(
 }
 
 pub fn raw(bytes: &[u8], max: usize) -> Result<Vec<u8>> {
-    inflate(&mut Bits::new(bytes), max, None, &|| false)
+    inflate::<true>(&mut Bits::new(bytes), max, None, &|| false)
 }
-fn inflate<'a>(
+fn inflate<'a, const FAST: bool>(
     input: &mut Bits<'_>,
     max: usize,
     emit: Option<&'a mut Consumer<'a>>,
@@ -441,7 +565,7 @@ fn inflate<'a>(
                     left -= n;
                 }
             }
-            1 => compressed(
+            1 => compressed::<FAST>(
                 input,
                 &mut out,
                 fixed_table.get_or_insert_with(fixed),
@@ -449,7 +573,7 @@ fn inflate<'a>(
             )?,
             2 => {
                 let trees = dynamic(input)?;
-                compressed(input, &mut out, &trees, &mut window)?
+                compressed::<FAST>(input, &mut out, &trees, &mut window)?
             }
             _ => return Err("Reserved DEFLATE block type"),
         }
@@ -542,8 +666,8 @@ pub(super) fn zlib_segments(
     };
     // A chunk CRC error stops the byte source. Report the original
     // failure instead of the secondary error from running out of bits.
-    let tail =
-        inflate(&mut input, size, Some(&mut accept), stop).map_err(|e| input.fault.unwrap_or(e))?;
+    let tail = inflate::<true>(&mut input, size, Some(&mut accept), stop)
+        .map_err(|e| input.fault.unwrap_or(e))?;
     accept(&tail)?;
     if seen != size {
         return Err("Incomplete PNG raster");
@@ -603,9 +727,19 @@ const fn crc_tables() -> [[u32; 256]; 8] {
     }
     t
 }
+pub(super) fn fast_crc() -> bool {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        std::is_x86_feature_detected!("pclmulqdq")
+    }
+    #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+    {
+        false
+    }
+}
 pub(crate) fn crc_update(crc: u32, data: &[u8]) -> u32 {
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    if data.len() >= 128 && std::is_x86_feature_detected!("pclmulqdq") {
+    if data.len() >= 128 && fast_crc() {
         // SAFETY: PCLMULQDQ and its SSE2 prerequisite are available.
         return unsafe { checksum::crc(crc, data) };
     }
@@ -642,6 +776,79 @@ pub(super) fn crc32_checked(data: &[u8], stop: &dyn Fn() -> bool) -> Result<u32>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn packed_literals_accept_only_complete_codes_in_the_prefix() {
+        let mut lengths = [0; 286];
+        for (i, n) in [1, 2, 3, 5, 7, 9, 12, 13, 14, 15].into_iter().enumerate() {
+            lengths[i] = n;
+        }
+        lengths[256] = 10;
+        lengths[285] = 11;
+        let h = Huffman::new(&lengths).unwrap();
+        for prefix in 0..PREFIX_SIZE {
+            let entry = h.literals()[prefix];
+            let mut bits = Bits::new(&[]);
+            bits.word = prefix as u64;
+            bits.available = PREFIX_BITS;
+            let mut want = Vec::new();
+            let mut used = 0;
+            for _ in 0..2 {
+                let Ok(v) = h.symbol(&mut bits) else {
+                    break;
+                };
+                if v >= 256 {
+                    break;
+                }
+                used = PREFIX_BITS - bits.available;
+                want.push(v as u8);
+            }
+            assert_eq!((entry & 15) as usize, used);
+            if want.is_empty() {
+                assert_eq!(entry, 0);
+            } else {
+                let got = ((entry >> 8) as u16).to_le_bytes();
+                assert_eq!(&got[..2 - ((entry >> 4) & 1) as usize], want);
+            }
+        }
+    }
+    #[test]
+    fn paired_and_single_symbol_paths_agree_on_boundaries_and_damage() {
+        // zlib, level 6, raw DEFLATE and Z_HUFFMAN_ONLY, "ABAABB"
+        // repeated 1,024 times. The two literal lengths are one and
+        // two bits. Exercise the literal path without LZ77 references.
+        let mut short = vec![5, 193, 1, 1, 0, 0, 0, 128, 144, 109, 249, 63, 42];
+        short.extend([82, 164, 72, 145, 34, 69, 138, 20, 41].repeat(128));
+        short.push(6);
+        let text = b"ABAABB".repeat(1024);
+        let pattern = b"abcdefghijklm01234567890".repeat(256);
+        let data = crate::formats::deflate::graphics(&pattern).unwrap();
+        let mut encoder = crate::formats::deflate::Zlib::default();
+        let mut fixed = encoder.feed(&pattern);
+        fixed.extend(encoder.finish());
+        for (bytes, expected) in [
+            (&short[..], &text),
+            (&data[2..data.len() - 4], &pattern),
+            (&fixed[2..fixed.len() - 4], &pattern),
+        ] {
+            let n = expected.len();
+            assert_eq!(raw(bytes, n).unwrap(), *expected);
+            assert!(raw(bytes, n - 1).is_err());
+            let compare = |src: &[u8], cap| {
+                let slow = inflate::<false>(&mut Bits::new(src), cap, None, &|| false);
+                assert_eq!(raw(src, cap).ok(), slow.ok(), "len {} cap {cap}", src.len());
+            };
+            for cap in [0, 1, 257, 258, 259, 385, 386, 400, n - 1, n, n + 1] {
+                compare(bytes, cap);
+            }
+            let mut work = bytes.to_vec();
+            for i in (0..bytes.len()).step_by((bytes.len() / 128).max(1)) {
+                compare(&bytes[..i], n);
+                work[i] ^= 1 << (i % 8);
+                compare(&work, n);
+                work[i] = bytes[i];
+            }
+        }
+    }
     #[test]
     fn checksums_and_caps() {
         let hello = [120, 156, 203, 72, 205, 201, 201, 7, 0, 6, 44, 2, 21];

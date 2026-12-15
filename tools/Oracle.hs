@@ -25,6 +25,7 @@ import qualified Cmedit.Image as I
 import qualified Cmedit.ImageRetouch as R
 import qualified Cmedit.Rtf as Rtf
 import qualified Cmedit.Docx as Docx
+import qualified Cmedit.Inflate as Inflate
 import qualified Cmedit.Epub as Epub
 import qualified Cmedit.Odf as Odf
 import qualified Cmedit.Geom as Geo
@@ -131,6 +132,9 @@ main = do
     ["pdf-select"] -> mapM_ pdfSelection (lines input)
     ["activity",count] -> putStr (activity (read count))
     ["rich",kind] -> mapM_ (putStrLn . rtfLayout kind) (lines input)
+    ["inflate",path] -> do
+      bytes <- BS.readFile path
+      either fail BS.putStr (Inflate.inflateDyn bytes 0 (8*1024*1024))
     ["input"] -> mapM_ (\line -> parse (map read (words line)) >>= putStrLn . inputEvent) (lines input)
     ["scope"] -> mapM_ (putStrLn . searchScope) (lines input)
     ["definition"] -> mapM_ (putStrLn . declaration) (lines input)

@@ -58,7 +58,7 @@ inventory:
 	python3 tools/inventory.py
 	python3 tools/definitions.py
 
-.PHONY: oracle parity parity-menu parity-activity parity-rtf
+.PHONY: oracle parity parity-menu parity-activity parity-rtf parity-inflate
 oracle:
 	mkdir -p target/oracle
 	ghc --make -O0 -j4 -threaded -outputdir target/oracle -o target/hs-oracle \
@@ -76,7 +76,10 @@ parity-activity: oracle
 parity-rtf: oracle
 	$(CARGO) test --release --lib formats::rtf::tests::reference_layout -- --ignored --nocapture
 
-parity: oracle parity-menu parity-activity parity-rtf
+parity-inflate: oracle
+	python3 -B tools/inflate_parity.py
+
+parity: oracle parity-menu parity-activity parity-rtf parity-inflate
 	$(CARGO) build --release --example trace
 	python3 -B tools/input_parity.py
 	python3 tools/parity.py

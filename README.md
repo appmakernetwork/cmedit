@@ -321,8 +321,8 @@ editor pauses playback. Edits keep the current frame pinned. WebP handles
 both VP8L and VP8 with alpha, and JPEG XL handles modular and VarDCT files.
 For animated WebP and JPEG XL you see only the first displayed frame.
 PNG uses CPU detection for vectorised Sub and Paeth filters on x86-64.
-The inflater also checks for PCLMULQDQ and AVX2 to speed up CRC-32 and
-Adler-32. The portable routines handle other processors. Both paths
+The inflater checks for BMI2 to accelerate bit shifts, PCLMULQDQ for
+CRC-32 and AVX2 for Adler-32. Portable routines handle other processors. Both paths
 validate the checksums before displaying a decoded image.
 
 Kitty can stretch a bounded raster to its full display size. On a large
@@ -603,7 +603,9 @@ simulated terminal replies on a real PTY. Physical terminal checks are
 still needed. `make pty-svg pty-pdf pty-docx`
 runs the document scenarios. `make pty-jpeg` drives the large-photo viewer,
 including a complete JPEG to PNG round trip. `make png-parity`, `make jpeg-parity`
-and `make jxl-parity` compare decoded pixels. See [image checks](docs/parity/images.md)
+and `make jxl-parity` compare decoded pixels. `make parity-inflate` checks
+the shared DEFLATE decoder against Haskell, zlib and Rust's single-symbol
+loop. See [image checks](docs/parity/images.md)
 for the optional fixture tools and the [coverage map](docs/parity/README.md)
 for the larger raster, layout and font comparisons.
 

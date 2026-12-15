@@ -11,6 +11,7 @@ tools. The Haskell reference was CMeDit 0.17.0 at [378ba67](reference.txt).
 | --- | --- | --- |
 | PNG, BMP, Netpbm and GIF | Generated images against Pillow, including Adam7 and packed palettes | 86 exact RGBA matches. 28 deliberately truncated inputs rejected. |
 | [PNG stress sets](png.tsv) | Haskell's `gen_png_sets.py` across 312 edge images, 33 large filter cases and 11 large colour conversions | All 356 RGBA hashes matched Haskell on the default CPU set and on a single core. |
+| DEFLATE | Haskell's `inflatedyn_fuzz.sh` corpus, with and without zlib headers | All 38 complete streams matched Haskell and zlib. Rust's fast and single-symbol loops agreed on 22,161 output limits, truncations and mutations. |
 | JPEG | Generated RGB photos with EXIF rotation, progressive scans and restart markers against Pillow | 88 exact RGBA matches |
 | [JPEG corpus](jpeg.tsv) | Original `jpegcheck.sh` at full, half, quarter and eighth resolution plus raw component samples | All 141 nonempty files matched at all five settings. Each cell is the largest byte error. The upstream generator also produced nine empty files for sampling layouts ImageMagick could not encode. |
 | JPEG strip boundaries | 17 larger images with odd edges, turns, mixed sampling and restarts at four scales | All 68 matched. Single-core and parallel output hashes agreed. |
@@ -74,6 +75,19 @@ multiplication for the reflected IEEE polynomial and AVX2 for Adler-32.
 Tests compare running seeds and unaligned segments to the portable
 implementations, including inputs either side of each vector and batch
 boundary. CRC-32 also covers streamed IDATs and ZIP members.
+
+The [DEFLATE reader](../../src/formats/inflate.rs) can decode two short
+literals per lookup. A 16 KiB table is built only for blocks with short
+codes that have already produced at least 128 bytes. For near-uniform
+data it can check four eight-bit literals together. A CPU check enables
+BMI2 variable shifts on supporting x86-64 processors. Short reads, final
+bytes close to the output limit and long codes use the full code tables.
+This path is shared with ZIP, office documents and PDF streams.
+
+`make parity-inflate` extracts the original generator into a temporary
+directory. It compares complete payloads with Haskell and zlib, then
+checks the two Rust decoding paths on damaged input. Rust rejects truncated
+streams where Haskell can return a partial result.
 
 ## Interactive behaviour and limits
 

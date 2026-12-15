@@ -177,6 +177,7 @@ pub fn read(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync)) -> Result<Image> {
     // them alongside decompression, joining before any pixels are published.
     let mut deferred = Vec::new();
     let overlap = bytes.len() >= 1024 * 1024
+        && !crate::formats::inflate::fast_crc()
         && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 3);
     let mut ended = false;
     for i in 0..100_000 {
