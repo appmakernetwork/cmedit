@@ -23,6 +23,7 @@ mod input;
 mod jpeg;
 mod lines;
 pub(crate) mod panel;
+mod quick_look;
 mod search;
 mod sixel;
 mod syntax;
@@ -243,6 +244,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    quick_look::run(&mut t);
     xfer::run(&mut t);
     dir_view::run(&mut t);
     crate::folder::location::original_dir_nav::run(&mut t);
