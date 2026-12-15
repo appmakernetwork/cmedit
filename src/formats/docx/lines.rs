@@ -117,10 +117,10 @@ impl Line {
 /// halves to even here matters for common 2048-unit TrueType faces.
 type Twip64 = i64;
 pub(super) fn grid(x: f32) -> Twip64 {
-    (x * 1280.).round_ties_even() as Twip64
+    units::grid(f64::from(x))
 }
 pub(super) fn pt(x: Twip64) -> f32 {
-    x as f32 / 1280.
+    units::points(x) as f32
 }
 pub(super) fn quant(x: f32) -> f32 {
     pt(grid(x))

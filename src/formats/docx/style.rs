@@ -113,7 +113,9 @@ impl Theme {
         };
         Border {
             color: self.color(e, "color").unwrap_or(BLACK),
-            width: (e.number("sz").unwrap_or(4.) / 8.).clamp(0.25, 6.),
+            width: units::measure(&e.attr("sz"), 8.)
+                .unwrap_or(0.5)
+                .clamp(0.25, 6.),
             space: e.number("space").unwrap_or(0.).clamp(0., 31.),
             style,
         }
@@ -188,11 +190,15 @@ impl Theme {
                 // webHidden applies to the Web Layout view only.
                 "vanish" => r.hidden = c.on(),
                 "sz" => {
-                    if let Some(sz) = c.n() {
-                        r.size = (sz as f32 * 0.5).clamp(0.5, 512.)
+                    if let Some(sz) = units::measure(&c.val(), 2.) {
+                        r.size = sz.clamp(0.5, 512.)
                     }
                 }
-                "position" => r.shift = (c.n().unwrap_or(0) as f32 * 0.5).clamp(-512., 512.),
+                "position" => {
+                    r.shift = units::measure(&c.val(), 2.)
+                        .unwrap_or(0.)
+                        .clamp(-512., 512.)
+                }
                 "vertAlign" => {
                     r.script = match c.val().as_ref() {
                         "superscript" => 1,
@@ -202,7 +208,7 @@ impl Theme {
                 }
                 "w" => r.scale = (c.n().unwrap_or(100) as f32 / 100.).clamp(0.01, 6.),
                 "spacing" => r.spacing = c.pt("val").unwrap_or(0.).clamp(-100., 100.),
-                "kern" => r.kern = c.n().unwrap_or(0) as f32 * 0.5,
+                "kern" => r.kern = units::measure(&c.val(), 2.).unwrap_or(0.),
                 "color" => r.color = self.color(c, "val").unwrap_or(BLACK),
                 "shd" => r.bg = self.color(c, "fill").unwrap_or(EMPTY),
                 "highlight" => {

@@ -12,7 +12,7 @@ use super::{
     package::{self, Package},
     paint, parse,
     style::{self, Sheet, Theme},
-    table,
+    table, units,
 };
 use crate::{
     formats::zip::original_archive::package as archive,
@@ -84,7 +84,7 @@ fn units(t: &mut Checks) {
     );
     t.eq(
         8151,
-        [f64::NAN, f64::INFINITY, 1e300, -1e300, 0.5].map(|v| grid(v as f32)),
+        [f64::NAN, f64::INFINITY, 1e300, -1e300, 0.5].map(units::grid),
         [0, 0, MAX, -MAX, 640],
     );
     t.eq(
@@ -149,7 +149,7 @@ fn units(t: &mut Checks) {
             &mut sheet,
             &font,
         )
-        .rotate as f64
+        .rotate
     };
     t.eq(
         8156,
@@ -177,7 +177,7 @@ fn units(t: &mut Checks) {
         [8, 4, -3, 0, MAX, MAX, -MAX, 250],
     );
     let cases = [0, 1, 7, 1279, 1281, 92160, 762394, MAX - 1, -12345];
-    t.eq(8194, cases.map(|v| grid(pt(v))), cases);
+    t.eq(8194, cases.map(|v| units::grid(units::points(v))), cases);
 }
 fn numbers(t: &mut Checks) {
     // A page start enters the formatter as usize. Exercise the signed

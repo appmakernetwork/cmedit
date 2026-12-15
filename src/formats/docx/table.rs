@@ -52,7 +52,11 @@ pub fn story(blocks: &[Block], area: Area<'_>, fuel: &mut usize, cell: bool) -> 
     })
 }
 pub(super) fn proportional(w: f32, total: f32, sum: f32) -> f32 {
-    w * total / sum
+    lines::pt(units::scale(
+        lines::grid(w),
+        lines::grid(total),
+        lines::grid(sum),
+    ))
 }
 pub(super) fn columns(t: &Table, width: f32) -> Vec<f32> {
     let n = t

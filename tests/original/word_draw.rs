@@ -565,7 +565,7 @@ fn vml(t: &mut Checks) {
         .float
         .is_some_and(|f| f.behind && matches!(f.wrap, Wrap::None));
     let s = scene(&mark);
-    let rot = close(wm.rotate.to_degrees().rem_euclid(360.), 315.);
+    let rot = close(wm.rotate.to_degrees().rem_euclid(360.) as f32, 315.);
     t.eq(
         10156,
         (

@@ -394,7 +394,7 @@ impl Painter<'_, '_> {
     }
     fn object(&mut self, m: Matrix, o: &Object) {
         let area = Rect::new(0., 0., o.w, o.h);
-        let m = m * Matrix::rotate(o.rotate).around(Point::new(o.w / 2., o.h / 2.));
+        let m = m * Matrix::rotate(o.rotate as f32).around(Point::new(o.w / 2., o.h / 2.));
         let mut missing = false;
         match &o.graphic {
             Graphic::Equation(_) => (), // Composed runs and paths live in boxes.

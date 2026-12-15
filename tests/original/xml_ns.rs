@@ -527,11 +527,12 @@ fn bounds(t: &mut Checks) {
 }
 
 use super::super::{
-    chart, draw, lines,
+    chart, lines,
     model::{Block, Format, Graphic, Inline, Model},
     package::Package,
     parse, reflow,
     style::{self, Theme},
+    units,
 };
 use crate::formats::zip::original_archive::package;
 use std::io::Cursor;
@@ -540,15 +541,13 @@ fn attr<T>(s: &str, get: impl FnOnce(&E<'_>) -> T) -> T {
     get(&tree(&xml).unwrap())
 }
 fn int(s: &str) -> Option<i64> {
-    attr(s, |e| e.n().map(i64::from))
+    units::integer(s)
 }
 pub(in crate::formats::docx) fn twip(s: &str) -> Option<i64> {
     attr(s, |e| e.pt("val").map(lines::grid))
 }
 pub(in crate::formats::docx) fn emu(s: &str) -> Option<i64> {
-    attr(s, |e| {
-        e.number("val").map(|_| lines::grid(draw::emu(e, "val")))
-    })
+    units::emu(s)
 }
 pub(in crate::formats::docx) fn half(s: &str) -> Option<i64> {
     let xml = format!("<w:rPr><w:sz w:val='{s}'/></w:rPr>");
@@ -679,7 +678,7 @@ fn values(t: &mut Checks) {
             "12furlongs",
             "pt",
         ]
-        .map(twip),
+        .map(units::universal),
         [
             Some(IN),
             Some(IN),
@@ -726,7 +725,7 @@ fn values(t: &mut Checks) {
     );
     t.eq(
         8390,
-        ["50000", "50%", "-12.5%", "%", "half"].map(int),
+        ["50000", "50%", "-12.5%", "%", "half"].map(|s| units::percent(s, 1000)),
         [Some(50000), Some(50000), Some(-12500), None, None],
     );
     let width = |s: &str| {

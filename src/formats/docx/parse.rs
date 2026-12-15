@@ -915,10 +915,14 @@ fn margins(e: Option<&E<'_>>, mut padding: [f32; 4]) -> [f32; 4] {
 /// Negative values are fractions of the available column.
 pub(super) fn width(n: Option<&E<'_>>) -> f32 {
     let Some(n) = n else { return 0. };
-    let w = n.number("w").unwrap_or(0.).max(0.);
     match n.attr("type").as_ref() {
-        "pct" => -(w / 5000.).min(1.),
+        "pct" => {
+            -(units::percent(&n.attr("w"), 50)
+                .unwrap_or(0)
+                .clamp(0, 50_000) as f32
+                / 5000.)
+        }
         "auto" | "nil" => 0.,
-        _ => (w / 20.).min(32000.),
+        _ => n.pt("w").unwrap_or(0.).max(0.),
     }
 }

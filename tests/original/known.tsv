@@ -676,12 +676,7 @@ id	reason	observed
 8002	The row reuses its syntax run allocation without rescanning, but Rust owns independent cells on successive screens.	expected true, saw false
 8003	The row reuses its syntax run allocation without rescanning, but Rust owns independent cells on successive screens.	expected true, saw false
 8004	The row reuses its syntax run allocation without rescanning, but Rust owns independent cells on successive screens.	expected true, saw false
-8146	The EMU reader clamps 123456789 at the Word integer limit of 100 million before point conversion.	expected None, saw Some((123456789, 10078740))
-8150	The attribute clamp is tighter for EMU. Point-to-grid casts saturate at native i64 limits.	expected ([1099511627776, -1099511627776], [true, true, true, true, true, true]), saw ([10078740, -10078740], [true, true, true, true, false, false])
-8151	The single-precision point grid saturates infinities and overflowing literals at i64 limits.	expected [0, 0, 1099511627776, -1099511627776, 640], saw [0, 9223372036854775807, 9223372036854775807, -9223372036854775808, 640]
-8153	Table percentage widths are capped at 100%, not ten times the body width.	expected [12345, 50, 0, 0, 1, 100], saw [12345, 50, 0, 0, 1, 10]
 8155	Auto leading truncates to whole twips. At the smallest input this loses the remaining subdivision.	expected [15360, 30720, 17664, 64, 1], saw [15360, 30720, 17664, 64, 0]
-8156	The object stores an f32 rotation without reducing a full turn to zero.	expected [true, true, true], saw [false, true, false]
 8157	The parser converts negative page numbers to zero before unsigned formatting.	expected ["12", "07", "10", "-3"], saw ["12", "07", "10", "0"]
 8163	Page dimensions are clamped to 36–3168 pt in the Rust reader.	expected [9216, 2027520], saw [46080, 4055040]
 8166	Header and footer distances are each capped at 48% of page height.	expected [0.0, 3168.0, 0.0], saw [0.0, 1520.64, 0.0]
@@ -699,8 +694,6 @@ id	reason	observed
 8185	The group is represented by its first blip. The inline and fill pictures survive, the nested and text-box pictures do not.	expected ["word/media/fill.png", "word/media/inline.png", "word/media/inner.png", "word/media/pic.png"], saw ["word/media/fill.png", "word/media/inline.png"]
 8187	The image used for the drawing drops the inner object. The resolved model contains two objects.	expected 3, saw 2
 8188	The list, body, table and header retain the assigned text and families, but the text box is missing.	expected [true, true, true, true, true], saw [true, true, false, true, true]
-8193	Column proportions use floating-point multiplication and division with grid rounding. The caller guards zero sums, and the primitive alone has no symmetric clamp.	expected [8, 4, -3, 0, 1099511627776, 1099511627776, -1099511627776, 250], saw [8, 4, -4, 9223372036854775807, 1099511758848, 9223372036854775807, -9223372036854775808, 250]
-8194	The f32 points representation loses the final grid unit near 2^40.	expected [0, 1, 7, 1279, 1281, 92160, 762394, 1099511627775, -12345], saw [0, 1, 7, 1279, 1281, 92160, 762394, 1099511627776, -12345]
 8195	Word stores a 2049-character run whole, uses binary image budgets and allows different spacing and indent ranges.	expected (Some(2048), 8000000, 32000000, 1584.0, 1584.0), saw (Some(2049), 8388608, 33554432, 100.0, 32000.0)
 8202	Both anchors are committed with the paragraph. There is no checkpoint after placing just a float.	expected (true, 2, true), saw (true, 0, true)
 8206	The split-cell cursor cannot advance within this nested table. All 32 paragraphs are emitted.	expected (true, true, true, 32), saw (true, false, true, 32)
@@ -713,7 +706,6 @@ id	reason	observed
 8219	The page parser returns an error on an empty package instead of a placeholder model.	expected Ok((1, true, true)), saw Err("Invalid DOCX body")
 8223	The footer is painted after body text and footnotes. The other layers retain their order.	expected [1, 2, 3, 4, 5, 6, 7, 8], saw [1, 2, 4, 5, 6, 7, 3, 8]
 8225	Word's default size is 11 pt. Explicit half-point sizes are clamped to 0.5–512 pt.	expected [12800, 1280, 2096640], saw [14080, 640, 655360]
-8226	An infinite em value casts to i64::MAX on the Word grid.	expected [6400, 1, 0, 0, 0, -6400], saw [6400, 1, 0, 0, 9223372036854775807, -6400]
 8228	The no-system-font path measures the bundled serif face. It does not assign every glyph a half-em advance.	expected (76800, 0, 0), saw (75866, 0, 0)
 8230	All zero-width characters get zero advance. The visible letters use bundled face widths.	expected (19200, [0, 0, 0, 0, 0, 0], true), saw (22644, [0, 0, 0, 0, 0, 0], true)
 8234	The entire input survives. Its glyphs are assigned to the bundled fallback face.	expected ("ab中文 cd", true), saw ("ab中文 cd", false)
@@ -771,13 +763,6 @@ id	reason	observed
 8375	The raw event stream also yields text before and after the document element.	expected true, saw false
 8376	Truncated character prefixes are safe to parse but the raw stream does not balance unfinished elements.	expected 0, saw 261
 8377	No byte prefix throws. Partial UTF-8 is rejected by the member decoder and incomplete elements remain open in the event stream.	expected 0, saw 261
-8380	The Word integer reader narrows valid i64 values at 100 million and rejects larger-than-i64 literals.	expected (0, Some(1000000000000000000), Some(999999999999999999)), saw (22, Some(100000000), Some(100000000))
-8381	Out-of-range integers fail conversion without saturating to the reference's signed limit.	expected [Some(1000000000000000000), Some(-1000000000000000000)], saw [None, None]
-8387	Word measurement fields accept bare integers. Universal unit suffixes are unsupported.	expected [Some(92160), Some(92160), Some(92160), Some(92160), Some(92160), Some(15360), None, None, None], saw [None, None, None, None, None, None, Some(768), None, None]
-8388	The twip, half-point and EMU paths reject suffixes and fractional attribute values.	expected [Some(92160), Some(92160), Some(15360), Some(46112), None, None], saw [None, None, None, None, None, None]
-8389	Overflowing and exponential lengths are ignored rather than clamped.	expected true, saw false
-8390	DrawingML percentage fields read integer thousandths. Strict percent strings do not parse.	expected [Some(50000), Some(50000), Some(-12500), None, None], saw [Some(50000), None, None, None, None]
-8391	Table widths accept integer fiftieths but no strict percent strings.	expected [Some(2500), Some(2500), Some(5000), None], saw [Some(2500), None, None, None]
 8393	The page model advances one source line per row, not per cell paragraph.	expected 5, saw 3
 8400	Unknown drawings and VML are represented by silent placeholders without individual warnings.	expected ((true, true), (true, true)), saw ((true, false), (true, false))
 8651	The JPEG reader extracts EXIF orientation only. The decoder receives the entire file.	expected true, saw false

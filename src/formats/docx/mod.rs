@@ -33,6 +33,7 @@ mod parse;
 mod reflow;
 mod style;
 mod table;
+mod units;
 
 use crate::{
     formats::{Emphasis, zip::Result},

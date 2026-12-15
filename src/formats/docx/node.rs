@@ -1,7 +1,7 @@
 //! Small namespaced OOXML subtrees. Stream the body one block at a
 //! time, including blocks inside structured document tags. Do not look up
 //! a namespace on the network, expand a DTD, or follow an XML inclusion.
-use super::Result;
+use super::{Result, units};
 use crate::formats::xml::{self, Event, Tag};
 use std::borrow::Cow;
 
@@ -135,11 +135,7 @@ impl<'a> Element<'a> {
         self.attr("val")
     }
     pub fn int(&self, k: &str) -> Option<i32> {
-        self.attr(k)
-            .trim()
-            .parse::<i64>()
-            .ok()
-            .map(|n| n.clamp(-100_000_000, 100_000_000) as i32)
+        units::integer(&self.attr(k)).map(|n| n.clamp(-100_000_000, 100_000_000) as i32)
     }
     pub fn n(&self) -> Option<i32> {
         self.int("val")
@@ -148,7 +144,13 @@ impl<'a> Element<'a> {
         self.int(k).map(|i| i as f32)
     }
     pub fn pt(&self, k: &str) -> Option<f32> {
-        self.number(k).map(|v| (v / 20.).clamp(-32000., 32000.))
+        units::measure(&self.attr(k), 20.).map(|v| v.clamp(-32000., 32000.))
+    }
+    pub fn pct(&self, k: &str) -> Option<f32> {
+        units::percent(&self.attr(k), 1000).map(|v| v as f32)
+    }
+    pub fn emu(&self, k: &str) -> Option<f32> {
+        units::emu(&self.attr(k)).map(super::lines::pt)
     }
     pub fn on(&self) -> bool {
         let value = self.val();

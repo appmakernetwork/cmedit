@@ -313,7 +313,7 @@ pub struct Object {
     pub graphic: Graphic,
     pub boxes: Vec<lines::Item>,
     pub float: Option<Float>,
-    pub rotate: f32,
+    pub rotate: f64,
 }
 pub struct Run {
     pub font: Arc<Font>,

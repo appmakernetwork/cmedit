@@ -8,9 +8,7 @@ use super::{
     *,
 };
 
-fn emu(e: &E<'_>, key: &str) -> f32 {
-    e.number(key).unwrap_or(0.) / 12700.
-}
+use super::draw::emu;
 pub(super) fn fraction(n: f32) -> f32 {
     (n / 100000.).clamp(-1., 1.)
 }
@@ -22,8 +20,8 @@ fn position(n: Option<&E<'_>>) -> Anchor {
         paragraph: matches!(anchor.as_ref(), "paragraph" | "line" | "character"),
         offset: e
             .child("posOffset")
-            .and_then(|c| c.text.trim().parse::<i64>().ok())
-            .map_or(0., |x| (x as f32 / 12700.).clamp(-32000., 32000.)),
+            .and_then(|c| units::emu(&c.text))
+            .map_or(0., |x| lines::pt(x).clamp(-32000., 32000.)),
         align: e
             .child("align")
             .map_or(Align::Left, |n| match n.text.as_ref() {
@@ -71,10 +69,7 @@ pub fn parse<'a>(
         .map_or((96., 64.), |s| {
             (emu(s, "cx").clamp(1., 3168.), emu(s, "cy").clamp(1., 3168.))
         });
-    let rotate = e
-        .find("xfrm")
-        .and_then(|t| t.number("rot"))
-        .map_or(0., |v| (v / 60000.).to_radians());
+    let rotate = e.find("xfrm").map_or(0., |t| units::angle(&t.attr("rot")));
     let mut obj = Object {
         w,
         h,
@@ -122,11 +117,11 @@ pub fn parse<'a>(
         .or_else(|| blip.and_then(source))
     {
         let crop = e.find("srcRect").map_or([0.; 4], |r| {
-            ["l", "t", "r", "b"].map(|k| fraction(r.number(k).unwrap_or(0.)))
+            ["l", "t", "r", "b"].map(|k| fraction(r.pct(k).unwrap_or(0.)))
         });
         let opacity = blip
             .and_then(|n| n.find("alphaModFix"))
-            .and_then(|n| n.number("amt"))
+            .and_then(|n| n.pct("amt"))
             .map_or(1., |n| (n / 100000.).clamp(0., 1.));
         obj.graphic = Graphic::Image {
             data,

@@ -19,7 +19,7 @@ pub struct Frame<'a> {
     pub align: f32,
 }
 pub(super) fn emu(n: &E<'_>, k: &str) -> f32 {
-    n.number(k).unwrap_or(0.) / 12700.
+    n.emu(k).unwrap_or(0.)
 }
 pub fn color(e: &E<'_>, theme: &Theme) -> Option<Pixel> {
     let n = e.children.iter().find(|n| {
@@ -36,7 +36,7 @@ pub fn color(e: &E<'_>, theme: &Theme) -> Option<Pixel> {
         _ => style::rgb(&n.val()),
     }?;
     for effect in n.children.iter().take(32) {
-        let v = effect.n().unwrap_or(100000) as f32 * 0.00001;
+        let v = effect.pct("val").unwrap_or(100000.) * 0.00001;
         match effect.name {
             "alpha" => c[3] = (v * 255.) as u8,
             "alphaMod" => c[3] = (v * c[3] as f32) as u8,
@@ -69,7 +69,7 @@ pub fn color(e: &E<'_>, theme: &Theme) -> Option<Pixel> {
     Some(c)
 }
 fn percent(e: &E<'_>, key: &str) -> u8 {
-    (e.number(key).unwrap_or(0.) * 0.00255).round() as u8
+    (e.pct(key).unwrap_or(0.) * 0.00255).round() as u8
 }
 pub fn solid(e: &E<'_>, theme: &Theme) -> Option<Pixel> {
     color(e.child("solidFill")?, theme)
@@ -98,7 +98,7 @@ fn paint(props: &E<'_>, theme: &Theme, r: Rect, amount: f32) -> Option<Brush> {
             .take(128)
             .filter_map(|n| {
                 Some((
-                    (n.number("pos")? / 100000.).clamp(0., 1.),
+                    (n.pct("pos")? / 100000.).clamp(0., 1.),
                     shade(color(n, theme)?, amount),
                 ))
             })
@@ -238,11 +238,7 @@ fn stroke(out: &mut Vec<Node>, e: &E<'_>, theme: &Theme, path: Arc<Path>, m: Mat
     if e.child("noFill").is_some() {
         return;
     }
-    let width = if e.int("w").is_some() {
-        emu(e, "w").min(1584.)
-    } else {
-        0.75
-    };
+    let width = e.emu("w").unwrap_or(0.75).min(1584.);
     if width <= 0. {
         return;
     }
@@ -261,7 +257,7 @@ fn stroke(out: &mut Vec<Node>, e: &E<'_>, theme: &Theme, path: Arc<Path>, m: Mat
 }
 fn transform(t: Option<&E<'_>>, w: f32, h: f32) -> Matrix {
     let Some(t) = t else { return Matrix::ID };
-    let angle = (t.number("rot").unwrap_or(0.) / 60000.).to_radians();
+    let angle = units::angle(&t.attr("rot")) as f32;
     let sign = |k| {
         if matches!(t.attr(k).as_ref(), "1" | "true") {
             -1.
@@ -382,7 +378,7 @@ impl<'a> Drawing<'a, '_> {
                 m
             };
             let props = e.child("bodyPr");
-            let side = |k, def| props.and_then(|p| p.number(k)).map_or(def, |v| v / 12700.);
+            let side = |k, def| props.and_then(|p| p.emu(k)).unwrap_or(def);
             let (l, t) = (side("lIns", 7.2), side("tIns", 3.6));
             text.x += l;
             text.y += t;
