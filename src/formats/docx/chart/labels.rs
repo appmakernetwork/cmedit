@@ -343,10 +343,15 @@ pub(super) fn format_number(code: &str, v: f64) -> String {
                 sections.push(vec![]);
             }
             '[' if !quoted => {
-                for c in chars.by_ref() {
-                    if c == ']' {
-                        break;
-                    }
+                // Locale tags can also supply a literal currency symbol.
+                let tag: String = chars.by_ref().take_while(|&c| c != ']').collect();
+                if let Some(currency) = tag.strip_prefix('$') {
+                    row.extend(
+                        currency
+                            .chars()
+                            .take_while(|&c| c != '-')
+                            .map(|c| (c, false)),
+                    );
                 }
             }
             _ => row.push((ch, !quoted)),
@@ -362,6 +367,9 @@ pub(super) fn format_number(code: &str, v: f64) -> String {
     let tokens = &sections[index];
     let digit = |t: &(char, bool)| t.1 && matches!(t.0, '#' | '0' | '?');
     let Some(start) = tokens.iter().position(digit) else {
+        if index > 0 && !tokens.is_empty() && tokens.iter().all(|t| !t.1) {
+            return tokens.iter().map(|t| t.0).collect();
+        }
         return general(v);
     };
     let end = tokens.iter().rposition(digit).unwrap();
@@ -376,7 +384,13 @@ pub(super) fn format_number(code: &str, v: f64) -> String {
     let decimals = frac.len().min(30);
     let required = frac.bytes().filter(|c| *c == b'0').count().min(decimals);
     let powers = tokens.iter().filter(|t| **t == ('%', true)).count().min(8);
-    let val = v.abs() * 100f64.powi(powers as i32);
+    // Grouping commas occur inside the digit pattern. Each unquoted
+    // comma immediately following it scales by one thousand.
+    let scale = tokens[end + 1..]
+        .iter()
+        .take_while(|t| **t == (',', true))
+        .count();
+    let val = v.abs() * 100f64.powi(powers as i32) / 1000f64.powi(scale.min(100) as i32);
     let fixed = format!("{val:.decimals$}");
     let (digits, fraction) = fixed.split_once('.').unwrap_or((&fixed, ""));
     let width = int.bytes().filter(|&ch| ch == b'0').count().min(30);
@@ -398,7 +412,7 @@ pub(super) fn format_number(code: &str, v: f64) -> String {
         out.push('.');
         out.push_str(&fraction[..keep]);
     }
-    out.extend(tokens[end + 1..].iter().map(|t| t.0));
+    out.extend(tokens[end + 1 + scale..].iter().map(|t| t.0));
     out
 }
 
@@ -481,6 +495,10 @@ impl DataLabels {
             separator: separator.chars().take(32).collect(),
             pos: e.get("dLblPos").chars().take(12).collect(),
         })
+    }
+    #[cfg(test)]
+    pub(super) fn options(&self) -> (&str, &str) {
+        (&self.code, &self.separator)
     }
     pub fn outside(&self) -> bool {
         self.pos == "outEnd"
@@ -570,7 +588,13 @@ impl DataLabels {
                 middle + dir * if v < 0. { -dist } else { dist }
             }
         };
+        #[cfg(test)]
+        let before = c.labels.len();
         label.centered(c, at, plot);
+        #[cfg(test)]
+        if let Some(label) = c.labels.get(before) {
+            c.trace.label(label);
+        }
     }
 }
 

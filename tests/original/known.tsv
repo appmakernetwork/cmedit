@@ -1099,6 +1099,19 @@ id	reason	observed
 10121	The shape text is wrapped to the box and clipped vertically. There is no per-line truncation note, and the following paragraph is lost.	expected (2, true, true, true), saw (316, false, false, false)
 10122	Text-box content is limited by layout work and clipping, without a separate 20,000-character cap and warning.	expected (true, true), saw (false, false)
 10123	Inside and outside both resolve to the top of the page regardless of page parity.	expected [Some(960000), Some(0), Some(0), Some(960000)], saw [Some(0), Some(0), Some(0), Some(0)]
+10200	All four 3D charts render as 2D projections. The parser and page scene omit the projection warnings.	expected [(true, true, true), (true, true, true), (true, true, true), (true, true, true)], saw [(true, false, false), (true, false, false), (true, false, false), (true, false, false)]
+10201	Surface and stock charts draw a crossed placeholder without the type-specific label or notes.	expected [(true, true, true), (true, true, true)], saw [(false, true, false), (false, true, false)]
+10202	The chart stays finite and ignores the picture fill, but emits no picture-fill warning.	expected true, saw false
+10203	Automatic series colors repeat the six base accents instead of producing dark and light tiers.	expected 18, saw 6
+10208	All negative logarithmic values are omitted. The reference also emits a logarithmic-axis warning.	expected (0, true, true), saw (0, false, true)
+10224	Date format codes fall back to General and leave the Excel serial visible.	expected ["2024-01-01", "Jan 2024", "01/01/24", "January 1, 2024"], saw ["45292", "45292", "45292", "45292"]
+10228	Only the positive point survives. Dropping the non-positive log points does not emit the expected note.	expected (1, true, true), saw (1, false, true)
+10229	The zero-valued pie has no slices and a finite dashed ring. The expected all-zero warning is missing.	expected (0, true, true), saw (0, false, true)
+10231	The wrong XML root is refused without a diagnostic in the parsed model.	expected (true, true, true, true), saw (true, true, false, true)
+10232	Long number formats are bounded at display time. The parsed label does not contain General and no parse warning is issued.	expected (true, true, true), saw (false, false, true)
+10236	Chart strings are clipped without the reference ellipsis or truncation warning.	expected [true, true, true, true, true, true, true], saw [false, false, false, false, false, false, true]
+10237	The 16,384-glyph budget stops these long labels at 80 before the separate 500-label limit. Neither truncation warning is emitted.	expected (500, true, true, true, true), saw (80, false, false, true, true)
+10238	The model silently drops the seven unsupported chart features, without the reference notes.	expected (true, 7, true, true), saw (true, 0, true, true)
 10249	Multiple oMath children remain in one row and both alignment ampersands appear as glyphs.	expected ("a=1b=2", true), saw ("a&=1b&=2", false)
 10250	The math composer supports sty and literal runs but does not combine a separate Word rPr with double-struck math script and normal-text face selection.	expected true, saw false
 10255	The matrix uses a fixed 0.8 em horizontal gap with centered cells. Explicit row and column gaps and grouped justifications are ignored.	expected true, saw false

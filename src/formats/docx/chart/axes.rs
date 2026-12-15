@@ -678,6 +678,38 @@ impl Axes {
 }
 
 #[cfg(test)]
+pub(super) fn auto_scale(anchor: bool, percent: bool, lo: f64, hi: f64) -> (f64, f64, f64) {
+    let mut range = Range::default();
+    range.add(lo);
+    range.add(hi);
+    range.linear(anchor, percent)
+}
+#[cfg(test)]
+impl Axes {
+    pub(super) fn snapshot(&self) -> original_word_chart::Axis {
+        let v = &self.value;
+        let scale = v.scale.as_ref().unwrap();
+        original_word_chart::Axis {
+            lo: scale.lo,
+            hi: scale.hi,
+            ticks: v.major.points.clone(),
+            minor: v.minor.points.len(),
+            category: [
+                self.category.major.points.len(),
+                self.category.minor.points.len(),
+            ],
+            reversed: v.reversed,
+            on_ticks: self.on_ticks,
+            cross: if let Cross::At(x) = v.cross {
+                Some(x)
+            } else {
+                None
+            },
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     fn scale(xml: &str, values: &[f64], anchor: bool) -> (Scale, Vec<f64>, Vec<f64>) {

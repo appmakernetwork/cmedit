@@ -1,9 +1,14 @@
 //! WordprocessingML reader and paginated page source. Reading the text
 //! doesn't require loading fonts, pictures or typesetting the document.
 mod chart;
+#[cfg(test)]
+pub(crate) use chart::original_word_chart;
 mod draw;
 mod geometry;
 mod layout;
+#[cfg(test)]
+#[path = "../../../tests/original/word_art.rs"]
+mod original_word_art;
 #[cfg(test)]
 pub(crate) use layout::{original_docx_fixture, original_word_checkpoint, original_word_layout};
 mod lines;

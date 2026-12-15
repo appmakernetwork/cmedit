@@ -25,8 +25,10 @@ pub(super) fn pie(c: &mut Chart, g: &Plot, plot: &E<'_>, r: Rect) {
     } else {
         0.
     };
-    let mut angle =
-        (plot.num("firstSliceAng").unwrap_or(0).rem_euclid(360) as f32).to_radians() - FRAC_PI_2;
+    // Accumulate in the same precision as the data. Round only when
+    // handing an individual slice to the f32 path and label builders.
+    let mut start = (plot.num("firstSliceAng").unwrap_or(0).rem_euclid(360) as f64).to_radians()
+        - std::f64::consts::FRAC_PI_2;
     let default = Line::new(WHITE, 0.75);
     for (i, value) in s.values.iter().enumerate() {
         let Some(v) = value else { continue };
@@ -34,10 +36,13 @@ pub(super) fn pie(c: &mut Chart, g: &Plot, plot: &E<'_>, r: Rect) {
             continue;
         }
         let fraction = v.abs() / sum;
-        let sweep = TAU * fraction as f32;
+        let span = std::f64::consts::TAU * fraction;
+        let (angle, sweep) = (start as f32, span as f32);
         let mid = angle + sweep * 0.5;
         let direction = Point::new(mid.cos(), mid.sin());
         let center = origin + direction * (outer * s.offset(i));
+        #[cfg(test)]
+        c.trace.slices.push((outer, inner, start, span));
         let path = marks::slice(center, outer, inner, angle, sweep);
         painted(
             &mut c.nodes,
@@ -64,7 +69,7 @@ pub(super) fn pie(c: &mut Chart, g: &Plot, plot: &E<'_>, r: Rect) {
                 },
             );
         }
-        angle += sweep;
+        start += span;
     }
 }
 
@@ -199,10 +204,14 @@ pub(super) fn cartesian(
                     s.point(i, g.vary, &g.palette),
                     s.outline(i),
                 );
+                #[cfg(test)]
+                c.trace.bars.push((i, rect));
                 Position::Bar(rect, axes.horizontal)
             } else {
                 let p = axes.point(x, y);
                 run.top.push(p);
+                #[cfg(test)]
+                c.trace.points.push(p);
                 if area {
                     run.bottom.push(axes.point(x, baseline));
                 }
@@ -257,6 +266,11 @@ fn bubbles(c: &mut Chart, g: &Plot, plot: &E<'_>, axes: &Axes, r: Rect) {
             };
             let at = axes.point(x, y);
             let d = (radius * (size / max).sqrt().min(1.) as f32).max(2.);
+            #[cfg(test)]
+            {
+                c.trace.points.push(at);
+                c.trace.radii.push(d);
+            }
             let fill = s
                 .special
                 .get(&i)
@@ -334,6 +348,8 @@ pub(super) fn radar(c: &mut Chart, g: &Plot, plot: &E<'_>, axes: Axes, font: Arc
             let f = ((v - lo) / (hi - lo).max(1e-12)).clamp(0., 1.);
             let at = spoke(i, n, f as f32);
             points.push(at);
+            #[cfg(test)]
+            c.trace.points.push(at);
             if let Some(labels) = &s.labels {
                 labels.draw(
                     c,

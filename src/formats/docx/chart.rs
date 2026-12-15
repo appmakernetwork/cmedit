@@ -34,6 +34,8 @@ pub struct Label {
 
 #[derive(Default)]
 pub struct Chart {
+    #[cfg(test)]
+    trace: original_word_chart::Trace,
     pub nodes: Vec<Node>,
     pub labels: Vec<Label>,
     glyph_count: usize,
@@ -104,6 +106,12 @@ impl Chart {
     }
 
     fn background(&mut self, parent: &E<'_>, theme: &style::Theme, r: Rect, default: Pixel) {
+        #[cfg(test)]
+        match parent.name {
+            "legend" => self.trace.legend_box = Some(r),
+            "plotArea" => self.trace.plot = r,
+            _ => (),
+        }
         let props = parent.child("spPr");
         let color = props.and_then(|e| fill(e, theme)).unwrap_or(default);
         let edge = Line::read(props, theme, [191, 191, 191, 255]);
@@ -130,10 +138,41 @@ fn inset(r: Rect, left: f32, top: f32, right: f32, bottom: f32) -> Rect {
 
 fn values(n: Option<&E<'_>>) -> Vec<String> {
     let Some(n) = n else { return vec![] };
+    if let Some(cache) = n
+        .child("multiLvlStrRef")
+        .and_then(|r| r.child("multiLvlStrCache"))
+    {
+        // Levels are stored innermost first. Combine by point index in
+        // display order, keeping only one extra level of strings live.
+        let levels = cache.all("lvl").take(16).collect::<Vec<_>>();
+        let mut combined = Vec::<String>::new();
+        for level in levels.into_iter().rev() {
+            let values = cache_points(level);
+            combined.resize_with(combined.len().max(values.len()), String::new);
+            for (dest, src) in combined.iter_mut().zip(values) {
+                if src.is_empty() {
+                    continue;
+                }
+                let room = 256usize.saturating_sub(dest.chars().count());
+                if room == 0 {
+                    continue;
+                }
+                let gap = usize::from(!dest.is_empty());
+                if gap != 0 {
+                    dest.push(' ')
+                }
+                dest.extend(src.chars().take(room - gap));
+            }
+        }
+        return combined;
+    }
     let src = ["numCache", "strCache", "numLit", "strLit", "lvl"]
         .iter()
         .find_map(|name| n.find(name))
         .unwrap_or(n);
+    cache_points(src)
+}
+fn cache_points(src: &E<'_>) -> Vec<String> {
     // A cache may omit empty cells. Keep holes in ordinary sequences,
     // but never allocate by ptCount or by a distant point's index.
     let mut pairs: Vec<_> = src
@@ -464,6 +503,8 @@ pub fn render(obj: &mut Object, root: &E<'_>, sheet: &mut Sheet<'_>) -> bool {
         return false;
     }
     let mut output = Chart::default();
+    #[cfg(test)]
+    output.trace.read(&graphs);
     let frame = Rect::new(0., 0., obj.w, obj.h);
     output.background(root, &sheet.theme, frame, WHITE);
     let pad = (obj.w.min(obj.h) * 0.03).min(8.);
@@ -477,6 +518,8 @@ pub fn render(obj: &mut Object, root: &E<'_>, sheet: &mut Sheet<'_>) -> bool {
     }
     let legend = output.nodes.split_off(legend_start);
     let headings = output.labels.len();
+    #[cfg(test)]
+    output.trace.chrome(&output.labels, title_end);
     if graph.pie {
         let r = inset(work, 4., 4., 4., 4.);
         output.background(area, &sheet.theme, r, EMPTY);
@@ -508,6 +551,8 @@ pub fn render(obj: &mut Object, root: &E<'_>, sheet: &mut Sheet<'_>) -> bool {
         }
         output.background(area, &sheet.theme, r, EMPTY);
         for (_, axes) in &pairs {
+            #[cfg(test)]
+            output.trace.axes.push(axes.snapshot());
             axes.grid(&mut output, r);
         }
         let start = output.nodes.len();
@@ -548,3 +593,7 @@ mod tests {
         assert_eq!(nums(Some(&hostile)), [Some(3.), None, Some(1.)]);
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/original/word_chart.rs"]
+pub(crate) mod original_word_chart;

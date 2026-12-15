@@ -35,7 +35,7 @@ impl Errors {
         t.eq(id, (self.0.len(), crc, self.0.first()), (0, 0, None));
     }
 }
-pub(super) fn inputs() -> Zip {
+pub(in crate::formats::docx) fn inputs() -> Zip {
     let packed = bytes("corpus.zip.zlib");
     let zip = inflate::zlib(&packed, 4 << 20).unwrap();
     Archive::open(Cursor::new(zip)).unwrap()

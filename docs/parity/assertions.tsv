@@ -10190,61 +10190,61 @@ id	source	rust	assertion
 10189	test/DocxDrawSpec.hs	-	r3 NIT(c): SmartArt fallback returns placeholder with note when multiple diagramDrawing rels exist
 10190	test/DocxDrawSpec.hs	-	r3 NIT(d): flipped shape text keeps flipH upright and rotates flipV / flipH+flipV by 180 deg
 10191	test/DocxDrawSpec.hs	-	r3 S5: stroke widths are clamped to 1584 pt and arc bombs stay within maxPathCmds segments
-10192	test/DocxChartSpec.hs	-	chart: clustered column parses title, 2 series, dPt, axis titles, legend
-10193	test/DocxChartSpec.hs	-	chart: auto-title uses single series name when autoTitleDeleted=0
-10194	test/DocxChartSpec.hs	-	chart: line smooth + markers + dispBlanksAs gap/zero/span
-10195	test/DocxChartSpec.hs	-	chart: area standard, stacked, percentStacked render cleanly
-10196	test/DocxChartSpec.hs	-	chart: doughnut holeSize=60, firstSliceAng=90, per-point explosion
-10197	test/DocxChartSpec.hs	-	chart: scatter smoothMarker and bubble area-proportional radii
-10198	test/DocxChartSpec.hs	-	chart: radar standard, marker, filled render cleanly
-10199	test/DocxChartSpec.hs	-	chart: combo chart (bar + line) with primary left and secondary right axes
-10200	test/DocxChartSpec.hs	-	chart: 3D variants (bar3D, pie3D, line3D, area3D) parse as 2D with chWas3D and note
-10201	test/DocxChartSpec.hs	-	chart: surface and stock charts draw labelled placeholder plus note
-10202	test/DocxChartSpec.hs	-	chart: picture fill produces no FillImage, objectImages empty, emits note
-10203	test/DocxChartSpec.hs	-	chart: accentColor produces 18 distinct colours across first 3 tiers
-10204	test/DocxChartSpec.hs	-	chart: multiLvlStrCache combines outer and inner category levels
-10205	test/DocxChartSpec.hs	-	chart: dateAx + numLit + reversed valAx (maxMin) + crossesAt + midCat
-10206	test/DocxChartSpec.hs	-	chart: stacked bar with positive and negative values stacks on opposite sides of zero
-10207	test/DocxChartSpec.hs	-	chart: gradFill + dashed dPt outline + outEnd pie labels stay inside plot
-10208	test/DocxChartSpec.hs	-	hostile: all-negative log axis produces zero points, note, and finite scene
-10209	test/DocxChartSpec.hs	-	invariant: vertical bar heights are proportional to values
-10210	test/DocxChartSpec.hs	-	invariant: horizontal bar widths are proportional to values
-10211	test/DocxChartSpec.hs	-	invariant: stacked bar segments stack seamlessly and sum proportionally
-10212	test/DocxChartSpec.hs	-	invariant: 100% stacked bars fill 100% of plot height
-10213	test/DocxChartSpec.hs	-	invariant: pie slice angles are proportional to values and sum to 360 deg
-10214	test/DocxChartSpec.hs	-	invariant: value axis bounds contain all data, ticks monotone and <= maxChartTicks
-10215	test/DocxChartSpec.hs	-	invariant: series count matches input, legend respects deleted entry
-10216	test/DocxChartSpec.hs	-	invariant: data label boxes lie inside the plot area
-10217	test/DocxChartSpec.hs	-	invariant: legend positions t/b/l/r/tr all stay within chart box
-10218	test/DocxChartSpec.hs	-	numfmt: General formats integers, decimals, zero
-10219	test/DocxChartSpec.hs	-	numfmt: fixed decimals
-10220	test/DocxChartSpec.hs	-	numfmt: percent
-10221	test/DocxChartSpec.hs	-	numfmt: currency and thousands separators
-10222	test/DocxChartSpec.hs	-	numfmt: multi-section negative parentheses and literal zero
-10223	test/DocxChartSpec.hs	-	numfmt: thousands scaling trailing comma
-10224	test/DocxChartSpec.hs	-	numfmt: Excel serial date formatting
-10225	test/DocxChartSpec.hs	-	numfmt: non-finite values return empty text
-10226	test/DocxChartSpec.hs	-	hostile: ptCount=1e9 and huge sparse idx do not allocate and render finite
-10227	test/DocxChartSpec.hs	-	hostile: majorUnit=1e-300 is bounded by maxChartTicks and finite
-10228	test/DocxChartSpec.hs	-	hostile: log axis with values <= 0 omits non-positive points, emits note, stays finite
-10229	test/DocxChartSpec.hs	-	hostile: all-zero pie emits note and zero NaN
-10230	test/DocxChartSpec.hs	-	hostile: NaN, Infinity, -Infinity, #N/A filtered cleanly in cache
-10231	test/DocxChartSpec.hs	-	hostile: missing caches, wrong root, zero/negative box are total and finite
-10232	test/DocxChartSpec.hs	-	B2: formatCode > 255 chars falls back to General at parse with note
-10233	test/DocxChartSpec.hs	-	B2: formatChartNumber caps code length, clamps digit counts to 30, and splits sections linearly
-10234	test/DocxChartSpec.hs	-	S1: multi-series stacked/percent bar, line, area, and radar place accurately
-10235	test/DocxChartSpec.hs	-	S1: dense 8x2000 line/bar/area/radar charts render via direct dense envelope with finite Cmds
-10236	test/DocxChartSpec.hs	-	S3: oversized chart title, axis title, series name, categories, and separator truncate with ellipsis and note
-10237	test/DocxChartSpec.hs	-	S3: per-chart data-label cap (500) and glyph budget (16384) bound output and emit notes
-10238	test/DocxChartSpec.hs	-	S6: dropped chart features (trendline, errBars, dTable, upDownBars, hiLowLines, dropLines, serLines) emit deduplicated notes
-10239	test/DocxChartSpec.hs	-	NIT: autoScaleLinear adds 5% headroom per Excel KB 214075 (18..58 -> 0..70)
-10240	test/DocxChartSpec.hs	-	corpus: t25_chart_bar.docx parses 2 series x 4 bars, scales 0..70 (KB 214075), renders finite
-10241	test/DocxChartSpec.hs	-	corpus: t25_chart_line.docx parses 2 series x 4 points, scales 0..70 (KB 214075), renders finite
-10242	test/DocxChartSpec.hs	-	corpus: t25_chart_pie.docx parses 4 slices summing to 360 deg with labels inside plot
-10243	test/DocxChartSpec.hs	-	corpus hostile: h_chart_log_nonpos.docx parses & renders safely
-10244	test/DocxChartSpec.hs	-	corpus hostile: h_chart_majorunit_tiny.docx parses & renders safely
-10245	test/DocxChartSpec.hs	-	corpus hostile: h_chart_pie_allzero.docx parses & renders safely
-10246	test/DocxChartSpec.hs	-	corpus hostile: h_chart_ptcount_billion.docx parses & renders safely
+10192	test/DocxChartSpec.hs	word_chart	chart: clustered column parses title, 2 series, dPt, axis titles, legend
+10193	test/DocxChartSpec.hs	word_chart	chart: auto-title uses single series name when autoTitleDeleted=0
+10194	test/DocxChartSpec.hs	word_chart	chart: line smooth + markers + dispBlanksAs gap/zero/span
+10195	test/DocxChartSpec.hs	word_chart	chart: area standard, stacked, percentStacked render cleanly
+10196	test/DocxChartSpec.hs	word_chart	chart: doughnut holeSize=60, firstSliceAng=90, per-point explosion
+10197	test/DocxChartSpec.hs	word_chart	chart: scatter smoothMarker and bubble area-proportional radii
+10198	test/DocxChartSpec.hs	word_chart	chart: radar standard, marker, filled render cleanly
+10199	test/DocxChartSpec.hs	word_chart	chart: combo chart (bar + line) with primary left and secondary right axes
+10200	test/DocxChartSpec.hs	word_chart	chart: 3D variants (bar3D, pie3D, line3D, area3D) parse as 2D with chWas3D and note
+10201	test/DocxChartSpec.hs	word_chart	chart: surface and stock charts draw labelled placeholder plus note
+10202	test/DocxChartSpec.hs	word_chart	chart: picture fill produces no FillImage, objectImages empty, emits note
+10203	test/DocxChartSpec.hs	word_chart	chart: accentColor produces 18 distinct colours across first 3 tiers
+10204	test/DocxChartSpec.hs	word_chart	chart: multiLvlStrCache combines outer and inner category levels
+10205	test/DocxChartSpec.hs	word_chart	chart: dateAx + numLit + reversed valAx (maxMin) + crossesAt + midCat
+10206	test/DocxChartSpec.hs	word_chart	chart: stacked bar with positive and negative values stacks on opposite sides of zero
+10207	test/DocxChartSpec.hs	word_chart	chart: gradFill + dashed dPt outline + outEnd pie labels stay inside plot
+10208	test/DocxChartSpec.hs	word_chart	hostile: all-negative log axis produces zero points, note, and finite scene
+10209	test/DocxChartSpec.hs	word_chart	invariant: vertical bar heights are proportional to values
+10210	test/DocxChartSpec.hs	word_chart	invariant: horizontal bar widths are proportional to values
+10211	test/DocxChartSpec.hs	word_chart	invariant: stacked bar segments stack seamlessly and sum proportionally
+10212	test/DocxChartSpec.hs	word_chart	invariant: 100% stacked bars fill 100% of plot height
+10213	test/DocxChartSpec.hs	word_chart	invariant: pie slice angles are proportional to values and sum to 360 deg
+10214	test/DocxChartSpec.hs	word_chart	invariant: value axis bounds contain all data, ticks monotone and <= maxChartTicks
+10215	test/DocxChartSpec.hs	word_chart	invariant: series count matches input, legend respects deleted entry
+10216	test/DocxChartSpec.hs	word_chart	invariant: data label boxes lie inside the plot area
+10217	test/DocxChartSpec.hs	word_chart	invariant: legend positions t/b/l/r/tr all stay within chart box
+10218	test/DocxChartSpec.hs	word_chart	numfmt: General formats integers, decimals, zero
+10219	test/DocxChartSpec.hs	word_chart	numfmt: fixed decimals
+10220	test/DocxChartSpec.hs	word_chart	numfmt: percent
+10221	test/DocxChartSpec.hs	word_chart	numfmt: currency and thousands separators
+10222	test/DocxChartSpec.hs	word_chart	numfmt: multi-section negative parentheses and literal zero
+10223	test/DocxChartSpec.hs	word_chart	numfmt: thousands scaling trailing comma
+10224	test/DocxChartSpec.hs	word_chart	numfmt: Excel serial date formatting
+10225	test/DocxChartSpec.hs	word_chart	numfmt: non-finite values return empty text
+10226	test/DocxChartSpec.hs	word_chart	hostile: ptCount=1e9 and huge sparse idx do not allocate and render finite
+10227	test/DocxChartSpec.hs	word_chart	hostile: majorUnit=1e-300 is bounded by maxChartTicks and finite
+10228	test/DocxChartSpec.hs	word_chart	hostile: log axis with values <= 0 omits non-positive points, emits note, stays finite
+10229	test/DocxChartSpec.hs	word_chart	hostile: all-zero pie emits note and zero NaN
+10230	test/DocxChartSpec.hs	word_chart	hostile: NaN, Infinity, -Infinity, #N/A filtered cleanly in cache
+10231	test/DocxChartSpec.hs	word_chart	hostile: missing caches, wrong root, zero/negative box are total and finite
+10232	test/DocxChartSpec.hs	word_chart	B2: formatCode > 255 chars falls back to General at parse with note
+10233	test/DocxChartSpec.hs	word_chart	B2: formatChartNumber caps code length, clamps digit counts to 30, and splits sections linearly
+10234	test/DocxChartSpec.hs	word_chart	S1: multi-series stacked/percent bar, line, area, and radar place accurately
+10235	test/DocxChartSpec.hs	word_chart	S1: dense 8x2000 line/bar/area/radar charts render via direct dense envelope with finite Cmds
+10236	test/DocxChartSpec.hs	word_chart	S3: oversized chart title, axis title, series name, categories, and separator truncate with ellipsis and note
+10237	test/DocxChartSpec.hs	word_chart	S3: per-chart data-label cap (500) and glyph budget (16384) bound output and emit notes
+10238	test/DocxChartSpec.hs	word_chart	S6: dropped chart features (trendline, errBars, dTable, upDownBars, hiLowLines, dropLines, serLines) emit deduplicated notes
+10239	test/DocxChartSpec.hs	word_chart	NIT: autoScaleLinear adds 5% headroom per Excel KB 214075 (18..58 -> 0..70)
+10240	test/DocxChartSpec.hs	word_chart	corpus: t25_chart_bar.docx parses 2 series x 4 bars, scales 0..70 (KB 214075), renders finite
+10241	test/DocxChartSpec.hs	word_chart	corpus: t25_chart_line.docx parses 2 series x 4 points, scales 0..70 (KB 214075), renders finite
+10242	test/DocxChartSpec.hs	word_chart	corpus: t25_chart_pie.docx parses 4 slices summing to 360 deg with labels inside plot
+10243	test/DocxChartSpec.hs	word_chart	corpus hostile: h_chart_log_nonpos.docx parses & renders safely
+10244	test/DocxChartSpec.hs	word_chart	corpus hostile: h_chart_majorunit_tiny.docx parses & renders safely
+10245	test/DocxChartSpec.hs	word_chart	corpus hostile: h_chart_pie_allzero.docx parses & renders safely
+10246	test/DocxChartSpec.hs	word_chart	corpus hostile: h_chart_ptcount_billion.docx parses & renders safely
 10247	test/DocxMathSpec.hs	word_math	math-parse: non-math element returns Nothing with no notes
 10248	test/DocxMathSpec.hs	word_math	math-parse: oMath vs oMathPara and justification
 10249	test/DocxMathSpec.hs	word_math	math-parse: multi-oMath inside oMathPara becomes MEqArr
