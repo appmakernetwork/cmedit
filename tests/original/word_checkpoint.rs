@@ -435,15 +435,18 @@ impl Read for Trace {
         Ok(n)
     }
 }
+pub(crate) fn trace_parts(bytes: Vec<u8>) -> (Result<Package>, Vec<String>) {
+    let mut source = Trace {
+        input: Cursor::new(bytes),
+        names: vec![],
+    };
+    let result = Package::read(&mut source, &|| false);
+    (result, source.names)
+}
 fn parts(t: &mut Checks) {
     let names = |paths: Vec<&str>| {
         let bytes = archive(&paths.into_iter().map(|p| (p, "<r/>")).collect::<Vec<_>>());
-        let mut source = Trace {
-            input: Cursor::new(bytes),
-            names: vec![],
-        };
-        let _ = Package::read(&mut source, &|| false);
-        source.names
+        trace_parts(bytes).1
     };
     t.eq(
         8217,

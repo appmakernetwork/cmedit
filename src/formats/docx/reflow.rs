@@ -120,7 +120,7 @@ impl Word {
                 }
                 "r" => {
                     let pr = e.child("rPr").unwrap_or(e);
-                    if pr.flag("vanish") == Some(true) || pr.flag("webHidden") == Some(true) {
+                    if pr.flag("vanish") == Some(true) {
                         return;
                     }
                     run = Run::default();

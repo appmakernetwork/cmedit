@@ -77,6 +77,7 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
         }),
         section_start: 0,
         shapes: 0,
+        charts: HashMap::new(),
         box_depth: 0,
     };
     if let Some(family) = settings
@@ -91,6 +92,10 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
     let default_font = cx.sheet.font(cx.sheet.base.run.clone());
     cx.model.note_separator = default_font.metrics().into_iter().sum();
     node::body(body, stop, |e| cx.body(&e))?;
+    #[cfg(test)]
+    {
+        cx.model.trace.body_lines = cx.line;
+    }
     if cx.model.sections.is_empty() || cx.section_start < cx.model.blocks.len() {
         cx.section(None)
     }
@@ -141,6 +146,11 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
         .copied()
         .collect();
     endnotes.sort_by_key(|n| cx.numbers[1].get(n).copied());
+    #[cfg(test)]
+    {
+        cx.model.trace.endnotes.clone_from(&endnotes);
+        cx.model.trace.bytes = cx.spent;
+    }
     for id in endnotes {
         if let Some(mut blocks) = cx.model.notes.remove(&id) {
             if !blocks.is_empty() {
@@ -175,6 +185,7 @@ struct Parser<'a> {
     note_styles: [(String, usize); 2],
     section_start: usize,
     shapes: usize,
+    charts: objects::Charts<'a>,
     box_depth: usize,
 }
 fn field(instr: &str, pkg: &Package, cached: &str, totals: &mut bool) -> Option<Inline> {
@@ -207,13 +218,12 @@ fn field(instr: &str, pkg: &Package, cached: &str, totals: &mut bool) -> Option<
         };
     }
     *totals |= kind != FieldKind::Page;
-    let reserve =
-        if !cached.is_empty() && cached.len() <= 32 && cached.bytes().all(|c| c.is_ascii_digit()) {
-            cached
-        } else {
-            "999"
-        };
-    Some(Inline::Field(Field { kind, format }, reserve.into()))
+    let shown = if cached.len() <= 32 && cached.bytes().all(|c| c.is_ascii_digit()) {
+        cached
+    } else {
+        ""
+    };
+    Some(Inline::Field(Field { kind, format }, shown.into()))
 }
 impl Parser<'_> {
     fn charge(&mut self, n: usize) -> Result<()> {
@@ -431,12 +441,15 @@ impl Parser<'_> {
                         }
                     }
                     "separate" => {
-                        if let Some(f) = self.field.last_mut()
+                        if let Some((f, outer)) = self.field.split_last_mut()
                             && f.reading
                         {
                             f.reading = false;
-                            if let Some(item) =
-                                field(&f.instruction, self.pkg, "", &mut self.model.totals)
+                            // An instruction can contain a field of its own.
+                            // Its result belongs to the code, not to the page.
+                            if !outer.iter().any(|field| field.reading || field.skip)
+                                && let Some(item) =
+                                    field(&f.instruction, self.pkg, "", &mut self.model.totals)
                             {
                                 push(p, item, &font);
                                 f.skip = true
@@ -446,6 +459,7 @@ impl Parser<'_> {
                     "end" => {
                         if let Some(f) = self.field.pop()
                             && f.reading
+                            && !self.field.iter().any(|field| field.reading || field.skip)
                             && let Some(item) =
                                 field(&f.instruction, self.pkg, "", &mut self.model.totals)
                         {
@@ -464,7 +478,7 @@ impl Parser<'_> {
                 }
                 return Ok(());
             }
-            (Ns::Word, "fldSimple") => {
+            (Ns::Word, "fldSimple") if !self.field.iter().any(|f| f.reading || f.skip) => {
                 let shown = e.find("t").map_or("", |t| t.text.trim());
                 if let Some(item) = field(&e.attr("instr"), self.pkg, shown, &mut self.model.totals)
                 {
@@ -549,6 +563,13 @@ impl Parser<'_> {
                     push(p, Inline::Text(ch.to_string().into()), &self.sheet.font(f))
                 }
             }
+            // Only a body reference creates a note. A *Ref inside a
+            // note is its label, not another reference into the story.
+            (Ns::Word, "footnoteReference" | "endnoteReference")
+                if self.note.is_some() || self.base != self.pkg.main || self.box_depth != 0 =>
+            {
+                return Ok(());
+            }
             (Ns::Word, "footnoteReference" | "endnoteReference" | "footnoteRef" | "endnoteRef") => {
                 // Part IDs are arbitrary. Display numbers follow the order of
                 // first reference, independently for footnotes and endnotes.
@@ -566,6 +587,13 @@ impl Parser<'_> {
                     let map = &mut self.numbers[which];
                     let next = *start + map.len();
                     let display = *map.entry(n).or_insert(next);
+                    #[cfg(test)]
+                    if end && self.note.is_none() && self.base == self.pkg.main {
+                        self.model
+                            .trace
+                            .end_refs
+                            .push((self.model.sections.len(), n, display));
+                    }
                     push(
                         p,
                         Inline::Text(number::format(display, kind).into()),
@@ -581,7 +609,18 @@ impl Parser<'_> {
                 if self.shapes > 4096 {
                     return Err("DOCX object limit");
                 }
-                let mut obj = objects::parse(e, self.base, self.pkg, &mut self.sheet, &font);
+                let mut obj = objects::parse(
+                    e,
+                    self.base,
+                    self.pkg,
+                    &mut self.charts,
+                    &mut self.sheet,
+                    &font,
+                );
+                if obj.float.is_some() && e.find("wrapTight").is_some() {
+                    self.model
+                        .warn("A tight wrap was approximated by a rectangle");
+                }
                 if self.box_depth < 4
                     && e.find("spPr").is_some()
                     && !matches!(obj.graphic, Graphic::Image { .. })
@@ -591,6 +630,14 @@ impl Parser<'_> {
                         let mut story = vec![];
                         let save = (self.line, std::mem::take(&mut self.field));
                         self.children(frame.body, &mut story, 0)?;
+                        #[cfg(test)]
+                        self.model
+                            .trace
+                            .box_lines
+                            .extend(story.iter().filter_map(|b| match b {
+                                Block::Para(p) => Some(p.line),
+                                _ => None,
+                            }));
                         (self.line, self.field) = save;
                         let area = lines::Area {
                             width: frame.rect.w,
@@ -685,6 +732,28 @@ impl Parser<'_> {
         let mut merge = [None::<(usize, usize, bool)>; 63];
         let mut header = true;
         let rows = e.all("tr").count();
+        // A declared grid grows for additional cells, never for an
+        // oversized span. With no grid, infer column positions from spans.
+        let columns = if table.grid.is_empty() {
+            63
+        } else {
+            let mut n = table.grid.len();
+            for tr in e.all("tr").take(50000) {
+                let outside = |key| {
+                    tr.child("trPr")
+                        .and_then(|p| p.num(key))
+                        .unwrap_or(0)
+                        .clamp(0, 63) as usize
+                };
+                n = n.max(
+                    outside("gridBefore") + tr.all("tc").take(63).count() + outside("gridAfter"),
+                );
+                if n >= 63 {
+                    break;
+                }
+            }
+            n.min(63)
+        };
         for (ri, tr) in e.all("tr").take(50000).enumerate() {
             let previous = std::mem::replace(&mut merge, [None; 63]);
             let pr = tr.child("trPr");
@@ -701,18 +770,18 @@ impl Parser<'_> {
             let mut col = pr
                 .and_then(|p| p.num("gridBefore"))
                 .unwrap_or(0)
-                .clamp(0, 62) as usize;
+                .clamp(0, columns as i32 - 1) as usize;
             let count = tr.all("tc").count();
             for (ci, tc) in tr.all("tc").take(63).enumerate() {
                 self.charge(256)?;
-                if col >= 63 {
+                if col >= columns {
                     break;
                 }
                 let pr = tc.child("tcPr");
                 let span = pr
                     .and_then(|n| n.num("gridSpan"))
                     .unwrap_or(1)
-                    .clamp(1, 63 - col as i32) as usize;
+                    .clamp(1, (columns - col) as i32) as usize;
                 let mut cell = Cell {
                     col,
                     span,
@@ -771,7 +840,9 @@ impl Parser<'_> {
                             Some((ri, ci, edges.is_some_and(|n| n.child("bottom").is_some())))
                     }
                 }
-                self.children(tc, &mut cell.content, depth + 1)?;
+                if cell.row_span > 0 {
+                    self.children(tc, &mut cell.content, depth + 1)?;
+                }
                 row.cells.push(cell);
                 col += span;
             }

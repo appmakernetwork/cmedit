@@ -84,11 +84,19 @@ pub(crate) fn zero_crc(files: &[(&str, &str)]) -> Vec<u8> {
     archive(&list, b"")
 }
 pub(crate) fn package(files: &[(&str, &str)]) -> Vec<u8> {
+    package_bytes(
+        &files
+            .iter()
+            .map(|(name, data)| (*name, data.as_bytes()))
+            .collect::<Vec<_>>(),
+    )
+}
+pub(crate) fn package_bytes(files: &[(&str, &[u8])]) -> Vec<u8> {
     let list = files
         .iter()
         .map(|(name, data)| Member {
-            crc: crc32(data.as_bytes()),
-            ..stored(name, data.as_bytes())
+            crc: crc32(data),
+            ..stored(name, data)
         })
         .collect::<Vec<_>>();
     archive(&list, b"")

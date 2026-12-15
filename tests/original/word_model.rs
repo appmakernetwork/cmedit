@@ -141,7 +141,15 @@ fn units(t: &mut Checks) {
         let mut sheet = Sheet::new(&pkg, None, &|_, _, _| None);
         let font = sheet.font(Format::default());
         let s = format!("<w:drawing><a:xfrm rot='{n}'/></w:drawing>");
-        objects::parse(&node::tree(&s).unwrap(), "", &pkg, &mut sheet, &font).rotate as f64
+        objects::parse(
+            &node::tree(&s).unwrap(),
+            "",
+            &pkg,
+            &mut Default::default(),
+            &mut sheet,
+            &font,
+        )
+        .rotate as f64
     };
     t.eq(
         8156,

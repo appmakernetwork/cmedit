@@ -170,12 +170,20 @@ impl Package {
         };
         let mut seen = HashSet::new();
         let mut queue = VecDeque::from([main.clone()]);
-        let index: HashMap<_, _> = zip
-            .entries
-            .iter()
-            .filter(|e| e.name.len() <= 4096)
-            .map(|e| (e.name.to_ascii_lowercase(), (e.name.clone(), e.size)))
-            .collect();
+        // OPC part names may include the root slash. Keep the original
+        // spelling for ZIP reads and prefer a literal spelling when an
+        // archive also contains the slash-prefixed form.
+        let mut index = HashMap::new();
+        for entry in zip.entries.iter().filter(|e| e.name.len() <= 4096) {
+            let name = entry.name.trim_start_matches('/');
+            let key = name.to_ascii_lowercase();
+            let value = (entry.name.clone(), entry.size);
+            if entry.name == name {
+                index.insert(key, value);
+            } else {
+                index.entry(key).or_insert(value);
+            }
+        }
         let mut remaining = XML_LIMIT;
         let mut parts = 0;
         for name in [
@@ -200,7 +208,8 @@ impl Package {
             if parts >= PARTS {
                 break;
             }
-            let Some((name, size)) = index.get(&want.to_ascii_lowercase()) else {
+            let Some((name, size)) = index.get(&want.trim_start_matches('/').to_ascii_lowercase())
+            else {
                 continue;
             };
             if !seen.insert(name.clone()) || *size > remaining as u64 {
@@ -224,7 +233,9 @@ impl Package {
             if parts >= PARTS {
                 break;
             }
-            let Some((rels, size)) = index.get(&rel_name(name).to_ascii_lowercase()) else {
+            let Some((rels, size)) =
+                index.get(&rel_name(name.trim_start_matches('/')).to_ascii_lowercase())
+            else {
                 continue;
             };
             if *size > remaining as u64 || *size > 4 * 1024 * 1024 {
@@ -236,7 +247,7 @@ impl Package {
             }
             parts += 1;
             remaining -= raw.len();
-            let mut related = links(&raw, name);
+            let mut related = links(&raw, name.trim_start_matches('/'));
             let mut paths = vec![];
             for r in related.values_mut() {
                 if let Some((actual, _)) = index.get(&r.path.to_ascii_lowercase()) {
@@ -412,3 +423,7 @@ mod tests {
         assert_eq!(data, [0; 35])
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/original/word_opc.rs"]
+pub(crate) mod original_word_opc;

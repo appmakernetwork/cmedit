@@ -10296,118 +10296,118 @@ id	source	rust	assertion
 10295	test/DocxMathSpec.hs	-	math-bounds: layoutMath enforces maxMathGlyphs across many runs and n-ary operators
 10296	test/DocxMathSpec.hs	-	math-model: docFaceNeeds reports math faces (upright/italic/bold) and m:nor faces
 10297	test/DocxMathSpec.hs	-	math-model: forceDocModel and mathArgs cover all MathNode constructors
-10298	test/DocxParseSpec.hs	-	opc: a relative target resolves against its part's directory
-10299	test/DocxParseSpec.hs	-	opc: percent escapes are decoded and fragments dropped
-10300	test/DocxParseSpec.hs	-	opc: traversal, schemes, UNC and backslashes are rejected
-10301	test/DocxParseSpec.hs	-	opc: relsPartFor
-10302	test/DocxParseSpec.hs	-	opc: lookups are case-insensitive and give the member as written
-10303	test/DocxParseSpec.hs	-	opc: external targets are never resolved; missing and escaping ones are missing
-10304	test/DocxParseSpec.hs	-	opc: relsOfKind keeps the part's order
-10305	test/DocxParseSpec.hs	-	opc: parseRels is total on garbage
-10306	test/DocxParseSpec.hs	-	opc: content types by override and by extension
-10307	test/DocxParseSpec.hs	-	opc: the body resolver follows _rels/.rels, then content types, then the path
-10308	test/DocxParseSpec.hs	-	opc: the font key is the GUID's bytes reversed
-10309	test/DocxParseSpec.hs	-	opc: de-obfuscation XORs exactly the first 32 bytes and is an involution
-10310	test/DocxParseSpec.hs	-	opc: de-obfuscation of a normal font, against a fixed vector
-10311	test/DocxParseSpec.hs	-	opc: a font shorter than 32 bytes is XORed as far as it goes; a bad key is Nothing
-10312	test/DocxParseSpec.hs	-	parts: a renamed body with its own relationships ranks right after the package parts by name alone
-10313	test/DocxParseSpec.hs	-	parts: given _rels/.rels, the resolver's body ranks third whatever its name
-10314	test/DocxParseSpec.hs	-	parts: the renamed body survives the part cap and is the body the page view reads
-10315	test/DocxParseSpec.hs	-	parts: past the cap the named parts all stay and the rest are the first the directory lists
-10316	test/DocxParseSpec.hs	-	parts: a relationships part spelt in another case is still found
-10317	test/DocxParseSpec.hs	-	parts: the order is unchanged for an ordinary package
-10318	test/DocxParseSpec.hs	-	style: docDefaults and theme fonts reach a plain paragraph
-10319	test/DocxParseSpec.hs	-	style: a basedOn chain merges attribute by attribute
-10320	test/DocxParseSpec.hs	-	style: paragraph style run properties and theme colour with shade
-10321	test/DocxParseSpec.hs	-	style: a character style over the paragraph style, then direct formatting
-10322	test/DocxParseSpec.hs	-	style: a basedOn cycle terminates and is noted
-10323	test/DocxParseSpec.hs	-	style: an unknown style falls back to the default paragraph style
-10324	test/DocxParseSpec.hs	-	style: equal paragraph styles share an interned style number
-10325	test/DocxParseSpec.hs	-	style: the theme's accent with lumMod is resolved
-10326	test/DocxParseSpec.hs	-	style: an empty theme EA face falls back to the script font for the theme language
-10327	test/DocxParseSpec.hs	-	style: run fonts are never empty with no styles at all
-10328	test/DocxParseSpec.hs	-	style: every run property reaches the model
-10329	test/DocxParseSpec.hs	-	style: paragraph properties, tabs ascending, borders clamped, autospacing
-10330	test/DocxParseSpec.hs	-	style: a direct clear removes a style's tab stop
-10331	test/DocxParseSpec.hs	-	numbering: labels are resolved in document order
-10332	test/DocxParseSpec.hs	-	numbering: a level's indents and tab merge into the paragraph
-10333	test/DocxParseSpec.hs	-	numbering: a level's run properties, suffix and level
-10334	test/DocxParseSpec.hs	-	numbering: a symbol bullet keeps its font
-10335	test/DocxParseSpec.hs	-	numbering: a numStyleLink cycle terminates
-10336	test/DocxParseSpec.hs	-	numbering: formatNumber is the one numeral formatter
-10337	test/DocxParseSpec.hs	-	runs: hidden, deleted and moved-from text is dropped; inserted and webHidden kept
-10338	test/DocxParseSpec.hs	-	runs: adjacent equal runs are merged
-10339	test/DocxParseSpec.hs	-	runs: a paragraph whose text is all hidden keeps its ordinal
-10340	test/DocxParseSpec.hs	-	runs: a long run is cut at maxRunChars
-10341	test/DocxParseSpec.hs	-	runs: a cut never puts a combining mark at the start of a piece
-10342	test/DocxParseSpec.hs	-	runs: tabs, breaks, hyphens, symbols and absolute tabs
-10343	test/DocxParseSpec.hs	-	runs: equal ParProps, RunProps and RunFonts are interned
-10344	test/DocxParseSpec.hs	-	table: grid, width and alignment
-10345	test/DocxParseSpec.hs	-	table: gridSpan and absolute grid columns, clamped to the grid
-10346	test/DocxParseSpec.hs	-	table: vMerge becomes a row span with a covered cell
-10347	test/DocxParseSpec.hs	-	table: an empty uncovered cell gets a synthesised paragraph
-10348	test/DocxParseSpec.hs	-	table: header rows only in a leading run; cantSplit and exact height
-10349	test/DocxParseSpec.hs	-	table: borders are distributed by position (outer vs insideH/insideV) with tcBorders on top
-10350	test/DocxParseSpec.hs	-	table: conditional first-row formatting (run and shading), cell shading, margins
-10351	test/DocxParseSpec.hs	-	table: text direction and vertical alignment
-10352	test/DocxParseSpec.hs	-	table: cell paragraphs carry ordinals in document order
-10353	test/DocxParseSpec.hs	-	table: nesting is cut at maxTableNestDepth and the text survives
-10354	test/DocxParseSpec.hs	-	table: a grid and a row wider than 63 columns are cut to 63
-10355	test/DocxParseSpec.hs	-	section: sectPr in pPr ends a section; the body sectPr describes the last
-10356	test/DocxParseSpec.hs	-	section: page size, margins with the gutter folded in, negative margin is fixed
-10357	test/DocxParseSpec.hs	-	section: columns, separator, grid, page numbering, title page
-10358	test/DocxParseSpec.hs	-	section: break types; the first section always begins on a new page
-10359	test/DocxParseSpec.hs	-	section: page geometry is sanitised
-10360	test/DocxParseSpec.hs	-	section: headers and footers are inherited per kind
-10361	test/DocxParseSpec.hs	-	section: a header part shared by two sections is stored once
-10362	test/DocxParseSpec.hs	-	section: header paragraphs carry ordinal -1
-10363	test/DocxParseSpec.hs	-	section: an empty trailing section gets a synthesised paragraph repeating the ordinal
-10364	test/DocxParseSpec.hs	-	section: an empty document has one empty section
-10365	test/DocxParseSpec.hs	-	fields: PAGE, NUMPAGES and SECTIONPAGES become IField with their cached text and format
-10366	test/DocxParseSpec.hs	-	fields: other fields are their cached result
-10367	test/DocxParseSpec.hs	-	fields: TITLE and AUTHOR are the core properties' text
-10368	test/DocxParseSpec.hs	-	fields: a field inside another field's code shows nothing; the outer result shows
-10369	test/DocxParseSpec.hs	-	fields: a field result may span paragraphs
-10370	test/DocxParseSpec.hs	-	fields: w:pgNum is a PAGE field
-10371	test/DocxParseSpec.hs	-	fields: 10 000 nested fldChar begins are bounded and the next paragraph reads
-10372	test/DocxParseSpec.hs	-	fields: an unclosed field hides no more than its story
-10373	test/DocxParseSpec.hs	-	notes: separator notes are not stored; note bodies are
-10374	test/DocxParseSpec.hs	-	notes: references in the body; dangling and separator references dropped
-10375	test/DocxParseSpec.hs	-	notes: references inside notes and headers are dropped, the note mark is kept
-10376	test/DocxParseSpec.hs	-	notes: endnotes are numbered per section in reference order, a custom mark takes none
-10377	test/DocxParseSpec.hs	-	notes: note paragraphs carry ordinal -1
-10378	test/DocxParseSpec.hs	-	objects: an inline picture is an ObjImage of its canonical member with its extent
-10379	test/DocxParseSpec.hs	-	objects: external and missing pictures never become an ImageRef to them
-10380	test/DocxParseSpec.hs	-	objects: an anchored picture is a float with exactly one anchor
-10381	test/DocxParseSpec.hs	-	objects: inline and display equations reach the math parser
-10382	test/DocxParseSpec.hs	-	objects: the simplified tight wrap is noted
-10383	test/DocxParseSpec.hs	-	objects: text boxes nest boundedly and their paragraphs are not in the body
-10384	test/DocxParseSpec.hs	-	objects: text-box paragraphs carry ordinal -1
-10385	test/DocxParseSpec.hs	-	budget: fifty references to one chart part are fifty charts
-10386	test/DocxParseSpec.hs	-	budget: every reference shares one parsed chart
-10387	test/DocxParseSpec.hs	-	budget: references past the chart-point budget are placeholders, with a note
-10388	test/DocxParseSpec.hs	-	budget: a chart part larger than maxObjectPartBytes is a placeholder without being parsed
-10389	test/DocxParseSpec.hs	-	budget: thirty placements of one SmartArt are thirty drawings
-10390	test/DocxParseSpec.hs	-	budget: every placement of one SmartArt shares one parsed drawing
-10391	test/DocxParseSpec.hs	-	ordinal: an unsupported body-level Choice selects the Fallback, whose paragraphs repeat the ordinal
-10392	test/DocxParseSpec.hs	-	ordinal: a supported Choice is read with ordinals of its own
-10393	test/DocxParseSpec.hs	-	ordinal: body-level content controls and custom XML are streamed into
-10394	test/DocxParseSpec.hs	-	ordinal: docxParsIndexed records the canonical ordinals (a row maps to its first paragraph)
-10395	test/DocxParseSpec.hs	-	settings: tab stop, even/odd, compat flags and mode
-10396	test/DocxParseSpec.hs	-	settings: document-wide note properties
-10397	test/DocxParseSpec.hs	-	settings: the background is read when displayBackgroundShape is set
-10398	test/DocxParseSpec.hs	-	fonts: the font table describes each font
-10399	test/DocxParseSpec.hs	-	fonts: embedded fonts by canonical member, external ones dropped
-10400	test/DocxParseSpec.hs	-	model: dmEstBytes is positive and deterministic
-10401	test/DocxParseSpec.hs	-	model: an empty package gives an empty document and a note
-10402	test/DocxParseSpec.hs	-	model: a body that is not XML gives an empty document
-10403	test/DocxParseSpec.hs	-	model: the default run comes from docDefaults and the default style
-10404	test/DocxParseSpec.hs	-	corpus: every synthetic fixture parses
-10405	test/DocxParseSpec.hs	-	corpus: every model satisfies the DocModel invariants
-10406	test/DocxParseSpec.hs	-	corpus: dmParCount is canonicalParCount and every reflow ordinal is in the model
-10407	test/DocxParseSpec.hs	-	corpus: body text agrees with the reflow mapping (contracts 3.15 normalisation)
-10408	test/DocxParseSpec.hs	-	corpus: features reach the model in the fixtures that exercise them
-10409	test/DocxParseSpec.hs	-	hostile: every file parses with no exception and a valid model
-10410	test/DocxParseSpec.hs	-	hostile: every file parses in bounded time
-10411	test/DocxParseSpec.hs	-	fuzz: every mutated file parses to a valid model
-10412	test/DocxParseSpec.hs	-	fuzz: truncations and bit flips of every part parse to valid models
+10298	test/DocxParseSpec.hs	word_opc	opc: a relative target resolves against its part's directory
+10299	test/DocxParseSpec.hs	word_opc	opc: percent escapes are decoded and fragments dropped
+10300	test/DocxParseSpec.hs	word_opc	opc: traversal, schemes, UNC and backslashes are rejected
+10301	test/DocxParseSpec.hs	word_opc	opc: relsPartFor
+10302	test/DocxParseSpec.hs	word_opc	opc: lookups are case-insensitive and give the member as written
+10303	test/DocxParseSpec.hs	word_opc	opc: external targets are never resolved; missing and escaping ones are missing
+10304	test/DocxParseSpec.hs	word_opc	opc: relsOfKind keeps the part's order
+10305	test/DocxParseSpec.hs	word_opc	opc: parseRels is total on garbage
+10306	test/DocxParseSpec.hs	word_opc	opc: content types by override and by extension
+10307	test/DocxParseSpec.hs	word_opc	opc: the body resolver follows _rels/.rels, then content types, then the path
+10308	test/DocxParseSpec.hs	word_opc	opc: the font key is the GUID's bytes reversed
+10309	test/DocxParseSpec.hs	word_opc	opc: de-obfuscation XORs exactly the first 32 bytes and is an involution
+10310	test/DocxParseSpec.hs	word_opc	opc: de-obfuscation of a normal font, against a fixed vector
+10311	test/DocxParseSpec.hs	word_opc	opc: a font shorter than 32 bytes is XORed as far as it goes; a bad key is Nothing
+10312	test/DocxParseSpec.hs	word_opc	parts: a renamed body with its own relationships ranks right after the package parts by name alone
+10313	test/DocxParseSpec.hs	word_opc	parts: given _rels/.rels, the resolver's body ranks third whatever its name
+10314	test/DocxParseSpec.hs	word_opc	parts: the renamed body survives the part cap and is the body the page view reads
+10315	test/DocxParseSpec.hs	word_opc	parts: past the cap the named parts all stay and the rest are the first the directory lists
+10316	test/DocxParseSpec.hs	word_opc	parts: a relationships part spelt in another case is still found
+10317	test/DocxParseSpec.hs	word_opc	parts: the order is unchanged for an ordinary package
+10318	test/DocxParseSpec.hs	word_parse	style: docDefaults and theme fonts reach a plain paragraph
+10319	test/DocxParseSpec.hs	word_parse	style: a basedOn chain merges attribute by attribute
+10320	test/DocxParseSpec.hs	word_parse	style: paragraph style run properties and theme colour with shade
+10321	test/DocxParseSpec.hs	word_parse	style: a character style over the paragraph style, then direct formatting
+10322	test/DocxParseSpec.hs	word_parse	style: a basedOn cycle terminates and is noted
+10323	test/DocxParseSpec.hs	word_parse	style: an unknown style falls back to the default paragraph style
+10324	test/DocxParseSpec.hs	word_parse	style: equal paragraph styles share an interned style number
+10325	test/DocxParseSpec.hs	word_parse	style: the theme's accent with lumMod is resolved
+10326	test/DocxParseSpec.hs	word_parse	style: an empty theme EA face falls back to the script font for the theme language
+10327	test/DocxParseSpec.hs	word_parse	style: run fonts are never empty with no styles at all
+10328	test/DocxParseSpec.hs	word_parse	style: every run property reaches the model
+10329	test/DocxParseSpec.hs	word_parse	style: paragraph properties, tabs ascending, borders clamped, autospacing
+10330	test/DocxParseSpec.hs	word_parse	style: a direct clear removes a style's tab stop
+10331	test/DocxParseSpec.hs	word_parse	numbering: labels are resolved in document order
+10332	test/DocxParseSpec.hs	word_parse	numbering: a level's indents and tab merge into the paragraph
+10333	test/DocxParseSpec.hs	word_parse	numbering: a level's run properties, suffix and level
+10334	test/DocxParseSpec.hs	word_parse	numbering: a symbol bullet keeps its font
+10335	test/DocxParseSpec.hs	word_parse	numbering: a numStyleLink cycle terminates
+10336	test/DocxParseSpec.hs	word_parse	numbering: formatNumber is the one numeral formatter
+10337	test/DocxParseSpec.hs	word_parse	runs: hidden, deleted and moved-from text is dropped; inserted and webHidden kept
+10338	test/DocxParseSpec.hs	word_parse	runs: adjacent equal runs are merged
+10339	test/DocxParseSpec.hs	word_parse	runs: a paragraph whose text is all hidden keeps its ordinal
+10340	test/DocxParseSpec.hs	word_parse	runs: a long run is cut at maxRunChars
+10341	test/DocxParseSpec.hs	word_parse	runs: a cut never puts a combining mark at the start of a piece
+10342	test/DocxParseSpec.hs	word_parse	runs: tabs, breaks, hyphens, symbols and absolute tabs
+10343	test/DocxParseSpec.hs	word_parse	runs: equal ParProps, RunProps and RunFonts are interned
+10344	test/DocxParseSpec.hs	word_parse	table: grid, width and alignment
+10345	test/DocxParseSpec.hs	word_parse	table: gridSpan and absolute grid columns, clamped to the grid
+10346	test/DocxParseSpec.hs	word_parse	table: vMerge becomes a row span with a covered cell
+10347	test/DocxParseSpec.hs	word_parse	table: an empty uncovered cell gets a synthesised paragraph
+10348	test/DocxParseSpec.hs	word_parse	table: header rows only in a leading run; cantSplit and exact height
+10349	test/DocxParseSpec.hs	word_parse	table: borders are distributed by position (outer vs insideH/insideV) with tcBorders on top
+10350	test/DocxParseSpec.hs	word_parse	table: conditional first-row formatting (run and shading), cell shading, margins
+10351	test/DocxParseSpec.hs	word_parse	table: text direction and vertical alignment
+10352	test/DocxParseSpec.hs	word_parse	table: cell paragraphs carry ordinals in document order
+10353	test/DocxParseSpec.hs	word_parse	table: nesting is cut at maxTableNestDepth and the text survives
+10354	test/DocxParseSpec.hs	word_parse	table: a grid and a row wider than 63 columns are cut to 63
+10355	test/DocxParseSpec.hs	word_parse	section: sectPr in pPr ends a section; the body sectPr describes the last
+10356	test/DocxParseSpec.hs	word_parse	section: page size, margins with the gutter folded in, negative margin is fixed
+10357	test/DocxParseSpec.hs	word_parse	section: columns, separator, grid, page numbering, title page
+10358	test/DocxParseSpec.hs	word_parse	section: break types; the first section always begins on a new page
+10359	test/DocxParseSpec.hs	word_parse	section: page geometry is sanitised
+10360	test/DocxParseSpec.hs	word_parse	section: headers and footers are inherited per kind
+10361	test/DocxParseSpec.hs	word_parse	section: a header part shared by two sections is stored once
+10362	test/DocxParseSpec.hs	word_parse	section: header paragraphs carry ordinal -1
+10363	test/DocxParseSpec.hs	word_parse	section: an empty trailing section gets a synthesised paragraph repeating the ordinal
+10364	test/DocxParseSpec.hs	word_parse	section: an empty document has one empty section
+10365	test/DocxParseSpec.hs	word_parse	fields: PAGE, NUMPAGES and SECTIONPAGES become IField with their cached text and format
+10366	test/DocxParseSpec.hs	word_parse	fields: other fields are their cached result
+10367	test/DocxParseSpec.hs	word_parse	fields: TITLE and AUTHOR are the core properties' text
+10368	test/DocxParseSpec.hs	word_parse	fields: a field inside another field's code shows nothing; the outer result shows
+10369	test/DocxParseSpec.hs	word_parse	fields: a field result may span paragraphs
+10370	test/DocxParseSpec.hs	word_parse	fields: w:pgNum is a PAGE field
+10371	test/DocxParseSpec.hs	word_parse	fields: 10 000 nested fldChar begins are bounded and the next paragraph reads
+10372	test/DocxParseSpec.hs	word_parse	fields: an unclosed field hides no more than its story
+10373	test/DocxParseSpec.hs	word_parse	notes: separator notes are not stored; note bodies are
+10374	test/DocxParseSpec.hs	word_parse	notes: references in the body; dangling and separator references dropped
+10375	test/DocxParseSpec.hs	word_parse	notes: references inside notes and headers are dropped, the note mark is kept
+10376	test/DocxParseSpec.hs	word_parse	notes: endnotes are numbered per section in reference order, a custom mark takes none
+10377	test/DocxParseSpec.hs	word_parse	notes: note paragraphs carry ordinal -1
+10378	test/DocxParseSpec.hs	word_parse	objects: an inline picture is an ObjImage of its canonical member with its extent
+10379	test/DocxParseSpec.hs	word_parse	objects: external and missing pictures never become an ImageRef to them
+10380	test/DocxParseSpec.hs	word_parse	objects: an anchored picture is a float with exactly one anchor
+10381	test/DocxParseSpec.hs	word_parse	objects: inline and display equations reach the math parser
+10382	test/DocxParseSpec.hs	word_parse	objects: the simplified tight wrap is noted
+10383	test/DocxParseSpec.hs	word_parse	objects: text boxes nest boundedly and their paragraphs are not in the body
+10384	test/DocxParseSpec.hs	word_parse	objects: text-box paragraphs carry ordinal -1
+10385	test/DocxParseSpec.hs	word_parse	budget: fifty references to one chart part are fifty charts
+10386	test/DocxParseSpec.hs	word_parse	budget: every reference shares one parsed chart
+10387	test/DocxParseSpec.hs	word_parse	budget: references past the chart-point budget are placeholders, with a note
+10388	test/DocxParseSpec.hs	word_parse	budget: a chart part larger than maxObjectPartBytes is a placeholder without being parsed
+10389	test/DocxParseSpec.hs	word_parse	budget: thirty placements of one SmartArt are thirty drawings
+10390	test/DocxParseSpec.hs	word_parse	budget: every placement of one SmartArt shares one parsed drawing
+10391	test/DocxParseSpec.hs	word_parse	ordinal: an unsupported body-level Choice selects the Fallback, whose paragraphs repeat the ordinal
+10392	test/DocxParseSpec.hs	word_parse	ordinal: a supported Choice is read with ordinals of its own
+10393	test/DocxParseSpec.hs	word_parse	ordinal: body-level content controls and custom XML are streamed into
+10394	test/DocxParseSpec.hs	word_parse	ordinal: docxParsIndexed records the canonical ordinals (a row maps to its first paragraph)
+10395	test/DocxParseSpec.hs	word_parse	settings: tab stop, even/odd, compat flags and mode
+10396	test/DocxParseSpec.hs	word_parse	settings: document-wide note properties
+10397	test/DocxParseSpec.hs	word_parse	settings: the background is read when displayBackgroundShape is set
+10398	test/DocxParseSpec.hs	word_parse	fonts: the font table describes each font
+10399	test/DocxParseSpec.hs	word_parse	fonts: embedded fonts by canonical member, external ones dropped
+10400	test/DocxParseSpec.hs	word_parse	model: dmEstBytes is positive and deterministic
+10401	test/DocxParseSpec.hs	word_parse	model: an empty package gives an empty document and a note
+10402	test/DocxParseSpec.hs	word_parse	model: a body that is not XML gives an empty document
+10403	test/DocxParseSpec.hs	word_parse	model: the default run comes from docDefaults and the default style
+10404	test/DocxParseSpec.hs	word_corpus	corpus: every synthetic fixture parses
+10405	test/DocxParseSpec.hs	word_corpus	corpus: every model satisfies the DocModel invariants
+10406	test/DocxParseSpec.hs	word_corpus	corpus: dmParCount is canonicalParCount and every reflow ordinal is in the model
+10407	test/DocxParseSpec.hs	word_corpus	corpus: body text agrees with the reflow mapping (contracts 3.15 normalisation)
+10408	test/DocxParseSpec.hs	word_corpus	corpus: features reach the model in the fixtures that exercise them
+10409	test/DocxParseSpec.hs	word_corpus	hostile: every file parses with no exception and a valid model
+10410	test/DocxParseSpec.hs	word_corpus	hostile: every file parses in bounded time
+10411	test/DocxParseSpec.hs	word_corpus	fuzz: every mutated file parses to a valid model
+10412	test/DocxParseSpec.hs	word_corpus	fuzz: truncations and bit flips of every part parse to valid models

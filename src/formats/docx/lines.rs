@@ -341,6 +341,10 @@ fn units<'a>(p: &'a Paragraph, page: PageNumber<'_>, limit: &mut usize) -> Resul
                 let txt = if k.kind == FieldKind::Page {
                     number = page.label(k.format);
                     number.as_str()
+                } else if cached.is_empty() {
+                    // Reserve width for uncached page counts in the layout
+                    // only. The model must preserve the empty field value.
+                    "999"
                 } else {
                     cached.as_ref()
                 };

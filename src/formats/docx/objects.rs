@@ -51,10 +51,16 @@ fn anchor(e: &E<'_>) -> Float {
         },
     }
 }
-pub fn parse(
+/// Charts have already been laid out at the requested extent. A page
+/// anchor or rotation is per placement and does not affect this content.
+/// Weak entries cannot keep an otherwise discarded text box alive.
+pub type Charts<'a> = HashMap<(&'a str, u32, u32), std::sync::Weak<chart::Chart>>;
+
+pub fn parse<'a>(
     e: &E<'_>,
     base: &str,
-    pkg: &Package,
+    pkg: &'a Package,
+    charts: &mut Charts<'a>,
     sheet: &mut Sheet<'_>,
     font: &Arc<Font>,
 ) -> Object {
@@ -83,11 +89,20 @@ pub fn parse(
         return obj;
     }
     if let Some(chart) = e.find("chart") {
-        if let Some(path) = pkg.link(base, &chart.attr("id"))
-            && let Some(text) = pkg.xml(path).filter(|s| s.len() <= 4 * 1024 * 1024)
-            && let Some(root) = node::tree(text)
-        {
-            chart::render(&mut obj, &root, sheet);
+        if let Some(path) = pkg.link(base, &chart.attr("id")) {
+            let key = (path, w.to_bits(), h.to_bits());
+            if let Some(c) = charts.get(&key).and_then(std::sync::Weak::upgrade) {
+                obj.graphic = Graphic::Chart(c);
+            } else if let Some(text) = pkg.xml(path).filter(|s| s.len() <= 4 * 1024 * 1024)
+                && let Some(root) = node::tree(text)
+            {
+                chart::render(&mut obj, &root, sheet);
+                if let Graphic::Chart(c) = &obj.graphic
+                    && charts.len() < 128
+                {
+                    charts.insert(key, Arc::downgrade(c));
+                }
+            }
         }
         return obj;
     }

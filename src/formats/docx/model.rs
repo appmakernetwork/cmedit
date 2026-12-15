@@ -423,6 +423,8 @@ impl Default for Section {
 }
 #[derive(Default)]
 pub struct Model {
+    #[cfg(test)]
+    pub trace: original_word_parse::Trace,
     pub blocks: Vec<Block>,
     pub sections: Vec<Section>,
     pub stories: HashMap<String, Vec<Block>>,

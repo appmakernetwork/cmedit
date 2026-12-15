@@ -172,7 +172,8 @@ impl Theme {
                 "dstrike" => double_strike = Some(toggle(|f| f.double_strike)),
                 "caps" => r.caps = toggle(|f| f.caps),
                 "smallCaps" => r.small = toggle(|f| f.small),
-                "vanish" | "webHidden" => r.hidden = c.on(),
+                // webHidden applies to the Web Layout view only.
+                "vanish" => r.hidden = c.on(),
                 "sz" => {
                     if let Some(sz) = c.n() {
                         r.size = (sz as f32 * 0.5).clamp(0.5, 512.)
@@ -405,7 +406,7 @@ impl<'a> Sheet<'a> {
     pub fn paragraph(&mut self, pr: Option<&E<'_>>) -> ParagraphStyle {
         let id = pr
             .map(|p| key(&p.get("pStyle")))
-            .filter(|s| !s.is_empty())
+            .filter(|s| !s.is_empty() && self.entries.contains_key(s))
             .unwrap_or_else(|| self.default.clone());
         let mut p = if let Some(p) = self.paragraphs.get(&id) {
             p.clone()

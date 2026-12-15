@@ -1099,3 +1099,52 @@ id	reason	observed
 10121	The shape text is wrapped to the box and clipped vertically. There is no per-line truncation note, and the following paragraph is lost.	expected (2, true, true, true), saw (316, false, false, false)
 10122	Text-box content is limited by layout work and clipping, without a separate 20,000-character cap and warning.	expected (true, true), saw (false, false)
 10123	Inside and outside both resolve to the top of the page regardless of page parity.	expected [Some(960000), Some(0), Some(0), Some(960000)], saw [Some(0), Some(0), Some(0), Some(0)]
+10303	All four lookups correctly refuse an internal target. Rust discards the external URL entirely, while the reference retains its metadata.	expected ([None, None, None, None], Some("http://evil/a.png")), saw ([None, None, None, None], None)
+10304	The relationship map drops external and escaping references and lacks source order. Only two image entries survive.	expected (4, true), saw (2, false)
+10312	The renamed body and its relationships lead the reads. Rust never fills the unused budget with unreferenced headers.	expected (true, 256), saw (true, 4)
+10315	The reachable-part reader reads the five core parts and revisits the root for metadata. It skips the 3,000 orphan XML members.	expected (256, true, true, true), saw (6, false, true, true)
+10317	The reader checks root relationships first, then the content types, and reopens root relationships for document properties.	expected ["[Content_Types].xml", "_rels/.rels", "word/document.xml", "word/styles.xml"], saw ["_rels/.rels", "[Content_Types].xml", "word/document.xml", "word/styles.xml", "_rels/.rels"]
+10320	The theme shade is applied channel by channel. The reference adjusts luminance, producing a different blue.	expected (true, 14.0, "Major Sans", true), saw (true, 14.0, "Major Sans", false)
+10322	A cycle stops on the first repeated style and keeps the size and italic flag, but emits no model warning.	expected (15.0, true, true), saw (15.0, true, false)
+10325	The theme table stores the base accent without applying its child lumMod adjustment.	expected true, saw false
+10326	The run has one family and the resolver never requests the Japanese theme font for the empty East Asian slot.	expected ("Times New Roman", true), saw ("Times New Roman", false)
+10327	A document without docDefaults uses an 11 point base size in Rust. The reference starts at 10 points.	expected (true, 10.0), saw (true, 11.0)
+10328	Shading replaces the highlight in the shared background slot. pct50 uses its solid fill instead of a 50 percent mix.	expected (true, true, true, true, true, 2.0, 3.0, 1.5, 14.0, 1, true), saw (true, true, false, false, true, 2.0, 3.0, 1.5, 14.0, 1, true)
+10329	Automatic paragraph spacing is ignored and the compound bottom border falls back to a single line. Tabs and width clamping agree.	expected (14.0, true, [(50.0, None), (450.0, Some('.'))], true, 1.0, true, 6.0, true, true), saw (0.0, true, [(50.0, None), (450.0, Some('.'))], true, 1.0, false, 6.0, true, true)
+10331	The Symbol bullet U+F0B7 is converted to U+2022 during numbering. Haskell keeps the original private-use character in the label.	expected [Some("1."), Some("1.a)"), Some("1.b)"), Some("2."), Some("2.a)"), Some("3"), Some("\u{f0b7}"), Some("10."), Some("11."), Some("(A)"), Some("(B)"), None, None, None], saw [Some("1."), Some("1.a)"), Some("1.b)"), Some("2."), Some("2.a)"), Some("3"), Some("•"), Some("10."), Some("11."), Some("(A)"), Some("(B)"), None, None, None]
+10338	Each text element contributes a run. Identical neighboring formats are not coalesced.	expected 1, saw 6
+10340	The model retains one 5,000-character run instead of splitting at 2,048 characters.	expected ([2048, 2048, 904], true), saw ([5000], true)
+10341	The combining sequence is intact but there is no split before its base at index 2,046.	expected (true, 2, 2046, true), saw (true, 1, 2060, true)
+10342	A clear-all break loses its clearance flag and the two hyphen elements remain separate runs.	expected ["a", "tab", "b", "Line", "Page", "Column", "Line clear all", "Line", "‑\u{ad}", "Wingdings \u{f0e8}", "Right false Some('.')"], saw ["a", "tab", "b", "Line", "Page", "Column", "Line", "Line", "‑", "\u{ad}", "Wingdings \u{f0e8}", "Right false Some('.')"]
+10343	Paragraph styles and formatted fonts are distinct values even when equal. The family string is shared.	expected (true, true, true), saw (false, false, true)
+10347	An uncovered cell with no paragraphs remains empty. The reference supplies a blank paragraph.	expected 1, saw 0
+10350	The table style contributes margins and borders but the conditional first-row bold and fill are missing.	expected ([true], [false], true, true, 2.5, 5.4), saw ([false], [false], false, true, 2.5, 5.4)
+10353	Nesting stops at eight tables. The text inside the discarded subtree is missing.	expected (8, true), saw (8, false)
+10355	Empty section-ending paragraphs are omitted and a trailing body section has no synthetic paragraph.	expected [(0, 2), (2, 2), (4, 1)], saw [(0, 2), (2, 1), (3, 0)]
+10356	The absolute bottom margin survives. The left margin excludes the gutter and the model has no fixed-margin flag.	expected (595.3, [72.0, 50.0, 72.0, 75.0]), saw (595.3, [72.0, 50.0, 72.0, 50.0])
+10359	A zero width is replaced with Letter width, and page height is capped at 44 inches. Haskell clamps both to 0.1–22 inches.	expected (7.2, 1584.0, true, 792.0), saw (612.0, 3168.0, true, 792.0)
+10362	Headers and footers inherit the parser's body line counter instead of a non-body sentinel.	expected true, saw false
+10363	An empty trailing section remains length zero. It has no paragraph repeating the last ordinal.	expected ([(0, 1), (1, 1)], [0, 0]), saw ([(0, 1), (1, 0)], [0])
+10364	The page parser refuses an empty body instead of returning one empty section.	expected Ok(([(0, 0)], [])), saw Err("No visible DOCX paragraphs")
+10373	The note reader includes the referenced separator (id 0) and omits the unreferenced note (id 2).	expected ([1, 2], [5, 6, 7]), saw ([0, 1], [5, 6, 7])
+10374	Dangling id 99 and separator id 0 are retained as body references.	expected [1], saw [1, 99, 0]
+10376	Endnote numbers are assigned per document. The custom mark consumes a number and the section restart at four is lost.	expected ([(6, 1, None), (7, 0, Some("*")), (5, 2, None), (5, 2, None), (6, 4, None)], [[(6, 1), (7, 0), (5, 2)], [(6, 4)]]), saw ([(6, 1, None), (7, 2, None), (5, 3, None), (5, 3, None), (6, 1, None)], [[(6, 1), (7, 2), (5, 3)], [(6, 1)]])
+10377	Footnote paragraphs retain a body line number, without the reference's non-body sentinel.	expected true, saw false
+10380	The object retains the correct anchor position, extent and distances. Tight wrapping becomes square and the model has no relative Z index.	expected (1, Some((true, "tight", true, 72.0, true, Center, 9.0, 144.0))), saw (1, Some((true, "square", true, 72.0, true, Center, 9.0, 144.0)))
+10383	The nested boxes exceed the XML reader's depth limit before the text-box depth cap can apply.	expected Ok([0]), saw Err("DOCX XML nesting or node limit")
+10384	The XML depth guard rejects the nested package before any text-box paragraphs are emitted.	expected Ok(true), saw Err("DOCX XML nesting or node limit")
+10387	The per-series point cap truncates point arrays. All 120 charts are placed, without a cumulative million-point cutoff or a note.	expected Ok(((49, 71), true)), saw Ok(((120, 0), false))
+10389	The diagram data relationship does not produce a SmartArt drawing. All 30 placements fall back to placeholders.	expected 30, saw 0
+10390	No SmartArt drawing is available to share across these placements.	expected true, saw false
+10391	The fallback text agrees, but Rust increments the body line number for each fallback paragraph instead of repeating the unselected choice's last ordinal.	expected (["a", "fb1", "fb2", "fb3", "b"], [0, 2, 2, 2, 3], 4), saw (["a", "fb1", "fb2", "fb3", "b"], [0, 1, 2, 3, 4], 5)
+10394	Reflow counts table rows instead of individual source paragraphs. The paragraph after the table maps to three instead of five.	expected ([0, 2, 5], 3, true), saw ([0, 2, 3], 3, true)
+10395	The tab stop and even headers agree. A final page break ends the paragraph on the same page despite splitPgBreakAndParaMark.	expected (18.0, true, true, Some(true), Some(14), true, false), saw (18.0, true, false, Some(true), Some(14), true, false)
+10396	The Chicago numbering format is read, but note numbering continues over a page break despite eachPage.	expected (["*", "*"], "chicago", "eachPage", "sectEnd"), saw (["*", "†"], "chicago", "eachPage", "sectEnd")
+10397	The page painter still fills the whole page white with a yellow document background enabled.	expected Some([255, 255, 0, 255]), saw Some([255, 255, 255, 255])
+10401	An empty package returns Invalid DOCX body instead of an empty model and a warning.	expected Ok((true, true, 1)), saw Err("Invalid DOCX body")
+10402	Malformed XML produces a parser error instead of a model with one empty section.	expected Ok(1), saw Err("Incomplete DOCX XML")
+10405	Four documents assign source lines to non-body text. The numbering-format document has an empty run. CMEDIT_ORIGINAL_VERBOSE=1 lists each fixture.	expected (0, 0, None), saw (5, 781101855, Some("prose_25p_mixed.docx {\"story ordinal\"}"))
+10406	Six table-bearing documents number rows instead of all cell paragraphs. The Rust reflow map is internally consistent but differs from the original index.	expected (0, 0, None), saw (6, 2867298565, Some("prose_12p_sans.docx count 90/130, reference subset false, reflow subset true"))
+10409	Ten hostile cases fail the reference model contract. Differences include inferred grids, non-body lines, page sizes and explicit rejection of excessive or malformed XML.	expected (0, 0, None), saw (10, 1488560022, Some("h_autofit_small_many.docx {\"table\"}"))
+10411	102 of 222 file mutations differ. Most are explicit body or XML errors. Others violate reference invariants for note/header links, non-body lines or runs.	expected (0, 0, None), saw (102, 4111350993, Some("fuzz_diag_ligatures__word_document_xml__bitflip.docx DOCX body could not be decoded"))
+10412	172 of 420 part mutations differ, mainly non-body line numbers in the footnotes document, missing note bodies and XML errors.	expected (0, 0, None), saw (172, 3417187599, Some("t1_numbering_multilevel.docx word/document.xml truncate 476 Incomplete DOCX XML"))

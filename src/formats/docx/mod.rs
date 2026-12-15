@@ -17,6 +17,8 @@ pub(crate) use node::original_xml_ns;
 mod number;
 mod objects;
 mod package;
+#[cfg(test)]
+pub(crate) use package::original_word_opc;
 mod paint;
 mod parse;
 mod reflow;
@@ -281,3 +283,7 @@ pub(crate) mod original_symbol_fonts;
 #[cfg(test)]
 #[path = "../../../tests/original/word_model.rs"]
 pub(crate) mod original_word_model;
+
+#[cfg(test)]
+#[path = "../../../tests/original/word_parse.rs"]
+pub(crate) mod original_word_parse;
