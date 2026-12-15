@@ -203,3 +203,9 @@ pub(crate) fn run(t: &mut Checks) {
 pub(crate) fn image_placed(e: &crate::editor::Editor) -> bool {
     super::Placement::active(e).is_some()
 }
+
+pub(crate) fn dimensions(e: &crate::editor::Editor) -> Option<((usize, usize), (usize, usize))> {
+    let p = Placement::active(e)?;
+    let rect = p.native_rect();
+    Some(((rect.w, rect.h), p.raster_size()))
+}

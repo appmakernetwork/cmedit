@@ -4772,123 +4772,123 @@ id	source	rust	assertion
 4771	test/SvgSpec.hs	svg_filters	svg fuzz: pathological inputs never throw
 4772	test/SvgSpec.hs	svg_filters	svg fuzz: pathological inputs are quick
 4773	test/SvgSpec.hs	svg_filters	svg image: nested data SVG renders
-4774	test/SvgViewSpec.hs	-	svg: opening an .svg enters the picture view
-4775	test/SvgViewSpec.hs	-	svg: the buffer under the picture is the document
-4776	test/SvgViewSpec.hs	-	svg: a fresh picture asks the driver for a parse
-4777	test/SvgViewSpec.hs	-	svg: the parse installs the scene
-4778	test/SvgViewSpec.hs	-	svg: once parsed nothing more is asked for
-4779	test/SvgViewSpec.hs	-	svg: the scene id is the driver's
-4780	test/SvgViewSpec.hs	-	svg: the size label is the intrinsic size
-4781	test/SvgViewSpec.hs	-	svg: the cell picture is drawn (cheap scene, synchronous)
-4782	test/SvgViewSpec.hs	-	svg: a cheap scene leaves no background cell raster to do
-4783	test/SvgViewSpec.hs	-	svg: the status says SVG
-4784	test/SvgViewSpec.hs	-	svg: an .svg that is not SVG opens as source
-4785	test/SvgViewSpec.hs	-	svg: ... and says why
-4786	test/SvgViewSpec.hs	-	svg: an .xml file with an <svg> root is not a picture
-4787	test/SvgViewSpec.hs	-	svg: opening to land on a match shows the source
-4788	test/SvgViewSpec.hs	-	svg: a parse failure shows the source
-4789	test/SvgViewSpec.hs	-	svg: ... with an error note
-4790	test/SvgViewSpec.hs	-	svg: Alt+T after an unchanged failure stays in source
-4791	test/SvgViewSpec.hs	-	svg: a parse for another version is ignored
-4792	test/SvgViewSpec.hs	-	svg: a background-opened SVG is a picture document
-4793	test/SvgViewSpec.hs	-	svg: Alt+T shows the source
-4794	test/SvgViewSpec.hs	-	svg: ... which is editable text
-4795	test/SvgViewSpec.hs	-	svg: Alt+T again shows the picture
-4796	test/SvgViewSpec.hs	-	svg: an unedited round trip needs no re-parse
-4797	test/SvgViewSpec.hs	-	svg: ... and keeps the scene
-4798	test/SvgViewSpec.hs	-	svg: View menu has the SVG toggle for an .svg
-4799	test/SvgViewSpec.hs	-	svg: ... and not for a .txt
-4800	test/SvgViewSpec.hs	-	svg: the picture survives a document switch
-4801	test/SvgViewSpec.hs	-	svg: an edited source asks for a re-parse on the way back
-4802	test/SvgViewSpec.hs	-	svg: ... while the old picture stays on screen
-4803	test/SvgViewSpec.hs	-	svg: the re-parse installs a new scene
-4804	test/SvgViewSpec.hs	-	svg: Ctrl+S in the picture view saves the buffer
-4805	test/SvgViewSpec.hs	-	svg: a modified SVG in picture view is journalled
-4806	test/SvgViewSpec.hs	-	svg: Save As is not refused in the picture view
-4807	test/SvgViewSpec.hs	-	svg: typing in the picture view does not edit
-4808	test/SvgViewSpec.hs	-	svg: Ctrl+V in the picture view does not paste
-4809	test/SvgViewSpec.hs	-	svg: undo in the picture view moves the buffer and asks for a parse
-4810	test/SvgViewSpec.hs	-	svg-view = source parses
-4811	test/SvgViewSpec.hs	-	svg-view = picture parses
-4812	test/SvgViewSpec.hs	-	svg-view rejects other values
-4813	test/SvgViewSpec.hs	-	svg-view defaults to picture
-4814	test/SvgViewSpec.hs	-	svg-view round-trips through the writer
-4815	test/SvgViewSpec.hs	-	svg-view is in the --help key list
-4816	test/SvgViewSpec.hs	-	svg-view = source opens the markup
-4817	test/SvgViewSpec.hs	-	svg: Alt+T still shows the picture with svg-view = source
-4818	test/SvgViewSpec.hs	-	svg: the Settings row toggles svg-view
-4819	test/SvgViewSpec.hs	-	svg: the virtual grid's long side is 2^24
-4820	test/SvgViewSpec.hs	-	svg: vecDims keeps the aspect
-4821	test/SvgViewSpec.hs	-	svg: a 1000:1 picture keeps a short side of thousands of units
-4822	test/SvgViewSpec.hs	-	svg: no native-size cap for vectors
-4823	test/SvgViewSpec.hs	-	svg: a wheel notch zooms to a crop inside the virtual grid
-4824	test/SvgViewSpec.hs	-	svg: zooming re-rasterises the cells for the new crop
-4825	test/SvgViewSpec.hs	-	svg: deep zoom goes far past a bitmap's limit
-4826	test/SvgViewSpec.hs	-	svg: ... and stops at the cap
-4827	test/SvgViewSpec.hs	-	svg: ... with the window still tens of thousands of virtual units
-4828	test/SvgViewSpec.hs	-	svg: zooming out returns to the fit
-4829	test/SvgViewSpec.hs	-	svg: vecView maps the crop's corners to the raster's
-4830	test/SvgViewSpec.hs	-	svg: drag-to-zoom gives a virtual crop
-4831	test/SvgViewSpec.hs	-	svg: the cell key names the scene and the fitted size
-4832	test/SvgViewSpec.hs	-	svg: an expensive scene's cost is over the sync threshold
-4833	test/SvgViewSpec.hs	-	svg: ... so its cells are a background request
-4834	test/SvgViewSpec.hs	-	svg: the background raster fills the picture
-4835	test/SvgViewSpec.hs	-	svg: a raster of a superseded scene is dropped
-4836	test/SvgViewSpec.hs	-	svg: a raster of the wrong size is dropped
-4837	test/SvgViewSpec.hs	-	svg: a zoom supersedes the cell request with a new crop
-4838	test/SvgViewSpec.hs	-	svg: ... while the previous grid stays on screen
-4839	test/SvgViewSpec.hs	-	svg: rasterVec caps the output size
-4840	test/SvgViewSpec.hs	-	svg: rasterVec draws exactly the requested size
-4841	test/SvgViewSpec.hs	-	svg: eight synchronous zoom steps of an icon take under 2 s (-O0)
-4842	test/SvgViewSpec.hs	-	fonts: the pre-pass lists the text's font query first
-4843	test/SvgViewSpec.hs	-	fonts: ... each family alone, and the generics
-4844	test/SvgViewSpec.hs	-	fonts: ... and the tspan's italic style
-4845	test/SvgViewSpec.hs	-	fonts: a document without text needs no fonts
-4846	test/SvgViewSpec.hs	-	fonts: external refs exclude data: URIs
-4847	test/SvgViewSpec.hs	-	fonts: a query becomes a bold italic request for its first family
-4848	test/SvgViewSpec.hs	-	fonts: monospace sets the fixed-pitch flag
-4849	test/SvgViewSpec.hs	-	fonts: the cache starts empty
-4850	test/SvgViewSpec.hs	-	fonts: no fonts and no provider means text is omitted with a note
-4851	test/SvgViewSpec.hs	-	svg: drawing before the first parse is safe
-4852	test/SvgViewSpec.hs	-	svg: a zero-size SVG falls back to the source
-4853	test/SvgViewSpec.hs	-	svg: measureScene agrees with sceneSize on an unshared scene
-4854	test/SvgViewSpec.hs	-	svg: sceneCost is bounded and positive
-4855	test/SvgViewSpec.hs	-	svg: isSvgPath knows .svg and .svgz
-4856	test/SvgViewSpec.hs	-	svg: the placeholder is 1x1
-4857	test/SvgViewSpec.hs	-	jobs: starting a job kills the previous one
-4858	test/SvgViewSpec.hs	-	jobs: the kill of a busy pure job returns in under 50 ms (took 0 ms)
-4859	test/SvgViewSpec.hs	-	jobs: a finished job leaves no table entry
-4860	test/SvgViewSpec.hs	-	jobs: cancelling kills the job and clears the entry
-4861	test/SvgViewSpec.hs	-	fonts: trySync rethrows asynchronous exceptions
-4862	test/SvgViewSpec.hs	-	fonts: trySync catches ordinary failures
-4863	test/SvgViewSpec.hs	-	svg: a revert gives the picture a new epoch
-4864	test/SvgViewSpec.hs	-	svg: the pre-revert parse is not installed
-4865	test/SvgViewSpec.hs	-	svg: ... and the reverted picture still wants its own
-4866	test/SvgViewSpec.hs	-	svg: re-opening gives a new epoch
-4867	test/SvgViewSpec.hs	-	gfx: a deep-zoom kitty payload fills the box ((1549,774) for (1600,800))
-4868	test/SvgViewSpec.hs	-	gfx: a deep-zoom sixel payload is the full box, drawn 1:1 ((1600,800))
-4869	test/SvgViewSpec.hs	-	gfx: the bitmap fit still caps at the source
-4870	test/SvgViewSpec.hs	-	gfx: a huge sixel box shrinks the box with the payload
-4871	test/SvgViewSpec.hs	-	svg: Save As to a .txt leaves the picture view
-4872	test/SvgViewSpec.hs	-	svg: Alt+T leaves a picture whose file is no longer an .svg
-4873	test/SvgViewSpec.hs	-	lru: keeps the most recent within the count
-4874	test/SvgViewSpec.hs	-	lru: keeps within the cost budget
-4875	test/SvgViewSpec.hs	-	lru: the newest is kept whatever it costs
-4876	test/SvgViewSpec.hs	-	lru: at most two inactive SVG documents keep a scene (1)
-4877	test/SvgViewSpec.hs	-	lru: a trimmed document re-parses when shown
-4878	test/SvgViewSpec.hs	-	overlay: wanted for a vector picture on a pixel terminal
-4879	test/SvgViewSpec.hs	-	overlay: not active (cells painted) until the placement is ready
-4880	test/SvgViewSpec.hs	-	overlay: active once ready
-4881	test/SvgViewSpec.hs	-	overlay: a turns the SVG to ASCII cells, no placement wanted
-4882	test/SvgViewSpec.hs	-	overlay: ... and the cell raster is asked for (the cells draw it)
-4883	test/SvgViewSpec.hs	-	overlay: colour next, then pixels again
-4884	test/SvgViewSpec.hs	-	fonts: a fontless parse is installed but marked
-4885	test/SvgViewSpec.hs	-	fonts: fonts arriving re-requests the parse with a new epoch
-4886	test/SvgViewSpec.hs	-	fonts: a fontless parse landing after fonts arrived is redone at once
-4887	test/SvgViewSpec.hs	-	cells: a failed raster is not asked for again
-4888	test/SvgViewSpec.hs	-	cost: dash expansion counts, so a dash-heavy scene is a background job
-4889	test/SvgViewSpec.hs	-	sync: a cheap-looking but heavy scene is drawn truncated and redone by the job Just (15007,True)
-4890	test/SvgViewSpec.hs	-	svg: typing in the source asks for no parse
+4774	test/SvgViewSpec.hs	svg_view	svg: opening an .svg enters the picture view
+4775	test/SvgViewSpec.hs	svg_view	svg: the buffer under the picture is the document
+4776	test/SvgViewSpec.hs	svg_view	svg: a fresh picture asks the driver for a parse
+4777	test/SvgViewSpec.hs	svg_view	svg: the parse installs the scene
+4778	test/SvgViewSpec.hs	svg_view	svg: once parsed nothing more is asked for
+4779	test/SvgViewSpec.hs	svg_view	svg: the scene id is the driver's
+4780	test/SvgViewSpec.hs	svg_view	svg: the size label is the intrinsic size
+4781	test/SvgViewSpec.hs	svg_view	svg: the cell picture is drawn (cheap scene, synchronous)
+4782	test/SvgViewSpec.hs	svg_view	svg: a cheap scene leaves no background cell raster to do
+4783	test/SvgViewSpec.hs	svg_view	svg: the status says SVG
+4784	test/SvgViewSpec.hs	svg_view	svg: an .svg that is not SVG opens as source
+4785	test/SvgViewSpec.hs	svg_view	svg: ... and says why
+4786	test/SvgViewSpec.hs	svg_view	svg: an .xml file with an <svg> root is not a picture
+4787	test/SvgViewSpec.hs	svg_view	svg: opening to land on a match shows the source
+4788	test/SvgViewSpec.hs	svg_view	svg: a parse failure shows the source
+4789	test/SvgViewSpec.hs	svg_view	svg: ... with an error note
+4790	test/SvgViewSpec.hs	svg_view	svg: Alt+T after an unchanged failure stays in source
+4791	test/SvgViewSpec.hs	svg_view	svg: a parse for another version is ignored
+4792	test/SvgViewSpec.hs	svg_view	svg: a background-opened SVG is a picture document
+4793	test/SvgViewSpec.hs	svg_view	svg: Alt+T shows the source
+4794	test/SvgViewSpec.hs	svg_view	svg: ... which is editable text
+4795	test/SvgViewSpec.hs	svg_view	svg: Alt+T again shows the picture
+4796	test/SvgViewSpec.hs	svg_view	svg: an unedited round trip needs no re-parse
+4797	test/SvgViewSpec.hs	svg_view	svg: ... and keeps the scene
+4798	test/SvgViewSpec.hs	svg_view	svg: View menu has the SVG toggle for an .svg
+4799	test/SvgViewSpec.hs	svg_view	svg: ... and not for a .txt
+4800	test/SvgViewSpec.hs	svg_view	svg: the picture survives a document switch
+4801	test/SvgViewSpec.hs	svg_view	svg: an edited source asks for a re-parse on the way back
+4802	test/SvgViewSpec.hs	svg_view	svg: ... while the old picture stays on screen
+4803	test/SvgViewSpec.hs	svg_view	svg: the re-parse installs a new scene
+4804	test/SvgViewSpec.hs	svg_view	svg: Ctrl+S in the picture view saves the buffer
+4805	test/SvgViewSpec.hs	svg_view	svg: a modified SVG in picture view is journalled
+4806	test/SvgViewSpec.hs	svg_view	svg: Save As is not refused in the picture view
+4807	test/SvgViewSpec.hs	svg_view	svg: typing in the picture view does not edit
+4808	test/SvgViewSpec.hs	svg_view	svg: Ctrl+V in the picture view does not paste
+4809	test/SvgViewSpec.hs	svg_view	svg: undo in the picture view moves the buffer and asks for a parse
+4810	test/SvgViewSpec.hs	svg_view	svg-view = source parses
+4811	test/SvgViewSpec.hs	svg_view	svg-view = picture parses
+4812	test/SvgViewSpec.hs	svg_view	svg-view rejects other values
+4813	test/SvgViewSpec.hs	svg_view	svg-view defaults to picture
+4814	test/SvgViewSpec.hs	svg_view	svg-view round-trips through the writer
+4815	test/SvgViewSpec.hs	svg_view	svg-view is in the --help key list
+4816	test/SvgViewSpec.hs	svg_view	svg-view = source opens the markup
+4817	test/SvgViewSpec.hs	svg_view	svg: Alt+T still shows the picture with svg-view = source
+4818	test/SvgViewSpec.hs	svg_view	svg: the Settings row toggles svg-view
+4819	test/SvgViewSpec.hs	svg_view	svg: the virtual grid's long side is 2^24
+4820	test/SvgViewSpec.hs	svg_view	svg: vecDims keeps the aspect
+4821	test/SvgViewSpec.hs	svg_view	svg: a 1000:1 picture keeps a short side of thousands of units
+4822	test/SvgViewSpec.hs	svg_view	svg: no native-size cap for vectors
+4823	test/SvgViewSpec.hs	svg_view	svg: a wheel notch zooms to a crop inside the virtual grid
+4824	test/SvgViewSpec.hs	svg_view	svg: zooming re-rasterises the cells for the new crop
+4825	test/SvgViewSpec.hs	svg_view	svg: deep zoom goes far past a bitmap's limit
+4826	test/SvgViewSpec.hs	svg_view	svg: ... and stops at the cap
+4827	test/SvgViewSpec.hs	svg_view	svg: ... with the window still tens of thousands of virtual units
+4828	test/SvgViewSpec.hs	svg_view	svg: zooming out returns to the fit
+4829	test/SvgViewSpec.hs	svg_view	svg: vecView maps the crop's corners to the raster's
+4830	test/SvgViewSpec.hs	svg_view	svg: drag-to-zoom gives a virtual crop
+4831	test/SvgViewSpec.hs	svg_view	svg: the cell key names the scene and the fitted size
+4832	test/SvgViewSpec.hs	svg_view	svg: an expensive scene's cost is over the sync threshold
+4833	test/SvgViewSpec.hs	svg_view	svg: ... so its cells are a background request
+4834	test/SvgViewSpec.hs	svg_view	svg: the background raster fills the picture
+4835	test/SvgViewSpec.hs	svg_view	svg: a raster of a superseded scene is dropped
+4836	test/SvgViewSpec.hs	svg_view	svg: a raster of the wrong size is dropped
+4837	test/SvgViewSpec.hs	svg_view	svg: a zoom supersedes the cell request with a new crop
+4838	test/SvgViewSpec.hs	svg_view	svg: ... while the previous grid stays on screen
+4839	test/SvgViewSpec.hs	svg_view	svg: rasterVec caps the output size
+4840	test/SvgViewSpec.hs	svg_view	svg: rasterVec draws exactly the requested size
+4841	test/SvgViewSpec.hs	svg_view	svg: eight synchronous zoom steps of an icon take under 2 s (-O0)
+4842	test/SvgViewSpec.hs	svg_view	fonts: the pre-pass lists the text's font query first
+4843	test/SvgViewSpec.hs	svg_view	fonts: ... each family alone, and the generics
+4844	test/SvgViewSpec.hs	svg_view	fonts: ... and the tspan's italic style
+4845	test/SvgViewSpec.hs	svg_view	fonts: a document without text needs no fonts
+4846	test/SvgViewSpec.hs	svg_view	fonts: external refs exclude data: URIs
+4847	test/SvgViewSpec.hs	font_system	fonts: a query becomes a bold italic request for its first family
+4848	test/SvgViewSpec.hs	font_system	fonts: monospace sets the fixed-pitch flag
+4849	test/SvgViewSpec.hs	font_system	fonts: the cache starts empty
+4850	test/SvgViewSpec.hs	svg_view	fonts: no fonts and no provider means text is omitted with a note
+4851	test/SvgViewSpec.hs	svg_view	svg: drawing before the first parse is safe
+4852	test/SvgViewSpec.hs	svg_view	svg: a zero-size SVG falls back to the source
+4853	test/SvgViewSpec.hs	svg_view	svg: measureScene agrees with sceneSize on an unshared scene
+4854	test/SvgViewSpec.hs	svg_view	svg: sceneCost is bounded and positive
+4855	test/SvgViewSpec.hs	svg_view	svg: isSvgPath knows .svg and .svgz
+4856	test/SvgViewSpec.hs	svg_view	svg: the placeholder is 1x1
+4857	test/SvgViewSpec.hs	svg_view	jobs: starting a job kills the previous one
+4858	test/SvgViewSpec.hs	svg_view	jobs: the kill of a busy pure job returns in under 50 ms (took 0 ms)
+4859	test/SvgViewSpec.hs	svg_view	jobs: a finished job leaves no table entry
+4860	test/SvgViewSpec.hs	svg_view	jobs: cancelling kills the job and clears the entry
+4861	test/SvgViewSpec.hs	svg_view	fonts: trySync rethrows asynchronous exceptions
+4862	test/SvgViewSpec.hs	font_system	fonts: trySync catches ordinary failures
+4863	test/SvgViewSpec.hs	svg_view	svg: a revert gives the picture a new epoch
+4864	test/SvgViewSpec.hs	svg_view	svg: the pre-revert parse is not installed
+4865	test/SvgViewSpec.hs	svg_view	svg: ... and the reverted picture still wants its own
+4866	test/SvgViewSpec.hs	svg_view	svg: re-opening gives a new epoch
+4867	test/SvgViewSpec.hs	svg_retention	gfx: a deep-zoom kitty payload fills the box ((1549,774) for (1600,800))
+4868	test/SvgViewSpec.hs	svg_retention	gfx: a deep-zoom sixel payload is the full box, drawn 1:1 ((1600,800))
+4869	test/SvgViewSpec.hs	svg_retention	gfx: the bitmap fit still caps at the source
+4870	test/SvgViewSpec.hs	svg_retention	gfx: a huge sixel box shrinks the box with the payload
+4871	test/SvgViewSpec.hs	svg_view	svg: Save As to a .txt leaves the picture view
+4872	test/SvgViewSpec.hs	svg_view	svg: Alt+T leaves a picture whose file is no longer an .svg
+4873	test/SvgViewSpec.hs	svg_retention	lru: keeps the most recent within the count
+4874	test/SvgViewSpec.hs	svg_retention	lru: keeps within the cost budget
+4875	test/SvgViewSpec.hs	svg_retention	lru: the newest is kept whatever it costs
+4876	test/SvgViewSpec.hs	svg_retention	lru: at most two inactive SVG documents keep a scene (1)
+4877	test/SvgViewSpec.hs	svg_retention	lru: a trimmed document re-parses when shown
+4878	test/SvgViewSpec.hs	svg_retention	overlay: wanted for a vector picture on a pixel terminal
+4879	test/SvgViewSpec.hs	svg_retention	overlay: not active (cells painted) until the placement is ready
+4880	test/SvgViewSpec.hs	svg_retention	overlay: active once ready
+4881	test/SvgViewSpec.hs	svg_retention	overlay: a turns the SVG to ASCII cells, no placement wanted
+4882	test/SvgViewSpec.hs	svg_retention	overlay: ... and the cell raster is asked for (the cells draw it)
+4883	test/SvgViewSpec.hs	svg_retention	overlay: colour next, then pixels again
+4884	test/SvgViewSpec.hs	svg_retention	fonts: a fontless parse is installed but marked
+4885	test/SvgViewSpec.hs	svg_retention	fonts: fonts arriving re-requests the parse with a new epoch
+4886	test/SvgViewSpec.hs	svg_retention	fonts: a fontless parse landing after fonts arrived is redone at once
+4887	test/SvgViewSpec.hs	svg_retention	cells: a failed raster is not asked for again
+4888	test/SvgViewSpec.hs	svg_retention	cost: dash expansion counts, so a dash-heavy scene is a background job
+4889	test/SvgViewSpec.hs	svg_retention	sync: a cheap-looking but heavy scene is drawn truncated and redone by the job Just (15007,True)
+4890	test/SvgViewSpec.hs	svg_retention	svg: typing in the source asks for no parse
 4891	test/PdfViewSpec.hs	-	pdf: the fixture parses into five pages
 4892	test/PdfViewSpec.hs	-	pdf-view auto, no pixels: opens in reflow
 4893	test/PdfViewSpec.hs	-	pdf-view auto, no pixels: waits for caps

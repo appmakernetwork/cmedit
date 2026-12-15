@@ -644,3 +644,7 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/svg_view.rs"]
+pub(crate) mod original_svg_view;

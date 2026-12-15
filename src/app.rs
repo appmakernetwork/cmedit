@@ -55,6 +55,8 @@ mod terminal;
 pub(crate) use terminal::original_terminal_io;
 mod transfer;
 mod vector;
+#[cfg(test)]
+pub(crate) use vector::original_svg_view;
 mod walk;
 use crate::{
     config::Config,

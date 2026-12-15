@@ -245,6 +245,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    crate::app::original_svg_view::run(&mut t);
     crate::formats::svg::original_svg::run(&mut t);
     crate::formats::svg::original_svg_path::run(&mut t);
     crate::formats::image::original_pdf_jpeg::run(&mut t);

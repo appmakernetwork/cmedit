@@ -469,6 +469,7 @@ fn classes(t: &mut Checks) {
 pub(crate) fn run(t: &mut Checks) {
     names(t);
     classes(t);
+    svg_queries(t);
 }
 
 /// A private catalogue rooted in a scratch directory, using the same
@@ -496,4 +497,23 @@ impl Catalogue {
             .map(|p| stem(p))
             .collect()
     }
+}
+
+fn svg_queries(t: &mut Checks) {
+    let files = Files::of(&[
+        "FooSans-BoldItalic.ttf",
+        "DejaVuSerif-BoldItalic.ttf",
+        "DejaVuSansMono.ttf",
+        "DejaVuSans.ttf",
+    ]);
+    t.eq(
+        4847,
+        files.best("Foo Sans, serif", true, true),
+        "FooSans-BoldItalic.ttf",
+    );
+    t.eq(4848, files.regular("monospace"), "DejaVuSansMono.ttf");
+    t.ok(4849, super::Cache::default().entries.is_empty());
+    let dir = crate::original::Scratch::new();
+    let bad = dir.file("bad.ttf", "bad font");
+    t.ok(4862, super::read(&bad).is_none());
 }

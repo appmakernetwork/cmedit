@@ -139,3 +139,24 @@ pub(crate) fn run(t: &mut Checks) {
         (None, None, Some(vec!["d.ttf".to_string()]), 1, 1),
     );
 }
+
+// Deliver a real completed text-face job with a deterministic font, for
+// checking the interaction between face arrival and vector generations.
+pub(crate) fn arrive(e: &mut Editor) {
+    let mut driver = Driver::default();
+    let (wake, rx) = mpsc::channel();
+    driver.notify_on_finish(Arc::new(move || {
+        let _ = wake.send(());
+    }));
+    e.caps = Caps::window((8, 16));
+    e.config.text_font = "Fixture".into();
+    driver.tick_with(e, false, |_, _, _| {
+        crate::vector::font::Face::parse(
+            include_bytes!("../data/font/simple.ttf").as_slice().into(),
+            0,
+        )
+        .map(Arc::new)
+    });
+    rx.recv_timeout(LIMIT).unwrap();
+    assert!(driver.tick(e, false) && e.faces.primary.is_some());
+}

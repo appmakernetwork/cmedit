@@ -1578,3 +1578,14 @@ fn limits(t: &mut Checks) {
 pub(crate) fn glyph_identity(node: &Node) -> Option<(&std::sync::Arc<font::Face>, usize)> {
     node.glyph.as_ref().map(|g| (&g.face, g.id))
 }
+
+// Count the actual edges emitted by the bounded stroke expander. This
+// catches dashed paths whose source contains only a single line segment.
+pub(crate) fn stroke_edges(node: &Node) -> Option<usize> {
+    let Kind::Stroke(path, _, pen) = &node.op else {
+        return None;
+    };
+    let mut count = 0;
+    stroke::expand(&path.contours(0.1)?, node.m, pen, |_, _| count += 1)?;
+    Some(count)
+}
