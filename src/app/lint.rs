@@ -108,6 +108,14 @@ fn executable(path: &Path) -> bool {
         .is_ok_and(|n| !lint::may_fetch(&real, &bytes[..n]))
 }
 fn detect(tool: Tool, root: &Path, local: bool) -> Option<PathBuf> {
+    detect_in(tool, root, local, env::var_os("PATH").as_deref())
+}
+fn detect_in(
+    tool: Tool,
+    root: &Path,
+    local: bool,
+    paths: Option<&std::ffi::OsStr>,
+) -> Option<PathBuf> {
     let name = tool.name();
     if local && matches!(tool, Tool::Eslint | Tool::Stylelint) {
         let bin = root.join("node_modules/.bin").join(name);
@@ -115,11 +123,25 @@ fn detect(tool: Tool, root: &Path, local: bool) -> Option<PathBuf> {
             return Some(bin);
         }
     }
-    let paths = env::var_os("PATH")?;
-    env::split_paths(&paths)
+    env::split_paths(paths?)
         .filter(|p| p.is_absolute())
         .map(|p| p.join(name))
         .find(|p| executable(p))
+}
+fn discover(
+    root: &Path,
+    local: bool,
+    paths: Option<&std::ffi::OsStr>,
+    stop: &Cancellation,
+) -> Option<[Option<bool>; 6]> {
+    let mut found = [None; 6];
+    for tool in TOOLS {
+        if stop.stopped() {
+            return None;
+        }
+        found[tool as usize] = Some(detect_in(tool, root, local, paths).is_some())
+    }
+    Some(found)
 }
 fn args(cmd: &mut Command, tool: Tool, path: &Path) {
     use Tool::*;
@@ -217,14 +239,9 @@ impl Lint {
             let root = e.root.clone();
             let local = e.config.lint_local;
             self.detection.start(move |stop, tx| {
-                let mut found = [None; 6];
-                for tool in TOOLS {
-                    if stop.stopped() {
-                        return;
-                    }
-                    found[tool as usize] = Some(detect(tool, &root, local).is_some())
+                if let Some(found) = discover(&root, local, env::var_os("PATH").as_deref(), &stop) {
+                    let _ = tx.send(found);
                 }
-                let _ = tx.send(found);
             });
         }
         if e.settings.is_none() {

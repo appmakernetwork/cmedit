@@ -177,6 +177,7 @@ id	reason	observed
 3142	Tab from the replacement field moves to the Files field. Replace All has no keyboard focus stop.	expected true, saw false
 3143	Enter after Tab launches another search instead of staging replacement.	expected true, saw false
 3144	Space after Tab edits the Files field instead of staging replacement.	expected true, saw false
+3160	Replace refuses requests above 50 files before opening confirmation. Enter then leaves the panel instead of requesting a disk replacement.	expected (60, true, false), saw (0, false, false)
 3166	A staged CSV opens in table mode immediately in Rust.	expected true, saw false
 3168	Rust puts the staged replacement on the undo stack. Undo reverts the replacement and returns the file to clean.	expected true, saw false
 3169	The staged edit can be undone in Rust, so its journal ceases to be live when undo restores the disk bytes.	expected true, saw false
@@ -196,6 +197,7 @@ id	reason	observed
 3389	The original recent cursor and path are not parsed.	expected true, saw false
 3390	The original recent-file format with a colon in the path is ignored.	expected Some("/tmp/with:colon.txt"), saw None
 3391	Rust round-trips recent filenames but drops their cursor coordinates.	expected true, saw false
+3392	Rust reads absolute paths with positions stored separately. The old Haskell list expects line:column:path records.	expected (7400, 0), saw (7400, 834)
 3393	Trailing whitespace survives in paths, but remembered positions do not round-trip.	expected true, saw false
 3394	The 200 original-format entries are ignored before the 50-entry cap is tested.	expected 50, saw 0
 3397	Opening a text file does not restore its recent cursor.	expected true, saw false
@@ -211,6 +213,9 @@ id	reason	observed
 3670	Release retains the drag offset, which differs from Haskell’s leading-edge target.	expected 221, saw 187
 3673	Pressing within the CSV thumb captures it without jumping.	expected (0, 6), saw (0, 0)
 3674	The CSV offset remains zero until the captured thumb moves.	expected true, saw false
+3762	Discovery excludes package-runner shims from its installed list, even without executing them.	expected [Some(true), Some(true), Some(true), Some(false)], saw [Some(true), Some(false), Some(false), Some(false)]
+3763	Settings checks metadata and file prefixes without executing ruff --version.	expected (true, true), saw (false, false)
+3765	Package-runner wrappers show as unavailable rather than installed with an unchecked version.	expected true, saw false
 3778	Rust currently exposes 47 Settings rows, six more than the reference.	expected 41, saw 47
 3809	Rust keeps information and warning counts separate in the badge.	expected true, saw false
 3810	Each linter has its own counts rather than a shared list of tool names.	expected true, saw false
@@ -228,6 +233,7 @@ id	reason	observed
 3930	Recovery detaches a missing file without a missing-file warning.	expected true, saw false
 3932	A newly created file also recovers untitled without a change warning.	expected true, saw false
 3937	The recovery prompt omits changed and missing file caveats.	expected true, saw false
+3938	Rust adopts untitled-7.cmj under a new document ID and keeps the old filename on the lease.	expected Some(7), saw Some(1)
 3952	An artificially dirty ZIP listing is eligible for a journal in Rust.	expected true, saw false
 3978	Recovery lists the filename without a changed-on-disk warning.	expected true, saw false
 3981	Rust recovers changed files into an untitled buffer to avoid overwriting newer data.	expected true, saw false
@@ -240,6 +246,7 @@ id	reason	observed
 4080	Rust offers eight session entries instead of four.	expected 4, saw 8
 4081	Rust offers the current workspace in the list.	expected ["api"], saw ["website", "api"]
 4083	Two stored sessions naming the same folder appear twice.	expected true, saw false
+4086	The session menu filters out folderless sessions.	expected "(no folder) (1 file)", saw ""
 4087	The session label keeps a long basename at full length.	expected true, saw false
 4119	Installing a snapshot keeps the current file's disk timestamp. Rust marks the document as restored separately.	expected Some(1000), saw Some(5000)
 4165	With adjustment on the width is correct. With it off a 0.1 px line centred at y=10.5 misses all eight subpixel rows.	expected [true, true], saw [true, false]

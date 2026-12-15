@@ -280,6 +280,17 @@ fn editor_checks(t: &mut Checks) {
     let mut info = diag(2, 4, Info);
     info.message = "note".into();
     e.attach_issues(vec![err.clone(), warn, info]);
+    let problems = e
+        .issues
+        .attached
+        .iter()
+        .map(|d| crate::lint::Problem {
+            path: "/w/n.txt".into(),
+            diag: d.clone(),
+        })
+        .collect::<Vec<_>>();
+    let counts = crate::lint::summary(&problems);
+    t.ok(3803, counts.starts_with("1 error, 2 warnings"));
     t.ok(3813, menu(&e));
     t.eq(
         3804,
@@ -344,6 +355,7 @@ pub(crate) fn run(t: &mut Checks) {
     gating(t);
     editor_checks(t);
     inactive(t);
+    detection(t);
 }
 
 fn inactive(t: &mut Checks) {
@@ -386,4 +398,82 @@ fn inactive(t: &mut Checks) {
 }
 pub(crate) fn requested(e: &Editor) -> bool {
     Version::get(e).is_some()
+}
+
+fn detection(t: &mut Checks) {
+    use std::fs;
+    let tmp = crate::original::Scratch::new();
+    let bin = tmp.0.join("bin");
+    let ran = tmp.0.join("ran");
+    let dist = tmp.0.join("lib/corepack/dist");
+    for dir in [&bin, &ran, &dist] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let script = |file: &Path, body: &str| {
+        fs::write(file, format!("#!/bin/sh\n{body}\n")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(file, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+    };
+    let marker = |name: &str| {
+        format!(
+            ": > '{}'",
+            ran.join(name).display().to_string().replace('\'', "'\\''")
+        )
+    };
+    script(&bin.join("corepack"), &marker("corepack"));
+    script(
+        &bin.join("pyright"),
+        &format!("{}\n# corepack yarn pyright", marker("corepack")),
+    );
+    script(
+        &bin.join("ruff"),
+        &format!("{}\necho 'ruff 9.9.9'", marker("ruff")),
+    );
+    script(&dist.join("eslint.js"), &marker("eslint"));
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dist.join("eslint.js"), bin.join("eslint")).unwrap();
+    #[cfg(not(unix))]
+    script(
+        &bin.join("eslint"),
+        &format!("{}\n# corepack", marker("eslint")),
+    );
+    // Supply the search path directly. Never change a concurrently running
+    // test's process environment or make the real system tools candidates.
+    let probe =
+        || super::discover(&tmp.0, false, Some(bin.as_os_str()), &Default::default()).unwrap();
+    let before = probe();
+    let untouched = || {
+        ["corepack", "ruff", "eslint"]
+            .iter()
+            .all(|s| !ran.join(s).exists())
+    };
+    t.ok(3761, untouched());
+    t.eq(
+        3762,
+        [Ruff, Pyright, Eslint, Flake8].map(|tool| before[tool as usize]),
+        [Some(true), Some(true), Some(true), Some(false)],
+    );
+    let mut e = Editor::new(200, 110, Default::default());
+    e.update(Key::Ctrl(','));
+    e.issues.tools = probe();
+    let status = lines(&e).join("\n");
+    t.eq(
+        3763,
+        (ran.join("ruff").exists(), status.contains("ruff 9.9.9")),
+        (true, true),
+    );
+    t.ok(
+        3764,
+        !ran.join("corepack").exists() && !ran.join("eslint").exists(),
+    );
+    t.ok(
+        3765,
+        [Pyright, Eslint]
+            .iter()
+            .all(|&tool| e.issues.tools[tool as usize] == Some(true))
+            && status.matches("version unchecked").count() >= 2,
+    );
 }

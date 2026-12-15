@@ -459,6 +459,7 @@ pub(crate) fn run(t: &mut Checks) {
     timing(t);
     recoveries(t);
     classification(t);
+    untitled_numbers(t);
 }
 
 const RESTORED: &str = "recovered\ntext";
@@ -670,4 +671,29 @@ fn classification(t: &mut Checks) {
         }
     }
     t.ok(3937, caveats == [true, true]);
+}
+
+// Rust adopts a journal under an editor document ID. Go through startup
+// recovery, rather than parsing a generated name inside the test itself.
+fn untitled_numbers(t: &mut Checks) {
+    let adopted = |name: &str, j: Journal| {
+        let tmp = Scratch::new();
+        tmp.file(name, encode(&j));
+        let mut e = editor("");
+        let mut js = Journals::default();
+        js.scan_in(&mut e, Some(tmp.0.clone()));
+        if js.offers.first().is_none_or(|o| o.data.path.is_some()) {
+            return None;
+        }
+        resolve(&mut e, &mut js);
+        js.owned.keys().next().copied()
+    };
+    t.eq(3938, adopted(&journal_name(None, 7), saved(None)), Some(7));
+    let path = Path::new("/a/x.py");
+    t.eq(
+        3939,
+        adopted(&journal_name(Some(path), 7), saved(Some(path.to_owned()))),
+        None,
+    );
+    t.eq(3940, adopted("untitled-3.txt", saved(None)), None);
 }

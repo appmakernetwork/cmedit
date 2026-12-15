@@ -246,6 +246,8 @@ fn persist(t: &mut Checks) {
     let paths = |s: &Session| s.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>();
     t.eq(4039, &sab.files, &expected);
     t.eq(4040, sab.active, 1);
+    let pure = Store::default().capture(&e, false, |d| d.cursor).unwrap();
+    t.eq(4044, pure.closed, 0);
     t.ok(4045, sab.files.iter().all(|f| f.mtime.is_none()));
     t.ok(4049, first.is_some_and(|s| paths(&s) != paths(&sab)));
     e.doc_mut().cursor = Pos::new(1, 2);
@@ -300,6 +302,8 @@ pub(crate) fn run(t: &mut Checks) {
     snapshots(t);
     installed(t);
     reading_limits(t);
+    cursor_reads(t);
+    legacy_recents(t);
 }
 
 fn history(t: &mut Checks) {
@@ -544,6 +548,11 @@ fn menus(t: &mut Checks) {
     let label = |ed: &Editor| ed.sessions.first().map(|s| s.1.clone()).unwrap_or_default();
     t.eq(4084, label(&e), "website (6 files)");
     t.eq(4085, label(&offer(&[(a.0, 1, 1)], None)), "api (1 file)");
+    t.eq(
+        4086,
+        label(&offer(&[(None, 1, 1)], None)),
+        "(no folder) (1 file)",
+    );
     let long = format!("/w/{}", "x".repeat(90));
     let l = label(&offer(&[(Some(&long), 1, 2)], None));
     t.ok(4087, l.chars().count() <= 44 && l.starts_with('…'));
@@ -880,4 +889,98 @@ pub(crate) fn activity_files(e: &Editor) -> (usize, usize) {
                 .count()
         });
     (s.files.len(), n)
+}
+
+fn cursor_reads(t: &mut Checks) {
+    let mut e = editor("");
+    load(&mut e, "/w/t.csv", "a,b\nc,d\ne,f");
+    e.doc_mut().table.as_mut().unwrap().current = crate::csv::Cell::new(2, 1);
+    let mut store = Store::default();
+    store.last = store.capture(&e, false, |d| d.cursor);
+    store.active_id = Some(e.doc().id);
+    // A read counter is the strict-language equivalent of the poisoned
+    // cursor in Spec. It fires at the exact projection used for saving.
+    let reads = std::cell::Cell::new(0);
+    let cursor = |d: &crate::document::Document| {
+        reads.set(reads.get() + 1);
+        d.table.as_ref().unwrap().text_position(&d.buffer)
+    };
+    let off = store.capture(&e, false, cursor);
+    t.ok(
+        4052,
+        off.is_none()
+            && reads.get() == 0
+            && store.last.as_ref().unwrap().files[0].path == Path::new("/w/t.csv"),
+    );
+    let on = store.capture(&e, true, cursor).unwrap();
+    t.ok(
+        4053,
+        reads.get() == 1 && on.files[0].cursor == Pos::new(2, 2),
+    );
+}
+fn legacy_recents(t: &mut Checks) {
+    // Spec.hs recentCorpus and parseRecentPrev. Only 14 of the 7,400
+    // entries parse in the reference. The golden values below were
+    // produced by the original readMaybe implementation, including
+    // the non-decimal and parenthesized integer forms.
+    let mut corpus = vec![String::new()];
+    let mut tail = 0;
+    for _ in 0..4 {
+        let start = tail;
+        tail = corpus.len();
+        for i in start..tail {
+            for c in ":019-/a \t".chars() {
+                corpus.push(format!("{}{c}", corpus[i]));
+            }
+        }
+    }
+    corpus.extend(
+        [
+            "1:1:/a",
+            "-1:-1:/a",
+            "+3:4:/x",
+            "999999999999999999:1:/a",
+            "0x10:2:/a",
+            " 1: 1:/a",
+            "1 :1 :/a",
+            "1:1:",
+            "::",
+            ":::",
+            "1::/a",
+            "1:1:/a:b:c",
+            "3:4:5:/x",
+            "1:1:/a\r",
+            "01:01:/a",
+            "(1):1:/a",
+            "1:(1):/a",
+            "1:1:/a/b/c.txt",
+            "1:1: ",
+        ]
+        .map(str::to_owned),
+    );
+    let mut e = editor("");
+    let mut bad = 0;
+    for (i, s) in corpus.iter().enumerate() {
+        let want = match i {
+            7381 | 7382 | 7386 | 7387 | 7394..=7397 => Some(("/a", 0, 0)),
+            7384 => Some(("/a", 999_999_999_999_999_998u64, 0)),
+            7385 => Some(("/a", 15, 1)),
+            7392 => Some(("/a:b:c", 0, 0)),
+            7393 => Some(("5:/x", 2, 3)),
+            7398 => Some(("/a/b/c.txt", 0, 0)),
+            7399 => Some((" ", 0, 0)),
+            _ => None,
+        };
+        e.recents.clear();
+        super::load_recent(&mut e, s);
+        // Rust stores cursor positions separately. Use the initial
+        // position when no path-specific position is available.
+        let actual = e
+            .recents
+            .front()
+            .and_then(|p| p.to_str())
+            .map(|path| (path, e.doc().cursor.line as u64, e.doc().cursor.col));
+        bad += usize::from(actual != want);
+    }
+    t.eq(3392, (corpus.len(), bad), (7400, 0));
 }

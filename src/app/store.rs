@@ -113,16 +113,20 @@ pub struct Store {
     active_id: Option<u64>,
 }
 
+fn load_recent(e: &mut Editor, recent: &str) {
+    for line in recent.lines().take(50) {
+        let p = PathBuf::from(line);
+        if p.is_absolute() && !e.recents.contains(&p) {
+            e.recents.push_back(p)
+        }
+    }
+}
+
 impl Store {
     pub fn start(&mut self, e: &mut Editor, restore: bool) {
         let Some(config) = config_dir() else { return };
         if let Ok(recent) = read_limited(&config.join("recent"), 1024 * 1024) {
-            for line in recent.lines().take(50) {
-                let p = PathBuf::from(line);
-                if p.is_absolute() && !e.recents.contains(&p) {
-                    e.recents.push_back(p)
-                }
-            }
+            load_recent(e, &recent);
         }
         if let Ok(history) = read_limited(&config.join("history"), 1024 * 1024) {
             for line in history.lines().take(100) {
@@ -211,10 +215,14 @@ impl Store {
         };
     }
 
-    pub fn persist(&mut self, e: &Editor, exit: bool) -> io::Result<()> {
-        let Some(config) = config_dir() else {
-            return Ok(());
-        };
+    // The frequent shape check must not consult any cursor. Only
+    // materialize a session on a shape change or an explicit flush.
+    fn capture(
+        &self,
+        e: &Editor,
+        exit: bool,
+        cursor: impl Fn(&crate::document::Document) -> crate::buffer::Pos,
+    ) -> Option<Session> {
         let folder = e.explorer.panel.as_ref().map(|p| &p.root);
         if !exit
             && let Some(last) = &self.last
@@ -226,11 +234,10 @@ impl Store {
                 .take(50))
             && self.active_id == Some(e.doc().id)
         {
-            return Ok(());
+            return None;
         }
         let mut session = Session {
             folder: folder.cloned(),
-            closed: picos(SystemTime::now()),
             ..Session::default()
         };
         for (i, d) in e.docs.iter().enumerate() {
@@ -242,7 +249,7 @@ impl Store {
                 }
                 session.files.push(SessionFile {
                     path: path.clone(),
-                    cursor: d.cursor,
+                    cursor: cursor(d),
                     mtime: d.stamp.map(|s| picos(s.modified)),
                 });
                 if session.files.len() >= 50 {
@@ -250,6 +257,17 @@ impl Store {
                 }
             }
         }
+        Some(session)
+    }
+
+    pub fn persist(&mut self, e: &Editor, exit: bool) -> io::Result<()> {
+        let Some(config) = config_dir() else {
+            return Ok(());
+        };
+        let Some(mut session) = self.capture(e, exit, |d| d.cursor) else {
+            return Ok(());
+        };
+        session.closed = picos(SystemTime::now());
         if !session.files.is_empty() || session.folder.is_some() {
             let path = session_path(&config, session.folder.as_deref());
             atomic(&path, session.encode().as_bytes())?;

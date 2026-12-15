@@ -3158,7 +3158,7 @@ id	source	rust	assertion
 3157	test/Spec.hs	workspace	big replace defers (no immediate on-disk effect)
 3158	test/Spec.hs	workspace	big replace opens a confirm dialog
 3159	test/Spec.hs	workspace	confirming stages all 11 files
-3160	test/Spec.hs	-	very large replace (>50 files) writes to disk, not staged
+3160	test/Spec.hs	workspace	very large replace (>50 files) writes to disk, not staged
 3161	test/Spec.hs	workspace	addStagedDoc replacement count
 3162	test/Spec.hs	workspace	staged doc is added and modified
 3163	test/Spec.hs	workspace	staged doc has the replacement
@@ -3390,7 +3390,7 @@ id	source	rust	assertion
 3389	test/Spec.hs	session	recent parse entry
 3390	test/Spec.hs	session	recent path may contain colons
 3391	test/Spec.hs	session	recent roundtrip
-3392	test/Spec.hs	-	the recents parser is byte-identical to the pre-0030 one (7400 inputs)
+3392	test/Spec.hs	session	the recents parser is byte-identical to the pre-0030 one (7400 inputs)
 3393	test/Spec.hs	session	a recent path ending in a blank round-trips
 3394	test/Spec.hs	session	recent list is capped
 3395	test/Spec.hs	config	recent most-recent-first
@@ -3759,11 +3759,11 @@ id	source	rust	assertion
 3758	test/Spec.hs	lint	lint shim: PyPI pyright wrapper
 3759	test/Spec.hs	lint	lint shim: a native binary is not one
 3760	test/Spec.hs	lint	lint shim: an ordinary script is not one
-3761	test/Spec.hs	-	lint detect: startup detection runs nothing
-3762	test/Spec.hs	-	lint detect: tools found without running them
-3763	test/Spec.hs	-	lint detect: Settings probes a plain tool's version
-3764	test/Spec.hs	-	lint detect: ... but never runs a shim
-3765	test/Spec.hs	-	lint detect: a shim is installed, version unchecked
+3761	test/Spec.hs	lint	lint detect: startup detection runs nothing
+3762	test/Spec.hs	lint	lint detect: tools found without running them
+3763	test/Spec.hs	lint	lint detect: Settings probes a plain tool's version
+3764	test/Spec.hs	lint	lint detect: ... but never runs a shim
+3765	test/Spec.hs	lint	lint detect: a shim is installed, version unchecked
 3766	test/Spec.hs	lint	span identifier run
 3767	test/Spec.hs	lint	span non-ident width 1
 3768	test/Spec.hs	lint	span past EOL
@@ -3801,7 +3801,7 @@ id	source	rust	assertion
 3800	test/Spec.hs	lint	edEditSeq bumps on undo
 3801	test/Spec.hs	lint	edEditSeq bumps on redo
 3802	test/Spec.hs	lint	edEditSeq unchanged by navigation
-3803	test/Spec.hs	-	diagCounts (errors, warns+info)
+3803	test/Spec.hs	lint	diagCounts (errors, warns+info)
 3804	test/Spec.hs	lint	diagUnderCursor at (0,0)
 3805	test/Spec.hs	lint	jumpNextDiag advances
 3806	test/Spec.hs	lint	jumpNextDiag wraps to first
@@ -3936,9 +3936,9 @@ id	source	rust	assertion
 3935	test/Spec.hs	journal	recovery must not write back an untitled buffer
 3936	test/Spec.hs	journal	a clean recovery carries no caveat
 3937	test/Spec.hs	journal	a changed or missing file is flagged
-3938	test/Spec.hs	-	untitled journal names round-trip their index
-3939	test/Spec.hs	-	a titled journal name has no untitled index
-3940	test/Spec.hs	-	a non-journal name has no untitled index
+3938	test/Spec.hs	journal	untitled journal names round-trip their index
+3939	test/Spec.hs	journal	a titled journal name has no untitled index
+3940	test/Spec.hs	journal	a non-journal name has no untitled index
 3941	test/Spec.hs	journal	an unmodified document is not journalled
 3942	test/Spec.hs	journal	an edited document is journalled
 3943	test/Spec.hs	journal	journalling off writes nothing
@@ -4042,7 +4042,7 @@ id	source	rust	assertion
 4041	test/Spec.hs	session	an untitled buffer is not recorded
 4042	test/Spec.hs	session	an untitled active buffer records the nearest recorded document
 4043	test/Spec.hs	session	the manual's pseudo-path is not recorded
-4044	test/Spec.hs	-	the pure session carries no closed stamp
+4044	test/Spec.hs	session	the pure session carries no closed stamp
 4045	test/Spec.hs	session	a document with no disk baseline records no mtime
 4046	test/Spec.hs	session	the session records the open folder
 4047	test/Spec.hs	session	the session records live cursor positions
@@ -4050,8 +4050,8 @@ id	source	rust	assertion
 4049	test/Spec.hs	session	opening a file is a session change
 4050	test/Spec.hs	session	switching files is a session change
 4051	test/Spec.hs	session	the shape is the persisted session's folder, paths and active index
-4052	test/Spec.hs	-	0029: sessionShape does not force a table document's cursor position
-4053	test/Spec.hs	-	0029: ...and the bomb is armed (sessionForPersist does force it)
+4052	test/Spec.hs	session	0029: sessionShape does not force a table document's cursor position
+4053	test/Spec.hs	session	0029: ...and the bomb is armed (sessionForPersist does force it)
 4054	test/Spec.hs	session	a restored cursor is seeded from the session
 4055	test/Spec.hs	session	a restored cursor is clamped to the file as it is now
 4056	test/Spec.hs	session	a backgrounded document's cursor is seeded too
@@ -4084,7 +4084,7 @@ id	source	rust	assertion
 4083	test/Spec.hs	session	sessions are de-duplicated by folder, newest kept
 4084	test/Spec.hs	session	a session's label is its folder's basename and file count
 4085	test/Spec.hs	session	one file is not pluralised
-4086	test/Spec.hs	-	the folderless session says so
+4086	test/Spec.hs	session	the folderless session says so
 4087	test/Spec.hs	session	a very long basename is elided from the left
 4088	test/Spec.hs	session	MARestoreSession addresses the entry its label names
 4089	test/Spec.hs	session	sessions sit above the recents, and both above the tail

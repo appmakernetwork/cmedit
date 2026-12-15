@@ -407,6 +407,19 @@ fn replacements(t: &mut Checks) {
         e.update(Enter).contains(&Effect::Stage(None))
             && e.panel.replaceable_files(None).count() == 11,
     );
+    let mut e = many(60);
+    assert_eq!(e.panel.replaceable_files(None).count(), 60);
+    e.update(Alt('r'));
+    let fx = e.update(Enter);
+    let staged = fx.iter().any(|f| matches!(f, Effect::Stage(_)));
+    let write = fx
+        .iter()
+        .any(|f| matches!(f, Effect::Save(..) | Effect::Batch(_)));
+    t.eq(
+        3160,
+        (e.panel.replaceable_files(None).count(), write, staged),
+        (60, true, false),
+    );
 }
 pub(crate) fn run(t: &mut Checks) {
     let tmp = Scratch::new();
