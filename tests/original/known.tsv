@@ -812,7 +812,6 @@ id	reason	observed
 8964	Opening an already open folder with another document in front adds a second view.	expected true, saw false
 8970	The listing callback targets only the active document. A background folder misses the refresh.	expected true, saw false
 8971	Directory polling watches the explorer root and expanded nodes. A parked folder tab alone is not watched.	expected true, saw false
-8986	The initial parent tile is excluded from the file clipboard. Copy does not supply the current folder path.	expected true, saw false
 8997	The background menu has Refresh but no Show Hidden Files item.	expected true, saw false
 9000	On a silent probe the folder stays closed, but its startup offer is retained for a later reply.	expected true, saw false
 9003	The newly created folder view is in front of the edited file.	expected true, saw false
@@ -864,6 +863,16 @@ id	reason	observed
 9272	Folder deletion in Rust deliberately refuses nonempty directories. It does not traverse down to the locked child.	expected Some(PermissionDenied), saw Some(DirectoryNotEmpty)
 9275	Any existing target is refused, including a case-insensitive lookup that returns the source itself.	expected true, saw false
 9314	The isolated naming footer uses the word Enter for the accept key. The reference draws ↵.	expected true, saw false
+9352	A move back to the source folder is highlighted even though release would produce no move.	expected [false, true], saw [true, true]
+9402	The folder and highlight are correct. The drag label names only the destination and omits the source.	expected [true, true, true], saw [true, true, false]
+9405	Mouse motion retains file tiles as targets. Releasing leaves the file alone without a cancellation message.	expected [true, true, true, true], saw [false, true, true, false]
+9410	The current folder breadcrumb lights up for both move and copy.	expected [false, true], saw [true, true]
+9413	A simple release on a marked item leaves the whole set marked.	expected true, saw false
+9419	The graphical explorer does not highlight the row under a folder drag.	expected true, saw false
+9420	Cut names are dimmed in the grid but the graphical explorer row remains unchanged.	expected true, saw false
+9421	During a file drag the wheel still scrolls the grid when the pointer is over the explorer.	expected [true, true, true, true], saw [false, true, false, true]
+9422	A stationary drag at the bottom edge has no auto-scroll timer and repeating the position does not scroll.	expected (true, 2, true), saw (true, 0, true)
+9425	Kitty uploads and places the faded tile but frees the old upload in the same frame, keeping the resident count flat.	expected (true, true, true, true), saw (true, true, false, true)
 9497	Opening the first folder reuses the pristine untitled tab’s document ID.	expected true, saw false
 9505	Rust records the previous location on successful load. Haskell records it at the open request.	expected true, saw false
 9508	Moving down to the newly expanded child does not visit the child's folder from the explorer.	expected true, saw false

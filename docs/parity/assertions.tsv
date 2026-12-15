@@ -9313,16 +9313,16 @@ id	source	rust	assertion
 9312	test/FolderPolishSpec.hs	naming	4+5: a placeholder clears the marks and their totals
 9313	test/FolderPolishSpec.hs	naming	4+5: marked totals stay right across a rename's re-list
 9314	test/FolderPolishSpec.hs	naming	4+5: the field's hint row has no Sort, layout or Quick Look buttons
-9315	test/FileOpsSpec.hs	-	fileops: an empty clipboard is no clipboard
-9316	test/FileOpsSpec.hs	-	fileops: the clipboard keeps order and drops duplicates
-9317	test/FileOpsSpec.hs	-	fileops: cut paths are cut, copied ones are not
-9318	test/FileOpsSpec.hs	-	fileops: a rename moves clipboard paths at and under it
-9319	test/FileOpsSpec.hs	-	fileops: under is by path component
-9320	test/FileOpsSpec.hs	-	fileops: nested sources travel with their folder
-9321	test/FileOpsSpec.hs	-	fileops: a folder into itself is refused
-9322	test/FileOpsSpec.hs	-	fileops: a folder into one inside it is refused
-9323	test/FileOpsSpec.hs	-	fileops: a sibling folder is fine
-9324	test/FileOpsSpec.hs	-	fileops: drops: not into a dragged folder or below it; a move needs somewhere new
+9315	test/FileOpsSpec.hs	file_clip	fileops: an empty clipboard is no clipboard
+9316	test/FileOpsSpec.hs	file_clip	fileops: the clipboard keeps order and drops duplicates
+9317	test/FileOpsSpec.hs	file_clip	fileops: cut paths are cut, copied ones are not
+9318	test/FileOpsSpec.hs	file_clip	fileops: a rename moves clipboard paths at and under it
+9319	test/FileOpsSpec.hs	file_clip	fileops: under is by path component
+9320	test/FileOpsSpec.hs	file_clip	fileops: nested sources travel with their folder
+9321	test/FileOpsSpec.hs	file_clip	fileops: a folder into itself is refused
+9322	test/FileOpsSpec.hs	file_clip	fileops: a folder into one inside it is refused
+9323	test/FileOpsSpec.hs	file_clip	fileops: a sibling folder is fine
+9324	test/FileOpsSpec.hs	file_clip	fileops: drops: not into a dragged folder or below it; a move needs somewhere new
 9325	test/FileOpsSpec.hs	-	plan: clashes are found and say what is in the way
 9326	test/FileOpsSpec.hs	-	plan: a move of something already there is skipped, a missing source noted
 9327	test/FileOpsSpec.hs	-	plan: the clashes wait for answers, in order
@@ -9347,29 +9347,29 @@ id	source	rust	assertion
 9346	test/FileOpsSpec.hs	-	report: a cancel says how far it got
 9347	test/FileOpsSpec.hs	-	report: a working name left on disk is named, even after a success
 9348	test/FileOpsSpec.hs	-	progress: items and bytes, and how to cancel
-9349	test/FileOpsSpec.hs	-	drag: a release where it was pressed is a click
-9350	test/FileOpsSpec.hs	-	drag: moving a cell makes it a drag, with the target under it
-9351	test/FileOpsSpec.hs	-	drag: a drop moves; with Ctrl it copies
-9352	test/FileOpsSpec.hs	-	drag: a target a drop may not go to is no target
-9353	test/FileOpsSpec.hs	-	drag: let go over nothing cancels
-9354	test/FileOpsSpec.hs	-	drag: let go on another tile that takes nothing cancels
-9355	test/FileOpsSpec.hs	-	drag: a press that jittered but came up on its own tile is a click
-9356	test/FileOpsSpec.hs	-	drag: nothing to carry never becomes a drag
-9357	test/FileOpsSpec.hs	-	hub: Ctrl+X cuts the selected tile (and its path goes to the text clipboard)
-9358	test/FileOpsSpec.hs	-	hub: Ctrl+C copies the marked tiles, paths newline-separated
-9359	test/FileOpsSpec.hs	-	hub: Ctrl+C on the parent tile still copies the folder's path
-9360	test/FileOpsSpec.hs	-	hub: Ctrl+V with nothing cut or copied says so
-9361	test/FileOpsSpec.hs	-	hub: pasting a cut into its own folder does nothing
-9362	test/FileOpsSpec.hs	-	hub: pasting a copy into its own folder plans duplicates
-9363	test/FileOpsSpec.hs	-	hub: a folder tile's menu offers Cut, Copy and Paste into Folder
-9364	test/FileOpsSpec.hs	-	hub: Paste into Folder moves the cut into that folder
-9365	test/FileOpsSpec.hs	-	hub: Paste is hidden while the clipboard is empty
-9366	test/FileOpsSpec.hs	-	hub: a folder pasted into itself is refused with a reason
-9367	test/FileOpsSpec.hs	-	hub: Esc calls off a cut
-9368	test/FileOpsSpec.hs	-	hub: the Edit menu says Cut, Copy and Paste act on files
-9369	test/FileOpsSpec.hs	-	hub: the explorer pastes the folder view's cut into its selected folder
-9370	test/FileOpsSpec.hs	-	hub: Ctrl+X in the explorer cuts its selected row
-9371	test/FileOpsSpec.hs	-	hub: the explorer's folder menu offers Cut, Copy and Paste into Folder
+9349	test/FileOpsSpec.hs	file_drag	drag: a release where it was pressed is a click
+9350	test/FileOpsSpec.hs	file_drag	drag: moving a cell makes it a drag, with the target under it
+9351	test/FileOpsSpec.hs	file_drag	drag: a drop moves; with Ctrl it copies
+9352	test/FileOpsSpec.hs	file_drag	drag: a target a drop may not go to is no target
+9353	test/FileOpsSpec.hs	file_drag	drag: let go over nothing cancels
+9354	test/FileOpsSpec.hs	file_drag	drag: let go on another tile that takes nothing cancels
+9355	test/FileOpsSpec.hs	file_drag	drag: a press that jittered but came up on its own tile is a click
+9356	test/FileOpsSpec.hs	file_drag	drag: nothing to carry never becomes a drag
+9357	test/FileOpsSpec.hs	file_clip	hub: Ctrl+X cuts the selected tile (and its path goes to the text clipboard)
+9358	test/FileOpsSpec.hs	file_clip	hub: Ctrl+C copies the marked tiles, paths newline-separated
+9359	test/FileOpsSpec.hs	file_clip	hub: Ctrl+C on the parent tile still copies the folder's path
+9360	test/FileOpsSpec.hs	file_clip	hub: Ctrl+V with nothing cut or copied says so
+9361	test/FileOpsSpec.hs	file_clip	hub: pasting a cut into its own folder does nothing
+9362	test/FileOpsSpec.hs	file_clip	hub: pasting a copy into its own folder plans duplicates
+9363	test/FileOpsSpec.hs	file_clip	hub: a folder tile's menu offers Cut, Copy and Paste into Folder
+9364	test/FileOpsSpec.hs	file_clip	hub: Paste into Folder moves the cut into that folder
+9365	test/FileOpsSpec.hs	file_clip	hub: Paste is hidden while the clipboard is empty
+9366	test/FileOpsSpec.hs	file_clip	hub: a folder pasted into itself is refused with a reason
+9367	test/FileOpsSpec.hs	file_clip	hub: Esc calls off a cut
+9368	test/FileOpsSpec.hs	file_clip	hub: the Edit menu says Cut, Copy and Paste act on files
+9369	test/FileOpsSpec.hs	file_clip	hub: the explorer pastes the folder view's cut into its selected folder
+9370	test/FileOpsSpec.hs	file_clip	hub: Ctrl+X in the explorer cuts its selected row
+9371	test/FileOpsSpec.hs	file_clip	hub: the explorer's folder menu offers Cut, Copy and Paste into Folder
 9372	test/FileOpsSpec.hs	-	run: a clash opens the clash dialog before anything runs
 9373	test/FileOpsSpec.hs	-	run: Enter keeps both (the default) and starts the run
 9374	test/FileOpsSpec.hs	-	run: a cut is used up by its paste
@@ -9398,33 +9398,33 @@ id	source	rust	assertion
 9397	test/FileOpsSpec.hs	-	plan: Replace is not offered when what is in the way holds another item of the batch
 9398	test/FileOpsSpec.hs	-	run: a stale result changes nothing
 9399	test/FileOpsSpec.hs	-	run: the context menu offers to cancel while it runs
-9400	test/FileOpsSpec.hs	-	drag: a press on a file tile selects it and holds a press
-9401	test/FileOpsSpec.hs	-	drag: released in place it was a click: no drag, nothing planned
-9402	test/FileOpsSpec.hs	-	drag: over a folder tile it targets the folder and says what a drop does
-9403	test/FileOpsSpec.hs	-	drag: dropping on the folder moves the tile there
-9404	test/FileOpsSpec.hs	-	drag: Ctrl at the release copies
-9405	test/FileOpsSpec.hs	-	drag: let go over a file: cancelled, nothing changes
-9406	test/FileOpsSpec.hs	-	drag: Esc cancels
-9407	test/FileOpsSpec.hs	-	drag: a lost release (motion with no button) ends it
-9408	test/FileOpsSpec.hs	-	drag: onto the parent tile moves it up
-9409	test/FileOpsSpec.hs	-	drag: a breadcrumb is a drop target, highlighted
-9410	test/FileOpsSpec.hs	-	drag: the current folder's crumb takes a copy but not a move
-9411	test/FileOpsSpec.hs	-	drag: a press on a marked tile keeps the marks (the set may be dragged)
-9412	test/FileOpsSpec.hs	-	drag: dragging a marked tile carries the whole set
-9413	test/FileOpsSpec.hs	-	drag: a click (no movement) on a marked tile selects just it
-9414	test/FileOpsSpec.hs	-	drag: Ctrl+click still toggles a mark
-9415	test/FileOpsSpec.hs	-	drag: a press that jittered a cell but came up on its tile is a click
-9416	test/FileOpsSpec.hs	-	drag: a deferred click names its tile by path, so a re-list cannot retarget it
-9417	test/FileOpsSpec.hs	-	drag: the parent tile cannot be dragged
-9418	test/FileOpsSpec.hs	-	drag: an explorer folder row is a drop target
-9419	test/FileOpsSpec.hs	-	drag: the graphical explorer row shows the drop target as a pill
-9420	test/FileOpsSpec.hs	-	drag: the graphical explorer fades a cut name
-9421	test/FileOpsSpec.hs	-	drag: the wheel over the explorer scrolls the explorer, not the grid or its selection
-9422	test/FileOpsSpec.hs	-	drag: held at the bottom edge it scrolls on the timer, selection kept
-9423	test/FileOpsSpec.hs	-	look: a cut tile is dimmed, others are not
-9424	test/FileOpsSpec.hs	-	look: the drop target is marked as such
-9425	test/FileOpsSpec.hs	-	overlay: cutting a tile uploads its faded picture and re-places it
-9426	test/FileOpsSpec.hs	-	overlay: on sixel the cut tile is sent again (and its old box repainted)
+9400	test/FileOpsSpec.hs	file_drag	drag: a press on a file tile selects it and holds a press
+9401	test/FileOpsSpec.hs	file_drag	drag: released in place it was a click: no drag, nothing planned
+9402	test/FileOpsSpec.hs	file_drag	drag: over a folder tile it targets the folder and says what a drop does
+9403	test/FileOpsSpec.hs	file_drag	drag: dropping on the folder moves the tile there
+9404	test/FileOpsSpec.hs	file_drag	drag: Ctrl at the release copies
+9405	test/FileOpsSpec.hs	file_drag	drag: let go over a file: cancelled, nothing changes
+9406	test/FileOpsSpec.hs	file_drag	drag: Esc cancels
+9407	test/FileOpsSpec.hs	file_drag	drag: a lost release (motion with no button) ends it
+9408	test/FileOpsSpec.hs	file_drag	drag: onto the parent tile moves it up
+9409	test/FileOpsSpec.hs	file_drag	drag: a breadcrumb is a drop target, highlighted
+9410	test/FileOpsSpec.hs	file_drag	drag: the current folder's crumb takes a copy but not a move
+9411	test/FileOpsSpec.hs	file_drag	drag: a press on a marked tile keeps the marks (the set may be dragged)
+9412	test/FileOpsSpec.hs	file_drag	drag: dragging a marked tile carries the whole set
+9413	test/FileOpsSpec.hs	file_drag	drag: a click (no movement) on a marked tile selects just it
+9414	test/FileOpsSpec.hs	file_drag	drag: Ctrl+click still toggles a mark
+9415	test/FileOpsSpec.hs	file_drag	drag: a press that jittered a cell but came up on its tile is a click
+9416	test/FileOpsSpec.hs	file_drag	drag: a deferred click names its tile by path, so a re-list cannot retarget it
+9417	test/FileOpsSpec.hs	file_drag	drag: the parent tile cannot be dragged
+9418	test/FileOpsSpec.hs	file_drag	drag: an explorer folder row is a drop target
+9419	test/FileOpsSpec.hs	file_drag	drag: the graphical explorer row shows the drop target as a pill
+9420	test/FileOpsSpec.hs	file_drag	drag: the graphical explorer fades a cut name
+9421	test/FileOpsSpec.hs	file_drag	drag: the wheel over the explorer scrolls the explorer, not the grid or its selection
+9422	test/FileOpsSpec.hs	file_drag	drag: held at the bottom edge it scrolls on the timer, selection kept
+9423	test/FileOpsSpec.hs	file_drag	look: a cut tile is dimmed, others are not
+9424	test/FileOpsSpec.hs	file_drag	look: the drop target is marked as such
+9425	test/FileOpsSpec.hs	file_drag	overlay: cutting a tile uploads its faded picture and re-places it
+9426	test/FileOpsSpec.hs	file_drag	overlay: on sixel the cut tile is sent again (and its old box repainted)
 9427	test/FileOpsSpec.hs	-	fs: a folder copies recursively, links as links (never followed)
 9428	test/FileOpsSpec.hs	-	fs: a copy keeps the modification time
 9429	test/FileOpsSpec.hs	-	fs: no part names are left behind

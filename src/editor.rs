@@ -13,6 +13,8 @@ mod filter;
 mod find;
 mod folder;
 pub(crate) use folder::FolderHover;
+#[cfg(test)]
+pub(crate) use folder::original_file_clip;
 mod follow;
 pub use code::Completion;
 pub use filter::Filter;

@@ -20,6 +20,12 @@ pub struct Explorer {
     pub clip: Option<(PathBuf, bool)>,
 }
 
+impl Explorer {
+    pub(crate) fn is_cut(&self, path: &Path) -> bool {
+        self.clip.as_ref().is_some_and(|(_, cut)| *cut) && self.files.iter().any(|p| p == path)
+    }
+}
+
 use crate::browser::FileAction;
 impl Editor {
     pub fn sidebar(&self) -> usize {

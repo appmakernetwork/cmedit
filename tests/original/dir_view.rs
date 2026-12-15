@@ -459,7 +459,7 @@ fn choose(e: &mut Editor, a: Action) -> Vec<Effect> {
     m.selected = i;
     e.update(Enter)
 }
-fn ops(fx: &[Effect]) -> Vec<Operation> {
+pub(crate) fn ops(fx: &[Effect]) -> Vec<Operation> {
     fx.iter()
         .flat_map(|f| match f {
             Effect::FileOp(op) => std::slice::from_ref(op),
@@ -656,7 +656,7 @@ fn tile(e: &mut Editor, i: usize, mods: Mods) {
     m.pressed = false;
     e.update(Mouse(m));
 }
-fn select(indices: &[usize]) -> Editor {
+pub(crate) fn select(indices: &[usize]) -> Editor {
     let mut e = shown();
     for (n, i) in indices.iter().enumerate() {
         tile(&mut e, *i, if n == 0 { NONE } else { CTRL });

@@ -440,9 +440,7 @@ impl Tiles {
             } else {
                 (FIRST + entry.icon as u32, (0, 0))
             };
-            let cut = ignored
-                || e.explorer.clip.as_ref().is_some_and(|(_, cut)| *cut)
-                    && e.explorer.files.contains(&entry.path);
+            let cut = ignored || e.explorer.is_cut(&entry.path);
             let image =
                 image + badge.map_or(0, Badge::id) * 1_000_000 + if cut { 100_000 } else { 0 };
             let selected = i == f.selected

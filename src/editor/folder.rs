@@ -76,7 +76,19 @@ impl Editor {
     /// a click, a file drag, or a reason to reveal a path in the tree.
     pub(super) fn folder_motion(&mut self, key: &Key) -> bool {
         let hover = match key {
-            Key::Mouse(m) if m.drag && m.button == Button::None => self.hovered_tile(m.x, m.y),
+            Key::Mouse(m) if m.drag && m.button == Button::None => {
+                // A buttonless motion means we missed the release. It
+                // carries no drop coordinates, even over a valid target.
+                if let Some(f) = self.doc_mut().folder.as_mut()
+                    && f.drag.take().is_some()
+                {
+                    self.folder_hover = None;
+                    self.folder_tip_visible = false;
+                    self.status = "Drag cancelled".into();
+                    return true;
+                }
+                self.hovered_tile(m.x, m.y)
+            }
             _ => None,
         };
         if hover != self.folder_hover {
@@ -405,14 +417,27 @@ impl Editor {
                 );
                 return vec![Effect::Copy];
             }
-            Paste => {
+            Copy(false) if parent => {
+                self.clipboard = dir.to_string_lossy().into_owned();
+                self.status = "Path copied".into();
+                return vec![Effect::Copy];
+            }
+            Paste | PasteInto => {
+                let target = if action == PasteInto {
+                    let Some(target) = f.active().filter(|v| v.dir()) else {
+                        return vec![];
+                    };
+                    target.path.clone()
+                } else {
+                    dir
+                };
                 if let Some((src, cut)) = self.explorer.clip.clone() {
                     let files = if self.explorer.files.is_empty() {
                         vec![src]
                     } else {
                         self.explorer.files.clone()
                     };
-                    return self.place_files(files, dir, cut);
+                    return self.place_files(files, target, cut);
                 } else {
                     self.status = "Nothing to paste".into()
                 }
@@ -492,10 +517,35 @@ impl Editor {
     }
     pub(super) fn place_files(
         &mut self,
-        files: Vec<PathBuf>,
+        mut files: Vec<PathBuf>,
         dir: PathBuf,
         cut: bool,
     ) -> Vec<Effect> {
+        // Search can select both a directory and its contents. Compare
+        // components in sorted order, then keep the original paste order.
+        if files.len() > 1 {
+            let mut order: Vec<_> = (0..files.len()).collect();
+            order.sort_by(|&i, &j| files[i].cmp(&files[j]));
+            let mut keep = vec![true; files.len()];
+            let mut parent = order[0];
+            for i in order.into_iter().skip(1) {
+                if files[i].starts_with(&files[parent]) {
+                    keep[i] = false;
+                } else {
+                    parent = i;
+                }
+            }
+            let mut mask = keep.into_iter();
+            files.retain(|_| mask.next().unwrap());
+        }
+        if let Some(src) = files.iter().find(|p| dir.starts_with(p)) {
+            self.status = if *src == dir {
+                "Cannot paste a folder into itself".into()
+            } else {
+                "Cannot paste a folder into a folder inside it".into()
+            };
+            return vec![];
+        }
         let mut ops = vec![];
         for src in files {
             let Some(name) = src.file_name() else {
@@ -514,6 +564,12 @@ impl Editor {
             })
         }
         if ops.is_empty() {
+            if cut {
+                self.status = format!(
+                    "Already in {}",
+                    dir.file_name().unwrap_or(dir.as_os_str()).to_string_lossy()
+                );
+            }
             return vec![];
         }
         vec![Effect::FileBatch(ops)]
@@ -654,7 +710,11 @@ impl Editor {
             add("Copy Relative Path", "", Path(true));
         }
         if self.explorer.clip.is_some() {
-            add("Paste", "Ctrl+V", Paste)
+            if !empty && f.active().is_some_and(Entry::dir) {
+                add("Paste into Folder", "", PasteInto)
+            } else {
+                add("Paste", "Ctrl+V", Paste)
+            }
         }
         add("&New File…", "Ins", New(false));
         add(
@@ -851,7 +911,7 @@ impl Editor {
                     if m.clicks == 2 && !m.mods.ctrl && !m.mods.shift {
                         return self.folder_action(Open);
                     }
-                    f.drag = Some((i, None, false))
+                    f.drag = (f.entries[i].kind != FileKind::Parent).then_some((i, None, false))
                 } else {
                     f.clear_marks()
                 }
@@ -909,3 +969,7 @@ impl Editor {
         Some(vec![])
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/file_clip.rs"]
+pub(crate) mod original_file_clip;

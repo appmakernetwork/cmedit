@@ -39,6 +39,7 @@ pub enum Action {
     Delete,
     Copy(bool),
     Paste,
+    PasteInto,
     Duplicate,
     Path(bool),
     Terminal,
@@ -355,9 +356,11 @@ impl Folder {
                 .map(|t| vec![t.path.clone()])
                 .unwrap_or_default()
         } else {
+            let mut distinct = BTreeSet::new();
             self.marks
                 .iter()
                 .filter_map(|&i| self.entries.get(i))
+                .filter(|t| distinct.insert(&t.path))
                 .map(|t| t.path.clone())
                 .collect()
         }

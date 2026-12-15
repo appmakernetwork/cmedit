@@ -250,6 +250,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    crate::editor::original_file_clip::run(&mut t);
     crate::file_ops::original_folder_names::run(&mut t);
     crate::render::original_menu_pixels::run(&mut t);
     crate::app::original_folder_io::run(&mut t);
