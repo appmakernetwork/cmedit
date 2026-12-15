@@ -1,6 +1,6 @@
-//! Original DEFLATE limits. Rust supplies one bounded decoder for both
-//! uses. Never pad or clip its answer in order to match the reference.
-use super::{Bits, Result, Segments, inflate, raw};
+//! Spec.hs exercises two recovery contracts. The segmented differential
+//! comparisons also exercise the strict decoder used by archives.
+use super::{Bits, Result, Segments, inflate, raw, raw_fixed, raw_prefix};
 use crate::original::Checks;
 
 #[path = "inflate_windows.rs"]
@@ -85,14 +85,14 @@ fn check(t: &mut Checks, id: usize, got: Result<Vec<u8>>, expected: &[u8]) {
 pub(crate) fn run(t: &mut Checks) {
     let truncated = [0x78, 0x01, 0, 0, 0, 0xff, 0xff];
     let start = std::time::Instant::now();
-    let dyn_result = raw(&truncated[2..], 1000);
+    let dyn_result = raw_prefix(&truncated[2..], 1000);
     t.eq(
         378,
         (dyn_result.map(|v| v.len()), start.elapsed().as_secs() < 5),
         (Ok(0), true),
     );
     let start = std::time::Instant::now();
-    let fixed_result = raw(&truncated[2..], 1000);
+    let fixed_result = raw_fixed(&truncated[2..], 1000);
     t.eq(
         379,
         (fixed_result.map(|_| ()), start.elapsed().as_secs() < 5),
@@ -117,18 +117,21 @@ pub(crate) fn run(t: &mut Checks) {
             let dynamic = &expected[..n.min(max)];
             let mut fixed = dynamic.to_vec();
             fixed.resize(max, 0);
-            check(t, id + 2 * j, raw(bytes, max), &fixed);
-            check(t, id + 2 * j + 1, raw(bytes, max), dynamic);
+            check(t, id + 2 * j, raw_fixed(bytes, max), &fixed);
+            check(t, id + 2 * j + 1, raw_prefix(bytes, max), dynamic);
         }
-        check(t, id + 14, raw(bytes, 0), &[]);
+        check(t, id + 14, raw_prefix(bytes, 0), &[]);
         let prefixed = [&[99, 88][..], bytes].concat();
         check(t, id + 15, segmented(&[&prefixed], 2, n), expected)
     }
-    t.ok(477, raw(&[7], 32).is_err());
-    t.ok(478, segmented(&[&[7]], 0, 32).is_err());
+    t.ok(477, raw_fixed(&[7], 32).is_err());
+    t.ok(
+        478,
+        raw_prefix(&[7], 32).is_err() && segmented(&[&[7]], 0, 32).is_err(),
+    );
     let mut expected = vec![0; 64];
     expected[..5].copy_from_slice(&[0, 1, 2, 3, 4]);
-    check(t, 479, raw(&stream[..10], 64), &expected);
+    check(t, 479, raw_fixed(&stream[..10], 64), &expected);
     let multi = [
         &[0, 10, 0, 245, 255][..],
         &(1..=10).collect::<Vec<u8>>(),
@@ -369,14 +372,5 @@ pub(crate) fn prefix_length(zlib: &[u8], limit: usize) -> usize {
     let Some(body) = zlib.get(2..) else {
         return 0;
     };
-    let mut out = Vec::new();
-    let win = super::Window {
-        remaining: limit,
-        threshold: super::CANCEL_INTERVAL,
-        emit: None,
-        stop: &|| false,
-        step: None,
-    };
-    let _ = super::inflate_blocks::<true>(&mut Bits::new(body), &mut out, win);
-    out.len()
+    raw_prefix(body, limit).map_or(0, |out| out.len())
 }

@@ -161,7 +161,7 @@ impl<'a> Case<'a> {
             }
         }
         let mut tail = vec![];
-        let end = inflate_blocks::<true>(&mut bits, &mut tail, window);
+        let end = inflate_blocks::<true, false>(&mut bits, &mut tail, window);
         emit(&tail).unwrap();
         assert!(pos <= self.base + self.size);
         (end, dest)

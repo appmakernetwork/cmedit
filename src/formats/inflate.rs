@@ -482,7 +482,7 @@ fn decode<const PACK: bool>(
     Ok(done)
 }
 
-fn compressed<const FAST: bool>(
+fn compressed<const FAST: bool, const PREFIX: bool>(
     input: &mut Bits<'_>,
     out: &mut Vec<u8>,
     trees: &(Huffman, Huffman),
@@ -494,6 +494,9 @@ fn compressed<const FAST: bool>(
             window.deliver(out)?;
         }
         let max = window.remaining;
+        if PREFIX && out.len() == max {
+            return Ok(());
+        }
         let limit = max.min(window.threshold);
         // Avoid building a prefix table for tiny or empty blocks.
         if FAST
@@ -524,19 +527,60 @@ fn compressed<const FAST: bool>(
                 let j = trees.1.symbol(input)?;
                 let distance = *DISTANCES.get(j).ok_or("Invalid distance code")?
                     + input.get((j / 2).saturating_sub(1))?;
-                if length > max - out.len() {
+                let room = max - out.len();
+                if !PREFIX && length > room {
                     return Err("DEFLATE output limit exceeded");
                 }
-                repeat(out, distance, length)?;
+                repeat(out, distance, length.min(room))?;
             }
             _ => return Err("Invalid DEFLATE symbol"),
         }
     }
 }
 
+/// Decode a complete raw stream. Reject overflows and truncated streams.
+/// ZIP and gzip members require this strict interface.
 pub fn raw(bytes: &[u8], max: usize) -> Result<Vec<u8>> {
     inflate::<true>(&mut Bits::new(bytes), max, None, &|| false)
 }
+
+/// Best-effort raw DEFLATE, equivalent to inflateDyn. Return up to
+/// `limit` bytes, stopping even inside a match or stored block. If the
+/// stream is damaged after a usable prefix, return what was recovered.
+/// Never use this as evidence that a complete file is valid.
+pub fn raw_prefix(bytes: &[u8], limit: usize) -> Result<Vec<u8>> {
+    recover(bytes, limit, false)
+}
+
+/// Known-size raw DEFLATE, equivalent to inflate. Zero-fill missing
+/// bytes at the end of a short stream but still reject malformed codes.
+/// As with an image buffer, the caller must first validate `size`.
+pub fn raw_fixed(bytes: &[u8], size: usize) -> Result<Vec<u8>> {
+    recover(bytes, size, true)
+}
+
+fn recover(bytes: &[u8], limit: usize, pad: bool) -> Result<Vec<u8>> {
+    let mut out = Vec::with_capacity(limit.min(65536));
+    let window = Window {
+        remaining: limit,
+        threshold: CANCEL_INTERVAL,
+        emit: None,
+        stop: &|| false,
+        #[cfg(test)]
+        step: None,
+    };
+    let result = inflate_blocks::<true, true>(&mut Bits::new(bytes), &mut out, window);
+    if pad {
+        result?;
+        out.try_reserve_exact(limit - out.len())
+            .map_err(|_| "DEFLATE allocation failed")?;
+        out.resize(limit, 0);
+    } else if out.is_empty() {
+        result?;
+    }
+    Ok(out)
+}
+
 fn inflate<'a, const FAST: bool>(
     input: &mut Bits<'_>,
     max: usize,
@@ -553,13 +597,13 @@ fn inflate<'a, const FAST: bool>(
         step: None,
     };
     let mut out = Vec::with_capacity(max.min(if streaming { 65536 + 258 } else { 65536 }));
-    inflate_blocks::<FAST>(input, &mut out, window)?;
+    inflate_blocks::<FAST, false>(input, &mut out, window)?;
     Ok(out)
 }
 
-// Keep the destination available to callers of the block loop, even on
-// truncation or a corrupt symbol. Public decoders still discard it on error.
-fn inflate_blocks<const FAST: bool>(
+// Keep the destination available on error. Only the explicit recovery
+// interfaces stop at a prefix. Strict decoders require the end marker.
+fn inflate_blocks<const FAST: bool, const PREFIX: bool>(
     input: &mut Bits<'_>,
     out: &mut Vec<u8>,
     mut window: Window<'_>,
@@ -572,6 +616,12 @@ fn inflate_blocks<const FAST: bool>(
         if out.len() >= window.threshold {
             window.deliver(out)?;
         }
+        if PREFIX
+            && (out.len() == window.remaining
+                || input.available == 0 && input.tail().is_empty() && !input.next_segment())
+        {
+            return Ok(());
+        }
         let last = input.get(1)? != 0;
         match input.get(2)? {
             0 => {
@@ -580,17 +630,22 @@ fn inflate_blocks<const FAST: bool>(
                 if input.get(16)? != n ^ 65535 {
                     return Err("Bad stored block length");
                 }
-                if n > window.remaining - out.len() {
+                let room = window.remaining - out.len();
+                if !PREFIX && n > room {
                     return Err("DEFLATE output limit exceeded");
                 }
-                let mut left = n;
+                let mut left = n.min(room);
                 while input.available >= 8 && left > 0 {
                     out.push(input.get(8)? as u8);
                     left -= 1;
                 }
                 while left > 0 {
                     if input.tail().is_empty() && !input.next_segment() {
-                        return Err("Truncated stored block");
+                        return if PREFIX {
+                            Ok(())
+                        } else {
+                            Err("Truncated stored block")
+                        };
                     }
                     let n = left.min(input.tail().len());
                     out.extend_from_slice(&input.tail()[..n]);
@@ -598,7 +653,7 @@ fn inflate_blocks<const FAST: bool>(
                     left -= n;
                 }
             }
-            1 => compressed::<FAST>(
+            1 => compressed::<FAST, PREFIX>(
                 input,
                 out,
                 fixed_table.get_or_insert_with(fixed),
@@ -606,7 +661,7 @@ fn inflate_blocks<const FAST: bool>(
             )?,
             2 => {
                 let trees = dynamic(input)?;
-                compressed::<FAST>(input, out, &trees, &mut window)?
+                compressed::<FAST, PREFIX>(input, out, &trees, &mut window)?
             }
             _ => return Err("Reserved DEFLATE block type"),
         }
@@ -879,6 +934,11 @@ mod tests {
             };
             for cap in [0, 1, 257, 258, 259, 385, 386, 400, n - 1, n, n + 1] {
                 compare(bytes, cap);
+                let prefix = &expected[..cap.min(n)];
+                assert_eq!(raw_prefix(bytes, cap).unwrap(), prefix);
+                let fixed = raw_fixed(bytes, cap).unwrap();
+                assert_eq!(&fixed[..prefix.len()], prefix);
+                assert!(fixed[prefix.len()..].iter().all(|&b| b == 0));
             }
             let mut work = bytes.to_vec();
             for i in (0..bytes.len()).step_by((bytes.len() / 128).max(1)) {
@@ -888,6 +948,22 @@ mod tests {
                 work[i] = bytes[i];
             }
         }
+    }
+    #[test]
+    fn strict_streams_and_partial_recovery_are_distinct() {
+        let stored = [1, 4, 0, 251, 255, 1, 2, 3, 4];
+        assert!(raw(&stored, 3).is_err());
+        assert_eq!(raw_prefix(&stored, 3).unwrap(), [1, 2, 3]);
+        assert_eq!(raw_fixed(&stored, 6).unwrap(), [1, 2, 3, 4, 0, 0]);
+        assert_eq!(raw_fixed(&stored[..7], 4).unwrap(), [1, 2, 0, 0]);
+        assert!(raw(&stored[..7], 4).is_err());
+        let bad_tail = [0, 1, 0, 254, 255, 42, 7];
+        assert!(raw(&bad_tail, 2).is_err());
+        assert!(raw_fixed(&bad_tail, 2).is_err());
+        assert_eq!(raw_prefix(&bad_tail, 2).unwrap(), [42]);
+        assert!(raw_prefix(&[7], 2).is_err());
+        assert!(raw_fixed(&[7], 2).is_err());
+        assert_eq!(raw_prefix(&[7], 0).unwrap(), []);
     }
     #[test]
     fn checksums_and_caps() {
