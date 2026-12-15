@@ -300,7 +300,7 @@ fn order(t: &mut Checks) {
     t.eq(
         9644,
         &names(&f)[3..6],
-        &["file2.txt", "file10.txt", ".hidden"],
+        ["file2.txt", "file10.txt", ".hidden"],
     );
     let mut f = ordered(Date, true, true);
     f.reveal(Path::new("/w/proj/a.png"));

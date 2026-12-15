@@ -348,6 +348,9 @@ id	reason	observed
 9250	In the cell grid the M badge is at the left edge of the label instead of its right edge.	expected 'M', saw ' '
 9251	In the cell grid the aggregated folder dot precedes its name.	expected '●', saw ' '
 9314	The isolated naming footer uses the word Enter for the accept key. The reference draws ↵.	expected true, saw false
+9497	Opening the first folder reuses the pristine untitled tab’s document ID.	expected true, saw false
+9505	Rust records the previous location on successful load. Haskell records it at the open request.	expected true, saw false
+9509	Closing the folder removes its navigation stop, so Back cannot reopen that folder.	expected true, saw false
 9654	The Rust column thresholds leave a size column at 25 cells.	expected true, saw false
 9655	Some narrow details layouts give the name fewer than 14 usable cells.	expected true, saw false
 9656	The Rust details renderer uses a single separating cell. The reference reserves two.	expected true, saw false

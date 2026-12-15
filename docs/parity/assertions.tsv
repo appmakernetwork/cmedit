@@ -9466,92 +9466,92 @@ id	source	rust	assertion
 9465	test/FileOpsSpec.hs	-	safe calls: renamePathSafe renames files and folders
 9466	test/FileOpsSpec.hs	-	safe calls: a rename across file systems is recognised as one
 9467	test/FileOpsSpec.hs	-	safe calls: removeTreeSafe removes a tree and nothing its links point to
-9468	test/DirNavSpec.hs	-	dirnav: the field starts at the folder, home as ~, with a separator
-9469	test/DirNavSpec.hs	-	dirnav: ~ and ~/ expand to home
-9470	test/DirNavSpec.hs	-	dirnav: absolute paths are themselves, relative ones under the folder
-9471	test/DirNavSpec.hs	-	dirnav: ~user is not home (it is a name here)
-9472	test/DirNavSpec.hs	-	dirnav: the text splits at its last separator
-9473	test/DirNavSpec.hs	-	dirnav: Tab completes in the typed folder
-9474	test/DirNavSpec.hs	-	dirnav: a folder candidate gets a separator, a file none
-9475	test/DirNavSpec.hs	-	dirnav: picking a candidate puts it in the field and wraps
-9476	test/DirNavSpec.hs	-	dirnav: typing closes the list and forgets a pending Tab
-9477	test/DirNavSpec.hs	-	dirnav: typing after Enter cancels it (its answer would be for other text)
-9478	test/DirNavSpec.hs	-	dirnav: the list scrolls to the picked candidate
-9479	test/DirNavSpec.hs	-	dirnav: one match completes, a folder flagged
-9480	test/DirNavSpec.hs	-	dirnav: several matches give their common prefix
-9481	test/DirNavSpec.hs	-	dirnav: the common prefix grows past the fragment
-9482	test/DirNavSpec.hs	-	dirnav: dot-files only when the fragment is a dot or hidden files show
-9483	test/DirNavSpec.hs	-	dirnav: case is ignored only when nothing matches exactly
-9484	test/DirNavSpec.hs	-	dirnav: no match is no match
-9485	test/DirNavSpec.hs	-	dirnav: wide names complete whole
-9486	test/DirNavSpec.hs	-	dirnav: the case-blind common prefix keeps the first name's letters
-9487	test/DirNavSpec.hs	-	dirnav: Back/Forward sit first, then the crumbs, the search, the zoom
-9488	test/DirNavSpec.hs	-	dirnav: a narrow bar drops the Back/Forward buttons last
-9489	test/DirNavSpec.hs	-	dirnav: a separator after every crumb, the last one trailing
-9490	test/DirNavSpec.hs	-	dirnav: the crumbs with their trailing separator fit the width
-9491	test/DirNavSpec.hs	-	dirnav: the header's parts are told apart
-9492	test/DirNavSpec.hs	-	dirnav: with the path field up, the crumb bar is one part
-9493	test/DirNavSpec.hs	-	dirnav: the candidate list hangs under the field, at most ten rows, never wider
-9494	test/DirNavSpec.hs	-	dirnav: a wide candidate is clipped to the field
-9495	test/DirNavSpec.hs	-	dirnav: a short area shortens the list
-9496	test/DirNavSpec.hs	-	dirnav: entering a folder records where the view was
-9497	test/DirNavSpec.hs	-	dirnav: a folder view has a document identity of its own
-9498	test/DirNavSpec.hs	-	dirnav: a refresh records nothing
-9499	test/DirNavSpec.hs	-	dirnav: Back returns to the folder, asking for its listing
-9500	test/DirNavSpec.hs	-	dirnav: the selection comes back with the listing
-9501	test/DirNavSpec.hs	-	dirnav: Back put the folder it left on the forward trail
-9502	test/DirNavSpec.hs	-	dirnav: Forward goes there again
-9503	test/DirNavSpec.hs	-	dirnav: stops never stack the same folder twice
+9468	test/DirNavSpec.hs	dir_nav	dirnav: the field starts at the folder, home as ~, with a separator
+9469	test/DirNavSpec.hs	dir_nav	dirnav: ~ and ~/ expand to home
+9470	test/DirNavSpec.hs	dir_nav	dirnav: absolute paths are themselves, relative ones under the folder
+9471	test/DirNavSpec.hs	dir_nav	dirnav: ~user is not home (it is a name here)
+9472	test/DirNavSpec.hs	dir_nav	dirnav: the text splits at its last separator
+9473	test/DirNavSpec.hs	dir_nav	dirnav: Tab completes in the typed folder
+9474	test/DirNavSpec.hs	dir_nav	dirnav: a folder candidate gets a separator, a file none
+9475	test/DirNavSpec.hs	dir_nav	dirnav: picking a candidate puts it in the field and wraps
+9476	test/DirNavSpec.hs	dir_nav	dirnav: typing closes the list and forgets a pending Tab
+9477	test/DirNavSpec.hs	dir_nav	dirnav: typing after Enter cancels it (its answer would be for other text)
+9478	test/DirNavSpec.hs	dir_nav	dirnav: the list scrolls to the picked candidate
+9479	test/DirNavSpec.hs	dir_nav	dirnav: one match completes, a folder flagged
+9480	test/DirNavSpec.hs	dir_nav	dirnav: several matches give their common prefix
+9481	test/DirNavSpec.hs	dir_nav	dirnav: the common prefix grows past the fragment
+9482	test/DirNavSpec.hs	dir_nav	dirnav: dot-files only when the fragment is a dot or hidden files show
+9483	test/DirNavSpec.hs	dir_nav	dirnav: case is ignored only when nothing matches exactly
+9484	test/DirNavSpec.hs	dir_nav	dirnav: no match is no match
+9485	test/DirNavSpec.hs	dir_nav	dirnav: wide names complete whole
+9486	test/DirNavSpec.hs	dir_nav	dirnav: the case-blind common prefix keeps the first name's letters
+9487	test/DirNavSpec.hs	dir_nav	dirnav: Back/Forward sit first, then the crumbs, the search, the zoom
+9488	test/DirNavSpec.hs	dir_nav	dirnav: a narrow bar drops the Back/Forward buttons last
+9489	test/DirNavSpec.hs	dir_nav	dirnav: a separator after every crumb, the last one trailing
+9490	test/DirNavSpec.hs	dir_nav	dirnav: the crumbs with their trailing separator fit the width
+9491	test/DirNavSpec.hs	dir_nav	dirnav: the header's parts are told apart
+9492	test/DirNavSpec.hs	dir_nav	dirnav: with the path field up, the crumb bar is one part
+9493	test/DirNavSpec.hs	dir_nav	dirnav: the candidate list hangs under the field, at most ten rows, never wider
+9494	test/DirNavSpec.hs	dir_nav	dirnav: a wide candidate is clipped to the field
+9495	test/DirNavSpec.hs	dir_nav	dirnav: a short area shortens the list
+9496	test/DirNavSpec.hs	dir_nav	dirnav: entering a folder records where the view was
+9497	test/DirNavSpec.hs	dir_nav	dirnav: a folder view has a document identity of its own
+9498	test/DirNavSpec.hs	dir_nav	dirnav: a refresh records nothing
+9499	test/DirNavSpec.hs	dir_nav	dirnav: Back returns to the folder, asking for its listing
+9500	test/DirNavSpec.hs	dir_nav	dirnav: the selection comes back with the listing
+9501	test/DirNavSpec.hs	dir_nav	dirnav: Back put the folder it left on the forward trail
+9502	test/DirNavSpec.hs	dir_nav	dirnav: Forward goes there again
+9503	test/DirNavSpec.hs	dir_nav	dirnav: stops never stack the same folder twice
 9504	test/DirNavSpec.hs	-	dirnav: pushing the same spot replaces it (newest selection kept)
-9505	test/DirNavSpec.hs	-	dirnav: opening a file from the folder view records the folder view
-9506	test/DirNavSpec.hs	-	dirnav: Back from that file returns to the folder view, selection kept
-9507	test/DirNavSpec.hs	-	dirnav: and Forward goes back to the file
+9505	test/DirNavSpec.hs	dir_nav	dirnav: opening a file from the folder view records the folder view
+9506	test/DirNavSpec.hs	dir_nav	dirnav: Back from that file returns to the folder view, selection kept
+9507	test/DirNavSpec.hs	dir_nav	dirnav: and Forward goes back to the file
 9508	test/DirNavSpec.hs	-	dirnav: the folder view moving with the explorer records nothing
-9509	test/DirNavSpec.hs	-	dirnav: Back to a folder view since closed opens a new one there
+9509	test/DirNavSpec.hs	dir_nav	dirnav: Back to a folder view since closed opens a new one there
 9510	test/DirNavSpec.hs	-	dirnav: renaming a folder rewrites its stops
 9511	test/DirNavSpec.hs	-	dirnav: an untitled stop is not reached from a folder view
-9512	test/DirNavSpec.hs	-	dirnav: a folder stop's paths are its own (not views of the listing)
-9513	test/DirNavSpec.hs	-	dirnav: the header's Back button goes back
-9514	test/DirNavSpec.hs	-	dirnav: the header's Forward button goes forward
-9515	test/DirNavSpec.hs	-	dirnav: the mouse's Back button goes back
-9516	test/DirNavSpec.hs	-	dirnav: the mouse's Forward button goes forward
-9517	test/DirNavSpec.hs	-	dirnav: a Back button release does nothing
-9518	test/DirNavSpec.hs	-	dirnav: Alt+Left goes back from the folder view too
-9519	test/DirNavSpec.hs	-	dirnav: the mouse's Back button does nothing under a dialog
-9520	test/DirNavSpec.hs	-	dirnav: the header shows [‹][›]
-9521	test/DirNavSpec.hs	-	dirnav: the separators draw as ›
-9522	test/DirNavSpec.hs	-	dirnav: the mouse's Back button from a document returns to the folder view
-9523	test/DirNavSpec.hs	-	dirnav: Ctrl+L opens the path field at the folder, home as ~
-9524	test/DirNavSpec.hs	-	dirnav: the Find menu's Go to Line is Go to Folder in the folder view
-9525	test/DirNavSpec.hs	-	dirnav: Esc closes the field
-9526	test/DirNavSpec.hs	-	dirnav: a click on the crumb bar's empty part opens the field
-9527	test/DirNavSpec.hs	-	dirnav: Tab asks for the typed folder's listing
-9528	test/DirNavSpec.hs	-	dirnav: several matches: the field keeps the common prefix and says Tab lists them
-9529	test/DirNavSpec.hs	-	dirnav: the second Tab lists them without asking again
-9530	test/DirNavSpec.hs	-	dirnav: more Tabs pick the candidates in turn
-9531	test/DirNavSpec.hs	-	dirnav: Esc closes the list first, then the field
-9532	test/DirNavSpec.hs	-	dirnav: the candidate list covers tiles (they fall back to cells)
-9533	test/DirNavSpec.hs	-	dirnav: one match completes fully, a folder with its separator
+9512	test/DirNavSpec.hs	dir_nav	dirnav: a folder stop's paths are its own (not views of the listing)
+9513	test/DirNavSpec.hs	dir_nav	dirnav: the header's Back button goes back
+9514	test/DirNavSpec.hs	dir_nav	dirnav: the header's Forward button goes forward
+9515	test/DirNavSpec.hs	dir_nav	dirnav: the mouse's Back button goes back
+9516	test/DirNavSpec.hs	dir_nav	dirnav: the mouse's Forward button goes forward
+9517	test/DirNavSpec.hs	dir_nav	dirnav: a Back button release does nothing
+9518	test/DirNavSpec.hs	dir_nav	dirnav: Alt+Left goes back from the folder view too
+9519	test/DirNavSpec.hs	dir_nav	dirnav: the mouse's Back button does nothing under a dialog
+9520	test/DirNavSpec.hs	dir_nav	dirnav: the header shows [‹][›]
+9521	test/DirNavSpec.hs	dir_nav	dirnav: the separators draw as ›
+9522	test/DirNavSpec.hs	dir_nav	dirnav: the mouse's Back button from a document returns to the folder view
+9523	test/DirNavSpec.hs	dir_nav	dirnav: Ctrl+L opens the path field at the folder, home as ~
+9524	test/DirNavSpec.hs	dir_nav	dirnav: the Find menu's Go to Line is Go to Folder in the folder view
+9525	test/DirNavSpec.hs	dir_nav	dirnav: Esc closes the field
+9526	test/DirNavSpec.hs	dir_nav	dirnav: a click on the crumb bar's empty part opens the field
+9527	test/DirNavSpec.hs	dir_nav	dirnav: Tab asks for the typed folder's listing
+9528	test/DirNavSpec.hs	dir_nav	dirnav: several matches: the field keeps the common prefix and says Tab lists them
+9529	test/DirNavSpec.hs	dir_nav	dirnav: the second Tab lists them without asking again
+9530	test/DirNavSpec.hs	dir_nav	dirnav: more Tabs pick the candidates in turn
+9531	test/DirNavSpec.hs	dir_nav	dirnav: Esc closes the list first, then the field
+9532	test/DirNavSpec.hs	dir_nav	dirnav: the candidate list covers tiles (they fall back to cells)
+9533	test/DirNavSpec.hs	dir_nav	dirnav: one match completes fully, a folder with its separator
 9534	test/DirNavSpec.hs	-	dirnav: a stale listing is dropped
-9535	test/DirNavSpec.hs	-	dirnav: Tab in a folder already listed does not ask again
-9536	test/DirNavSpec.hs	-	dirnav: a listing that cannot be read says why, the field stays
-9537	test/DirNavSpec.hs	-	dirnav: ~ alone completes to ~/
-9538	test/DirNavSpec.hs	-	dirnav: a paste goes into the field (newlines dropped)
-9539	test/DirNavSpec.hs	-	dirnav: Enter asks where the path leads (relative to the folder)
+9535	test/DirNavSpec.hs	dir_nav	dirnav: Tab in a folder already listed does not ask again
+9536	test/DirNavSpec.hs	dir_nav	dirnav: a listing that cannot be read says why, the field stays
+9537	test/DirNavSpec.hs	dir_nav	dirnav: ~ alone completes to ~/
+9538	test/DirNavSpec.hs	dir_nav	dirnav: a paste goes into the field (newlines dropped)
+9539	test/DirNavSpec.hs	dir_nav	dirnav: Enter asks where the path leads (relative to the folder)
 9540	test/DirNavSpec.hs	-	dirnav: a folder: the view goes there, the field closes, a stop is recorded
 9541	test/DirNavSpec.hs	-	dirnav: a file: its folder, with it selected, and never opened
 9542	test/DirNavSpec.hs	-	dirnav: a file in this folder is selected in place
 9543	test/DirNavSpec.hs	-	dirnav: a hidden file shows hidden files to select it
-9544	test/DirNavSpec.hs	-	dirnav: a missing path is a message and the field stays open
+9544	test/DirNavSpec.hs	dir_nav	dirnav: a missing path is a message and the field stays open
 9545	test/DirNavSpec.hs	-	dirnav: a stale answer to Enter is dropped
-9546	test/DirNavSpec.hs	-	dirnav: empty text says what to type
-9547	test/DirNavSpec.hs	-	dirnav: the field draws where the crumbs were
-9548	test/DirNavSpec.hs	-	dirnav: the caret is in the field
-9549	test/DirNavSpec.hs	-	dirnav: a long wide path keeps the caret inside the field
-9550	test/DirNavSpec.hs	-	dirnav: the hint bar offers Tab and Enter while the field shows
-9551	test/DirNavSpec.hs	-	dirnav: the grid's hint bar offers ^L Path
-9552	test/DirNavSpec.hs	-	dirnav: a click on a candidate puts it in the field and closes the list
-9553	test/DirNavSpec.hs	-	dirnav: a click on the grid closes the field
+9546	test/DirNavSpec.hs	dir_nav	dirnav: empty text says what to type
+9547	test/DirNavSpec.hs	dir_nav	dirnav: the field draws where the crumbs were
+9548	test/DirNavSpec.hs	dir_nav	dirnav: the caret is in the field
+9549	test/DirNavSpec.hs	dir_nav	dirnav: a long wide path keeps the caret inside the field
+9550	test/DirNavSpec.hs	dir_nav	dirnav: the hint bar offers Tab and Enter while the field shows
+9551	test/DirNavSpec.hs	dir_nav	dirnav: the grid's hint bar offers ^L Path
+9552	test/DirNavSpec.hs	dir_nav	dirnav: a click on a candidate puts it in the field and closes the list
+9553	test/DirNavSpec.hs	dir_nav	dirnav: a click on the grid closes the field
 9554	test/DirNavSpec.hs	-	dirnav: a separator opens the list of its crumb's subfolders
 9555	test/DirNavSpec.hs	-	dirnav: the list shows the folders only, hidden ones as the view does, sorted
 9556	test/DirNavSpec.hs	-	dirnav: the folder next on the path is highlighted

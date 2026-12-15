@@ -86,11 +86,7 @@ pub fn complete(entries: Vec<Candidate>, fragment: &str, hidden: bool) -> Matche
         }
         partial.push(entry)
     }
-    partial.sort_by(|a, b| {
-        b.folder
-            .cmp(&a.folder)
-            .then_with(|| super::natural(&a.name, &b.name))
-    });
+    partial.sort_by(|a, b| super::natural(&a.name, &b.name));
     let mut common = partial.first().map_or_else(String::new, |e| e.name.clone());
     for candidate in partial.iter().skip(1) {
         if common.is_empty() {
@@ -293,3 +289,7 @@ mod tests {
         assert_eq!(p.field.text, "../abcd");
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/dir_nav.rs"]
+pub(crate) mod original_dir_nav;

@@ -730,7 +730,7 @@ pub(crate) fn tiles(e: &Editor) -> Vec<(usize, bool, crate::dialog::Rect)> {
     super::tiles::Tiles::plan(e, e.doc().folder.as_ref().unwrap(), e.layout())
         .into_iter()
         .filter(|tile| tile.visible())
-        .map(|t| (t.index, t.label, t.rect))
+        .flat_map(|t| t.pieces().map(move |(_, rect)| (t.index, t.label, rect)))
         .collect()
 }
 pub(crate) fn popup(e: &Editor) -> bool {

@@ -58,7 +58,16 @@ impl Editor {
                 self.start_location();
                 return Some(vec![]);
             }
+            Key::Enter if field.field.text.is_empty() => {
+                field.note = "Type a file or folder path".into();
+                self.status.clone_from(&field.note);
+            }
             Key::Enter => go = true,
+            Key::Tab if field.field.text == "~" && self.home.is_some() => {
+                field.clear();
+                field.set(format!("~{}", std::path::MAIN_SEPARATOR));
+                self.status.clear();
+            }
             Key::Tab | Key::BackTab | Key::Nav(Nav::Up | Nav::Down, _) => {
                 if field.matches.values.is_empty() {
                     if field.pending {
