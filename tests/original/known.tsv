@@ -143,6 +143,7 @@ id	reason	observed
 2775	The cell renderer leaves the terminal pointer at its default shape in this region.	expected "pointer", saw "default"
 2776	The cell renderer leaves the terminal pointer at its default shape in this region.	expected "col-resize", saw "default"
 2777	The cell renderer leaves the terminal pointer at its default shape in this region.	expected "pointer", saw "default"
+2784	The delete-all command includes q=2 to suppress terminal replies. Display and final chunk are present.	expected [true, true, true], saw [false, true, true]
 2787	Table::build supplies one editable empty cell. The Haskell parser returns zero records before making a view.	expected [], saw [[""]]
 2816	Rust preserves the original record spelling on save, including unnecessary or missing quotes.	expected "abc,\"a\"\"b\",", saw "\"abc\",a\"b,\"\""
 2818	Rust preserves the original quoting around a tolerated field suffix.	expected "straytail,b", saw "\"stray\"tail,b"
@@ -217,6 +218,16 @@ id	reason	observed
 4083	Two stored sessions naming the same folder appear twice.	expected true, saw false
 4087	The session label keeps a long basename at full length.	expected true, saw false
 4119	Installing a snapshot keeps the current file's disk timestamp. Rust marks the document as restored separately.	expected Some(1000), saw Some(5000)
+5427	The graphics encoder emits dynamic blocks when it accepts data. The streaming fallback for tiny or noisy inputs can use stored or fixed blocks.	expected [5, 5, 5, 5], saw [1, 2, 5, 0]
+5439	The input layer emits Reply for a complete APC. The Kitty capability parser discards this unrecognized ID later.	expected true, saw false
+5440	The input layer emits Reply for a complete APC. The Kitty capability parser discards this unrecognized ID later.	expected true, saw false
+5441	The input layer emits Reply for a complete APC. The Kitty capability parser discards this unrecognized ID later.	expected true, saw false
+5442	The input layer emits Reply for a complete APC. The Kitty capability parser discards this unrecognized ID later.	expected true, saw false
+5454	The Kitty shared-memory field follows the geometry in Rust. The command is compact and uncompressed.	expected [true, true, true, true], saw [false, true, true, true]
+5457	Both native frames use shared memory. Geometry is fitted to cells and the t=s field comes last.	expected (true, true, 2), saw (false, false, 2)
+5458	Rust bypasses compression for small animation frames, with no per-frame override.	expected true, saw false
+5460	Both client animation frames use shared memory. Geometry is fitted to cells and the t=s field comes last.	expected (true, true, 2), saw (false, false, 2)
+5461	The client animation sends these small frames uncompressed. The Rust transport chooses compression by payload size.	expected true, saw false
 5491	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
 5493	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
 5496	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)

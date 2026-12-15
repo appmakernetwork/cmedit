@@ -4,6 +4,8 @@ mod folder;
 mod folder_menu;
 mod glyphs;
 mod graphics;
+#[cfg(test)]
+pub(crate) use graphics::original_wire;
 pub mod gui;
 mod help;
 pub(crate) mod highlight;

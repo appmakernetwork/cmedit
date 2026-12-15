@@ -12,6 +12,8 @@ mod follow;
 mod fonts;
 mod git;
 mod graphics;
+#[cfg(test)]
+pub(crate) use graphics::original_graphics_io;
 mod highlight;
 mod journal;
 #[cfg(test)]

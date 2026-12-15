@@ -83,13 +83,7 @@ impl Terminal {
         }
         Ok(())
     }
-    pub fn enter() -> io::Result<Self> {
-        let term = Self {
-            raw: os::Raw::enter()?,
-        };
-        let mut out = io::stdout().lock();
-        out.write_all(ENTER)?;
-        Self::query_colors(&mut out)?;
+    pub(crate) fn query_compression(out: &mut impl Write) -> io::Result<()> {
         // A terminal ignoring o=z should reject this short 8x8 RGB image.
         if let Some(zlib) = crate::formats::deflate::graphics(&[0; 192]) {
             let mut query = String::from("\x1b_Gi=33,s=8,v=8,a=q,t=d,f=24,o=z;");
@@ -97,6 +91,16 @@ impl Terminal {
             query.push_str("\x1b\\");
             out.write_all(query.as_bytes())?;
         }
+        Ok(())
+    }
+    pub fn enter() -> io::Result<Self> {
+        let term = Self {
+            raw: os::Raw::enter()?,
+        };
+        let mut out = io::stdout().lock();
+        out.write_all(ENTER)?;
+        Self::query_colors(&mut out)?;
+        Self::query_compression(&mut out)?;
         out.write_all(MEASURE)?;
         out.flush()?;
         Ok(term)

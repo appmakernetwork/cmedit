@@ -2782,7 +2782,7 @@ id	source	rust	assertion
 2781	test/Spec.hs	fit	gfxFit: aspect-true centred box (upscale to fill)
 2782	test/Spec.hs	fit	gfxFit: no-upscale pins a small image at native, centred
 2783	test/Spec.hs	frames	scaleRGBA: exact payload size
-2784	test/Spec.hs	-	kitty: delete-all, then a display transmit
+2784	test/Spec.hs	wire	kitty: delete-all, then a display transmit
 2785	test/Spec.hs	csv	csvParse matches the reference ("a,b,c")
 2786	test/Spec.hs	csv	csvParse matches the reference ("a,b,c\n1,2,3")
 2787	test/Spec.hs	csv	csvParse matches the reference ("")
@@ -5396,78 +5396,78 @@ id	source	rust	assertion
 5395	test/PdfRenderSpec.hs	-	pdfrender: fuel exhaustion stops the page with a note
 5396	test/PdfRenderSpec.hs	-	pdfrender: q/Q floods are bounded
 5397	test/PdfRenderSpec.hs	-	pdfrender: fuzzed documents never throw
-5398	test/GfxTransportSpec.hs	-	adler32 empty == 1
-5399	test/GfxTransportSpec.hs	-	adler32 "Wikipedia" == 0x11E60398
-5400	test/GfxTransportSpec.hs	-	adler32 "a" == 0x00620062
-5401	test/GfxTransportSpec.hs	-	adler32 matches reference across multiple 5552-byte chunks
-5402	test/GfxTransportSpec.hs	-	zlibCompress round-trip: empty
-5403	test/GfxTransportSpec.hs	-	zlibCompress round-trip: 1 byte
-5404	test/GfxTransportSpec.hs	-	zlibCompress round-trip: 2 bytes
-5405	test/GfxTransportSpec.hs	-	zlibCompress round-trip: 3 bytes
-5406	test/GfxTransportSpec.hs	-	zlibCompress round-trip: short text
-5407	test/GfxTransportSpec.hs	-	zlibCompress round-trip: all 256 byte values
-5408	test/GfxTransportSpec.hs	-	zlibCompress round-trip: 63 bytes
-5409	test/GfxTransportSpec.hs	-	zlibCompress round-trip: 64 bytes
-5410	test/GfxTransportSpec.hs	-	zlibCompress round-trip: 4 KiB zeros
-5411	test/GfxTransportSpec.hs	-	zlibCompress round-trip: 100 KiB zeros
-5412	test/GfxTransportSpec.hs	-	zlibCompress round-trip: repeating 3-byte RGB
-5413	test/GfxTransportSpec.hs	-	zlibCompress round-trip: repeating 4-byte RGBA
-5414	test/GfxTransportSpec.hs	-	zlibCompress round-trips all match lengths 3..258
-5415	test/GfxTransportSpec.hs	-	flat zero run uses RFC 1951 symbol 285 (not 284+31) and distance <= 1
-5416	test/GfxTransportSpec.hs	-	flat 4-byte RGBA run uses symbol 285 and distance <= 4
-5417	test/GfxTransportSpec.hs	-	zlibCompress round-trips every distance bucket 1..32769
-5418	test/GfxTransportSpec.hs	-	distance 16385 emits dist code 28 and round-trips
-5419	test/GfxTransportSpec.hs	-	distance 32768 emits dist code 29 and round-trips
-5420	test/GfxTransportSpec.hs	-	distance 32769 never emits out-of-window distance > 32768
-5421	test/GfxTransportSpec.hs	-	zlibCompressFast synthetic PDF page round-trips
-5422	test/GfxTransportSpec.hs	-	zlibCompressFast synthetic PDF page >= 10x ratio
-5423	test/GfxTransportSpec.hs	-	zlibCompress round-trips 128 KiB incompressible noise
-5424	test/GfxTransportSpec.hs	-	zlibCompressFast bails out on 128 KiB incompressible noise
-5425	test/GfxTransportSpec.hs	-	zlibCompressFast returns Nothing on < 64 byte input
-5426	test/GfxTransportSpec.hs	-	zlibCompressFast succeeds on 1024 zero bytes
-5427	test/GfxTransportSpec.hs	-	zlibCompress emits a dynamic block, never a fixed one
-5428	test/GfxTransportSpec.hs	-	zlibCompressFast bails out on flat top border + noisy photo
-5429	test/GfxTransportSpec.hs	-	zlibCompressFast compresses flat slide containing a small photo
-5430	test/GfxTransportSpec.hs	-	i=31;OK parses to TrKittyGfx True
-5431	test/GfxTransportSpec.hs	-	i=31;EINVAL parses to TrKittyGfx False
-5432	test/GfxTransportSpec.hs	-	i=32;OK parses to TrKittyShm True
-5433	test/GfxTransportSpec.hs	-	i=32;ENOENT:missing parses to TrKittyShm False
-5434	test/GfxTransportSpec.hs	-	i=33;OK parses to TrKittyZlib True
-5435	test/GfxTransportSpec.hs	-	i=33;EINVAL:unsupported parses to TrKittyZlib False
-5436	test/GfxTransportSpec.hs	-	multi-key i=31,p=0;OK parses to TrKittyGfx True
-5437	test/GfxTransportSpec.hs	-	multi-key p=1,i=32;OK parses to TrKittyShm True
-5438	test/GfxTransportSpec.hs	-	multi-key i=33,I=7;OK parses to TrKittyZlib True
-5439	test/GfxTransportSpec.hs	-	unknown id i=99;EINVAL produces KUnknown
-5440	test/GfxTransportSpec.hs	-	placement id i=1;OK produces KUnknown
-5441	test/GfxTransportSpec.hs	-	id prefix i=310;OK does not match i=31
-5442	test/GfxTransportSpec.hs	-	missing id ;OK produces KUnknown
-5443	test/GfxTransportSpec.hs	-	defaultCaps has kittyGfx/Shm/Zlib all False
-5444	test/GfxTransportSpec.hs	-	applyReply sets tcKittyGfx independently
-5445	test/GfxTransportSpec.hs	-	applyReply sets tcKittyZlib preserving tcKittyGfx
-5446	test/GfxTransportSpec.hs	-	applyReply sets tcKittyShm preserving others
-5447	test/GfxTransportSpec.hs	-	applyReply TrKittyShm False clears only tcKittyShm
-5448	test/GfxTransportSpec.hs	-	kittyLocalProbe 's' carries i=32,a=q,t=s,f=32 and base64 name
-5449	test/GfxTransportSpec.hs	-	kittyLocalProbe 't' carries t=t
-5450	test/GfxTransportSpec.hs	-	kittyZlibProbe carries i=33,s=8,v=8,a=q,t=d,f=24,o=z
-5451	test/GfxTransportSpec.hs	-	kittyZlibProbe payload decodes (< 128 B) and inflates to 192 zero bytes
-5452	test/GfxTransportSpec.hs	-	kittyPlacePayload KpRaw == kittyPlace (small)
-5453	test/GfxTransportSpec.hs	-	kittyPlacePayload KpRaw == kittyPlace (multi-chunk)
-5454	test/GfxTransportSpec.hs	-	kittyPlacePayload KpLocal uses t=s, omits o=z, single compact APC
-5455	test/GfxTransportSpec.hs	-	kittyPlacePayload KpZlib carries o=z and multi-chunk m=1/m=0 <= 4096
-5456	test/GfxTransportSpec.hs	-	kittyPlaceAnimPayload KpRaw == kittyPlaceAnim
-5457	test/GfxTransportSpec.hs	-	kittyPlaceAnimPayload KpLocal emits t=s on root and continuation frames
-5458	test/GfxTransportSpec.hs	-	kittyPlaceAnimPayload KpZlib emits o=z on frames
-5459	test/GfxTransportSpec.hs	-	kittyClientAnimPayload KpRaw == kittyClientAnim
-5460	test/GfxTransportSpec.hs	-	kittyClientAnimPayload KpLocal emits t=s on transmit frames
-5461	test/GfxTransportSpec.hs	-	kittyClientAnimPayload KpZlib emits o=z on transmit frames
-5462	test/GfxTransportSpec.hs	-	POSIX writeKittyLocal returns KittyLocalShm
-5463	test/GfxTransportSpec.hs	-	POSIX shm name starts with '/' and fits macOS 31-char limit (/cm-2543665-f689d6c3-1)
-5464	test/GfxTransportSpec.hs	-	POSIX shm object contains exact written bytes
-5465	test/GfxTransportSpec.hs	-	POSIX shm object has mode 0600
-5466	test/GfxTransportSpec.hs	-	unlinkKittyLocal removes shm object
-5467	test/GfxTransportSpec.hs	-	double unlinkKittyLocal is safe
-5468	test/GfxTransportSpec.hs	-	4 MiB POSIX shm round-trips exact length and bytes
-5469	test/GfxTransportSpec.hs	-	4 MiB POSIX shm unlinked cleanly
+5398	test/GfxTransportSpec.hs	inflate	adler32 empty == 1
+5399	test/GfxTransportSpec.hs	inflate	adler32 "Wikipedia" == 0x11E60398
+5400	test/GfxTransportSpec.hs	inflate	adler32 "a" == 0x00620062
+5401	test/GfxTransportSpec.hs	inflate	adler32 matches reference across multiple 5552-byte chunks
+5402	test/GfxTransportSpec.hs	inflate	zlibCompress round-trip: empty
+5403	test/GfxTransportSpec.hs	inflate	zlibCompress round-trip: 1 byte
+5404	test/GfxTransportSpec.hs	inflate	zlibCompress round-trip: 2 bytes
+5405	test/GfxTransportSpec.hs	inflate	zlibCompress round-trip: 3 bytes
+5406	test/GfxTransportSpec.hs	inflate	zlibCompress round-trip: short text
+5407	test/GfxTransportSpec.hs	inflate	zlibCompress round-trip: all 256 byte values
+5408	test/GfxTransportSpec.hs	inflate	zlibCompress round-trip: 63 bytes
+5409	test/GfxTransportSpec.hs	inflate	zlibCompress round-trip: 64 bytes
+5410	test/GfxTransportSpec.hs	inflate	zlibCompress round-trip: 4 KiB zeros
+5411	test/GfxTransportSpec.hs	inflate	zlibCompress round-trip: 100 KiB zeros
+5412	test/GfxTransportSpec.hs	inflate	zlibCompress round-trip: repeating 3-byte RGB
+5413	test/GfxTransportSpec.hs	inflate	zlibCompress round-trip: repeating 4-byte RGBA
+5414	test/GfxTransportSpec.hs	inflate	zlibCompress round-trips all match lengths 3..258
+5415	test/GfxTransportSpec.hs	inflate	flat zero run uses RFC 1951 symbol 285 (not 284+31) and distance <= 1
+5416	test/GfxTransportSpec.hs	inflate	flat 4-byte RGBA run uses symbol 285 and distance <= 4
+5417	test/GfxTransportSpec.hs	inflate	zlibCompress round-trips every distance bucket 1..32769
+5418	test/GfxTransportSpec.hs	inflate	distance 16385 emits dist code 28 and round-trips
+5419	test/GfxTransportSpec.hs	inflate	distance 32768 emits dist code 29 and round-trips
+5420	test/GfxTransportSpec.hs	inflate	distance 32769 never emits out-of-window distance > 32768
+5421	test/GfxTransportSpec.hs	inflate	zlibCompressFast synthetic PDF page round-trips
+5422	test/GfxTransportSpec.hs	inflate	zlibCompressFast synthetic PDF page >= 10x ratio
+5423	test/GfxTransportSpec.hs	inflate	zlibCompress round-trips 128 KiB incompressible noise
+5424	test/GfxTransportSpec.hs	inflate	zlibCompressFast bails out on 128 KiB incompressible noise
+5425	test/GfxTransportSpec.hs	inflate	zlibCompressFast returns Nothing on < 64 byte input
+5426	test/GfxTransportSpec.hs	inflate	zlibCompressFast succeeds on 1024 zero bytes
+5427	test/GfxTransportSpec.hs	inflate	zlibCompress emits a dynamic block, never a fixed one
+5428	test/GfxTransportSpec.hs	inflate	zlibCompressFast bails out on flat top border + noisy photo
+5429	test/GfxTransportSpec.hs	inflate	zlibCompressFast compresses flat slide containing a small photo
+5430	test/GfxTransportSpec.hs	graphics_io	i=31;OK parses to TrKittyGfx True
+5431	test/GfxTransportSpec.hs	graphics_io	i=31;EINVAL parses to TrKittyGfx False
+5432	test/GfxTransportSpec.hs	graphics_io	i=32;OK parses to TrKittyShm True
+5433	test/GfxTransportSpec.hs	graphics_io	i=32;ENOENT:missing parses to TrKittyShm False
+5434	test/GfxTransportSpec.hs	graphics_io	i=33;OK parses to TrKittyZlib True
+5435	test/GfxTransportSpec.hs	graphics_io	i=33;EINVAL:unsupported parses to TrKittyZlib False
+5436	test/GfxTransportSpec.hs	graphics_io	multi-key i=31,p=0;OK parses to TrKittyGfx True
+5437	test/GfxTransportSpec.hs	graphics_io	multi-key p=1,i=32;OK parses to TrKittyShm True
+5438	test/GfxTransportSpec.hs	graphics_io	multi-key i=33,I=7;OK parses to TrKittyZlib True
+5439	test/GfxTransportSpec.hs	graphics_io	unknown id i=99;EINVAL produces KUnknown
+5440	test/GfxTransportSpec.hs	graphics_io	placement id i=1;OK produces KUnknown
+5441	test/GfxTransportSpec.hs	graphics_io	id prefix i=310;OK does not match i=31
+5442	test/GfxTransportSpec.hs	graphics_io	missing id ;OK produces KUnknown
+5443	test/GfxTransportSpec.hs	graphics_io	defaultCaps has kittyGfx/Shm/Zlib all False
+5444	test/GfxTransportSpec.hs	graphics_io	applyReply sets tcKittyGfx independently
+5445	test/GfxTransportSpec.hs	graphics_io	applyReply sets tcKittyZlib preserving tcKittyGfx
+5446	test/GfxTransportSpec.hs	graphics_io	applyReply sets tcKittyShm preserving others
+5447	test/GfxTransportSpec.hs	graphics_io	applyReply TrKittyShm False clears only tcKittyShm
+5448	test/GfxTransportSpec.hs	graphics_io	kittyLocalProbe 's' carries i=32,a=q,t=s,f=32 and base64 name
+5449	test/GfxTransportSpec.hs	graphics_io	kittyLocalProbe 't' carries t=t
+5450	test/GfxTransportSpec.hs	graphics_io	kittyZlibProbe carries i=33,s=8,v=8,a=q,t=d,f=24,o=z
+5451	test/GfxTransportSpec.hs	graphics_io	kittyZlibProbe payload decodes (< 128 B) and inflates to 192 zero bytes
+5452	test/GfxTransportSpec.hs	wire	kittyPlacePayload KpRaw == kittyPlace (small)
+5453	test/GfxTransportSpec.hs	wire	kittyPlacePayload KpRaw == kittyPlace (multi-chunk)
+5454	test/GfxTransportSpec.hs	wire	kittyPlacePayload KpLocal uses t=s, omits o=z, single compact APC
+5455	test/GfxTransportSpec.hs	wire	kittyPlacePayload KpZlib carries o=z and multi-chunk m=1/m=0 <= 4096
+5456	test/GfxTransportSpec.hs	wire	kittyPlaceAnimPayload KpRaw == kittyPlaceAnim
+5457	test/GfxTransportSpec.hs	wire	kittyPlaceAnimPayload KpLocal emits t=s on root and continuation frames
+5458	test/GfxTransportSpec.hs	wire	kittyPlaceAnimPayload KpZlib emits o=z on frames
+5459	test/GfxTransportSpec.hs	wire	kittyClientAnimPayload KpRaw == kittyClientAnim
+5460	test/GfxTransportSpec.hs	wire	kittyClientAnimPayload KpLocal emits t=s on transmit frames
+5461	test/GfxTransportSpec.hs	wire	kittyClientAnimPayload KpZlib emits o=z on transmit frames
+5462	test/GfxTransportSpec.hs	graphics_io	POSIX writeKittyLocal returns KittyLocalShm
+5463	test/GfxTransportSpec.hs	graphics_io	POSIX shm name starts with '/' and fits macOS 31-char limit (/cm-2543665-f689d6c3-1)
+5464	test/GfxTransportSpec.hs	graphics_io	POSIX shm object contains exact written bytes
+5465	test/GfxTransportSpec.hs	graphics_io	POSIX shm object has mode 0600
+5466	test/GfxTransportSpec.hs	graphics_io	unlinkKittyLocal removes shm object
+5467	test/GfxTransportSpec.hs	graphics_io	double unlinkKittyLocal is safe
+5468	test/GfxTransportSpec.hs	graphics_io	4 MiB POSIX shm round-trips exact length and bytes
+5469	test/GfxTransportSpec.hs	graphics_io	4 MiB POSIX shm unlinked cleanly
 5470	test/ImageEncodeSpec.hs	encode	imgenc: crc32 empty
 5471	test/ImageEncodeSpec.hs	encode	imgenc: crc32 123456789
 5472	test/ImageEncodeSpec.hs	encode	imgenc: crc32 IEND

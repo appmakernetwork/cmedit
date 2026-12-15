@@ -23,15 +23,20 @@ pub(super) struct Transfers {
     previous: usize,
 }
 
+fn local_probe(kind: char, name: &str) -> String {
+    let mut query = format!("\x1b_Gi=32,s=1,v=1,a=q,t={kind},f=32;");
+    base64(name.as_bytes(), &mut query);
+    query.push_str("\x1b\\");
+    query
+}
+
 impl Transfers {
     pub fn reply(&mut self, s: &str, out: &mut impl Write) -> io::Result<()> {
         match kitty_reply(s) {
             Some((31, true)) if !self.requested => {
                 self.requested = true;
                 if let Ok(object) = Object::store(&[0; 4]) {
-                    let mut query = format!("\x1b_Gi=32,s=1,v=1,a=q,t={},f=32;", Object::KIND);
-                    base64(object.name.as_bytes(), &mut query);
-                    query.push_str("\x1b\\");
+                    let query = local_probe(Object::KIND, &object.name);
                     out.write_all(query.as_bytes())?;
                     out.flush()?;
                     self.pending = Some((object, Instant::now()));
@@ -152,3 +157,7 @@ mod tests {
         assert!(!transfers.prepare(1, MAX_BYTES + 1));
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/graphics_io.rs"]
+pub(crate) mod original_graphics_io;

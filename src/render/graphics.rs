@@ -507,3 +507,7 @@ mod tests {
         assert_eq!(baked.pixels[w * h - 1], [274_u16 as u8, 79, 0, 255]);
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/wire.rs"]
+pub(crate) mod original_wire;

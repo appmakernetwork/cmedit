@@ -553,8 +553,10 @@ fn probes(t: &mut Checks) {
     }
     t.eq(2747, raw("\x1b]"), [Key::Alt(']')]);
     t.eq(2748, raw("\x1bP"), [Key::Alt('P')]);
-    let mut cfg = Config::default();
-    cfg.theme = "midnight".into();
+    let mut cfg = Config {
+        theme: "midnight".into(),
+        ..Default::default()
+    };
     cfg.apply("theme = auto");
     t.eq(2749, cfg.theme, "auto");
     let mut e = editor("");
