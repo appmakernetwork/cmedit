@@ -236,6 +236,18 @@ fn stray_suffixes_after_quotes_use_reference_order() {
 }
 
 #[test]
+fn sorting_a_single_row_leaves_the_cell_edit_cancellable() {
+    let mut e = editor("only.csv", "\"unchanged\",b");
+    keys(&mut e, "hello\x1bs");
+    assert_eq!(e.status, "Nothing to sort");
+    assert!(e.doc().table.as_ref().unwrap().edit.is_some());
+    assert_eq!(e.doc().history_depths(), (0, 0));
+    e.update(Key::Esc);
+    assert_eq!(e.doc().buffer.text(), "\"unchanged\",b");
+    assert!(!e.doc().modified());
+}
+
+#[test]
 fn typed_column_order_and_blank_tail_survive_both_directions() {
     for (values, asc) in [
         ("1,000\t500\t2,500\t50", "50\t500\t1,000\t2,500"),
@@ -244,6 +256,16 @@ fn typed_column_order_and_blank_tail_survive_both_directions() {
             "($4.50)\t£0\t$50\t$100\t$1,000\t",
         ),
         ("50%\t5%\t12.5%", "5%\t12.5%\t50%"),
+        (".5\t1\tB\t10", "1\t10\t.5\tB"),
+        (
+            "1.\t+8\t0X10\t(3)\t- 2\t0o11\t1e2\tB",
+            "- 2\t(3)\t0o11\t0X10\t1e2\t+8\t1.\tB",
+        ),
+        ("+30\t+2\t-1\t+0.4", "-1\t+0.4\t+2\t+30"),
+        (
+            "ﬂower\tgolf\tſea\ttrail\tƏcho\tAlpha",
+            "Alpha\tﬂower\tgolf\tſea\ttrail\tƏcho",
+        ),
         (
             "15/01/2024\t01/12/2023\t01/02/2024",
             "01/12/2023\t15/01/2024\t01/02/2024",

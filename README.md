@@ -198,7 +198,10 @@ original field and row length, keeping redo history. Restoring the saved
 values of a row also restores its optional quotes. Editing the source
 directly still lets you change the quoting deliberately. Sorting recognises
 dates, times, amounts, percentages and grouped numbers when all non-empty
-values agree on a format. Empty cells stay last in either direction.
+values agree on a format. Mixed columns recognise ordinary numbers,
+including scientific notation, and use Unicode case folding for text.
+Empty cells stay last in either direction. In a mixed column `NaN` stays
+in the text group to give sorting a consistent order.
 Drag the header borders to change column widths and the gutter `+` to
 expand a multiline row. Double-click to reset. Live Find highlights
 individual cells and counts each once in tables up to 20,000 grid

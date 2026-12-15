@@ -43,6 +43,8 @@ CASES = [
     ('"🙂",""\n"x\ny","B"', ["x", "tab", "界", "backtab", "🙂", "tab", "delete", "undo", "redo"]),
     ('""', ["before", "delrow", "undo", "redo"]),
     ('"a"\t"b"\n"c"\t"d"', ["p:x\ty\nz\tw", "p:a\tb\nc\td", "undo", "redo"]),
+    ('"only",row', ["edit", "x", "sort", "esc", "undo", "redo"]),
+    (SAMPLE, ["down", "A", "sort", "sort", "undo", "undo", "undo", "redo"]),
     ("α\tβ\tγ\n\tλ", ["ctrl-end", "above", "before", "below", "delrow", "delcol",
                      "p:1\t2\n3\t4", "ctrl-home", "extend-end", "copy"]),
     ("a", ["above", "below", "after", "before", "ctrl-end", "x", "enter", "delrow",
@@ -112,6 +114,31 @@ def mismatches(a, b):
     return [label for label, x, y in zip(names, fields(a), fields(b)) if x != y]
 
 
+def sort_cases(n):
+    """Independently shuffled typed, mixed and Unicode columns with stable row IDs."""
+    rng = random.Random(20041215)
+    kinds = [
+        ["5", ".5", "+5", "-.5", "- 5", "05", "1.", "1.e2", "+1e2", "1e02", "-1E+02",
+         "0x14", "0o13", "Infinity", "-Infinity", "(3.6)", "nan", "3e999", "0b10", " 3.5 ",
+         "0X9a", "( 0o21 )", "(-0x010)", "1,000", "1,23", "v", "", "   "],
+        ["1", "2", "1,234", "+05.1", "1,000,000.00", "6.2", "1.0", "-3.9", "  +0.05 ", "-0", ""],
+        ["$3,500", "£2.00", "$+1.2", "-¥ 0.02", "(-$2)", " 1 ₽", "₩0", "(-₹1)", "+2¢", ""],
+        ["+3%", "0.1 %", "5%", "1,234%", "200.0  %", " 10% ", "-0.2%", "  "],
+        ["2023-01-21", "2024-10-21", "1900-01-01", "2024-02-29", "2024-03-01", "0001-01-01", ""],
+        ["21/04/23", "23.03.21", "4-6-70", "5/8/69", "22/3/1971", "29/2/2000", "31/12/1900", ""],
+        ["3:00am", "3:00pm", "00:00:00", "00:01", "1:00", "2:32:30 am", "23:59", "6:00PM", ""],
+        ["2023-04-12T0:12", "2023-04-12T00:14Z", "2023-04-12 13:59:59", "2023-04-11T01:00:00Z", ""],
+        ["ﬃ", "fFİ", "ffi", "İ", "i̇", "₁", "\u0085", "\u2028", " \u2029 ", "ω", "Ω", "ẞ", "ß",
+         "ss", "ſea", "S", "ſ", "µ", "μ", "µg", "ᾀ", "ᾈ", "á", "é", "á", "中", "ﬁ", "ABC", "", "🙂"],
+    ]
+    for _ in range(n):
+        column = rng.choices(rng.choice(kinds), k=rng.randint(2, 17))
+        if rng.randrange(5) == 0:
+            column.extend(rng.sample(rng.choice(kinds), 2))
+        text = "heading\tid\n" + "\n".join(f"{v}\t{i}" for i, v in enumerate(column))
+        yield "\t", text, ["down", "sort", "sort", "undo", "redo", "ctrl-end", "copy"]
+
+
 def corpus(n):
     rng = random.Random(261213)
     yield from (("\t" if "\t" in body else ",", body, keys) for body, keys in CASES)
@@ -123,6 +150,10 @@ def corpus(n):
         ["2024-02-29 11:31","2024-02-29T9:01:59Z","2024-01-15T23:59:34"],
         ["31/01/2024","12/02/2025","29/02/2023"], ["9,999","12,345","1,23"],
         ["Strasse","straße","ABC","ß","S","ος","ΟΣ","ẞ","İ","ı"],
+        [".5", "1", "B", "10", "-.5", "1.", "1.e3", "+2"],
+        ["(3)", "- 2", "0x10", "1e-1", "0O11", "( -5.5 )", "+2", "0.", "text"],
+        ["+30", "+2", "-1", "+0.4"],
+        ["ﬃ", "ﬁ", "FFI", "Flame", "ſea", "trail", "µ", "μ", "Ω", "Ω", "ﬂower"],
         ["2","2.0","", "10","B","b","2"," "],
     ]:
         text = "heading\tid\n" + "\n".join(f"{x}\t{i}" for i,x in enumerate(column))
@@ -160,10 +191,12 @@ def main():
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sessions", nargs="?", type=int, default=200)
+    parser.add_argument("--sorts", type=int, default=0, help="extra shuffled column sorts")
     parser.add_argument("--strict", action="store_true",
                         help="also fail on the documented byte-preservation differences")
     opts = parser.parse_args()
     cases = list(corpus(opts.sessions))
+    cases.extend(sort_cases(opts.sorts))
     matched = 0
     errors = Counter()
     preserved = Counter()

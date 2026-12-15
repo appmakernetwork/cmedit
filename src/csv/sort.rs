@@ -1,7 +1,7 @@
 //! Sort a whole column under one interpretation. A stray value makes
 //! every row use the same fallback, so the comparison remains transitive.
 use super::{Cell, Result, Table, unquote};
-use crate::buffer::Buffer;
+use crate::{buffer::Buffer, characters::push_folded, width::break_space};
 use std::{cmp::Ordering, ops::Range};
 
 type Parser = fn(&str) -> Option<f64>;
@@ -12,7 +12,7 @@ const PARSERS: [Parser; 8] = [
     |s| local_date(s, true),
     |s| time(s, true).map(f64::from),
     money,
-    |s| numeric(s.strip_suffix('%')?.trim_end()),
+    |s| numeric(s.strip_suffix('%')?.trim_end_matches(break_space)),
     numeric,
 ];
 
@@ -77,7 +77,7 @@ fn time(s: &str, clock: bool) -> Option<u32> {
         if !clock || !(1..=12).contains(&h) {
             return None;
         }
-        let suffix = suffix.trim();
+        let suffix = suffix.trim_matches(break_space);
         if suffix.eq_ignore_ascii_case("am") {
             h %= 12;
         } else if suffix.eq_ignore_ascii_case("pm") {
@@ -139,8 +139,49 @@ fn money(s: &str) -> Option<f64> {
     let core = value
         .strip_prefix(currency)
         .or_else(|| value.strip_suffix(currency))?;
-    let amount = factor * numeric(core.trim())?;
+    let amount = factor * numeric(core.trim_matches(break_space))?;
     Some(if negative.is_some() { -amount } else { amount })
+}
+
+/// Mixed columns use the reference editor's `readMaybe Double` syntax.
+/// In particular "1.5" and "1e2" are numbers, but ".5", "1." and "+1"
+/// sort with the text. A fully numeric column has its own parser above.
+fn plain_number(mut s: &str) -> Option<f64> {
+    while let Some(inner) = s.strip_prefix('(').and_then(|x| x.strip_suffix(')')) {
+        s = inner.trim_matches(break_space);
+    }
+    let (sign, body) = s.strip_prefix('-').map_or((1., s), |unsigned| {
+        (-1., unsigned.trim_start_matches(break_space))
+    });
+    if body == "Infinity" {
+        return Some(sign * f64::INFINITY);
+    }
+    // NaN cannot participate in a total numeric order. Keep it in the
+    // stable text group with other non-numeric strings.
+    if !body.as_bytes().first()?.is_ascii_digit() {
+        return None;
+    }
+    if let Some(rest) = body.strip_prefix('0') {
+        let radix = match rest.as_bytes().first() {
+            Some(b'x' | b'X') => 16,
+            Some(b'o' | b'O') => 8,
+            _ => 0,
+        };
+        if radix != 0 {
+            let digits = &rest[1..];
+            if digits.is_empty() {
+                return None;
+            }
+            let n = digits.chars().try_fold(0., |n, c| {
+                Some(n * f64::from(radix) + f64::from(c.to_digit(radix)?))
+            })?;
+            return Some(sign * n);
+        }
+    }
+    if body.split(['e', 'E']).next()?.ends_with('.') {
+        return None;
+    }
+    Some(sign * body.parse::<f64>().ok()?)
 }
 
 enum Key {
@@ -182,7 +223,7 @@ pub(super) fn order(t: &Table, buf: &Buffer, first: usize) -> Result<(Vec<usize>
     for row in first..t.rows() {
         let source = t.row_text(buf, row);
         let value = unquote(t.raw(&source, Cell::new(row, t.current.col)));
-        let s = value.trim();
+        let s = value.trim_matches(break_space);
         keys.push((
             row,
             if s.is_empty() {
@@ -206,7 +247,7 @@ pub(super) fn order(t: &Table, buf: &Buffer, first: usize) -> Result<(Vec<usize>
             let value = if let Some(parse) = parser {
                 parse(s)
             } else {
-                s.parse::<f64>().ok().filter(|n| n.is_finite())
+                plain_number(s)
             };
             *key = if let Some(n) = value {
                 Key::Number(n)
@@ -217,11 +258,7 @@ pub(super) fn order(t: &Table, buf: &Buffer, first: usize) -> Result<(Vec<usize>
                 } else {
                     folded.truncate(range.start as usize);
                     for c in s.chars() {
-                        match c {
-                            'ß' | 'ẞ' => folded.push_str("ss"),
-                            'ς' => folded.push('σ'),
-                            _ => folded.extend(c.to_lowercase()),
-                        }
+                        push_folded(&mut folded, c);
                     }
                     if folded.len() > 128 * 1024 * 1024 {
                         return Err("Table sort key limit exceeded");

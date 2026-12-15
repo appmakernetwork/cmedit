@@ -356,7 +356,7 @@ the reference-dependent commands. Linux is the tested host.
 | Command | Evidence |
 | --- | --- |
 | `make lint windows-check test-full` | Formatting, Clippy with warnings denied, Windows cross-target type check, then 389 Rust tests in each of debug and release. The three reference-dependent tests run separately under their parity targets. |
-| `make pty` | 54 editor tests using a real pseudo-terminal. Includes signals, terminal restoration, screen reconstruction, mouse, clipboard stubs, config, recovery, concurrent instances, undo, workspace changes, mixed text/CSV session restart and a giant wrapped line. |
+| `make pty` | 57 editor tests using a real pseudo-terminal. Includes signals, terminal restoration, screen reconstruction, mouse, clipboard stubs, config, recovery, concurrent instances, undo, workspace changes, mixed text/CSV session restart and a giant wrapped line. |
 | `make formats images` | Seventeen file and conversion workflows, plus 86 lossless raster, 88 JPEG and 330 WebP comparisons with Pillow and 28 rejected truncated inputs. |
 | `make png-parity` | 356 synthetic PNGs from the original stress generator, compared with Haskell and on a single core. |
 | `make pty-jpeg jpeg-parity` | Six original large-photo scenarios, three additional PTY tests, 705 pixel checks from the upstream generator and 68 additional checks covering independent strips and turns. Run these targets serially as they share a photo fixture. |
@@ -371,7 +371,7 @@ the reference-dependent commands. Linux is the tested host.
 | `make parity-retouch parity-about` | Full image byte hashes after five retouch tools and 896 animation snapshots across seven window widths. |
 | `make parity-vt` and `make parity-lint` | Extended runs compare 10,050 VT traces, including prefixes of five recorded programs, and 10,007 diagnostic inputs against Haskell. Another 5,068 traces exercise nested pictures. |
 | `make parity-width` | Compares eight width properties for every Unicode scalar against [Cmedit.Width](../../tools/WidthOracle.hs). The extended run checks 10,125 lines for clipping, cursor windows, display columns, inverse mapping and word wrap. The Rust side also checks the rope against the linear column functions. |
-| `make parity-characters` | Checks word and whitespace classes and both simple case mappings for all 1,112,064 Unicode scalars against GHC `Data.Char`. Regenerate with `make target/hs-chars` then `python3 tools/character_tables.py` when updating the pinned compiler. |
+| `make parity-characters` | Checks character classes, simple case mappings and full text case folding for all 1,112,064 Unicode scalars against GHC `Data.Char` and `Data.Text`. Regenerate with `make target/hs-chars` then `python3 tools/character_tables.py` when updating the pinned compiler. |
 | `make parity-regex` | Leftmost matches, empty matches, greedy and lazy repeats, case-sensitive and folded character classes and capture substitutions. The extended run compares 10,084 examples to `Cmedit.Regex`. |
 | `make parity-links` | The extended run checks 10,011 paths and URL-bearing lines for escaped URIs, character offsets and stable OSC 8 IDs. |
 | `make pty-terminal` | 19 panel, shell and editor-client cases and five nested graphics, cursor and mouse scenarios. The teardown check follows only the PID it started. |
@@ -466,13 +466,16 @@ starting partway through a single line taller than the whole screen.
 ## Table replays
 
 `make parity-csv` includes interactive grid comparisons in addition to the
-parser tests. `python3 -B tools/table_parity.py 4000` runs the extended set.
+parser tests. `python3 -B tools/table_parity.py 4000 --sorts 6000` runs the extended set.
 It drives real key decoders and the clipboard callback. Each state includes
 the cell cursor, selection anchor, editing position, dirty flag, undo and
 redo depth, copied data, widths, row heights and all field values.
 
-With seed 261213, 3,774 of 4,026 sessions matched throughout. There were
-86,666 matching states. In 252 sessions Haskell added trailing empty
+The extended run includes 6,000 shuffled columns with row IDs to check
+stable ordering under repeated sorts, undo and redo. It covers numbers,
+dates, times, currencies, percentages, mixed inputs and Unicode case folding.
+In total 9,780 of 10,032 sessions matched throughout, with 134,714 matching
+states. In 252 sessions Haskell added trailing empty
 fields when cancelling or undoing an edit in a missing cell. Rust keeps
 the original short row. The replay checks that the previous bytes were
 restored and that the only extra fields were empty. It stops counting

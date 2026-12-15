@@ -1,5 +1,5 @@
 //! Character classes shared by word navigation, literal and regex matches.
-//! Every case mapping addresses one original scalar. Unicode's derived
+//! Position-sensitive mappings address one original scalar. Unicode's derived
 //! Alphabetic set also contains some combining marks, unlike the letters
 //! and numbers recognised by the reference editor.
 #[path = "character_tables.rs"]
@@ -65,6 +65,18 @@ pub(crate) fn upper(c: char) -> char {
     }
 }
 
+/// Full case folding for text sort keys. Expansions change the length,
+/// so matching and cursor calculations continue to use simple mappings.
+pub(crate) fn push_folded(out: &mut String, c: char) {
+    if c.is_ascii() {
+        out.push(c.to_ascii_lowercase());
+    } else if let Ok(i) = tables::FOLD.binary_search_by_key(&c, |&(k, _)| k) {
+        out.push_str(tables::FOLD[i].1);
+    } else {
+        out.push(lower(c));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -76,6 +88,11 @@ mod tests {
         assert_eq!(lower('K'), 'k');
         assert_eq!(upper('ß'), 'ß');
         assert_eq!(upper('ᾀ'), 'ᾈ');
+        let mut folded = String::new();
+        for c in "ẞﬃſςİ".chars() {
+            push_folded(&mut folded, c);
+        }
+        assert_eq!(folded, "ssffisσi\u{307}");
     }
 
     #[test]
@@ -87,8 +104,23 @@ mod tests {
         assert!(result.status.success());
         let (data, tail) = result.stdout.as_chunks::<8>();
         let mut records = data.iter();
+        let folded = std::process::Command::new("target/hs-chars")
+            .arg("--fold")
+            .output()
+            .unwrap();
+        assert!(folded.status.success());
+        let mut expected = folded.stdout.split(|&b| b == 255);
+        let mut text = String::new();
         let mut checked = 0;
         for c in (0..=0x10ffff).filter_map(char::from_u32) {
+            text.clear();
+            push_folded(&mut text, c);
+            assert_eq!(
+                text.as_bytes(),
+                expected.next().unwrap(),
+                "U+{:04X}",
+                c as u32
+            );
             let row = records.next().unwrap();
             let code = |i| {
                 char::from_u32(u32::from_le_bytes([row[i], row[i + 1], row[i + 2], 0])).unwrap()
@@ -116,6 +148,8 @@ mod tests {
             checked += 1;
         }
         assert_eq!(checked, 0x110000 - 0x800);
+        assert_eq!(expected.next(), Some(&[][..]));
+        assert!(expected.next().is_none());
         assert!(records.next().is_none() && tail.is_empty());
     }
 }

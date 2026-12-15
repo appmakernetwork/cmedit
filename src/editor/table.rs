@@ -213,7 +213,9 @@ fn edit_key(t: &mut Table, d: &mut Document, key: &Key) -> Result<bool, &'static
         }
         Key::Ctrl('v') => return Ok(false),
         Key::Alt('s' | 'S') => {
-            commit(t, d);
+            if t.rows() > 1 {
+                commit(t, d);
+            }
             return Ok(false);
         }
         _ => {}
