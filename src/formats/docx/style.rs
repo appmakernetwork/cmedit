@@ -285,6 +285,8 @@ impl Theme {
 }
 
 pub struct Sheet<'a> {
+    #[cfg(test)]
+    pub(super) font_trace: original_word_parse::FontTrace,
     pub theme: Theme,
     pub base: ParagraphStyle,
     pub math_family: Arc<str>,
@@ -324,6 +326,8 @@ impl<'a> Sheet<'a> {
             }
         }
         let mut embedded = HashMap::new();
+        #[cfg(test)]
+        let mut font_trace = original_word_parse::FontTrace::default();
         let mut left = 32 * 1024 * 1024;
         if let (Some(part), Some(table)) = (pkg.part("fontTable"), pkg.tree("fontTable")) {
             for f in table.all("font").take(128) {
@@ -331,6 +335,8 @@ impl<'a> Sheet<'a> {
                 if name.len() > 512 {
                     continue;
                 }
+                #[cfg(test)]
+                font_trace.declaration(&name, f);
                 for (kind, bold, italic) in [
                     ("embedRegular", false, false),
                     ("embedBold", true, false),
@@ -338,15 +344,22 @@ impl<'a> Sheet<'a> {
                     ("embedBoldItalic", true, true),
                 ] {
                     if let Some(entry) = f.child(kind)
-                        && let Some(data) = pkg
-                            .link(part, &entry.attr("id"))
-                            .and_then(|name| pkg.bytes(name))
+                        && let Some(path) = pkg.link(part, &entry.attr("id"))
+                        && let Some(data) = pkg.bytes(path)
                         && data.len() <= left
                         && embedded.len() < EMBEDDED
                     {
                         left -= data.len();
                         let mut bytes = data.to_vec();
                         let guid = entry.attr("fontKey");
+                        #[cfg(test)]
+                        font_trace.programs.push((
+                            name.to_string(),
+                            bold,
+                            italic,
+                            path.into(),
+                            guid.to_string(),
+                        ));
                         if !guid.is_empty() && package::deobfuscate(&mut bytes, &guid).is_none() {
                             continue;
                         }
@@ -367,6 +380,8 @@ impl<'a> Sheet<'a> {
             base,
             paragraphs: HashMap::new(),
             embedded,
+            #[cfg(test)]
+            font_trace,
             book: font::Book::new(resolve),
         }
     }

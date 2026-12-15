@@ -76,6 +76,15 @@ fn word_main_type(t: &str) -> bool {
     )
 }
 
+// Keep the content-type declarations lazy. Only explicit part overrides
+// can identify a Word body. A default applies to an entire extension.
+fn content_types(raw: &str) -> impl Iterator<Item = xml::Tag<'_>> {
+    xml::parse(raw).filter_map(|event| match event {
+        xml::Event::Start(t) if matches!(t.name, "Default" | "Override") => Some(t),
+        _ => None,
+    })
+}
+
 /// Resolve the same body for reflow, classification, and printing. Only
 /// inspect a bounded number of relationships before scanning the directory.
 pub fn main_part<R: Read + Seek>(zip: &mut Archive<R>) -> Option<String> {
@@ -122,9 +131,8 @@ pub fn main_part<R: Read + Seek>(zip: &mut Archive<R>) -> Option<String> {
         && let Ok(raw) = zip.text(&ct)
     {
         let mut overrides = HashSet::new();
-        for e in xml::parse(&raw) {
-            if let xml::Event::Start(t) = e
-                && t.name == "Override"
+        for t in content_types(&raw) {
+            if t.name == "Override"
                 && t.attr("ContentType").is_some_and(|t| word_main_type(&t))
                 && let Some(name) = t.attr("PartName").and_then(|s| resolve("", &s))
             {

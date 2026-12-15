@@ -21,11 +21,49 @@ pub(super) struct Trace {
     pub(super) endnotes: Vec<i32>,
     pub(super) end_refs: Vec<(usize, i32, usize)>,
     pub(super) bytes: usize,
+    pub(super) fonts: FontTrace,
     pub(super) body_lines: usize,
     pub(super) box_lines: Vec<usize>,
     pub(super) box_widths: Vec<f32>,
     pub(super) box_marks: Vec<[u8; 4]>,
 }
+/// The reader streams the declarations and resolves embedded resources
+/// without retaining a second font table. Observe the descriptors it visits
+/// and the links actually selected for decoding, including a program that
+/// is listed by name but has no bytes in the reference Package.
+#[derive(Debug, PartialEq, Eq)]
+struct Description {
+    name: String,
+    aliases: Vec<String>,
+    family: String,
+    pitch: String,
+    symbol: bool,
+}
+
+#[derive(Default)]
+pub(super) struct FontTrace {
+    descriptions: Vec<Description>,
+    pub(super) programs: Vec<(String, bool, bool, String, String)>,
+}
+
+impl FontTrace {
+    pub(super) fn declaration(&mut self, name: &str, font: &node::Element<'_>) {
+        self.descriptions.push(Description {
+            name: name.into(),
+            aliases: font
+                .get("altName")
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect(),
+            family: font.get("family").into_owned(),
+            pitch: font.get("pitch").into_owned(),
+            symbol: font.get("charset").trim() == "02",
+        });
+    }
+}
+
 fn bytes(name: &str) -> Vec<u8> {
     std::fs::read(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1014,49 +1052,34 @@ fn settings(t: &mut Checks) {
             _ => None,
         });
     t.eq(10397, paper, Some([255, 255, 0, 255]));
-    let tree = pkg.tree("fontTable").unwrap();
-    let part = pkg.part("fontTable").unwrap();
-    let fonts = tree.all("font").collect::<Vec<_>>();
-    let names = fonts
-        .iter()
-        .map(|f| f.attr("name").into_owned())
-        .collect::<Vec<_>>();
-    let a = fonts[0];
-    let b = fonts[1];
-    let aliases = a.get("altName");
-    // FontInfo is a view of the package table in Rust. This check
-    // concerns the available metadata, not installed-font matching.
-    let descriptions = names == ["Calibri", "Symbol"]
-        && aliases.split(',').map(str::trim).eq(["Carlito", "Body"])
-        && a.get("family") == "swiss"
-        && a.get("pitch") == "variable"
-        && a.get("charset") == "00"
-        && b.get("family") == "roman"
-        && b.child("pitch").is_none()
-        && b.get("charset") == "02";
-    t.ok(10398, descriptions && b.child("altName").is_none());
-    let mut linked = vec![];
-    for font in fonts {
-        for entry in &font.children {
-            if entry.name.starts_with("embed")
-                && let Some(path) = pkg.link(part, &entry.attr("id"))
-            {
-                linked.push((
-                    font.attr("name").into_owned(),
-                    entry.name,
-                    path,
-                    entry.attr("fontKey").into_owned(),
-                ));
-            }
-        }
-    }
+    t.eq(
+        10398,
+        m.trace.fonts.descriptions,
+        vec![
+            Description {
+                name: "Calibri".into(),
+                aliases: vec!["Carlito".into(), "Body".into()],
+                family: "swiss".into(),
+                pitch: "variable".into(),
+                symbol: false,
+            },
+            Description {
+                name: "Symbol".into(),
+                aliases: vec![],
+                family: "roman".into(),
+                pitch: String::new(),
+                symbol: true,
+            },
+        ],
+    );
     t.eq(
         10399,
-        linked,
+        m.trace.fonts.programs,
         vec![(
             "Calibri".to_string(),
-            "embedRegular",
-            "word/fonts/font1.odttf",
+            false,
+            false,
+            "word/fonts/font1.odttf".to_string(),
             "{12345678-9ABC-DEF0-1122-334455667788}".to_string(),
         )],
     );

@@ -141,21 +141,48 @@ fn types(t: &mut Checks) {
     let types = format!(
         r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/main2.xml" ContentType="{MIME}"/></Types>"#
     );
-    let root = node::tree(&types).unwrap();
     let main = "word/main2.xml";
     let other = "word/other.xml";
-    let ext = other.rsplit_once('.').unwrap().1;
-    // Word consumes the main override. Check its actual selection and
-    // the extension declaration in the same namespace-aware XML tree.
-    t.ok(
+    // Compare the effective type of each member from the reader's
+    // declarations. A default for XML must not mask the main override.
+    let lookup = |path: &str| {
+        let ext = path.rsplit_once('.')?.1;
+        let mut default = None;
+        for tag in content_types(&types) {
+            match tag.name {
+                "Override"
+                    if tag
+                        .attr("PartName")
+                        .and_then(|s| resolve("", &s))
+                        .as_deref()
+                        == Some(path) =>
+                {
+                    return tag.attr("ContentType").map(|s| s.into_owned());
+                }
+                "Default"
+                    if tag
+                        .attr("Extension")
+                        .is_some_and(|s| s.eq_ignore_ascii_case(ext)) =>
+                {
+                    default = tag.attr("ContentType").map(|s| s.into_owned());
+                }
+                _ => (),
+            }
+        }
+        default
+    };
+    t.eq(
         10306,
-        body(&[(CT, &types), (main, ""), (other, "")]).as_deref() == Some(main)
-            && root
-                .all("Default")
-                .any(|e| e.attr("Extension") == ext && e.attr("ContentType") == "application/xml")
-            && root
-                .all("Override")
-                .any(|e| e.attr("PartName") == "/word/main2.xml" && e.attr("ContentType") == MIME),
+        (
+            lookup(main),
+            lookup(other),
+            body(&[(CT, &types), (main, ""), (other, "")]),
+        ),
+        (
+            Some(MIME.to_string()),
+            Some("application/xml".to_string()),
+            Some(main.to_owned()),
+        ),
     );
     let relation = |name| rels(&relationship("r", "officeDocument", name));
     let second = "word/doc2.xml";

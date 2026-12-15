@@ -150,6 +150,7 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
     {
         cx.model.trace.endnotes.clone_from(&endnotes);
         cx.model.trace.bytes = cx.spent;
+        cx.model.trace.fonts = std::mem::take(&mut cx.sheet.font_trace);
     }
     for id in endnotes {
         if let Some(mut blocks) = cx.model.notes.remove(&id) {
