@@ -251,6 +251,12 @@ moving the page. Kitty can reuse the current continuous page strips.
 Press `s` to select text by dragging and Ctrl+C to copy. Ctrl+F searches
 the reading view. `0` resets the zoom. The settings `pdf-fit = width` and
 `pdf-drag = select` change the initial layout and tool for both formats.
+Word selections keep raised footnote numbers and scripts with their
+source text. The [layout checks](docs/parity/rendering.md) cover all
+98 test pages, including 588 selections and their highlights.
+Repeated table rows can share character data on the same page. The
+[Word benchmark](docs/parity/rendering.md#word-layout-measurements)
+measures time and peak memory through the last page.
 Page layout is approximate. Font substitutions, complex scripts and
 unsupported document features can affect the result.
 

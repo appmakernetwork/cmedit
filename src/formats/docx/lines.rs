@@ -6,15 +6,46 @@ use crate::width::char_width;
 mod horizontal;
 use horizontal::LineWidth;
 
-#[derive(Clone, Copy)]
+/// Store one character and its exact advance in eight bytes. Positions
+/// accumulate in 64 bits so a very long sequence cannot wrap.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Glyph {
     pub ch: char,
-    pub advance: f32,
+    advance: i32,
+}
+impl Glyph {
+    fn new(ch: char, advance: Twip64) -> Self {
+        Self {
+            ch,
+            advance: advance.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+        }
+    }
+    pub fn units(&self) -> Twip64 {
+        self.advance.into()
+    }
+    pub fn width(&self) -> f32 {
+        pt(self.units())
+    }
+}
+/// The selectable band is shared by every run on the line. The drawn
+/// baseline may additionally move for superscripts, subscripts and fields.
+#[derive(Clone, Copy)]
+pub struct Band {
+    pub baseline: f32,
+    pub height: f32,
+    pub adjusted: Option<Align>,
+}
+#[derive(Clone, Copy)]
+pub enum TextRole {
+    Body(Band),
+    Field(Band, f32),
+    Leader(Band),
+    Drawing,
 }
 #[derive(Clone)]
 pub enum Op {
-    Text(Arc<Font>, Arc<[Glyph]>, bool),
-    Field(Field, Arc<Font>),
+    Text(Arc<Font>, Arc<[Glyph]>, TextRole),
+    Field(Field, Arc<Font>, Band, f32),
     Object(Arc<Object>),
     Fill(Rect, Pixel),
     Note(i32),
@@ -43,7 +74,7 @@ impl Item {
     pub fn cost(&self) -> usize {
         size_of::<Self>()
             + match &self.op {
-                Op::Text(_, run, _) => run.len() * 8,
+                Op::Text(_, run, _) => std::mem::size_of_val(&**run),
                 _ => 0,
             }
     }
@@ -52,6 +83,7 @@ impl Item {
 pub struct Slot {
     pub items: std::ops::Range<usize>,
     pub cuts: std::ops::Range<usize>,
+    pub row_span: usize,
     pub inset: f32,
     pub height: f32,
 }
@@ -159,7 +191,7 @@ impl Font {
             },
         )
     }
-    fn advance(&self, c: char, next: Option<char>) -> Twip64 {
+    pub(super) fn advance(&self, c: char, next: Option<char>) -> Twip64 {
         if matches!(c, '\u{ad}' | '\u{200b}' | '\u{2060}' | '\u{feff}') || char_width(c) == 0 {
             return 0;
         }
@@ -186,10 +218,7 @@ impl Font {
         let mut out = Vec::new();
         let mut chars = s.chars().peekable();
         while let Some(ch) = chars.next() {
-            out.push(Glyph {
-                ch,
-                advance: pt(self.advance(ch, chars.peek().copied())),
-            })
+            out.push(Glyph::new(ch, self.advance(ch, chars.peek().copied())))
         }
         out
     }
@@ -262,7 +291,7 @@ fn units<'a>(p: &'a Paragraph, label: &str, limit: &mut usize) -> Result<Vec<Ato
                 let txt = if *k == Field::Page { label } else { cached };
                 all.push(single(
                     Unit::Field(*k),
-                    font.shape(txt).iter().map(|g| grid(g.advance)).sum(),
+                    font.shape(txt).iter().map(Glyph::units).sum(),
                 ))
             }
             Inline::Object(o) if o.float.is_none() => all.push(single(Unit::Object(o), grid(o.w))),
@@ -280,11 +309,14 @@ fn measure(p: &Paragraph, atoms: &[Atom<'_>], last: bool, pitch: f32) -> (f32, f
             [0.; 3]
         };
     let mut obj = [0f32; 2];
+    let mut previous = None;
     for a in atoms {
         if let Unit::Object(o) = a.kind {
             obj[0] = obj[0].max(o.h - o.descent);
             obj[1] = obj[1].max(o.descent)
-        } else {
+        } else if previous.is_none_or(|font| !Arc::ptr_eq(font, a.font)) {
+            // Metrics depend on the run, not its number of characters.
+            previous = Some(a.font);
             let m = a.font.metrics();
             for i in 0..3 {
                 metrics[i] = metrics[i].max(m[i])
@@ -292,7 +324,7 @@ fn measure(p: &Paragraph, atoms: &[Atom<'_>], last: bool, pitch: f32) -> (f32, f
         }
     }
     let [ta, td, gap] = metrics.map(twip);
-    let text = if atoms.iter().all(|a| matches!(a.kind, Unit::Object(_))) {
+    let text = if previous.is_none() {
         p.mark.metrics().map(twip).iter().sum::<f32>()
     } else {
         ta + td + gap
@@ -434,6 +466,11 @@ pub fn continuation(
         let (mut x, mut spacing, jumps) = measure_x.place(row, last, end.is_some());
         let mut tabs = jumps.into_iter();
         let base = baseline + gap;
+        let band = Band {
+            baseline,
+            height,
+            adjusted: spacing.adjusted(st.align),
+        };
         let mut i = 0;
         while i < row.len() {
             let a = row[i];
@@ -452,14 +489,15 @@ pub fn continuation(
                             advance = font.advance(c, None)
                         }
                         advance += spacing.take(row[i], i);
-                        glyphs.push(Glyph {
-                            ch: c,
-                            advance: pt(advance),
-                        });
+                        glyphs.push(Glyph::new(c, advance));
                         x += advance;
                         i += 1
                     }
-                    ops.push(Item::new(begin, base, Op::Text(font, glyphs.into(), true)));
+                    ops.push(Item::new(
+                        begin,
+                        base,
+                        Op::Text(font, glyphs.into(), TextRole::Body(band)),
+                    ));
                     continue;
                 }
                 Unit::Object(o) => ops.push(Item::new(
@@ -470,9 +508,17 @@ pub fn continuation(
                 Unit::Field(Field::Page) => ops.push(Item::new(
                     pt(x),
                     base,
-                    Op::Text(font.clone(), font.shape(area.label).into(), true),
+                    Op::Text(
+                        font.clone(),
+                        font.shape(area.label).into(),
+                        TextRole::Body(band),
+                    ),
                 )),
-                Unit::Field(k) => ops.push(Item::new(pt(x), base, Op::Field(k, font))),
+                Unit::Field(k) => ops.push(Item::new(
+                    pt(x),
+                    base,
+                    Op::Field(k, font, band, pt(a.width)),
+                )),
                 Unit::Note(n) => ops.push(Item::new(pt(x), base, Op::Note(n))),
                 Unit::Tab(_) => {
                     let (step, leader) = tabs.next().unwrap_or_default();
@@ -485,11 +531,15 @@ pub fn continuation(
                         *fuel = fuel.checked_sub(count).ok_or("DOCX tab limit")?;
                         // Fill the gap with whole glyphs, redistributing the
                         // remaining width evenly. Leaders aren't copied as text.
-                        let advance = pt(step / count as i64);
+                        let advance = step / count as i64;
                         ops.push(Item::new(
                             pt(x),
                             base,
-                            Op::Text(font, vec![Glyph { ch, advance }; count].into(), false),
+                            Op::Text(
+                                font,
+                                vec![Glyph::new(ch, advance); count].into(),
+                                TextRole::Leader(band),
+                            ),
                         ))
                     }
                     x += step;

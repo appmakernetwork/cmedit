@@ -85,11 +85,7 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
         cx.sheet.math_family = style::key(family.trim());
     }
     let default_font = cx.sheet.font(cx.sheet.base.run.clone());
-    cx.model.note_separator = default_font
-        .metrics()
-        .into_iter()
-        .map(|m| (m * 20.).round() / 20.)
-        .sum();
+    cx.model.note_separator = default_font.metrics().into_iter().sum();
     node::body(body, stop, |e| cx.body(&e))?;
     if cx.model.sections.is_empty() || cx.section_start < cx.model.blocks.len() {
         cx.section(None)

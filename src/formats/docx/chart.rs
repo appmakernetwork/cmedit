@@ -170,7 +170,7 @@ pub fn render(obj: &mut Object, root: &E<'_>, sheet: &mut Sheet<'_>) -> bool {
         };
         let widths: Vec<_> = entries
             .iter()
-            .map(|(s, _)| font.shape(s).iter().map(|g| g.advance).sum::<f32>() + 23.)
+            .map(|(s, _)| font.shape(s).iter().map(|g| g.width()).sum::<f32>() + 23.)
             .collect();
         let mut left = ((w - widths.iter().sum::<f32>()) * 0.5 + 5.).max(pad);
         for ((s, c), width) in entries.into_iter().zip(widths) {

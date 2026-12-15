@@ -20,6 +20,54 @@ ours = Path("target/release/examples/docxcheck").resolve()
 flags = "LambdaCase OverloadedStrings BangPatterns TupleSections ScopedTypeVariables MultiWayIf RecordWildCards NamedFieldPuns"
 
 
+def reference_program():
+    """Ask the same painter for selectable glyphs as well as its layout dump.
+
+    Keep the original comparison and reference checkout intact. The additional
+    output records the actual selection bounds, not a second set of font metrics.
+    """
+    source = (bench / "DocLayoutCheck.hs").read_text()
+    include = "import Cmedit.DocLayoutTypes"
+    dump = "    BB.writeFile out js"
+    if source.count(include) != 1 or source.count(dump) != 1:
+        raise SystemExit("DocLayoutCheck changed. Check the selection trace adapter.")
+    trace = r'''
+    -- The interactive painter knows the section totals when layout is done.
+    let completed = penv { peSectPages = \s -> Just (length [() | c <- sts, psSect c == s]) }
+    withFile (out ++ ".glyphs") WriteMode $ \h ->
+      withFile (out ++ ".copy") WriteMode $ \copied ->
+       forM_ (zip [1::Int ..] layouts) $ \(i, pl) -> do
+        let glyphs = snd (paintPage completed dm pl)
+            -- The original moves the baseline with a script's ink.
+            -- Also compute the user's requested reading order, changing only
+            -- the baseline of small glyphs in a shared physical line band.
+            band g | odd (G.pgDir g) = (G.pgDir g, G.pgX0 g, G.pgX1 g)
+                   | otherwise = (G.pgDir g, G.pgTop g, G.pgBot g)
+            mainSizes = M.fromListWith max [(band g, (G.pgSize g, G.pgBase g)) | g <- glyphs]
+            attach g = case M.lookup (band g) mainSizes of
+              Just (size, base) | G.pgSize g == twip64ToPt (ptToTwip64 (0.58 * size)) -> g { G.pgBase = base }
+              _ -> g
+            w = twip64ToPt (layW pl)
+            hgt = twip64ToPt (layH pl)
+            regions = [(0,0,1,1), (0,0,0.5,1), (0.5,0,1,1), (0,0,1,0.25),
+                       (0.18,0.32,0.85,0.72), (0.05,0.88,0.95,1)]
+        forM_ (zip [0::Int ..] regions) $ \(j,(x,y,u,v)) -> do
+          let selected = Pdf.pdfGlyphsIn (Rect (x*w) (y*hgt) (u*w) (v*hgt)) glyphs
+              result gs = [intercalate "," (map (show . fromEnum) (T.unpack (Pdf.pdfGlyphsText gs))),
+                  intercalate "," [showFFloat (Just 3) z "" | Rect a b c d <- Pdf.pdfGlyphRects gs, z <- [a,b,c,d]]]
+          hPutStrLn copied (intercalate "\t" ([show i, show j] ++ result selected ++ result (map attach selected)))
+        forM_ glyphs $ \g ->
+          hPutStrLn h (intercalate "\t" ([show i, show (G.pgDir g),
+            intercalate "," (map (show . fromEnum) (T.unpack (G.pgText g)))]
+            ++ map (\v -> showFFloat (Just 3) v "")
+              [G.pgX0 g, G.pgX1 g, G.pgTop g, G.pgBot g]))
+'''
+    path = root / "DocLayoutCheck.hs"
+    path.write_text(source.replace(include, include + "\nimport qualified Cmedit.PageGlyph as G\nimport qualified Cmedit.Pdf as Pdf\nimport Cmedit.Geom (Rect(..))")
+                    .replace(dump, dump + trace))
+    return path
+
+
 def create():
     (root / "obj").mkdir(exist_ok=True, parents=True)
     (root / "hs").mkdir(exist_ok=True, parents=True)
@@ -27,7 +75,7 @@ def create():
     sp.run(["cc", "-O2", "-c", ref / "cbits/cmedit_term.c", "-o", root / "term.o"], check=True)
     sp.run(["ghc", "-O1", "-j4", "-threaded", "-isrc", "-iplatform/posix",
             *["-X" + flag for flag in flags.split()], "-outputdir", root / "obj",
-            root / "term.o", bench / "DocLayoutCheck.hs", "-o", root / "reference"], cwd=ref, check=True)
+            root / "term.o", reference_program(), "-o", root / "reference"], cwd=ref, check=True)
     for doc in sorted(fixtures.glob("*.docx")):
         name = root / "hs" / doc.stem
         name.mkdir(exist_ok=True)
@@ -39,8 +87,49 @@ def create():
 def draw(files):
     # A bounded refusal in the reader must not reuse a previous run's trace.
     for doc in files:
-        (root / "rs" / (doc.stem + ".tsv")).unlink(missing_ok=True)
-    sp.run([ours, root / "rs", *files], check=True, env=dict(os.environ, DOCX_PNG="1"))
+        for ext in (".tsv", ".glyphs", ".copy"):
+            (root / "rs" / (doc.stem + ext)).unlink(missing_ok=True)
+    sp.run([ours, root / "rs", *files], check=True, env=dict(os.environ, DOCX_PNG="1", DOCX_COPY="1"))
+
+
+def glyphs(path):
+    result = Counter()
+    with path.open() as f:
+        for line in f:
+            pg, orientation, scalars, *bounds = line.rstrip("\n").split("\t")
+            if len(bounds) != 4:
+                raise ValueError(f"Invalid glyph trace in {path}")
+            result[(int(pg), int(orientation), scalars, *[round(float(v), 1) for v in bounds])] += 1
+    return result
+
+
+def regions(path):
+    records = {}
+    for line in path.read_text().splitlines():
+        pg, region, *vals = line.split("\t")
+        key = (int(pg), int(region))
+        if key in records:
+            raise ValueError(f"Duplicate selection in {path}")
+        records[key] = [(text, tuple(round(float(c), 1) for c in boxes.split(",") if c))
+                        for text, boxes in zip(vals[::2], vals[1::2], strict=True)]
+    return records
+
+
+def copies(ref, dst, pages):
+    hs = regions(ref.with_suffix(".json.copy"))
+    rs = regions(dst.with_suffix(".copy"))
+    expected = {(i, region) for i in range(1, pages+1) for region in range(6)}
+    if hs.keys() != expected or rs.keys() != expected:
+        raise SystemExit(f"{ref.name} missing selection regions")
+    same = 0
+    for key in sorted(expected):
+        original, with_scripts = hs[key]
+        actual, = rs[key]
+        if actual == original:
+            same += 1
+        if actual != with_scripts:
+            raise SystemExit(f"{ref.name} selection {key} differs in text or highlight bounds")
+    return len(hs), same
 
 
 def score(stem, images=True):
@@ -93,9 +182,12 @@ def score(stem, images=True):
             size = a.shape[0] * a.shape[1]
             pixels += size
             worst = max(worst, 100 * n / size)
+    before = glyphs(ref.with_suffix(".json.glyphs"))
+    actual = glyphs(dst.with_suffix(".glyphs"))
     return [stem, len(pages), len(sizes), str(dims), want.total(), words.total(), overlap,
             "%.2f" % (100*overlap / max(1, want.total())), "%.4f" % (100*changed / max(1, pixels)),
-            "%.4f" % worst]
+            "%.4f" % worst, before.total(), actual.total(), (before & actual).total(),
+            *copies(ref, dst, len(pages))]
 
 
 def compare(files, images=True):
@@ -103,16 +195,23 @@ def compare(files, images=True):
     with (root / "parity.tsv").open("w") as f:
         writer = csv.writer(f, delimiter="\t", lineterminator="\n")
         writer.writerow(["fixture", "pages_HS", "pages_RS", "dimensions", "words_HS", "words_RS", "exact_boxes_at_0.1pt",
-                         "matched_pct", "changed_pct", "worst_page_pct"])
+                         "matched_pct", "changed_pct", "worst_page_pct",
+                         "glyphs_HS", "glyphs_RS", "selection_boxes_at_0.1pt",
+                         "copy_regions", "unmodified_reference_copies"])
         writer.writerows(rows)
     for row in rows:
         print("\t".join(map(str, row)))
     print("Page counts and sizes", sum(row[3] == "True" for row in rows), "/", len(rows))
     print("Matching word positions", sum(row[6] for row in rows), "/", sum(row[4] for row in rows))
+    print("Matching glyph selections", sum(row[12] for row in rows), "/", sum(row[10] for row in rows))
+    print("Copy text and highlights", sum(r[14] for r in rows), "match directly,",
+          sum(r[13]-r[14] for r in rows), "match with scripts on their source line")
     if images:
         print("Every page within 1% different pixels", sum(row[3] == "True" and float(row[9]) < 1. for row in rows), "/", len(rows))
     if not rows or not all(row[3] == "True" for row in rows):
         raise SystemExit(1)
+    if any(r[4] != r[5] or r[4] != r[6] or r[10] != r[11] or r[10] != r[12] for r in rows):
+        raise SystemExit("DOCX word layout or selection bounds changed")
     if images and any(float(row[9]) >= 1. for row in rows):
         raise SystemExit("DOCX raster difference reached 1% on at least one page")
 

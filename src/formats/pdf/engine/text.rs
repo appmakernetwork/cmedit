@@ -151,12 +151,18 @@ impl Engine<'_> {
                 };
                 let bounds = Rect::new(0., -0.2, width, 1.).map(device);
                 if self.extracting || bounds.intersects(f.visible) {
+                    let axis = if font.vertical {
+                        Point::new(-device.2, -device.3)
+                    } else {
+                        Point::new(device.0, device.1)
+                    };
                     f.glyphs.push(PageGlyph {
                         bounds,
-                        axis: if font.vertical {
-                            Point::new(-device.2, -device.3)
+                        axis,
+                        baseline: if axis.x.abs() >= axis.y.abs() {
+                            device.5
                         } else {
-                            Point::new(device.0, device.1)
+                            device.4
                         },
                         style: font.style,
                         text: glyph.text.clone(),

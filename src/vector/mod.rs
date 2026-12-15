@@ -167,17 +167,44 @@ impl Node {
 #[derive(Clone, Debug)]
 pub struct PageGlyph {
     pub bounds: Rect,
+    /// Vector along the writing direction, one em long. A selection
+    /// rectangle can be much taller than this beside an inline picture.
     pub axis: Point,
+    /// The line's page-space y coordinate, or x for vertical writing.
+    pub baseline: f32,
     pub style: crate::formats::Emphasis,
     pub text: Arc<str>,
 }
 impl PageGlyph {
+    pub fn direction(&self) -> usize {
+        let p = self.axis;
+        if p.x.abs() >= p.y.abs() {
+            if p.x >= 0. { 0 } else { 2 }
+        } else if p.y >= 0. {
+            1
+        } else {
+            3
+        }
+    }
     pub fn at(mut self, m: Matrix) -> Self {
+        let r = self.bounds;
+        let origin = match self.direction() {
+            0 => Point::new(r.x, self.baseline),
+            1 => Point::new(self.baseline, r.y),
+            2 => Point::new(r.right(), self.baseline),
+            _ => Point::new(self.baseline, r.bottom()),
+        };
         self.bounds = self.bounds.map(m);
         self.axis = Point::new(
             m.0 * self.axis.x + m.2 * self.axis.y,
             m.1 * self.axis.x + m.3 * self.axis.y,
         );
+        let origin = m.map(origin);
+        self.baseline = if self.axis.x.abs() >= self.axis.y.abs() {
+            origin.y
+        } else {
+            origin.x
+        };
         self
     }
 }

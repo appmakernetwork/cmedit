@@ -137,7 +137,7 @@ impl Composer<'_, '_> {
             .collect::<String>();
         self.left = self.left.saturating_sub(text.len());
         let glyphs = font.shape(&text);
-        let width = glyphs.iter().map(|g| g.advance).sum();
+        let width = pt(glyphs.iter().map(lines::Glyph::units).sum());
         let ink = text
             .chars()
             .filter(|c| !c.is_whitespace())
@@ -150,7 +150,11 @@ impl Composer<'_, '_> {
             width,
             above,
             below,
-            body: vec![Item::new(0., 0., Op::Text(font, glyphs.into(), false))],
+            body: vec![Item::new(
+                0.,
+                0.,
+                Op::Text(font, glyphs.into(), lines::TextRole::Drawing),
+            )],
             single: text.chars().count() == 1,
             italic_end: italic
                 || auto

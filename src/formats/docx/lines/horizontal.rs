@@ -209,6 +209,9 @@ pub(super) struct Spacing {
     remainder: Twip64,
 }
 impl Spacing {
+    pub(super) fn adjusted(&self, align: Align) -> Option<Align> {
+        (self.total != 0).then_some(align)
+    }
     fn new(row: &[Atom<'_>], from: usize, len: usize, extra: Twip64, align: Align) -> Self {
         if extra == 0 || from >= len {
             return Self::default();

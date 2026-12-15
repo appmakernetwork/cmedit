@@ -385,7 +385,8 @@ mod tests {
             );
             s.glyphs = vec![PageGlyph {
                 style: Default::default(),
-                axis: Point::new(1., 0.),
+                axis: Point::new(20., 0.),
+                baseline: 16.,
                 bounds: Rect::new(0., 0., 100., 20.),
                 text: format!("Page {}", i + 1).into(),
             }]

@@ -11,7 +11,7 @@ tests also compare layout data.
 | [17 SVG fixtures](svg.tsv) | All within 1% | 0.545% on text along a path |
 | 2,404 SVG icons under `/usr/share/icons` | All within 1% at 256 × 256 | 0.62% |
 | [13 PDF fixtures](pdf.tsv) | All within 1% | 0.981% on meshes |
-| [37 DOCX fixtures](docx.tsv) | All 98 pages matched in size and met the pixel threshold | 0.9852% on office mathematics |
+| [37 DOCX fixtures](docx.tsv) | All 98 pages matched in size and met the pixel threshold | 0.8263% on a multipage table |
 
 ## What the numbers mean
 
@@ -22,9 +22,21 @@ tests also compare layout data.
 - Word page sizes have a tolerance of 0.01 point. For the independent text
   check, the page number, word and four bounding coordinates rounded to
   0.1 point must all match. The comparison counts repeated words separately.
-  Rust matched **27,873 of 28,093** Haskell word boxes (99.22%). It emitted
-  28,115 boxes. Ligatures and the placement of text around
-  tables, drawings and notes warrant further checks.
+  Both editors produced the same **28,093 word boxes**. The Rust layout
+  trace uses the same word grouping as `DocLayoutCheck`, including printed
+  tab leaders, combined bounds for subscripts and line boxes for rotated text.
+- A separate check compares **193,745 selectable glyphs** by page, text,
+  direction and four coordinates at the same precision. All matched. These
+  bounds come from each editor's actual page selections. A temporary
+  adapter calls the original `paintPage` with completed section totals.
+  It leaves the original page and word dumps unchanged.
+- The copy check uses six regions per page. It compares clipboard text
+  exactly, including newlines, and the ordered highlights at 0.1 point.
+  **576 of 588** match the unmodified reference. The other 12 are in the
+  mixed-styles and footnote fixtures. Rust intentionally keeps superscripts,
+  subscripts and footnote markers on the source line. The test also runs
+  the Haskell selection routine with the baseline of those smaller glyphs
+  set to the surrounding line. All 588 match that comparison.
 - The [DOCX comparison](../../tools/docx_parity.py) checks four equation
   rectangles against Haskell with a tolerance of 0.01 point per edge.
   Equation symbols are outside the selectable prose on these pages.
@@ -86,6 +98,29 @@ The malformed Word suite finished all 34 hostile inputs and all 222 mutated
 documents within the per-case deadline. Rust declined four hostile files
 and 128 mutations. These are tests for bounded failure, with no claim that
 the resulting pages are faithful or that every malformed file is safe.
+The two large, valid auto-fit table fixtures must render through the final
+page within the 96 MiB display list budget. Pages can share identical runs
+of glyphs at different positions. The lookup retains up to 256 candidates
+and is discarded before publishing each page.
+
+## Word layout measurements
+
+Five alternating runs on Linux compared commit `ec42902` with the selection
+and layout changes. Both releases used the same layout-only timing around
+`Book::open`. Peak resident memory covers the entire child process. Neither
+measurement includes painting. The [raw samples](docx-layout.json) and
+[benchmark](../../tools/docx_layout_bench.py) cover these specific fixtures.
+
+| Auto-fit tables | Pages | Earlier median | New median | Earlier peak RSS, median | New peak RSS, median |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 230 large tables | 2,770 | 1,131 ms | 1,008 ms | 176.9 MiB | 86.4 MiB |
+| 1,440 smaller tables with prose | 1,289 | 487 ms | 410 ms | 77.0 MiB | 42.2 MiB |
+
+Build `cargo build --release --example docxcheck` and run
+`python3 -B tools/docx_layout_bench.py --runs 5`. For paired results,
+pass `--previous` and the path of a saved `docxcheck` binary with
+`DOCX_LAYOUT_ONLY` support. The earlier build in this comparison had
+only the layout-only print and return added to the existing example.
 
 ## Reproduce
 

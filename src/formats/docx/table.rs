@@ -213,6 +213,7 @@ pub fn table(t: &Table, area: Area<'_>, fuel: &mut usize) -> Result<Vec<Line>> {
             slots.push(lines::Slot {
                 items: start..paint.len(),
                 cuts: cut..cuts.len(),
+                row_span: cell.row_span,
                 inset: top + shift,
                 height: top + shift + content.height + bottom,
             });

@@ -84,6 +84,28 @@ fn same_package_target_for_reading_and_pages() {
     assert_eq!(text(&page(&open(&data), 0)), "Hello")
 }
 #[test]
+fn repeated_lines_share_only_identical_characters_and_advances() {
+    let line = "a".repeat(36);
+    let identical = docx(&para(&line).repeat(20));
+    // Same first, middle and last glyphs as the first line. A lookup
+    // collision must never substitute one source string for another.
+    let variants = (0..20)
+        .map(|i| {
+            let mut row = line.clone();
+            row.replace_range(2..3, &char::from(b'A' + i).to_string());
+            row
+        })
+        .collect::<Vec<_>>();
+    let varied = docx(&variants.iter().map(|s| para(s)).collect::<String>());
+    let duplicates = open(&identical);
+    let unique = open(&varied);
+    assert_eq!(duplicates.count(), 1);
+    assert!(2 * duplicates.retained() < unique.retained());
+    assert_eq!(text(&page(&duplicates, 0)), vec![line; 20].join("\n"));
+    assert_eq!(text(&page(&unique, 0)), variants.join("\n"));
+}
+
+#[test]
 fn cancel_after_first_checkpoint_and_resume_at_exact_paragraph() {
     let body = (0..29)
         .map(|n| para(&format!("Page number {n}")))
@@ -128,6 +150,103 @@ fn cancel_after_first_checkpoint_and_resume_at_exact_paragraph() {
     }
     assert!(whole.render(0, &resolve, &|| true).is_err());
 }
+#[test]
+fn page_counts_use_a_placeholder_until_the_last_checkpoint() {
+    let fields = r#"<w:p>
+        <w:fldSimple w:instr="NUMPAGES"><w:r><w:t>9</w:t></w:r></w:fldSimple>
+        <w:r><w:t>/</w:t></w:r>
+        <w:fldSimple w:instr="SECTIONPAGES"><w:r><w:t>9</w:t></w:r></w:fldSimple>
+    </w:p>"#;
+    let data = docx(&format!("{fields}{BR}{}", para("second")));
+    let r = office::open(Cursor::new(&data)).unwrap();
+    let mut phases = vec![];
+    r.pages
+        .unwrap()
+        .docx()
+        .unwrap()
+        .paginate(Cursor::new(data), &|_, _, _| None, &|| false, |book| {
+            let rendered = page(&book, 0);
+            phases.push((book.pending(), book.refresh_totals(), text(&rendered)));
+            true
+        })
+        .unwrap();
+    assert_eq!(
+        phases,
+        [(true, false, "…/…".into()), (false, true, "2/2".into())]
+    );
+}
+
+#[test]
+fn scripts_share_their_line_for_selecting_and_copying() {
+    let data = docx(
+        r#"<w:p>
+      <w:r><w:t>H</w:t></w:r>
+      <w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>2</w:t></w:r>
+      <w:r><w:t>O</w:t></w:r>
+      <w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>+</w:t></w:r>
+    </w:p>"#,
+    );
+    let scene = page(&open(&data), 0);
+    let (copy, boxes) = selection::text_in(&scene.glyphs, scene.view_box());
+    assert_eq!(copy, "H2O+");
+    assert_eq!(boxes.len(), 1);
+    let mut band = boxes[0];
+    assert!(
+        scene
+            .glyphs
+            .iter()
+            .all(|g| g.bounds.h == band.h && g.bounds.y == band.y)
+    );
+    band.y += band.h * 0.4;
+    band.h *= 0.2;
+    assert_eq!(selection::text_in(&scene.glyphs, band).0, "H2O+");
+}
+
+#[test]
+fn tall_inline_shape_does_not_merge_lines_or_hide_double_letters() {
+    let data = docx(
+        r#"<w:p><w:r><w:t>First</w:t></w:r></w:p>
+        <w:p><w:r><w:t>ellipse</w:t><w:drawing>
+        <wp:inline><wp:extent cx="1524000" cy="2032000"/><wps:wsp>
+        <wps:spPr><a:prstGeom prst="ellipse"/></wps:spPr>
+        </wps:wsp></wp:inline></w:drawing><w:t>arrow</w:t></w:r></w:p>
+        <w:p><w:r><w:t>Last</w:t></w:r></w:p>"#,
+    );
+    let scene = page(&open(&data), 0);
+    let (copied, boxes) = selection::text_in(&scene.glyphs, scene.view_box());
+    assert_eq!(copied, "First\nellipse arrow\nLast");
+    assert_eq!(boxes.len(), 3);
+    assert!(boxes[1].h >= 160.);
+}
+
+#[test]
+fn vertical_table_selection_keeps_the_order_of_closed_cells() {
+    let data = docx(
+        r#"<w:tbl><w:tblGrid><w:gridCol w:w="2100"/><w:gridCol w:w="2100"/></w:tblGrid>
+      <w:tr><w:trPr><w:trHeight w:val="1000"/></w:trPr>
+        <w:tc><w:tcPr><w:vMerge w:val="restart"/><w:textDirection w:val="btLr"/></w:tcPr>
+          <w:p><w:r><w:t>Up</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>Origin</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      <w:tr><w:trPr><w:trHeight w:val="1000"/></w:trPr>
+        <w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc>
+        <w:tc><w:tcPr><w:textDirection w:val="tbRl"/></w:tcPr><w:p><w:r><w:t>Down</w:t></w:r></w:p></w:tc>
+      </w:tr></w:tbl>"#,
+    );
+    let scene = page(&open(&data), 0);
+    assert_eq!(text(&scene), "Origin\n\nDown\n\nUp");
+    for (word, dir) in [("Down", 1), ("Up", 3)] {
+        let r = scene
+            .glyphs
+            .iter()
+            .filter(|g| g.direction() == dir)
+            .map(|g| g.bounds)
+            .reduce(cmedit_rs::vector::Rect::union)
+            .unwrap();
+        assert_eq!(selection::text_in(&scene.glyphs, r).0, word);
+    }
+}
+
 #[test]
 fn resolved_styles_numbering_and_read_only_graphics() {
     let styles = r#"<w:styles><w:style w:styleId="A"><w:basedOn w:val="B"/><w:rPr><w:b/></w:rPr></w:style><w:style w:styleId="B"><w:basedOn w:val="A"/><w:rPr><w:i/></w:rPr></w:style></w:styles>"#;
@@ -497,5 +616,11 @@ fn note_numbers_follow_references_and_unreferenced_notes_stay_hidden() {
         .find(|g| &*g.text == "B" && g.bounds.y > alpha.y)
         .unwrap()
         .bounds;
-    assert!(alpha.y > scene.height * 0.6 && beta.y > alpha.bottom());
+    // Adjacent selection bands share a boundary. The notes appear below
+    // the body in reference order with neither overlap nor a spurious gap.
+    assert!(alpha.y > scene.height * 0.6 && beta.y > alpha.y);
+    assert!(
+        (beta.y - alpha.bottom()).abs() < 0.001,
+        "{alpha:?} {beta:?}"
+    );
 }

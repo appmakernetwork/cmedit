@@ -12,7 +12,14 @@ struct Item<'a> {
 }
 impl Item<'_> {
     fn baseline(self) -> f32 {
-        self.r.y + self.r.h * 0.8
+        if matches!(self.g.direction(), 1 | 2) {
+            -self.g.baseline
+        } else {
+            self.g.baseline
+        }
+    }
+    fn size(self) -> f32 {
+        self.g.axis.length()
     }
     fn space(self) -> bool {
         self.g.text.trim().is_empty()
@@ -25,15 +32,6 @@ pub(crate) struct Line<'a> {
     pub size: f32,
     pub fixed: bool,
     pub bold: bool,
-}
-fn direction(p: Point) -> usize {
-    if p.x.abs() >= p.y.abs() {
-        if p.x >= 0. { 0 } else { 2 }
-    } else if p.y >= 0. {
-        1
-    } else {
-        3
-    }
 }
 fn upright(r: Rect, d: usize) -> Rect {
     match d {
@@ -110,10 +108,10 @@ fn columns<'a>(
     let mut lines = vec![];
     while let Some(&head) = rest.first() {
         let base = head.baseline();
-        let mut size = head.r.h;
+        let mut size = head.size();
         let mut n = 1;
         while n < rest.len() && (rest[n].baseline() - base).abs() <= (size * 0.45).max(0.5) {
-            size = size.max(rest[n].r.h);
+            size = size.max(rest[n].size());
             n += 1
         }
         let (row, tail) = rest.split_at_mut(n);
@@ -123,7 +121,7 @@ fn columns<'a>(
         let mut fixed = false;
         for &x in row.iter() {
             if let Some(&prev) = line.last() {
-                let tol = 0.1 * prev.r.h.max(1.);
+                let tol = 0.1 * prev.size().max(1.);
                 if (x.r.x - prev.r.x).abs() < tol
                     && (x.baseline() - prev.baseline()).abs() < tol
                     && x.g.text == prev.g.text
@@ -170,7 +168,7 @@ pub(crate) fn layout(glyphs: &[PageGlyph], area: Option<Rect>) -> Vec<Vec<Line<'
         {
             continue;
         }
-        let d = direction(g.axis);
+        let d = g.direction();
         if groups[d].is_empty() {
             order.push(d)
         }
@@ -186,9 +184,9 @@ pub(crate) fn layout(glyphs: &[PageGlyph], area: Option<Rect>) -> Vec<Vec<Line<'
         let mut start = 0;
         for i in 1..=items.len() {
             let prev = items[i - 1];
-            let tol = prev.r.h.max(1.) * 0.01;
+            let tol = prev.size().max(1.) * 0.01;
             if let Some(&x) = items.get(i)
-                && (x.r.h - prev.r.h).abs() <= tol
+                && x.size() == prev.size()
                 && (x.baseline() - prev.baseline()).abs() <= tol
                 && (x.r.x - prev.r.right()).abs() <= tol
             {

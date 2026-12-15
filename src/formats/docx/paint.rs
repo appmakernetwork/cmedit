@@ -2,7 +2,7 @@
 //! images for this page only. A picture member is decoded at most once.
 use super::{
     layout::Page,
-    lines::{Glyph, Op},
+    lines::{Glyph, Op, TextRole, grid, pt},
     model::*,
     *,
 };
@@ -11,7 +11,7 @@ use crate::{
     vector::{font::Resolver, *},
 };
 const COMMANDS: usize = 240_000;
-struct Painter<'a> {
+struct Painter<'a, 'b> {
     nodes: Vec<Node>,
     glyphs: Vec<PageGlyph>,
     paths: HashMap<(usize, usize), Arc<Path>>,
@@ -22,13 +22,14 @@ struct Painter<'a> {
     limited: bool,
     resolve: &'a Resolver<'a>,
     stop: &'a dyn Fn() -> bool,
+    record: Option<&'b mut dyn FnMut(Placement)>,
 }
 pub fn scene(
     page: &Page,
-    total: usize,
-    section_total: usize,
+    counts: Option<(usize, usize)>,
     resolve: &Resolver<'_>,
     stop: &dyn Fn() -> bool,
+    record: Option<&mut dyn FnMut(Placement)>,
 ) -> Result<Scene> {
     let bounds = Rect::new(0., 0., page.width, page.height);
     let mut p = Painter {
@@ -42,6 +43,7 @@ pub fn scene(
         limited: false,
         resolve,
         stop,
+        record,
     };
     for item in &page.items {
         if stop() {
@@ -55,14 +57,19 @@ pub fn scene(
         match &item.op {
             Op::Text(font, run, select) => p.text(m, font, run, *select),
             Op::Fill(r, color) => p.fill(m, *r, *color),
-            Op::Field(k, font) => {
-                let text = if *k == Field::SectionPages {
-                    section_total
-                } else {
-                    total
-                }
-                .to_string();
-                p.text(m, font, &font.shape(&text), true)
+            Op::Field(k, font, band, width) => {
+                let text = counts.map_or_else(
+                    || "…".to_owned(),
+                    |(total, section)| {
+                        if *k == Field::SectionPages {
+                            section
+                        } else {
+                            total
+                        }
+                        .to_string()
+                    },
+                );
+                p.text(m, font, &font.shape(&text), TextRole::Field(*band, *width))
             }
             Op::Object(o) => p.object(m, o),
             Op::Note(_) => (),
@@ -83,23 +90,28 @@ pub fn scene(
     }
     Ok(s)
 }
-impl Painter<'_> {
+impl Painter<'_, '_> {
     fn fill(&mut self, m: Matrix, r: Rect, color: Pixel) {
         if color[3] > 0 && r.w > 0. && r.h > 0. {
             self.nodes.push(Node::fill(Path::rect(r), color).at(m))
         }
     }
-    fn text(&mut self, m: Matrix, font: &Font, glyphs: &[Glyph], select: bool) {
+    fn text(&mut self, origin: Matrix, font: &Font, glyphs: &[Glyph], role: TextRole) {
         let fmt = &font.fmt;
         let face = &font.face;
         let em = font.size();
-        let m = m * Matrix::translate(0., -font.shift());
+        let m = origin * Matrix::translate(0., -font.shift());
         let top = -face.metrics.ascent * em;
         let height = (face.metrics.ascent - face.metrics.descent) * em;
-        let width = glyphs.iter().map(|g| g.advance).sum::<f32>();
+        let width = pt(glyphs.iter().map(Glyph::units).sum());
         self.fill(m, Rect::new(0., top, width, height), fmt.bg);
-        let mut x = 0.;
-        for glyph in glyphs {
+        let field = if let TextRole::Field(_, reserved) = role {
+            Some(grid(reserved) / glyphs.len().max(1) as i64)
+        } else {
+            None
+        };
+        let mut at = 0;
+        for (i, glyph) in glyphs.iter().enumerate() {
             if self.steps == 0 || self.points == 0 || self.nodes.len() >= COMMANDS || (self.stop)()
             {
                 self.limited = true;
@@ -107,19 +119,65 @@ impl Painter<'_> {
             }
             self.steps -= 1;
             let (ch, size) = font.display(glyph.ch);
-            let dx = glyph.advance;
+            let dx = glyph.width();
+            let x = pt(at);
+            at += glyph.units();
             if !matches!(ch, '\u{ad}' | '\u{200b}' | '\u{feff}' | '\u{2060}') && !ch.is_control() {
-                if select && self.glyphs.len() < 200_000 {
+                if let TextRole::Body(band) | TextRole::Field(band, _) | TextRole::Leader(band) =
+                    role
+                {
+                    // Justification moves the next glyph, not the ink or
+                    // selection of this one. Resolve natural advances only
+                    // where needed, without storing a second width per glyph.
+                    let natural = if matches!(role, TextRole::Body(_))
+                        && (band.adjusted == Some(Align::Distribute)
+                            || band.adjusted == Some(Align::Justify) && ch == ' ')
+                    {
+                        pt(font.advance(glyph.ch, glyphs.get(i + 1).map(|g| g.ch)))
+                    } else {
+                        dx
+                    };
+                    let (start, advance) =
+                        field.map_or((x, natural), |stride| (pt(i as i64 * stride), pt(stride)));
+                    let bounds = Rect::new(start, -band.baseline, advance, band.height).map(origin);
+                    let axis = Point::new(origin.0, origin.1);
                     let text = if fmt.caps { ch } else { glyph.ch };
-                    self.glyphs.push(
-                        PageGlyph {
-                            axis: Point::new(1., 0.),
-                            bounds: Rect::new(x, top, dx.max(0.1), height),
+                    if let Some(record) = &mut self.record {
+                        record(Placement {
+                            ch: text,
+                            axis,
+                            size,
+                            font_box: Rect::new(
+                                x,
+                                -face.metrics.ascent * size,
+                                natural,
+                                (face.metrics.ascent - face.metrics.descent) * size,
+                            )
+                            .map(m),
+                            line_box: bounds,
+                        });
+                    }
+                    if !matches!(role, TextRole::Leader(_)) && self.glyphs.len() < 200_000 {
+                        // Keep scripts and footnote marks with their source
+                        // line regardless of the vertical shift of their ink.
+                        let base = origin.map(Point::new(start, 0.));
+                        let size = if field.is_some() {
+                            0.8 * band.height
+                        } else {
+                            size
+                        };
+                        self.glyphs.push(PageGlyph {
+                            axis: axis * size,
+                            baseline: if axis.x.abs() >= axis.y.abs() {
+                                base.y
+                            } else {
+                                base.x
+                            },
+                            bounds,
                             style: fmt.style,
                             text: text.to_string().into(),
-                        }
-                        .at(m),
-                    );
+                        });
+                    }
                 }
                 if !ch.is_whitespace() {
                     let gid = face.glyph(ch).unwrap_or(0);
@@ -151,7 +209,6 @@ impl Painter<'_> {
                     }
                 }
             }
-            x += dx;
         }
         let mut rule = |(pos, thickness): (f32, f32)| {
             self.fill(
@@ -283,14 +340,14 @@ impl Painter<'_> {
                         end += 1;
                         break;
                     }
-                    if g.advance + width > rect.w && end > start {
+                    if g.width() + width > rect.w && end > start {
                         if let Some((i, w)) = last {
                             end = i;
                             width = w
                         }
                         break;
                     }
-                    width += g.advance;
+                    width += g.width();
                     end += 1;
                     if g.ch == ' ' {
                         last = Some((end, width))
@@ -306,7 +363,7 @@ impl Painter<'_> {
                     m * Matrix::translate(x, y),
                     font,
                     &glyphs[start..end],
-                    false,
+                    TextRole::Drawing,
                 );
                 start = end;
                 y += font.size() * 1.16;

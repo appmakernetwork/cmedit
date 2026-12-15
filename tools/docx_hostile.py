@@ -1,5 +1,6 @@
 """Exercise the original malformed and truncated DOCX cases in the Rust reader.
-A refusal or an incomplete rendering is acceptable. Panics and hangs fail.
+Invalid files may be refused. The two auto-fit workloads must paginate.
+Panics and hangs fail.
 """
 import os
 from pathlib import Path
@@ -24,9 +25,18 @@ with tempfile.TemporaryDirectory(dir=target) as scratch:
             refused = 0
             for doc in files:
                 start = time.monotonic()
-                result = subprocess.run([tool, root / "trace", doc], text=True, check=True, capture_output=True, timeout=20)
-                refused += int("\tERROR\t" in result.stdout)
+                result = subprocess.run([tool, root / "trace", doc], text=True, check=True,
+                                        env=dict(os.environ, DOCX_VALIDATE_ONLY="1"),
+                                        capture_output=True, timeout=20)
+                error = "\tERROR\t" in result.stdout
+                refused += int(error)
                 log.write(f"{time.monotonic()-start:.3f}\t{result.stdout.strip()}\n")
-                for f in (root / "trace").glob("*.tsv"):
+                # These valid stress inputs must reach the last page. A
+                # refusal is not sufficient protection against regressions.
+                if doc.stem in ("h_autofit_tables", "h_autofit_small_many"):
+                    fields = result.stdout.strip().split("\t")
+                    if error or int(fields[1]) < 1 or int(fields[4]) > 96 * 1024**2:
+                        raise SystemExit(f"Table pagination regression in {doc.name}")
+                for f in (root / "trace").glob("*"):
                     f.unlink()
             print(f"{group.name}: {len(files)} inputs finished, {refused} bounded refusals")

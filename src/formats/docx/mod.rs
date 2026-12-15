@@ -109,6 +109,16 @@ pub struct Book {
     totals: bool,
     pub warnings: Arc<[String]>,
 }
+/// Measurements of typeset text, including decorative tab leaders.
+/// Selection and clipboard operations use the source glyphs on `Scene`.
+#[derive(Clone, Copy)]
+pub struct Placement {
+    pub ch: char,
+    pub font_box: Rect,
+    pub line_box: Rect,
+    pub axis: crate::vector::Point,
+    pub size: f32,
+}
 impl Book {
     pub(super) fn waiting(text: &str) -> Self {
         Self {
@@ -221,7 +231,8 @@ impl Book {
             if stop() {
                 return Err("Cancelled");
             }
-            let (page, done) = flow.page(pages.len())?;
+            let (mut page, done) = flow.page(pages.len())?;
+            page.finish();
             work.remaining = work
                 .remaining
                 .checked_sub(page.cost())
@@ -250,6 +261,24 @@ impl Book {
             }
         }
     }
+    /// Record layout during drawing without retaining a second glyph list
+    /// in the editor. The callback is used by the reference comparison.
+    pub fn render_page(
+        &self,
+        page: usize,
+        fonts: &Resolver<'_>,
+        stop: &dyn Fn() -> bool,
+        record: Option<&mut dyn FnMut(Placement)>,
+    ) -> Result<Scene> {
+        let p = self.pages.get(page).ok_or("DOCX page not ready")?;
+        let counts = self.refresh_totals().then(|| {
+            (
+                self.count(),
+                self.pages.iter().filter(|x| x.section == p.section).count(),
+            )
+        });
+        paint::scene(p, counts, fonts, stop, record)
+    }
 }
 impl Source for Book {
     fn count(&self) -> usize {
@@ -260,13 +289,7 @@ impl Source for Book {
         Some(Rect::new(0., 0., p.width, p.height))
     }
     fn render(&self, page: usize, fonts: &Resolver<'_>, stop: &dyn Fn() -> bool) -> Result<Scene> {
-        let p = self.pages.get(page).ok_or("DOCX page not ready")?;
-        let n = if self.totals {
-            self.pages.iter().filter(|x| x.section == p.section).count()
-        } else {
-            0
-        };
-        paint::scene(p, self.count(), n, fonts, stop)
+        self.render_page(page, fonts, stop, None)
     }
     fn name(&self) -> &'static str {
         "DOCX"

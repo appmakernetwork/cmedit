@@ -15,6 +15,15 @@ pub struct Page {
     pub section: usize,
     pub line: usize,
     pub items: Vec<Item>,
+    retained: usize,
+}
+// A vertically merged cell closes after the ordinary cells of its last
+// row. Keep its original transform and borrow its content until then.
+// Never carry a borrowed frame across a column or page checkpoint.
+struct MergedCell<'a> {
+    end: usize,
+    y: f32,
+    items: &'a [Item],
 }
 #[derive(Clone, Copy, PartialEq)]
 pub struct Position {
@@ -54,8 +63,40 @@ impl Page {
         self.items.extend(items.iter().map(|it| it.at(transform)));
         Ok(())
     }
+    /// A page full of repeated table rows can store each distinct run just
+    /// once. Keep the temporary lookup bounded and discard it before
+    /// publishing. Styles and placement still belong to the individual item.
+    pub fn finish(&mut self) {
+        self.items.shrink_to_fit();
+        let mut cost = size_of::<Self>() + self.items.capacity() * size_of::<Item>();
+        let mut runs = HashMap::<_, Arc<[lines::Glyph]>>::new();
+        for item in &mut self.items {
+            let Op::Text(_, run, _) = &mut item.op else {
+                continue;
+            };
+            // Sample the run for lookup. Never use the sample as proof of
+            // equality, and avoid hashing long, unique lines in full.
+            let key = (
+                run.len(),
+                run.first().copied(),
+                run.get(run.len() / 2).copied(),
+                run.last().copied(),
+            );
+            if let Some(shared) = runs.get(&key)
+                && **run == **shared
+            {
+                *run = shared.clone();
+                continue;
+            }
+            cost += std::mem::size_of_val(&**run) + 2 * size_of::<usize>();
+            if runs.len() < 256 {
+                runs.insert(key, run.clone());
+            }
+        }
+        self.retained = cost;
+    }
     pub fn cost(&self) -> usize {
-        size_of::<Self>() + self.items.iter().map(Item::cost).sum::<usize>()
+        self.retained
     }
 }
 pub struct Flow<'a> {
@@ -170,6 +211,7 @@ impl<'a> Flow<'a> {
             section: pos.section,
             line: doc.blocks.get(pos.block).map_or(0, Block::line),
             items: vec![],
+            retained: 0,
         };
         if pos.blank {
             pos.blank = false;
@@ -321,7 +363,7 @@ impl<'a> Flow<'a> {
                 y: y + gap,
                 obstacles: &obstacles,
             };
-            let mut rows = if let Some((i, w, rows)) = self.cached.take()
+            let rows = if let Some((i, w, rows)) = self.cached.take()
                 && i == pos.block
                 && w == width
             {
@@ -438,8 +480,9 @@ impl<'a> Flow<'a> {
                 ));
             }
             y += gap;
+            let mut merged = Vec::<MergedCell>::new();
             for _ in 0..fit.max(1).min(2000 - lines_done) {
-                let row = &mut rows[pos.row];
+                let row = &rows[pos.row];
                 let mut add_notes: Vec<(i32, Line)> = vec![];
                 let mut delta = 0.;
                 for item in &row.ops {
@@ -528,7 +571,23 @@ impl<'a> Flow<'a> {
                         }
                     }
                 } else {
-                    page.add(&row.ops, x, y)?
+                    let mut start = 0;
+                    for slot in row.slots.iter().filter(|s| s.row_span > 1) {
+                        page.add(&row.ops[start..slot.items.start], x, y)?;
+                        merged.push(MergedCell {
+                            end: pos.row + slot.row_span,
+                            y,
+                            items: &row.ops[slot.items.clone()],
+                        });
+                        start = slot.items.end;
+                    }
+                    page.add(&row.ops[start..], x, y)?;
+                    for cell in &merged {
+                        if cell.end <= pos.row + 1 {
+                            page.add(cell.items, x, cell.y)?;
+                        }
+                    }
+                    merged.retain(|c| c.end > pos.row + 1);
                 }
                 y += height.min(available);
                 lines_done += 1;
@@ -548,6 +607,9 @@ impl<'a> Flow<'a> {
                     pos.natural = false;
                     break;
                 }
+            }
+            for cell in merged {
+                page.add(cell.items, x, cell.y)?;
             }
             if pos.row >= rows.len() {
                 after_prev = after(b);
