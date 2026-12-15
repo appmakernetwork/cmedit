@@ -119,7 +119,7 @@ fn format(t: &mut Checks) {
     // Unsigned units clamp negative inputs at the representation boundary.
     t.eq(
         7544,
-        [0, 1023, (-5i32).max(0) as u64].map(bytes),
+        [0_i32, 1023, -5].map(|v| bytes(v.max(0) as u64)),
         ["0 B", "1023 B", "0 B"],
     );
     t.eq(7545, bytes(18 * 1024), "18 KiB");
@@ -650,15 +650,11 @@ impl Curve {
         (mb * M as f64).round_ties_even() as u64
     }
 }
+type Sim<'a> = (u32, &'a str, String, u64, u64, Curve, f64, u32, u8);
 fn sample_stats() -> Stats {
     use Curve::*;
     let mut s = born();
-    let mut run = |ms,
-                   span,
-                   line,
-                   cmd: &str,
-                   exit: Option<i32>,
-                   sim: Vec<(u32, &str, String, u64, u64, Curve, f64, u32, u8)>| {
+    let mut run = |ms, span, line, cmd: &str, exit: Option<i32>, sim: Vec<Sim<'_>>| {
         start(&mut s, ms, line, cmd);
         for tau in [0, 50, 150, 350, 750]
             .into_iter()

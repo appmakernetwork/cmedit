@@ -144,9 +144,10 @@ impl Checks {
                 fields.next().unwrap(),
             );
             let case = self.results[i].as_ref();
-            // The Linux suite includes eight POSIX shm checks. A different
-            // platform uses a temporary file and cannot run those predicates.
-            let linux_only = !cfg!(target_os = "linux") && (5462..=5469).contains(&id);
+            // This inventory comes from the Linux build. Shared memory, Unix
+            // sockets, shell integration and /proc checks run on that host.
+            let linux_only =
+                !cfg!(target_os = "linux") && matches!(id,5462..=5469|6796..=6830|7677..=7699);
             let module = if linux_only {
                 old
             } else {
@@ -163,8 +164,9 @@ impl Checks {
                 }
             }
             let diff = case.and_then(|r| r.difference.as_deref());
-            let issue = known[i].map_or("", |(note, _)| note);
-            let status = match (case, diff, known[i]) {
+            let exception = if linux_only { None } else { known[i] };
+            let issue = exception.map_or("", |(note, _)| note);
+            let status = match (case, diff, exception) {
                 (None, _, None) => "pending",
                 (Some(_), None, None) => {
                     passed += 1;
@@ -237,6 +239,8 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    #[cfg(target_os = "linux")]
+    crate::platform::control::original_shell::run(&mut t);
     control::run(&mut t);
     crate::terminal::original_stats::run(&mut t);
     crate::app::original_terminal_io::run(&mut t);

@@ -6819,13 +6819,13 @@ id	source	rust	assertion
 6818	test/PtySpec.hs	-	pty: PSKill yields 128 + SIGKILL (137)
 6819	test/PtySpec.hs	-	pty: 128 KiB ptyWrite arrives intact
 6820	test/PtySpec.hs	-	pty: 4 MB cat arrives complete with slow reader
-6821	test/PtySpec.hs	-	ctl: socket file mode is 0600
-6822	test/PtySpec.hs	-	ctl: server received client bytes
-6823	test/PtySpec.hs	-	ctl: client received server reply
-6824	test/PtySpec.hs	-	ctl: ctlListen refuses live socket
-6825	test/PtySpec.hs	-	ctl: ctlCloseServer unlinks socket file
-6826	test/PtySpec.hs	-	ctl: ctlConnect to missing socket returns Left
-6827	test/PtySpec.hs	-	ctl: ctlListen refuses existing regular file without unlinking it
+6821	test/PtySpec.hs	shell	ctl: socket file mode is 0600
+6822	test/PtySpec.hs	shell	ctl: server received client bytes
+6823	test/PtySpec.hs	shell	ctl: client received server reply
+6824	test/PtySpec.hs	shell	ctl: ctlListen refuses live socket
+6825	test/PtySpec.hs	shell	ctl: ctlCloseServer unlinks socket file
+6826	test/PtySpec.hs	shell	ctl: ctlConnect to missing socket returns Left
+6827	test/PtySpec.hs	shell	ctl: ctlListen refuses existing regular file without unlinking it
 6828	test/PtySpec.hs	-	procstat: sampleTree finds shell and sleep child with sane RSS
 6829	test/PtySpec.hs	-	procstat: sampleTreeScan fallback finds shell and sleep child
 6830	test/PtySpec.hs	-	procstat: sampleTree on missing pid returns empty list
@@ -7675,29 +7675,29 @@ id	source	rust	assertion
 7674	test/TermStatsSpec.hs	stats	csv: one row per finished command, oldest first
 7675	test/TermStatsSpec.hs	stats	csv: the running command is not in it
 7676	test/TermStatsSpec.hs	stats	csv: an unknown exit status is an empty field
-7677	test/TermStatsSpec.hs	-	shellKind: by file name, a login dash ignored
-7678	test/TermStatsSpec.hs	-	no integration for other shells
-7679	test/TermStatsSpec.hs	-	bash: --rcfile on the file it writes
-7680	test/TermStatsSpec.hs	-	every integration sets CMEDIT_TERM=1
-7681	test/TermStatsSpec.hs	-	zsh: ZDOTDIR points at its directory, the original is kept
-7682	test/TermStatsSpec.hs	-	zsh: no original ZDOTDIR, none invented
-7683	test/TermStatsSpec.hs	-	zsh: the four startup files, each reading the user's own
-7684	test/TermStatsSpec.hs	-	fish: its directory leads XDG_DATA_DIRS
-7685	test/TermStatsSpec.hs	-	fish: an unset XDG_DATA_DIRS gets the default and is unset again
-7686	test/TermStatsSpec.hs	-	the snippets send the marks with BEL terminators
-7687	test/TermStatsSpec.hs	-	the snippets are plain ASCII
-7688	test/TermStatsSpec.hs	-	bash -n accepts bashrc
-7689	test/TermStatsSpec.hs	-	bash: C, then D;0, then D;1
-7690	test/TermStatsSpec.hs	-	bash: the command line before C, with the nonce
-7691	test/TermStatsSpec.hs	-	bash: the nonce is gone from the environment children see
-7692	test/TermStatsSpec.hs	-	bash: sourced again, the nonce is kept
-7693	test/TermStatsSpec.hs	-	bash: the command line is escaped as VS Code does
-7694	test/TermStatsSpec.hs	-	bash: the prompt is wrapped in A and B
-7695	test/TermStatsSpec.hs	-	bash: OSC 7 with the cwd, percent-encoded
-7696	test/TermStatsSpec.hs	-	bash: the user's .bashrc ran first and CMEDIT_TERM is set
-7697	test/TermStatsSpec.hs	-	bash: the user's PROMPT_COMMAND still runs and sees the status
-7698	test/TermStatsSpec.hs	-	bash: an empty line sends no C and no D
-7699	test/TermStatsSpec.hs	-	bash: sourced twice, the hooks still run once per prompt
+7677	test/TermStatsSpec.hs	shell	shellKind: by file name, a login dash ignored
+7678	test/TermStatsSpec.hs	shell	no integration for other shells
+7679	test/TermStatsSpec.hs	shell	bash: --rcfile on the file it writes
+7680	test/TermStatsSpec.hs	shell	every integration sets CMEDIT_TERM=1
+7681	test/TermStatsSpec.hs	shell	zsh: ZDOTDIR points at its directory, the original is kept
+7682	test/TermStatsSpec.hs	shell	zsh: no original ZDOTDIR, none invented
+7683	test/TermStatsSpec.hs	shell	zsh: the four startup files, each reading the user's own
+7684	test/TermStatsSpec.hs	shell	fish: its directory leads XDG_DATA_DIRS
+7685	test/TermStatsSpec.hs	shell	fish: an unset XDG_DATA_DIRS gets the default and is unset again
+7686	test/TermStatsSpec.hs	shell	the snippets send the marks with BEL terminators
+7687	test/TermStatsSpec.hs	shell	the snippets are plain ASCII
+7688	test/TermStatsSpec.hs	shell	bash -n accepts bashrc
+7689	test/TermStatsSpec.hs	shell	bash: C, then D;0, then D;1
+7690	test/TermStatsSpec.hs	shell	bash: the command line before C, with the nonce
+7691	test/TermStatsSpec.hs	shell	bash: the nonce is gone from the environment children see
+7692	test/TermStatsSpec.hs	shell	bash: sourced again, the nonce is kept
+7693	test/TermStatsSpec.hs	shell	bash: the command line is escaped as VS Code does
+7694	test/TermStatsSpec.hs	shell	bash: the prompt is wrapped in A and B
+7695	test/TermStatsSpec.hs	shell	bash: OSC 7 with the cwd, percent-encoded
+7696	test/TermStatsSpec.hs	shell	bash: the user's .bashrc ran first and CMEDIT_TERM is set
+7697	test/TermStatsSpec.hs	shell	bash: the user's PROMPT_COMMAND still runs and sees the status
+7698	test/TermStatsSpec.hs	shell	bash: an empty line sends no C and no D
+7699	test/TermStatsSpec.hs	shell	bash: sourced twice, the hooks still run once per prompt
 7700	test/TermStatsSpec.hs	control	requests round-trip
 7701	test/TermStatsSpec.hs	control	responses round-trip
 7702	test/TermStatsSpec.hs	control	maxCtlFrame is 16 MiB and 8 KiB

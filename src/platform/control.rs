@@ -148,6 +148,50 @@ pub struct Server {
     dir: Directory,
     more: bool,
 }
+fn configure_shell(
+    cmd: &mut Command,
+    shell: &Path,
+    dir: &Path,
+    nonce: &str,
+    lookup: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Option<()> {
+    if shell.as_os_str().as_encoded_bytes().ends_with(b"/") {
+        return None;
+    }
+    match shell.file_name()?.to_str()?.trim_start_matches('-') {
+        "bash" => {
+            cmd.arg("--rcfile").arg(dir.join("bashrc"));
+        }
+        "zsh" => {
+            if let Some(zd) = lookup("ZDOTDIR") {
+                cmd.env("CMEDIT_ORIG_ZDOTDIR", zd);
+            }
+            cmd.env("ZDOTDIR", dir.join("zsh"));
+        }
+        "fish" => {
+            let data = lookup("XDG_DATA_DIRS")
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| {
+                    cmd.env("CMEDIT_FISH_XDG_UNSET", "1");
+                    "/usr/local/share:/usr/share".into()
+                });
+            let ours = dir.join("fish");
+            let paths =
+                env::join_paths(std::iter::once(ours.clone()).chain(env::split_paths(&data)))
+                    .ok()?;
+            cmd.env("CMEDIT_FISH_XDG", ours).env("XDG_DATA_DIRS", paths);
+        }
+        _ => return None,
+    }
+    cmd.env("CMEDIT_NONCE", nonce).env("CMEDIT_TERM", "1");
+    Some(())
+}
+fn listen(path: &Path) -> io::Result<UnixListener> {
+    let listener = UnixListener::bind(path)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    listener.set_nonblocking(true)?;
+    Ok(listener)
+}
 impl Server {
     pub fn open(cache: Option<PathBuf>) -> io::Result<Self> {
         let dir = env::var_os("XDG_RUNTIME_DIR")
@@ -157,9 +201,7 @@ impl Server {
             .ok_or_else(|| io::Error::other("No private runtime directory"))?;
         let dir = Directory::create(&dir)?;
         let path = dir.0.join("ctl");
-        let listener = UnixListener::bind(&path)?;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
-        listener.set_nonblocking(true)?;
+        let listener = listen(&path)?;
         Ok(Self {
             listener,
             dir,
@@ -169,33 +211,7 @@ impl Server {
     }
     pub fn integration(&self, cmd: &mut Command, shell: &Path) -> Option<String> {
         let nonce = random(16).ok()?;
-        let dir = &self.dir.0;
-        match shell.file_name()?.to_str()?.trim_start_matches('-') {
-            "bash" => {
-                cmd.arg("--rcfile").arg(dir.join("bashrc"));
-            }
-            "zsh" => {
-                if let Some(zd) = env::var_os("ZDOTDIR") {
-                    cmd.env("CMEDIT_ORIG_ZDOTDIR", zd);
-                }
-                cmd.env("ZDOTDIR", dir.join("zsh"));
-            }
-            "fish" => {
-                let data = env::var_os("XDG_DATA_DIRS")
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| {
-                        cmd.env("CMEDIT_FISH_XDG_UNSET", "1");
-                        "/usr/local/share:/usr/share".into()
-                    });
-                let ours = dir.join("fish");
-                let paths =
-                    env::join_paths(std::iter::once(ours.clone()).chain(env::split_paths(&data)))
-                        .ok()?;
-                cmd.env("CMEDIT_FISH_XDG", ours).env("XDG_DATA_DIRS", paths);
-            }
-            _ => return None,
-        }
-        cmd.env("CMEDIT_NONCE", &nonce).env("CMEDIT_TERM", "1");
+        configure_shell(cmd, shell, &self.dir.0, &nonce, |key| env::var_os(key))?;
         Some(nonce)
     }
     pub fn configure(&self, cmd: &mut Command) {
@@ -392,3 +408,7 @@ pub fn client() -> Result<bool, String> {
     }
     Ok(true)
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../tests/original/shell.rs"]
+pub(crate) mod original_shell;
