@@ -19,6 +19,7 @@ impl Editor {
         if i >= self.docs.len() || i == self.active {
             return;
         }
+        self.panel.visible = false;
         self.doc_mut().commit_table_edit();
         self.doc_mut().park_photo();
         self.dismiss_folder_panels();
@@ -73,6 +74,7 @@ impl Editor {
         self.install(doc, true)
     }
     pub(crate) fn install(&mut self, mut doc: Document, try_table: bool) {
+        self.panel.visible = false;
         if let Some(path) = &doc.path {
             self.remember_file(path)
         }

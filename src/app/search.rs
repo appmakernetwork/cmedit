@@ -20,6 +20,10 @@ use std::{
     sync::mpsc::SyncSender,
 };
 
+#[cfg(test)]
+#[path = "../../tests/original/workspace.rs"]
+pub(crate) mod original;
+
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 const PER_FILE: usize = 2000;
 const TOTAL: usize = 20_000;
@@ -281,7 +285,12 @@ pub(super) fn start(e: &Editor, query: Query, worker: &mut Worker<Event>) {
         let matcher = match query.compile() {
             Ok(p) => p,
             Err(msg) => {
-                let _ = tx.send(Event::Error(msg.into()));
+                let message = if query.regex && !query.term.is_empty() {
+                    format!("Invalid regex: {msg}")
+                } else {
+                    msg.into()
+                };
+                let _ = tx.send(Event::Error(message));
                 return;
             }
         };

@@ -156,6 +156,7 @@ impl Editor {
                 return Some(vec![]);
             }
             _ if !self.panel.visible => return None,
+            Key::Esc if self.explorer.focused => return None,
             Key::Ctrl('p' | 's' | 'q' | 'b')
             | Key::CtrlShift('p')
             | Key::Function(1 | 10, _)
@@ -276,6 +277,10 @@ impl Editor {
                     p.fields[p.focus].set_position(0, pos);
                 } else if m.y > p.header() {
                     let i = p.top + m.y - p.header() - 1;
+                    if i >= p.rows.len() {
+                        p.visible = false;
+                        return Some(vec![]);
+                    }
                     return Some(self.open_hit(i));
                 }
             }

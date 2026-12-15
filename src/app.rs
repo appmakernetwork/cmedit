@@ -23,6 +23,8 @@ use loader::Target as Destination;
 #[cfg(test)]
 #[path = "../tests/original/reload.rs"]
 pub(crate) mod original_reload;
+#[cfg(test)]
+pub(crate) use search::original as original_workspace;
 mod pagination;
 mod photo;
 mod picture;

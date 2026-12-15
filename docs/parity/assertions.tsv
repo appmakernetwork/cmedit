@@ -3042,11 +3042,11 @@ id	source	rust	assertion
 3041	test/Spec.hs	search	lineMatches non-overlapping
 3042	test/Spec.hs	search	lineMatches whole-word retries overlap
 3043	test/Spec.hs	search	lineMatches is linear on a huge single line
-3044	test/Spec.hs	-	fileMatches lines
-3045	test/Spec.hs	-	fileMatches count
-3046	test/Spec.hs	-	fileMatches not truncated
-3047	test/Spec.hs	-	fileMatches empty term
-3048	test/Spec.hs	-	fileMatches multiline term ignored
+3044	test/Spec.hs	workspace	fileMatches lines
+3045	test/Spec.hs	workspace	fileMatches count
+3046	test/Spec.hs	workspace	fileMatches not truncated
+3047	test/Spec.hs	workspace	fileMatches empty term
+3048	test/Spec.hs	workspace	fileMatches multiline term ignored
 3049	test/Spec.hs	definitions	py def
 3050	test/Spec.hs	definitions	py async def
 3051	test/Spec.hs	definitions	py class
@@ -3110,72 +3110,72 @@ id	source	rust	assertion
 3109	test/Spec.hs	globs	binaryExtension keeps source files
 3110	test/Spec.hs	globs	binaryExtension keeps extensionless files
 3111	test/Spec.hs	globs	binaryExtension keeps dotfiles
-3112	test/Spec.hs	-	Ctrl+Shift+F opens the search view
-3113	test/Spec.hs	-	search panel state exists
-3114	test/Spec.hs	-	Enter starts one search
-3115	test/Spec.hs	-	search marked running
-3116	test/Spec.hs	-	find term captured
-3117	test/Spec.hs	-	open-doc seed finds the file
-3118	test/Spec.hs	-	open-doc seed match count
-3119	test/Spec.hs	-	streamed result inserted
-3120	test/Spec.hs	-	search done clears running
-3121	test/Spec.hs	-	done message summarises
-3122	test/Spec.hs	-	stale gen dropped
-3123	test/Spec.hs	-	changing a query blocks replacement of old paths
-3124	test/Spec.hs	-	clearing a running search stops the worker and rejects its late hits
-3125	test/Spec.hs	-	streaming results cannot be replaced mid-walk
-3126	test/Spec.hs	-	editing only replacement text keeps results valid
-3127	test/Spec.hs	-	Escape from Quick Open restores the search panel
-3128	test/Spec.hs	-	F7 returns to the selected result
-3129	test/Spec.hs	-	F11 wraps to the visible match
-3130	test/Spec.hs	-	Enter on a match opens its file
-3131	test/Spec.hs	-	opening a match records a pending jump
-3132	test/Spec.hs	-	pending jump lands on the match line
-3133	test/Spec.hs	-	pending jump cleared
-3134	test/Spec.hs	-	pending jump selects the match
-3135	test/Spec.hs	-	open doc replaced in buffer
-3136	test/Spec.hs	-	active doc marked modified after replace
-3137	test/Spec.hs	-	workspace replace is undoable
-3138	test/Spec.hs	-	closed file staged (opened) for replace
-3139	test/Spec.hs	-	staged replace carries open count
-3140	test/Spec.hs	-	per-file replace edits the selected open file
-3141	test/Spec.hs	-	per-file replace leaves other files alone (no closed paths here)
-3142	test/Spec.hs	-	Tab from Replace field lands on the Replace All button
-3143	test/Spec.hs	-	Enter on the focused button runs Replace All
-3144	test/Spec.hs	-	Space on the focused button runs Replace All
-3145	test/Spec.hs	-	no Replace All button when replace is hidden
-3146	test/Spec.hs	-	Ctrl+Shift+H shows the replace row
-3147	test/Spec.hs	-	Ctrl+Shift+F hides the replace row
-3148	test/Spec.hs	-	search view is up before opening a file
-3149	test/Spec.hs	-	opening a new file dismisses the search view
-3150	test/Spec.hs	-	opening a new file focuses the editor
-3151	test/Spec.hs	-	switching to an open file dismisses the search view
-3152	test/Spec.hs	-	Esc in the explorer refocuses the visible search view
-3153	test/Spec.hs	-	which stays drawn
-3154	test/Spec.hs	-	Esc in the explorer returns to the editor when no search is up
-3155	test/Spec.hs	-	click on the empty results area closes the search view
-3156	test/Spec.hs	-	and returns focus to the editor
-3157	test/Spec.hs	-	big replace defers (no immediate on-disk effect)
-3158	test/Spec.hs	-	big replace opens a confirm dialog
-3159	test/Spec.hs	-	confirming stages all 11 files
+3112	test/Spec.hs	workspace	Ctrl+Shift+F opens the search view
+3113	test/Spec.hs	workspace	search panel state exists
+3114	test/Spec.hs	workspace	Enter starts one search
+3115	test/Spec.hs	workspace	search marked running
+3116	test/Spec.hs	workspace	find term captured
+3117	test/Spec.hs	workspace	open-doc seed finds the file
+3118	test/Spec.hs	workspace	open-doc seed match count
+3119	test/Spec.hs	workspace	streamed result inserted
+3120	test/Spec.hs	workspace	search done clears running
+3121	test/Spec.hs	workspace	done message summarises
+3122	test/Spec.hs	workspace	stale gen dropped
+3123	test/Spec.hs	workspace	changing a query blocks replacement of old paths
+3124	test/Spec.hs	workspace	clearing a running search stops the worker and rejects its late hits
+3125	test/Spec.hs	workspace	streaming results cannot be replaced mid-walk
+3126	test/Spec.hs	workspace	editing only replacement text keeps results valid
+3127	test/Spec.hs	workspace	Escape from Quick Open restores the search panel
+3128	test/Spec.hs	workspace	F7 returns to the selected result
+3129	test/Spec.hs	workspace	F11 wraps to the visible match
+3130	test/Spec.hs	workspace	Enter on a match opens its file
+3131	test/Spec.hs	workspace	opening a match records a pending jump
+3132	test/Spec.hs	workspace	pending jump lands on the match line
+3133	test/Spec.hs	workspace	pending jump cleared
+3134	test/Spec.hs	workspace	pending jump selects the match
+3135	test/Spec.hs	workspace	open doc replaced in buffer
+3136	test/Spec.hs	workspace	active doc marked modified after replace
+3137	test/Spec.hs	workspace	workspace replace is undoable
+3138	test/Spec.hs	workspace	closed file staged (opened) for replace
+3139	test/Spec.hs	workspace	staged replace carries open count
+3140	test/Spec.hs	workspace	per-file replace edits the selected open file
+3141	test/Spec.hs	workspace	per-file replace leaves other files alone (no closed paths here)
+3142	test/Spec.hs	workspace	Tab from Replace field lands on the Replace All button
+3143	test/Spec.hs	workspace	Enter on the focused button runs Replace All
+3144	test/Spec.hs	workspace	Space on the focused button runs Replace All
+3145	test/Spec.hs	workspace	no Replace All button when replace is hidden
+3146	test/Spec.hs	workspace	Ctrl+Shift+H shows the replace row
+3147	test/Spec.hs	workspace	Ctrl+Shift+F hides the replace row
+3148	test/Spec.hs	workspace	search view is up before opening a file
+3149	test/Spec.hs	workspace	opening a new file dismisses the search view
+3150	test/Spec.hs	workspace	opening a new file focuses the editor
+3151	test/Spec.hs	workspace	switching to an open file dismisses the search view
+3152	test/Spec.hs	workspace	Esc in the explorer refocuses the visible search view
+3153	test/Spec.hs	workspace	which stays drawn
+3154	test/Spec.hs	workspace	Esc in the explorer returns to the editor when no search is up
+3155	test/Spec.hs	workspace	click on the empty results area closes the search view
+3156	test/Spec.hs	workspace	and returns focus to the editor
+3157	test/Spec.hs	workspace	big replace defers (no immediate on-disk effect)
+3158	test/Spec.hs	workspace	big replace opens a confirm dialog
+3159	test/Spec.hs	workspace	confirming stages all 11 files
 3160	test/Spec.hs	-	very large replace (>50 files) writes to disk, not staged
-3161	test/Spec.hs	-	addStagedDoc replacement count
-3162	test/Spec.hs	-	staged doc is added and modified
-3163	test/Spec.hs	-	staged doc has the replacement
-3164	test/Spec.hs	-	Save All clears the staged doc's modified flag
-3165	test/Spec.hs	-	modifiedDocsToSave lists dirty titled docs
-3166	test/Spec.hs	-	a staged .csv replace starts modified with no table view
-3167	test/Spec.hs	-	the table view of a staged replace is itself modified
-3168	test/Spec.hs	-	a staged .csv replace stays modified across a no-op undo
-3169	test/Spec.hs	-	a staged .csv replace keeps its journal across a no-op undo
-3170	test/Spec.hs	-	parked CSV serialises the current grid
-3171	test/Spec.hs	-	workspace search uses the same parked grid
-3172	test/Spec.hs	-	successful Save All resets the grid baseline and undo dirties it
-3173	test/Spec.hs	-	background Save All leaves edits made after dispatch dirty
-3174	test/Spec.hs	-	late completion preserves newer edits in a parked table
-3175	test/Spec.hs	-	second save cannot overtake a background write
-3176	test/Spec.hs	-	failure during bulk quit leaves dirty files open
-3177	test/Spec.hs	-	a clean .csv in the table view is not modified
+3161	test/Spec.hs	workspace	addStagedDoc replacement count
+3162	test/Spec.hs	workspace	staged doc is added and modified
+3163	test/Spec.hs	workspace	staged doc has the replacement
+3164	test/Spec.hs	workspace	Save All clears the staged doc's modified flag
+3165	test/Spec.hs	workspace	modifiedDocsToSave lists dirty titled docs
+3166	test/Spec.hs	workspace	a staged .csv replace starts modified with no table view
+3167	test/Spec.hs	workspace	the table view of a staged replace is itself modified
+3168	test/Spec.hs	workspace	a staged .csv replace stays modified across a no-op undo
+3169	test/Spec.hs	workspace	a staged .csv replace keeps its journal across a no-op undo
+3170	test/Spec.hs	workspace	parked CSV serialises the current grid
+3171	test/Spec.hs	workspace	workspace search uses the same parked grid
+3172	test/Spec.hs	workspace	successful Save All resets the grid baseline and undo dirties it
+3173	test/Spec.hs	workspace	background Save All leaves edits made after dispatch dirty
+3174	test/Spec.hs	workspace	late completion preserves newer edits in a parked table
+3175	test/Spec.hs	workspace	second save cannot overtake a background write
+3176	test/Spec.hs	workspace	failure during bulk quit leaves dirty files open
+3177	test/Spec.hs	workspace	a clean .csv in the table view is not modified
 3178	test/Spec.hs	-	warning dialog present
 3179	test/Spec.hs	-	single-button dialog dismissed by outside click
 3180	test/Spec.hs	-	multi-button confirm present
@@ -3218,13 +3218,13 @@ id	source	rust	assertion
 3217	test/Spec.hs	search	rx capture in repetition keeps last
 3218	test/Spec.hs	search	rx replace grp
 3219	test/Spec.hs	search	rx replace all
-3220	test/Spec.hs	-	regex fileMatchesM lines
-3221	test/Spec.hs	-	regex fileMatchesM count
+3220	test/Spec.hs	workspace	regex fileMatchesM lines
+3221	test/Spec.hs	workspace	regex fileMatchesM count
 3222	test/Spec.hs	search	regex whole-text replace
-3223	test/Spec.hs	-	regex toggle set
-3224	test/Spec.hs	-	regex search dispatched with regex flag
-3225	test/Spec.hs	-	regex seed finds identifiers
-3226	test/Spec.hs	-	bad regex reported
+3223	test/Spec.hs	workspace	regex toggle set
+3224	test/Spec.hs	workspace	regex search dispatched with regex flag
+3225	test/Spec.hs	workspace	regex seed finds identifiers
+3226	test/Spec.hs	workspace	bad regex reported
 3227	test/Spec.hs	-	8 unsaved files -> per-file prompt
 3228	test/Spec.hs	-	9 unsaved files -> single bulk prompt
 3229	test/Spec.hs	-	bulk quit dialog reports the count
@@ -3238,8 +3238,8 @@ id	source	rust	assertion
 3237	test/Spec.hs	-	Save All prompt emits no effect yet
 3238	test/Spec.hs	-	confirming Save All emits the batch save
 3239	test/Spec.hs	-	cancelling Save All writes nothing
-3240	test/Spec.hs	-	F4 opens Find in Files
-3241	test/Spec.hs	-	F6 opens Replace in Files
+3240	test/Spec.hs	workspace	F4 opens Find in Files
+3241	test/Spec.hs	workspace	F6 opens Replace in Files
 3242	test/Spec.hs	-	image view hides in-file Find/Replace/GoTo
 3243	test/Spec.hs	-	image view keeps Find/Replace in Files
 3244	test/Spec.hs	-	image view Find menu has no dangling separators

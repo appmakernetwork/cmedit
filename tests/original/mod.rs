@@ -238,6 +238,7 @@ fn reference_assertions() {
     input::run(&mut t);
     files::run(&mut t);
     crate::app::original_reload::run(&mut t);
+    crate::app::original_workspace::run(&mut t);
     crate::app::original_definitions::run(&mut t);
     crate::formats::office::original_formula::run(&mut t);
     buffer::run(&mut t);
