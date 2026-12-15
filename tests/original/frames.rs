@@ -736,3 +736,10 @@ pub(crate) fn tiles(e: &Editor) -> Vec<(usize, bool, crate::dialog::Rect)> {
 pub(crate) fn popup(e: &Editor) -> bool {
     super::folder_menu::plan(e).is_some()
 }
+
+pub(crate) fn has_placement(r: &Renderer) -> bool {
+    r.placement.is_some()
+}
+pub(crate) fn strip_active(e: &Editor) -> bool {
+    super::pages::strip(e).is_some()
+}

@@ -208,6 +208,11 @@ pub struct Geometry {
     top: f32,
 }
 impl Geometry {
+    #[cfg(test)]
+    pub(crate) fn viewport(&self) -> (Point, Point) {
+        (Point::new(self.left, self.top), self.size)
+    }
+
     pub fn target(&self, pixels: bool) -> Target {
         let Grid { w, h, cw, ch } = self.grid;
         let (nx, ny) = if pixels { (cw, ch) } else { (1, 2) };

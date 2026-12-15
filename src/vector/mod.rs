@@ -256,9 +256,16 @@ impl Scene {
     /// Count shared data again on each visit, stopping at the admission
     /// limit. Walk on the producer thread, never on the input/render loop.
     pub fn retained_bytes(&self) -> usize {
+        self.measure_with(|group| &group.children)
+    }
+
+    // The same traversal can exercise a back-edge under test without
+    // constructing a strong Arc cycle or using unsafe code.
+    fn measure_with<'a>(&'a self, children: impl Fn(&'a Group) -> &'a [Node] + Copy) -> usize {
         const LIMIT: usize = 128 * 1024 * 1024;
-        fn nodes(
-            items: &[Node],
+        fn nodes<'a>(
+            items: &'a [Node],
+            children: impl Fn(&'a Group) -> &'a [Node] + Copy,
             depth: u8,
             total: &mut usize,
             fonts: &mut std::collections::HashSet<usize>,
@@ -295,17 +302,19 @@ impl Scene {
                             Brush::Gradient(g) => {
                                 *total += size_of::<Gradient>() + g.stops.len() * 8
                             }
-                            Brush::Pattern { items, .. } => nodes(items, depth + 1, total, fonts),
+                            Brush::Pattern { items, .. } => {
+                                nodes(items, children, depth + 1, total, fonts)
+                            }
                         }
                     }
                     Kind::Group(g) => {
                         *total += g.filters.len() * 1152;
-                        nodes(&g.children, depth + 1, total, fonts);
+                        nodes(children(g), children, depth + 1, total, fonts);
                         if let Some(clip) = &g.clip {
-                            nodes(clip, depth + 1, total, fonts)
+                            nodes(clip, children, depth + 1, total, fonts)
                         }
                         if let Some((mask, _)) = &g.mask {
-                            nodes(mask, depth + 1, total, fonts)
+                            nodes(mask, children, depth + 1, total, fonts)
                         }
                     }
                 }
@@ -318,7 +327,13 @@ impl Scene {
                 return LIMIT;
             }
         }
-        nodes(&self.nodes, 0, &mut total, &mut Default::default());
+        nodes(
+            &self.nodes,
+            children,
+            0,
+            &mut total,
+            &mut Default::default(),
+        );
         total.min(LIMIT)
     }
 }
@@ -326,3 +341,7 @@ impl Scene {
 #[cfg(test)]
 #[path = "../../tests/original/raster.rs"]
 pub(crate) mod original_raster;
+
+#[cfg(test)]
+#[path = "../../tests/original/pdf_sharing.rs"]
+pub(crate) mod original_pdf_sharing;

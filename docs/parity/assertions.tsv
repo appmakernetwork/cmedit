@@ -4889,121 +4889,121 @@ id	source	rust	assertion
 4888	test/SvgViewSpec.hs	svg_retention	cost: dash expansion counts, so a dash-heavy scene is a background job
 4889	test/SvgViewSpec.hs	svg_retention	sync: a cheap-looking but heavy scene is drawn truncated and redone by the job Just (15007,True)
 4890	test/SvgViewSpec.hs	svg_retention	svg: typing in the source asks for no parse
-4891	test/PdfViewSpec.hs	-	pdf: the fixture parses into five pages
-4892	test/PdfViewSpec.hs	-	pdf-view auto, no pixels: opens in reflow
-4893	test/PdfViewSpec.hs	-	pdf-view auto, no pixels: waits for caps
-4894	test/PdfViewSpec.hs	-	pdf-view auto with pixels: opens in the page view
-4895	test/PdfViewSpec.hs	-	pdf-view = page opens pages without pixels
-4896	test/PdfViewSpec.hs	-	pdf-view = reflow opens reflow with pixels
-4897	test/PdfViewSpec.hs	-	caps arriving switch auto to the page view
-4898	test/PdfViewSpec.hs	-	... once: the pending flag is spent
-4899	test/PdfViewSpec.hs	-	a second caps reply never switches again
-4900	test/PdfViewSpec.hs	-	Alt+T toggles reflow and page
-4901	test/PdfViewSpec.hs	-	a manual reflow is not overridden by caps
-4902	test/PdfViewSpec.hs	-	caps without pixels change nothing
-4903	test/PdfViewSpec.hs	-	caps arriving switch an inactive auto PDF too
-4904	test/PdfViewSpec.hs	-	pdf-view = reflow parses
-4905	test/PdfViewSpec.hs	-	pdf-view = page parses
-4906	test/PdfViewSpec.hs	-	pdf-view rejects other values
-4907	test/PdfViewSpec.hs	-	pdf-view defaults to auto
-4908	test/PdfViewSpec.hs	-	pdf-view round-trips through the writer
-4909	test/PdfViewSpec.hs	-	pdf-view is in the --help key list
-4910	test/PdfViewSpec.hs	-	the Settings row sets pdf-view
-4911	test/PdfViewSpec.hs	-	the page view survives a document switch
-4912	test/PdfViewSpec.hs	-	an inactive PDF keeps no page scenes
-4913	test/PdfViewSpec.hs	-	a document switched back to re-asks for its page
-4914	test/PdfViewSpec.hs	-	page view starts on page 1
-4915	test/PdfViewSpec.hs	-	PgDn turns the page
-4916	test/PdfViewSpec.hs	-	PgUp at the first page stays
-4917	test/PdfViewSpec.hs	-	End goes to the last page
-4918	test/PdfViewSpec.hs	-	PgDn at the last page stays
-4919	test/PdfViewSpec.hs	-	Home goes back to the first
-4920	test/PdfViewSpec.hs	-	Space and ] turn forward, [ back
-4921	test/PdfViewSpec.hs	-	at the fit the arrows turn pages
-4922	test/PdfViewSpec.hs	-	Go To page 4
-4923	test/PdfViewSpec.hs	-	Go To page clamps
-4924	test/PdfViewSpec.hs	-	reflow -> page lands on the reflow view's page (Just 3)
-4925	test/PdfViewSpec.hs	-	page -> reflow lands on that page (Just 4,4,Just 36)
-4926	test/PdfViewSpec.hs	-	the page view's scrollbar measures pages
-4927	test/PdfViewSpec.hs	-	a click on the scrollbar turns to that page (4)
-4928	test/PdfViewSpec.hs	-	the page view asks for its first page
-4929	test/PdfViewSpec.hs	-	the stub scene is installed
-4930	test/PdfViewSpec.hs	-	the scene is the page's size
-4931	test/PdfViewSpec.hs	-	no more is asked once it is in
-4932	test/PdfViewSpec.hs	-	the stub draws paper white first
-4933	test/PdfViewSpec.hs	-	a result for another opening is dropped
-4934	test/PdfViewSpec.hs	-	a result for another document is dropped
-4935	test/PdfViewSpec.hs	-	a result for a far page is dropped
-4936	test/PdfViewSpec.hs	-	re-opening gives a new epoch
-4937	test/PdfViewSpec.hs	-	prefetch asks for the next page once the current is settled
-4938	test/PdfViewSpec.hs	-	no prefetch before the current page is in
-4939	test/PdfViewSpec.hs	-	a prefetched neighbour goes into the cache
-4940	test/PdfViewSpec.hs	-	with the next page cached, page 1 has nothing more to prefetch
-4941	test/PdfViewSpec.hs	-	turning to a prefetched page installs it at once
-4942	test/PdfViewSpec.hs	-	the page left behind is cached
-4943	test/PdfViewSpec.hs	-	from page 2 the prefetch is page 3
-4944	test/PdfViewSpec.hs	-	the page cache keeps only the neighbours
-4945	test/PdfViewSpec.hs	-	a long jump leaves no stale neighbours
-4946	test/PdfViewSpec.hs	-	Ctrl+C in the page view copies nothing
-4947	test/PdfViewSpec.hs	-	... and says where copying works
-4948	test/PdfViewSpec.hs	-	Ctrl+F in the page view goes to reflow and opens Find
-4949	test/PdfViewSpec.hs	-	... on the same page
-4950	test/PdfViewSpec.hs	-	typing in the page view edits nothing
-4951	test/PdfViewSpec.hs	-	View menu offers the page view for a PDF
-4952	test/PdfViewSpec.hs	-	... relabelled while the pages show
-4953	test/PdfViewSpec.hs	-	... and not for a text file
-4954	test/PdfViewSpec.hs	-	the page status shows page and zoom
-4955	test/PdfViewSpec.hs	-	the page view has no cursor
-4956	test/PdfViewSpec.hs	-	Ctrl+wheel zooms into a crop
-4957	test/PdfViewSpec.hs	-	the plain wheel at the fit turns the page
-4958	test/PdfViewSpec.hs	-	zoomed, the plain wheel zooms instead of turning
-4959	test/PdfViewSpec.hs	-	zoomed, the status shows the zoom
-4960	test/PdfViewSpec.hs	-	+ zooms and, zoomed, an arrow pans instead of turning
-4961	test/PdfViewSpec.hs	-	panning is clamped to the page
-4962	test/PdfViewSpec.hs	-	0 resets the zoom
-4963	test/PdfViewSpec.hs	-	Esc resets the zoom
-4964	test/PdfViewSpec.hs	-	a page turn returns to the fit
-4965	test/PdfViewSpec.hs	-	the page picture's cell grid is drawn
-4966	test/PdfViewSpec.hs	-	review: on page 3 with its scene in
-4967	test/PdfViewSpec.hs	-	review: heavy neighbours converge after at most two prefetches [4,2]
-4968	test/PdfViewSpec.hs	-	review: the next page is the one kept
-4969	test/PdfViewSpec.hs	-	review: an over-budget neighbour is not cached and not asked for again [4,2]
-4970	test/PdfViewSpec.hs	-	pages: sceneBytes counts decoded images
-4971	test/PdfViewSpec.hs	-	review: a textless first page still opens on page 1 (1)
-4972	test/PdfViewSpec.hs	-	review: ... and so does the auto switch
-4973	test/PdfViewSpec.hs	-	review: light neighbours: next first, then previous [4,2]
-4974	test/PdfViewSpec.hs	-	review: ... and both are kept
-4975	test/PdfViewSpec.hs	-	review: a turn forgets what did not fit
-4976	test/PdfViewSpec.hs	-	review: a failed prefetch is asked for once [4,2]
-4977	test/PdfViewSpec.hs	-	review: turning to a failed page shows its error
-4978	test/PdfViewSpec.hs	-	review: ... and does not parse it again
-4979	test/PdfViewSpec.hs	-	review: a failed current page is quiet
-4980	test/PdfViewSpec.hs	-	placement: kept while the new one is pending
-4981	test/PdfViewSpec.hs	-	placement: dropped when the raster was refused
-4982	test/PdfViewSpec.hs	-	placement: dropped when the picture failed
-4983	test/PdfViewSpec.hs	-	placement: dropped at another place
-4984	test/PdfViewSpec.hs	-	review: a short document's round trip keeps every page [1,2,3,4,5,6,7,8]
-4985	test/PdfViewSpec.hs	-	review: Ctrl+F then back keeps the page
-4986	test/PdfViewSpec.hs	-	review: a fontless current page after fonts are ready is shown and redone
-4987	test/PdfViewSpec.hs	-	review: a fontless neighbour is not cached once fonts are ready
-4988	test/PdfViewSpec.hs	-	review: the next page's fit comes from its cached scene
-4989	test/PdfViewSpec.hs	-	review: no next-page fit while zoomed
-4990	test/PdfViewSpec.hs	-	gfx: base64Strict matches the definition for lengths 0..40
-4991	test/PdfViewSpec.hs	-	notes: rasterNoteList keeps one truncation note and the rest
-4992	test/PdfViewSpec.hs	-	notes: a cell raster's notes go to the status line
-4993	test/PdfViewSpec.hs	-	notes: ... and to the page status
-4994	test/PdfViewSpec.hs	-	sharing: measureScene finishes on a 2^40-leaf shared scene Just (SceneSize {szCost = 10000000, szBytes = 5344})
-4995	test/PdfViewSpec.hs	-	sharing: the memoised cost equals the plain cost (SceneSize {szCost = 446, szBytes = 992},SceneSize {szCost = 446, szBytes = 22400})
-4996	test/PdfViewSpec.hs	-	sharing: a shared image counts its pixels once SceneSize {szCost = 7850, szBytes = 43200}
-4997	test/PdfViewSpec.hs	-	sharing: a cyclic scene is measured, not walked forever Just (SceneSize {szCost = 10000000, szBytes = 64})
-4998	test/PdfViewSpec.hs	-	pic view: a page opens in pixels on a pixel terminal
-4999	test/PdfViewSpec.hs	-	pic view: a turns the page to ASCII, the placement dropped
-5000	test/PdfViewSpec.hs	-	pic view: the next page shows in ASCII too
-5001	test/PdfViewSpec.hs	-	pic view: then colour, then pixels again (the placement wanted)
-5002	test/PdfViewSpec.hs	-	pic view: fit width keeps ASCII, its pixels off
-5003	test/PdfViewSpec.hs	-	pic view: a in the fit-width layout goes on to colour, then pixels
-5004	test/PdfViewSpec.hs	-	pic view: fit page again keeps the view
-5005	test/PdfViewSpec.hs	-	pic view: without pixels a toggles ASCII and colour
+4891	test/PdfViewSpec.hs	pdf_view	pdf: the fixture parses into five pages
+4892	test/PdfViewSpec.hs	pdf_view	pdf-view auto, no pixels: opens in reflow
+4893	test/PdfViewSpec.hs	pdf_view	pdf-view auto, no pixels: waits for caps
+4894	test/PdfViewSpec.hs	pdf_view	pdf-view auto with pixels: opens in the page view
+4895	test/PdfViewSpec.hs	pdf_view	pdf-view = page opens pages without pixels
+4896	test/PdfViewSpec.hs	pdf_view	pdf-view = reflow opens reflow with pixels
+4897	test/PdfViewSpec.hs	pdf_view	caps arriving switch auto to the page view
+4898	test/PdfViewSpec.hs	pdf_view	... once: the pending flag is spent
+4899	test/PdfViewSpec.hs	pdf_view	a second caps reply never switches again
+4900	test/PdfViewSpec.hs	pdf_view	Alt+T toggles reflow and page
+4901	test/PdfViewSpec.hs	pdf_view	a manual reflow is not overridden by caps
+4902	test/PdfViewSpec.hs	pdf_view	caps without pixels change nothing
+4903	test/PdfViewSpec.hs	pdf_view	caps arriving switch an inactive auto PDF too
+4904	test/PdfViewSpec.hs	pdf_view	pdf-view = reflow parses
+4905	test/PdfViewSpec.hs	pdf_view	pdf-view = page parses
+4906	test/PdfViewSpec.hs	pdf_view	pdf-view rejects other values
+4907	test/PdfViewSpec.hs	pdf_view	pdf-view defaults to auto
+4908	test/PdfViewSpec.hs	pdf_view	pdf-view round-trips through the writer
+4909	test/PdfViewSpec.hs	pdf_view	pdf-view is in the --help key list
+4910	test/PdfViewSpec.hs	pdf_view	the Settings row sets pdf-view
+4911	test/PdfViewSpec.hs	pdf_view	the page view survives a document switch
+4912	test/PdfViewSpec.hs	pdf_view	an inactive PDF keeps no page scenes
+4913	test/PdfViewSpec.hs	pdf_view	a document switched back to re-asks for its page
+4914	test/PdfViewSpec.hs	pdf_view	page view starts on page 1
+4915	test/PdfViewSpec.hs	pdf_view	PgDn turns the page
+4916	test/PdfViewSpec.hs	pdf_view	PgUp at the first page stays
+4917	test/PdfViewSpec.hs	pdf_view	End goes to the last page
+4918	test/PdfViewSpec.hs	pdf_view	PgDn at the last page stays
+4919	test/PdfViewSpec.hs	pdf_view	Home goes back to the first
+4920	test/PdfViewSpec.hs	pdf_view	Space and ] turn forward, [ back
+4921	test/PdfViewSpec.hs	pdf_view	at the fit the arrows turn pages
+4922	test/PdfViewSpec.hs	pdf_view	Go To page 4
+4923	test/PdfViewSpec.hs	pdf_view	Go To page clamps
+4924	test/PdfViewSpec.hs	pdf_view	reflow -> page lands on the reflow view's page (Just 3)
+4925	test/PdfViewSpec.hs	pdf_view	page -> reflow lands on that page (Just 4,4,Just 36)
+4926	test/PdfViewSpec.hs	pdf_view	the page view's scrollbar measures pages
+4927	test/PdfViewSpec.hs	pdf_view	a click on the scrollbar turns to that page (4)
+4928	test/PdfViewSpec.hs	pdf_view	the page view asks for its first page
+4929	test/PdfViewSpec.hs	pdf_view	the stub scene is installed
+4930	test/PdfViewSpec.hs	pdf_view	the scene is the page's size
+4931	test/PdfViewSpec.hs	pdf_view	no more is asked once it is in
+4932	test/PdfViewSpec.hs	pdf_view	the stub draws paper white first
+4933	test/PdfViewSpec.hs	pdf_view	a result for another opening is dropped
+4934	test/PdfViewSpec.hs	pdf_view	a result for another document is dropped
+4935	test/PdfViewSpec.hs	pdf_view	a result for a far page is dropped
+4936	test/PdfViewSpec.hs	pdf_view	re-opening gives a new epoch
+4937	test/PdfViewSpec.hs	pdf_view	prefetch asks for the next page once the current is settled
+4938	test/PdfViewSpec.hs	pdf_view	no prefetch before the current page is in
+4939	test/PdfViewSpec.hs	pdf_view	a prefetched neighbour goes into the cache
+4940	test/PdfViewSpec.hs	pdf_view	with the next page cached, page 1 has nothing more to prefetch
+4941	test/PdfViewSpec.hs	pdf_view	turning to a prefetched page installs it at once
+4942	test/PdfViewSpec.hs	pdf_view	the page left behind is cached
+4943	test/PdfViewSpec.hs	pdf_view	from page 2 the prefetch is page 3
+4944	test/PdfViewSpec.hs	pdf_view	the page cache keeps only the neighbours
+4945	test/PdfViewSpec.hs	pdf_view	a long jump leaves no stale neighbours
+4946	test/PdfViewSpec.hs	pdf_view	Ctrl+C in the page view copies nothing
+4947	test/PdfViewSpec.hs	pdf_view	... and says where copying works
+4948	test/PdfViewSpec.hs	pdf_view	Ctrl+F in the page view goes to reflow and opens Find
+4949	test/PdfViewSpec.hs	pdf_view	... on the same page
+4950	test/PdfViewSpec.hs	pdf_view	typing in the page view edits nothing
+4951	test/PdfViewSpec.hs	pdf_view	View menu offers the page view for a PDF
+4952	test/PdfViewSpec.hs	pdf_view	... relabelled while the pages show
+4953	test/PdfViewSpec.hs	pdf_view	... and not for a text file
+4954	test/PdfViewSpec.hs	pdf_view	the page status shows page and zoom
+4955	test/PdfViewSpec.hs	pdf_view	the page view has no cursor
+4956	test/PdfViewSpec.hs	pdf_view	Ctrl+wheel zooms into a crop
+4957	test/PdfViewSpec.hs	pdf_view	the plain wheel at the fit turns the page
+4958	test/PdfViewSpec.hs	pdf_view	zoomed, the plain wheel zooms instead of turning
+4959	test/PdfViewSpec.hs	pdf_view	zoomed, the status shows the zoom
+4960	test/PdfViewSpec.hs	pdf_view	+ zooms and, zoomed, an arrow pans instead of turning
+4961	test/PdfViewSpec.hs	pdf_view	panning is clamped to the page
+4962	test/PdfViewSpec.hs	pdf_view	0 resets the zoom
+4963	test/PdfViewSpec.hs	pdf_view	Esc resets the zoom
+4964	test/PdfViewSpec.hs	pdf_view	a page turn returns to the fit
+4965	test/PdfViewSpec.hs	pdf_view	the page picture's cell grid is drawn
+4966	test/PdfViewSpec.hs	pdf_neighbors	review: on page 3 with its scene in
+4967	test/PdfViewSpec.hs	pdf_neighbors	review: heavy neighbours converge after at most two prefetches [4,2]
+4968	test/PdfViewSpec.hs	pdf_neighbors	review: the next page is the one kept
+4969	test/PdfViewSpec.hs	pdf_neighbors	review: an over-budget neighbour is not cached and not asked for again [4,2]
+4970	test/PdfViewSpec.hs	pdf_neighbors	pages: sceneBytes counts decoded images
+4971	test/PdfViewSpec.hs	pdf_neighbors	review: a textless first page still opens on page 1 (1)
+4972	test/PdfViewSpec.hs	pdf_neighbors	review: ... and so does the auto switch
+4973	test/PdfViewSpec.hs	pdf_neighbors	review: light neighbours: next first, then previous [4,2]
+4974	test/PdfViewSpec.hs	pdf_neighbors	review: ... and both are kept
+4975	test/PdfViewSpec.hs	pdf_neighbors	review: a turn forgets what did not fit
+4976	test/PdfViewSpec.hs	pdf_neighbors	review: a failed prefetch is asked for once [4,2]
+4977	test/PdfViewSpec.hs	pdf_neighbors	review: turning to a failed page shows its error
+4978	test/PdfViewSpec.hs	pdf_neighbors	review: ... and does not parse it again
+4979	test/PdfViewSpec.hs	pdf_neighbors	review: a failed current page is quiet
+4980	test/PdfViewSpec.hs	pdf_neighbors	placement: kept while the new one is pending
+4981	test/PdfViewSpec.hs	pdf_neighbors	placement: dropped when the raster was refused
+4982	test/PdfViewSpec.hs	pdf_neighbors	placement: dropped when the picture failed
+4983	test/PdfViewSpec.hs	pdf_neighbors	placement: dropped at another place
+4984	test/PdfViewSpec.hs	pdf_neighbors	review: a short document's round trip keeps every page [1,2,3,4,5,6,7,8]
+4985	test/PdfViewSpec.hs	pdf_neighbors	review: Ctrl+F then back keeps the page
+4986	test/PdfViewSpec.hs	pdf_neighbors	review: a fontless current page after fonts are ready is shown and redone
+4987	test/PdfViewSpec.hs	pdf_neighbors	review: a fontless neighbour is not cached once fonts are ready
+4988	test/PdfViewSpec.hs	pdf_neighbors	review: the next page's fit comes from its cached scene
+4989	test/PdfViewSpec.hs	pdf_neighbors	review: no next-page fit while zoomed
+4990	test/PdfViewSpec.hs	pdf_neighbors	gfx: base64Strict matches the definition for lengths 0..40
+4991	test/PdfViewSpec.hs	pdf_neighbors	notes: rasterNoteList keeps one truncation note and the rest
+4992	test/PdfViewSpec.hs	pdf_neighbors	notes: a cell raster's notes go to the status line
+4993	test/PdfViewSpec.hs	pdf_neighbors	notes: ... and to the page status
+4994	test/PdfViewSpec.hs	pdf_sharing	sharing: measureScene finishes on a 2^40-leaf shared scene Just (SceneSize {szCost = 10000000, szBytes = 5344})
+4995	test/PdfViewSpec.hs	pdf_sharing	sharing: the memoised cost equals the plain cost (SceneSize {szCost = 446, szBytes = 992},SceneSize {szCost = 446, szBytes = 22400})
+4996	test/PdfViewSpec.hs	pdf_sharing	sharing: a shared image counts its pixels once SceneSize {szCost = 7850, szBytes = 43200}
+4997	test/PdfViewSpec.hs	pdf_sharing	sharing: a cyclic scene is measured, not walked forever Just (SceneSize {szCost = 10000000, szBytes = 64})
+4998	test/PdfViewSpec.hs	pdf_neighbors	pic view: a page opens in pixels on a pixel terminal
+4999	test/PdfViewSpec.hs	pdf_neighbors	pic view: a turns the page to ASCII, the placement dropped
+5000	test/PdfViewSpec.hs	pdf_neighbors	pic view: the next page shows in ASCII too
+5001	test/PdfViewSpec.hs	pdf_neighbors	pic view: then colour, then pixels again (the placement wanted)
+5002	test/PdfViewSpec.hs	pdf_neighbors	pic view: fit width keeps ASCII, its pixels off
+5003	test/PdfViewSpec.hs	pdf_neighbors	pic view: a in the fit-width layout goes on to colour, then pixels
+5004	test/PdfViewSpec.hs	pdf_neighbors	pic view: fit page again keeps the view
+5005	test/PdfViewSpec.hs	pdf_neighbors	pic view: without pixels a toggles ASCII and colour
 5006	test/DocxViewSpec.hs	-	docx-view defaults to auto
 5007	test/DocxViewSpec.hs	-	docx-view = page parses
 5008	test/DocxViewSpec.hs	-	docx-view = auto parses

@@ -648,3 +648,7 @@ mod tests {
 #[cfg(test)]
 #[path = "../../tests/original/svg_view.rs"]
 pub(crate) mod original_svg_view;
+
+#[cfg(test)]
+#[path = "../../tests/original/pdf_view.rs"]
+pub(crate) mod original_pdf_view;

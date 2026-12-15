@@ -317,6 +317,26 @@ id	reason	observed
 4885	Completing the text-font job does not invalidate a previously installed SVG scene.	expected true, saw false
 4886	A late SVG parse is accepted without a retry when the text-face job has already finished.	expected true, saw false
 4889	Rust queues the raster immediately and supplies no partial synchronous preview for the 2,500 overlapping fills.	expected (true, true, true), saw (true, false, true)
+4947	The copy hint asks for a selection on the page. It does not mention reflow.	expected true, saw false
+4954	The page and percentage are present, separated with spaces instead of the expected middle dot.	expected true, saw false
+4965	The page's first half-block surface is an asynchronous job and is absent immediately after installing the scene.	expected true, saw false
+4969	The oversized page is evicted and not retried. Rust only prefetches forward, omitting page 2.	expected ([4, 2], [], None), saw ([4], [], None)
+4970	The memory estimate counts allocated pixel capacity and saturates at 128 MiB. The original counts the declared 20,000² image even with a one-pixel stand-in.	expected true, saw false
+4973	The driver only prefetches the next page and never asks for the previous page.	expected [4, 2], saw [4]
+4974	Only the forward neighbour enters the cache after page 3.	expected 2, saw 1
+4976	After a failed forward prefetch there is no second request for the preceding page.	expected ([4, 2], None), saw ([4], None)
+4977	Prefetch failures are discarded, so turning to the affected page cannot display the original error.	expected true, saw false
+4978	A failed prefetch is requested again as the active page.	expected true, saw false
+4980	The renderer drops the old placement as soon as the target changes, even while the replacement raster is pending.	expected true, saw false
+4986	A page produced without system fonts is installed with no pending retry after text fonts arrive.	expected (true, true), saw (true, false)
+4987	The page cache accepts prefetched scenes produced without a system font provider.	expected true, saw false
+4991	The raster exposes one partial-picture warning without the detail about the skipped image.	expected (1, true), saw (1, false)
+4992	The worker reports a partial picture to the status line without identifying the image that was not drawn.	expected true, saw false
+4993	The page status reports page, zoom and tool without the skipped-image note.	expected true, saw false
+4994	The shared 2^40-leaf scene reaches the work limit promptly. Rust charges repeated references against its byte ceiling instead of counting the shared body once.	expected (true, true, true), saw (true, true, false)
+4995	The small shared and expanded trees cost the same to draw. The retained-byte estimator also charges both trees the same storage.	expected (true, true), saw (true, false)
+4996	Fifty references to one image incur fifty pixel allocations in the estimate even when the underlying Arc is shared.	expected (true, true), saw (false, true)
+5003	The colour and pixel modes and strip overlay switch correctly, but the colour message omits “(half-block)”.	expected (Colour, "Page view: colour (half-block)", Auto, true), saw (Colour, "Page view: colour", Auto, true)
 5427	The graphics encoder emits dynamic blocks when it accepts data. The streaming fallback for tiny or noisy inputs can use stored or fixed blocks.	expected [5, 5, 5, 5], saw [1, 2, 5, 0]
 5439	The input layer emits Reply for a complete APC. The Kitty capability parser discards this unrecognized ID later.	expected true, saw false
 5440	The input layer emits Reply for a complete APC. The Kitty capability parser discards this unrecognized ID later.	expected true, saw false

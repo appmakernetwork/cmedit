@@ -36,19 +36,19 @@ fn open(dir: &Scratch, s: &str) -> Editor {
     e.loaded(doc(dir, "pic.svg", s));
     e
 }
-fn view(e: &Editor) -> &View {
+pub(super) fn view(e: &Editor) -> &View {
     e.doc().vector.as_ref().unwrap()
 }
-fn scene(e: &Editor) -> &Arc<Scene> {
+pub(super) fn scene(e: &Editor) -> &Arc<Scene> {
     view(e).scene.as_ref().unwrap()
 }
-fn parse_request(e: &Editor) -> Option<Request> {
+pub(super) fn parse_request(e: &Editor) -> Option<Request> {
     request(e).filter(|r| r.raster.is_none() && r.strip.is_none() && r.ahead.is_none())
 }
-fn cells(e: &Editor) -> Option<Request> {
+pub(super) fn cells(e: &Editor) -> Option<Request> {
     request(e).filter(|r| r.raster.is_some_and(|t| !t.pixels))
 }
-fn ink(e: &Editor) -> usize {
+pub(super) fn ink(e: &Editor) -> usize {
     if view(e).cells.is_none() {
         return 0;
     }
@@ -76,7 +76,7 @@ fn accept_parse(e: &mut Editor, driver: &mut Driver) {
 }
 /// The production main loop consumes an identical worker response. Wait
 /// for the publish signal rather than racing the host scheduler.
-fn settle(e: &mut Editor, d: &mut Driver) {
+pub(super) fn settle(e: &mut Editor, d: &mut Driver) {
     let t = Instant::now();
     let (wake, rx) = mpsc::channel();
     d.notify_on_finish(Arc::new(move || {
@@ -99,7 +99,7 @@ fn ready(dir: &Scratch, s: &str) -> Editor {
     e
 }
 /// Enqueue a completed response using a deliberately stale ticket.
-fn late(e: &mut Editor, req: Request, result: Result<Product, &'static str>) {
+pub(super) fn late(e: &mut Editor, req: Request, result: Result<Product, &'static str>) {
     let mut driver = Driver {
         active: Some(req),
         ..Default::default()
@@ -333,12 +333,12 @@ fn wheel(e: &mut Editor, up: bool) {
         false,
     );
 }
-fn target(e: &Editor, pixels: bool) -> Target {
+pub(super) fn target(e: &Editor, pixels: bool) -> Target {
     view(e).geometry(e.vector_grid()).unwrap().target(pixels)
 }
 // Native SVG coordinates in Rust are continuous. Convert the actual
 // scene-to-cell transform back to source coordinates for crop comparisons.
-fn crop(e: &Editor) -> Rect {
+pub(super) fn crop(e: &Editor) -> Rect {
     let t = target(e, false);
     Rect::new(0., 0., t.width as f32, t.height as f32).map(t.transform.inverse().unwrap())
 }

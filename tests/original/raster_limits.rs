@@ -11,6 +11,7 @@ const BLACK: Pixel = [0, 0, 0, 255];
 const RED: Pixel = [255, 0, 0, 255];
 
 struct Usage {
+    spent: u64,
     out: Output,
     peak: usize,
     commands: usize,
@@ -30,6 +31,7 @@ fn draw(w: usize, h: usize, items: &[Node], extra: usize, fuel: u64) -> Usage {
     };
     let exhausted = !cx.draw(&mut image, items, Matrix::ID, 0);
     Usage {
+        spent: fuel - cx.fuel,
         out: Output {
             image,
             exhausted,
@@ -170,4 +172,8 @@ pub(in crate::vector) fn run(t: &mut Checks) {
             && !high.out.exhausted
             && low.commands < 100,
     );
+}
+
+pub(in crate::vector) fn draw_cost(sc: &Scene) -> u64 {
+    draw(10, 10, &sc.nodes, 4 * 1024 * 1024, 10_000_000).spent
 }
