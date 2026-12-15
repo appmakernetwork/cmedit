@@ -360,3 +360,22 @@ fn graphics(t: &mut Checks) {
         fast(&slide).is_some_and(|z| z.len() < slide.len() / 2 && verify(&slide, &z)),
     );
 }
+
+// Kitty acknowledges uncompressed bytes before the zlib trailer arrives.
+// Only the test peer needs the partial prefix, never a document decoder.
+#[cfg(unix)]
+pub(crate) fn prefix_length(zlib: &[u8], limit: usize) -> usize {
+    let Some(body) = zlib.get(2..) else {
+        return 0;
+    };
+    let mut out = Vec::new();
+    let win = super::Window {
+        remaining: limit,
+        threshold: super::CANCEL_INTERVAL,
+        emit: None,
+        stop: &|| false,
+        step: None,
+    };
+    let _ = super::inflate_blocks::<true>(&mut Bits::new(body), &mut out, win);
+    out.len()
+}

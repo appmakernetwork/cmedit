@@ -892,9 +892,6 @@ id	reason	observed
 9384	The explorer also receives a status message instead of a report dialog.	expected true, saw false
 9386	While a file operation is active Esc requests cancellation before the folder clears its marks.	expected (true, false, 0), saw (true, true, 2)
 9388	Repeated Esc requests cancellation again without leaving the explorer.	expected true, saw false
-9389	An active file worker does not open its own confirmation on quit.	expected true, saw false
-9390	The editor has no Stop and Quit action for the file worker.	expected true, saw false
-9391	There is no file-worker quit prompt to cancel while leaving the job running.	expected true, saw false
 9392	An open destination disables Replace but the dialog does not explain that the document has unsaved changes.	expected true, saw false
 9394	Normal planning blocks replacement of an open document. A replayed replacement does not detach the modified document from its disk path.	expected (true, true), saw (false, true)
 9395	A direct replacement callback leaves both document IDs associated with the destination.	expected 1, saw 2
@@ -958,6 +955,17 @@ id	reason	observed
 9783	A malformed transfer reply ending in an arrow sequence consumes that arrow with the unknown packet.	expected [Unknown, Nav(Up, Mods { shift: false, alt: false, ctrl: false })], saw [Unknown]
 9792	Rust remembers the normalized ~/Desktop path instead of the typed Desktop label.	expected "Desktop", saw "~/Desktop"
 9796	Esc sends transfer cancellation before clearing marks on the folder grid.	expected true, saw false
+9804	The cancellation request reaches the worker but the StopTransfer hint and Esc action stay active until End.	expected true, saw false
+9813	The Stop hint stays with the file job until completion, even after requesting cancellation.	expected ((true, false), ["StopTransfer"]), saw ((true, false), ["Stop"])
+9814	The second Esc requests file cancellation again while the transfer keeps running.	expected ((false, true), true), saw ((true, false), false)
+9815	Esc keeps requesting cancellation until the file worker acknowledges it.	expected (false, false), saw (true, false)
+9817	Explorer focus is preserved but the second Esc targets the file job again.	expected ((true, false), true, true, true), saw ((true, false), true, false, true)
+9824	Repeated Esc has not cancelled the transfer, so the quit prompt still names both jobs.	expected true, saw false
+9833	The missing third item aborts listing before the valid image is received. The original local file survives.	expected true, saw false
+9834	A missing sibling request aborts listing before the valid folder is received.	expected true, saw false
+9839	The overlong entry rejects the whole listing, including the two safe basenames. Nothing escapes the destination.	expected (true, false), saw (false, false)
+9840	An invalid listing is refused as a whole, so there is no per-entry skip summary.	expected true, saw false
+9844	The source is opened after the transfer command. A read failure stops later files and omits the filename. No secret bytes are sent.	expected (true, true, true, true, true), saw (true, false, true, false, false)
 9858	Mask keys include size, so another size can coexist with all 26 masks at the previous size.	expected 0, saw 26
 9862	The monospace mask cache shares 512 slots across sizes and faces. The original single-size cache caps at 256.	expected 256, saw 512
 9877	Rust renders an available combining glyph in the pixel strip instead of sending the row to terminal cells.	expected true, saw false

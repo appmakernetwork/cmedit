@@ -283,26 +283,25 @@ fn cancellation(t: &mut Checks, r: &Scratch) {
 
     let mut quit = active(r);
     let effects = quit.update(Key::Ctrl('q'));
+    let quitting = apply(&mut quit, effects, &mut jobs);
     let offered = quit
         .dialog
         .as_ref()
         .is_some_and(|d| d.buttons.iter().any(|s| s.contains("Quit")));
-    t.ok(9389, offered && !effects.contains(&Effect::Quit));
+    t.ok(9389, offered && !quitting);
     let confirm = quit.update(Key::Enter);
-    t.ok(
-        9390,
-        offered
-            && confirm
-                .iter()
-                .any(|fx| matches!(fx, Effect::Quit | Effect::QuitConfirmed)),
-    );
+    t.ok(9390, offered && apply(&mut quit, confirm, &mut jobs));
     let mut e = active(r);
     let effects = e.update(Key::Ctrl('q'));
+    let quitting = apply(&mut e, effects, &mut jobs);
+    let asked = e.dialog.is_some();
     let esc = e.update(Key::Esc);
     t.ok(
         9391,
-        !effects.contains(&Effect::Quit)
+        asked
+            && !quitting
             && !esc.contains(&Effect::CancelFiles)
+            && !apply(&mut e, esc, &mut jobs)
             && e.dialog.is_none()
             && e.file_work,
     );

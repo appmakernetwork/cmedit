@@ -54,6 +54,11 @@ impl Session {
                 break;
             }
             if m.action != "file" {
+                if m.action == "status"
+                    && let Some(name) = m.file.parse::<usize>().ok().and_then(|i| names.get(i))
+                {
+                    return Err(err(format!("Cannot list {name}: {}", m.status)));
+                }
                 return Err(err(format!("Cannot list files: {}", m.status)));
             }
             bytes += m.name.len() + m.status.len() + m.parent.len() + m.data.len();
@@ -84,6 +89,7 @@ impl Session {
             .ok_or_else(|| err("Missing destination folder"))?;
         below(root, parent)?;
         let size = source.size.ok_or_else(|| err("Missing file size"))?;
+        let name = base(&source.name).unwrap_or("file");
         let zip = size <= ZIP_LIMIT && size > 4096;
         let mut request = self.packet("file");
         let fid = format!("u{idx}");
@@ -109,7 +115,9 @@ impl Session {
                 body.extend_from_slice(&m.data)
             } else {
                 if received > size {
-                    return Err(err("Upload exceeds declared size"));
+                    return Err(err(format!(
+                        "Received more of {name} than the declared size"
+                    )));
                 }
                 file.write_all(&m.data)?
             }
@@ -123,7 +131,9 @@ impl Session {
             file.write_all(&data)?
         }
         if received != size {
-            return Err(err("Upload length differs from declared size"));
+            return Err(err(format!(
+                "Upload incomplete for {name}: received {received} of {size} bytes"
+            )));
         }
         if let Some(stamp) = source
             .modified

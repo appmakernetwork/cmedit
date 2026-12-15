@@ -278,3 +278,7 @@ impl Driver {
         self.input = None
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/original/xfer_engine.rs"]
+pub(crate) mod original_xfer_engine;

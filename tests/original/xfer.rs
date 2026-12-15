@@ -442,7 +442,7 @@ use crate::{
     transfer::Task,
 };
 use std::path::Path;
-fn shown(on: bool) -> Editor {
+pub(crate) fn shown(on: bool) -> Editor {
     let mut e = view(vec![
         entry("src", true, 0),
         entry("README.md", false, 120),
@@ -453,7 +453,7 @@ fn shown(on: bool) -> Editor {
     }
     e
 }
-fn menu(mut e: Editor, file: &str) -> Editor {
+pub(crate) fn menu(mut e: Editor, file: &str) -> Editor {
     get(&mut e).reveal(&Path::new(ROOT).join(file));
     e.update(Function(10, SHIFT));
     e
@@ -471,12 +471,12 @@ fn choose(e: &mut Editor, s: &str) {
         e.update(Enter);
     }
 }
-fn busy(upload: bool) -> Editor {
+pub(crate) fn busy(upload: bool) -> Editor {
     let mut e = shown(true);
     e.transfer.active = Some(upload);
     e
 }
-fn hint(e: &Editor, s: &str) -> bool {
+pub(crate) fn hint(e: &Editor, s: &str) -> bool {
     test_hints(e).iter().any(|(_, l, _)| l == s)
 }
 fn hub(t: &mut Checks) {

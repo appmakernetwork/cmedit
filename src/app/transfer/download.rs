@@ -239,9 +239,9 @@ impl Session {
             }
         }
         Ok(if paths.len() == 1 {
-            format!("Downloaded {first}")
+            format!("Downloaded {first} to {dest}")
         } else {
-            format!("Downloaded {} items", paths.len())
+            format!("Downloaded {} items to {dest}", paths.len())
         })
     }
 }

@@ -35,7 +35,7 @@ mod vt_keys;
 mod vt_memory;
 mod vt_screen;
 mod width;
-mod xfer;
+pub(crate) mod xfer;
 
 const INVENTORY: &str = include_str!("../../docs/parity/assertions.tsv");
 const KNOWN: &str = include_str!("known.tsv");
@@ -158,7 +158,7 @@ impl Checks {
             // sockets, shell integration and /proc checks run on that host.
             let platform_skip = crate::vector::font::original_fonts::absent(id)
                 || (!cfg!(unix)
-                    && matches!(id, 8785..=8788 | 8879 | 8895 | 9129..=9131 | 9272..=9273 | 9282..=9284 | 9427..=9430 | 9442..=9444 | 9448..=9450 | 9455 | 9458..=9459 | 9461..=9462 | 9467))
+                    && matches!(id, 8785..=8788 | 8879 | 8895 | 9129..=9131 | 9272..=9273 | 9282..=9284 | 9427..=9430 | 9442..=9444 | 9448..=9450 | 9455 | 9458..=9459 | 9461..=9462 | 9467 | 9825..=9844))
                 || !cfg!(target_os = "linux")
                     && matches!(id,5462..=5469|6622|6673|6769|6771|6778|6781|6783..=6830|7601..=7602|7677..=7699|7777..=7778|7811..=7812|7814..=7815|7844..=7845|7865..=7882|7910..=7913|7921..=7942|7945..=7960|9203..=9206|9220|9285..=9294|9439..=9441|9466);
             let module = if platform_skip {
@@ -252,6 +252,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    crate::app::original_xfer_engine::run(&mut t);
     crate::app::original_file_plan::run(&mut t);
     crate::editor::original_file_clip::run(&mut t);
     crate::file_ops::original_folder_names::run(&mut t);

@@ -9795,54 +9795,54 @@ id	source	rust	assertion
 9794	test/FileXferSpec.hs	xfer	xfer hub: while a transfer runs Esc cancels it
 9795	test/FileXferSpec.hs	xfer	xfer hub: and the menu offers Cancel Transfer
 9796	test/FileXferSpec.hs	xfer	xfer hub: Esc clears marks before it cancels
-9797	test/FileXferSpec.hs	-	xfer hub: progress shows while busy, the end clears it
+9797	test/FileXferSpec.hs	xfer_engine	xfer hub: progress shows while busy, the end clears it
 9798	test/FileXferSpec.hs	xfer	xfer hub: a paste of absolute paths asks the driver about them
 9799	test/FileXferSpec.hs	xfer	xfer hub: not without the protocol, not for plain text
 9800	test/FileXferSpec.hs	xfer	xfer hub: the drop offer is a confirmation that uploads
 9801	test/FileXferSpec.hs	xfer	xfer hub: the drop offer counts items (a dropped path may be a folder)
 9802	test/FileXferSpec.hs	xfer	xfer hub: Esc on the offer uploads nothing
-9803	test/FileXferSpec.hs	-	xfer hub: clicking Esc StopTransfer cancels
-9804	test/FileXferSpec.hs	-	xfer hub: once cancelling, Esc is Esc again (and the hint is gone)
+9803	test/FileXferSpec.hs	xfer_engine	xfer hub: clicking Esc StopTransfer cancels
+9804	test/FileXferSpec.hs	xfer_engine	xfer hub: once cancelling, Esc is Esc again (and the hint is gone)
 9805	test/FileXferSpec.hs	xfer	xfer hub: during an upload the hint is StopAfterFile, and Esc still cancels
-9806	test/FileXferSpec.hs	-	xfer hub: the upload flag ends with the session
+9806	test/FileXferSpec.hs	xfer_engine	xfer hub: the upload flag ends with the session
 9807	test/FileXferSpec.hs	xfer	xfer hub: Esc in a text document never cancels the transfer
-9808	test/FileXferSpec.hs	-	xfer hub: quitting while a transfer runs asks first
-9809	test/FileXferSpec.hs	-	xfer hub: Quit cancels the transfer and quits
-9810	test/FileXferSpec.hs	-	xfer hub: Cancel keeps both
+9808	test/FileXferSpec.hs	xfer_engine	xfer hub: quitting while a transfer runs asks first
+9809	test/FileXferSpec.hs	xfer_engine	xfer hub: Quit cancels the transfer and quits
+9810	test/FileXferSpec.hs	xfer_engine	xfer hub: Cancel keeps both
 9811	test/FileXferSpec.hs	xfer	work: with both running Esc goes to the move or copy first
 9812	test/FileXferSpec.hs	xfer	work: the first Esc stops the run, not the transfer
-9813	test/FileXferSpec.hs	-	work: then the hint names the transfer
-9814	test/FileXferSpec.hs	-	work: the second Esc stops the transfer
-9815	test/FileXferSpec.hs	-	work: a third Esc stops nothing more
+9813	test/FileXferSpec.hs	xfer_engine	work: then the hint names the transfer
+9814	test/FileXferSpec.hs	xfer_engine	work: the second Esc stops the transfer
+9815	test/FileXferSpec.hs	xfer_engine	work: a third Esc stops nothing more
 9816	test/FileXferSpec.hs	xfer	work: the path field takes Esc before the transfer
-9817	test/FileXferSpec.hs	-	work: in the explorer the run stops first, then the transfer
+9817	test/FileXferSpec.hs	xfer_engine	work: in the explorer the run stops first, then the transfer
 9818	test/FileXferSpec.hs	xfer	work: a path pasted into the path field is text, not a drop
-9819	test/FileXferSpec.hs	-	work: the menu starts with Cancel Move or Copy, then Cancel Transfer
-9820	test/FileXferSpec.hs	-	work: no transfer rows while one runs; the run alone keeps Download
-9821	test/FileXferSpec.hs	-	work: quitting with both running asks once, naming both
-9822	test/FileXferSpec.hs	-	work: Stop and Quit cancels the transfer and quits (the exit stops the run)
-9823	test/FileXferSpec.hs	-	work: Cancel keeps both running
-9824	test/FileXferSpec.hs	-	work: with the transfer already stopping, the run alone is asked about
-9825	test/FileXferSpec.hs	-	xfer engine: download succeeds
-9826	test/FileXferSpec.hs	-	xfer engine: a clash there gets a -copy name, the old file untouched
-9827	test/FileXferSpec.hs	-	xfer engine: a big file and a folder tree arrive byte for byte
-9828	test/FileXferSpec.hs	-	xfer engine: a link inside a folder goes as a link
-9829	test/FileXferSpec.hs	-	xfer engine: big files are sent compressed in chunks of at most 4096
-9830	test/FileXferSpec.hs	-	xfer engine: the session ends with finish
-9831	test/FileXferSpec.hs	-	xfer engine: the message says where
-9832	test/FileXferSpec.hs	-	xfer engine: a declined download says so and sends nothing more
-9833	test/FileXferSpec.hs	-	xfer engine: upload keeps the local file and lands the new one beside it
-9834	test/FileXferSpec.hs	-	xfer engine: a folder arrives with everything in it
-9835	test/FileXferSpec.hs	-	xfer engine: a path the terminal lacks is reported, the rest still lands
-9836	test/FileXferSpec.hs	-	xfer engine: no temporaries left behind
-9837	test/FileXferSpec.hs	-	xfer engine: cancel mid-upload sends cancel and leaves nothing
-9838	test/FileXferSpec.hs	-	xfer engine: cancel mid-download sends cancel
-9839	test/FileXferSpec.hs	-	xfer engine: a hostile listing writes only safe names inside the folder
-9840	test/FileXferSpec.hs	-	xfer engine: and says what it skipped
-9841	test/FileXferSpec.hs	-	xfer engine: an upload that arrives short fails and leaves nothing
-9842	test/FileXferSpec.hs	-	xfer engine: more data than listed stops the session at once, nothing on disk
-9843	test/FileXferSpec.hs	-	xfer engine: a dangling link keeps its name; the upload goes beside it
-9844	test/FileXferSpec.hs	-	xfer engine: an unreadable file is reported and nothing of it is made there
+9819	test/FileXferSpec.hs	xfer_engine	work: the menu starts with Cancel Move or Copy, then Cancel Transfer
+9820	test/FileXferSpec.hs	xfer_engine	work: no transfer rows while one runs; the run alone keeps Download
+9821	test/FileXferSpec.hs	xfer_engine	work: quitting with both running asks once, naming both
+9822	test/FileXferSpec.hs	xfer_engine	work: Stop and Quit cancels the transfer and quits (the exit stops the run)
+9823	test/FileXferSpec.hs	xfer_engine	work: Cancel keeps both running
+9824	test/FileXferSpec.hs	xfer_engine	work: with the transfer already stopping, the run alone is asked about
+9825	test/FileXferSpec.hs	xfer_peer	xfer engine: download succeeds
+9826	test/FileXferSpec.hs	xfer_peer	xfer engine: a clash there gets a -copy name, the old file untouched
+9827	test/FileXferSpec.hs	xfer_peer	xfer engine: a big file and a folder tree arrive byte for byte
+9828	test/FileXferSpec.hs	xfer_peer	xfer engine: a link inside a folder goes as a link
+9829	test/FileXferSpec.hs	xfer_peer	xfer engine: big files are sent compressed in chunks of at most 4096
+9830	test/FileXferSpec.hs	xfer_peer	xfer engine: the session ends with finish
+9831	test/FileXferSpec.hs	xfer_peer	xfer engine: the message says where
+9832	test/FileXferSpec.hs	xfer_peer	xfer engine: a declined download says so and sends nothing more
+9833	test/FileXferSpec.hs	xfer_peer	xfer engine: upload keeps the local file and lands the new one beside it
+9834	test/FileXferSpec.hs	xfer_peer	xfer engine: a folder arrives with everything in it
+9835	test/FileXferSpec.hs	xfer_peer	xfer engine: a path the terminal lacks is reported, the rest still lands
+9836	test/FileXferSpec.hs	xfer_peer	xfer engine: no temporaries left behind
+9837	test/FileXferSpec.hs	xfer_peer	xfer engine: cancel mid-upload sends cancel and leaves nothing
+9838	test/FileXferSpec.hs	xfer_peer	xfer engine: cancel mid-download sends cancel
+9839	test/FileXferSpec.hs	xfer_peer	xfer engine: a hostile listing writes only safe names inside the folder
+9840	test/FileXferSpec.hs	xfer_peer	xfer engine: and says what it skipped
+9841	test/FileXferSpec.hs	xfer_peer	xfer engine: an upload that arrives short fails and leaves nothing
+9842	test/FileXferSpec.hs	xfer_peer	xfer engine: more data than listed stops the session at once, nothing on disk
+9843	test/FileXferSpec.hs	xfer_peer	xfer engine: a dangling link keeps its name; the upload goes beside it
+9844	test/FileXferSpec.hs	xfer_peer	xfer engine: an unreadable file is reported and nothing of it is made there
 9845	test/TextOverlaySpec.hs	overlay	cfgTextRender defaults to False
 9846	test/TextOverlaySpec.hs	overlay	cfgTextFont defaults to builtin
 9847	test/TextOverlaySpec.hs	overlay	text-render = kitty parses cleanly
