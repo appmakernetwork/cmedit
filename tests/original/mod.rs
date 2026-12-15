@@ -9,6 +9,7 @@ mod buffer;
 mod config;
 mod control;
 mod conversion;
+pub(crate) mod couple;
 mod csv;
 pub(crate) mod editor;
 pub(crate) mod encode;
@@ -146,8 +147,8 @@ impl Checks {
             let case = self.results[i].as_ref();
             // This inventory comes from the Linux build. Shared memory, Unix
             // sockets, shell integration and /proc checks run on that host.
-            let linux_only =
-                !cfg!(target_os = "linux") && matches!(id,5462..=5469|6796..=6830|7677..=7699);
+            let linux_only = !cfg!(target_os = "linux")
+                && matches!(id,5462..=5469|6796..=6830|7677..=7699|7811..=7812|7814..=7815|7844..=7845|7865..=7882|7910..=7913|7921..=7960);
             let module = if linux_only {
                 old
             } else {
@@ -239,6 +240,8 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    crate::app::original_couple_io::run(&mut t);
+    couple::run(&mut t);
     #[cfg(target_os = "linux")]
     crate::platform::pty::original_pty::run(&mut t);
     #[cfg(target_os = "linux")]

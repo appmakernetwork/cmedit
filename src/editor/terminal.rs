@@ -785,10 +785,13 @@ impl Editor {
             && let Some(b) = t.blocks.completed()
             && b.trusted
         {
-            self.status = format!(
-                "Rerun on Save: “{}” runs again after every save",
-                width::take_cells(&b.command, 60)
-            );
+            let label = width::take_cells(&b.command, 60);
+            let more = if label.len() < b.command.len() {
+                "…"
+            } else {
+                ""
+            };
+            self.status = format!("Rerun on Save: “{label}{more}” runs again after every save");
             self.terminal.rerun = Some((t.id, b.command.clone()));
         } else {
             self.status = "Rerun on Save: last command not reported by shell integration".into()

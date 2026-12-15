@@ -23,9 +23,14 @@ impl Link {
             return Some(Link::Url(word.into()));
         }
         let word = word
-            .strip_prefix("file://")
-            .filter(|s| s.starts_with('/'))
+            .strip_prefix('(')
+            .and_then(|s| s.strip_suffix(')'))
             .unwrap_or(word);
+        if let Some(path) = word.strip_prefix("file://").filter(|p| p.starts_with('/')) {
+            // Apply the same UTF-8 and control-character checks as OSC 7.
+            // Keep path punctuation literal, including encoded line suffixes.
+            return Some(Link::File(vt::percent_decode(path)?, Pos::ZERO));
+        }
         if word.contains("://") {
             return None;
         }

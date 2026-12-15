@@ -27,7 +27,7 @@ pub(super) struct Parser {
 fn clean(s: &str) -> String {
     s.chars().filter(|c| !c.is_control()).take(4096).collect()
 }
-fn percent_decode(path: &str) -> Option<String> {
+pub(crate) fn percent_decode(path: &str) -> Option<String> {
     let mut bytes = path.as_bytes();
     let mut out = Vec::new();
     while let Some((&b, tail)) = bytes.split_first() {

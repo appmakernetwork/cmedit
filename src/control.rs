@@ -214,12 +214,14 @@ pub fn line_suffix(s: &str) -> Option<(&str, usize, Option<usize>)> {
 pub fn doc_title(name: &str, body: &str) -> String {
     let name = name.trim();
     let mut title = if name.is_empty() {
-        "stdin".into()
+        "output".into()
     } else {
         name.chars()
             .take(60)
             .map(|c| {
-                if c.is_control() || matches!(c, '/' | '\\') {
+                if c == '/' {
+                    '∕'
+                } else if c.is_control() || c == '\\' {
                     '_'
                 } else {
                     c

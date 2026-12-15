@@ -7719,155 +7719,155 @@ id	source	rust	assertion
 7718	test/TermStatsSpec.hs	control	4000 random, cut and corrupted frames decode without an exception
 7719	test/TermStatsSpec.hs	control	what decodes from them is a valid request
 7720	test/TermStatsSpec.hs	control	most of them are refused
-7721	test/TermCoupleSpec.hs	-	couple: a command and the next prompt make two blocks
-7722	test/TermCoupleSpec.hs	-	couple: the finished block keeps its lines
-7723	test/TermCoupleSpec.hs	-	couple: exit status and command
-7724	test/TermCoupleSpec.hs	-	couple: the summary
-7725	test/TermCoupleSpec.hs	-	couple: a failure
-7726	test/TermCoupleSpec.hs	-	couple: the new prompt has no output yet
-7727	test/TermCoupleSpec.hs	-	couple: repeated A/B and empty prompts do not pile up
-7728	test/TermCoupleSpec.hs	-	couple: the prompt moves to the newest A
-7729	test/TermCoupleSpec.hs	-	couple: a lost D ends at the next prompt
-7730	test/TermCoupleSpec.hs	-	couple: running
-7731	test/TermCoupleSpec.hs	-	couple: not at a prompt while running
-7732	test/TermCoupleSpec.hs	-	couple: at a prompt after D
-7733	test/TermCoupleSpec.hs	-	couple: no marks, no answer
-7734	test/TermCoupleSpec.hs	-	couple: the running summary has the time
-7735	test/TermCoupleSpec.hs	-	couple: D with no command is ignored
-7736	test/TermCoupleSpec.hs	-	couple: blocks are capped
-7737	test/TermCoupleSpec.hs	-	couple: the newest is first
-7738	test/TermCoupleSpec.hs	-	couple: blocks in view
-7739	test/TermCoupleSpec.hs	-	couple: blockAt
-7740	test/TermCoupleSpec.hs	-	couple: last finished
-7741	test/TermCoupleSpec.hs	-	errors: gcc error
-7742	test/TermCoupleSpec.hs	-	errors: gcc message
-7743	test/TermCoupleSpec.hs	-	errors: gcc warning
-7744	test/TermCoupleSpec.hs	-	errors: ghc column range
-7745	test/TermCoupleSpec.hs	-	errors: ghc message from the next line
-7746	test/TermCoupleSpec.hs	-	errors: ghc span form
-7747	test/TermCoupleSpec.hs	-	errors: rustc arrow
-7748	test/TermCoupleSpec.hs	-	errors: rustc message from the head line
-7749	test/TermCoupleSpec.hs	-	errors: rustc warning
-7750	test/TermCoupleSpec.hs	-	errors: tsc parens
-7751	test/TermCoupleSpec.hs	-	errors: python frames
-7752	test/TermCoupleSpec.hs	-	errors: python message is the exception
-7753	test/TermCoupleSpec.hs	-	errors: pytest
-7754	test/TermCoupleSpec.hs	-	errors: eslint unix
-7755	test/TermCoupleSpec.hs	-	errors: plain text has none
-7756	test/TermCoupleSpec.hs	-	errors: bounded
-7757	test/TermCoupleSpec.hs	-	links: url
-7758	test/TermCoupleSpec.hs	-	links: path with line and column
-7759	test/TermCoupleSpec.hs	-	links: path in parentheses
-7760	test/TermCoupleSpec.hs	-	links: the url is not also a path
-7761	test/TermCoupleSpec.hs	-	links: hit by cell
-7762	test/TermCoupleSpec.hs	-	links: tsc form
-7763	test/TermCoupleSpec.hs	-	links: cell to char past wide glyphs
-7764	test/TermCoupleSpec.hs	-	links: no candidate over a wide glyph
-7765	test/TermCoupleSpec.hs	-	links: numbers alone are not paths
+7721	test/TermCoupleSpec.hs	couple	couple: a command and the next prompt make two blocks
+7722	test/TermCoupleSpec.hs	couple	couple: the finished block keeps its lines
+7723	test/TermCoupleSpec.hs	couple	couple: exit status and command
+7724	test/TermCoupleSpec.hs	couple	couple: the summary
+7725	test/TermCoupleSpec.hs	couple	couple: a failure
+7726	test/TermCoupleSpec.hs	couple	couple: the new prompt has no output yet
+7727	test/TermCoupleSpec.hs	couple	couple: repeated A/B and empty prompts do not pile up
+7728	test/TermCoupleSpec.hs	couple	couple: the prompt moves to the newest A
+7729	test/TermCoupleSpec.hs	couple	couple: a lost D ends at the next prompt
+7730	test/TermCoupleSpec.hs	couple	couple: running
+7731	test/TermCoupleSpec.hs	couple	couple: not at a prompt while running
+7732	test/TermCoupleSpec.hs	couple	couple: at a prompt after D
+7733	test/TermCoupleSpec.hs	couple	couple: no marks, no answer
+7734	test/TermCoupleSpec.hs	couple	couple: the running summary has the time
+7735	test/TermCoupleSpec.hs	couple	couple: D with no command is ignored
+7736	test/TermCoupleSpec.hs	couple	couple: blocks are capped
+7737	test/TermCoupleSpec.hs	couple	couple: the newest is first
+7738	test/TermCoupleSpec.hs	couple	couple: blocks in view
+7739	test/TermCoupleSpec.hs	couple	couple: blockAt
+7740	test/TermCoupleSpec.hs	couple	couple: last finished
+7741	test/TermCoupleSpec.hs	couple	errors: gcc error
+7742	test/TermCoupleSpec.hs	couple	errors: gcc message
+7743	test/TermCoupleSpec.hs	couple	errors: gcc warning
+7744	test/TermCoupleSpec.hs	couple	errors: ghc column range
+7745	test/TermCoupleSpec.hs	couple	errors: ghc message from the next line
+7746	test/TermCoupleSpec.hs	couple	errors: ghc span form
+7747	test/TermCoupleSpec.hs	couple	errors: rustc arrow
+7748	test/TermCoupleSpec.hs	couple	errors: rustc message from the head line
+7749	test/TermCoupleSpec.hs	couple	errors: rustc warning
+7750	test/TermCoupleSpec.hs	couple	errors: tsc parens
+7751	test/TermCoupleSpec.hs	couple	errors: python frames
+7752	test/TermCoupleSpec.hs	couple	errors: python message is the exception
+7753	test/TermCoupleSpec.hs	couple	errors: pytest
+7754	test/TermCoupleSpec.hs	couple	errors: eslint unix
+7755	test/TermCoupleSpec.hs	couple	errors: plain text has none
+7756	test/TermCoupleSpec.hs	couple	errors: bounded
+7757	test/TermCoupleSpec.hs	couple	links: url
+7758	test/TermCoupleSpec.hs	couple	links: path with line and column
+7759	test/TermCoupleSpec.hs	couple	links: path in parentheses
+7760	test/TermCoupleSpec.hs	couple	links: the url is not also a path
+7761	test/TermCoupleSpec.hs	couple	links: hit by cell
+7762	test/TermCoupleSpec.hs	couple	links: tsc form
+7763	test/TermCoupleSpec.hs	couple	links: cell to char past wide glyphs
+7764	test/TermCoupleSpec.hs	couple	links: no candidate over a wide glyph
+7765	test/TermCoupleSpec.hs	couple	links: numbers alone are not paths
 7766	test/TermCoupleSpec.hs	-	links: git prefixes
-7767	test/TermCoupleSpec.hs	-	client: files
-7768	test/TermCoupleSpec.hs	-	client: --wait and +N
-7769	test/TermCoupleSpec.hs	-	client: stdin
-7770	test/TermCoupleSpec.hs	-	client: another option runs the editor
-7771	test/TermCoupleSpec.hs	-	client: --nested runs the editor
-7772	test/TermCoupleSpec.hs	-	client: nothing to open runs the editor
-7773	test/TermCoupleSpec.hs	-	client: -- ends the options
-7774	test/TermCoupleSpec.hs	-	client: path:line
-7775	test/TermCoupleSpec.hs	-	client: path:line:col
-7776	test/TermCoupleSpec.hs	-	client: no suffix
+7767	test/TermCoupleSpec.hs	couple	client: files
+7768	test/TermCoupleSpec.hs	couple	client: --wait and +N
+7769	test/TermCoupleSpec.hs	couple	client: stdin
+7770	test/TermCoupleSpec.hs	couple	client: another option runs the editor
+7771	test/TermCoupleSpec.hs	couple	client: --nested runs the editor
+7772	test/TermCoupleSpec.hs	couple	client: nothing to open runs the editor
+7773	test/TermCoupleSpec.hs	couple	client: -- ends the options
+7774	test/TermCoupleSpec.hs	couple	client: path:line
+7775	test/TermCoupleSpec.hs	couple	client: path:line:col
+7776	test/TermCoupleSpec.hs	couple	client: no suffix
 7777	test/TermCoupleSpec.hs	-	client: EDITOR plain
 7778	test/TermCoupleSpec.hs	-	client: EDITOR quoted
-7779	test/TermCoupleSpec.hs	-	sniff: csv
-7780	test/TermCoupleSpec.hs	-	sniff: tsv
-7781	test/TermCoupleSpec.hs	-	sniff: prose
-7782	test/TermCoupleSpec.hs	-	sniff: one line is not a table
-7783	test/TermCoupleSpec.hs	-	title: csv
-7784	test/TermCoupleSpec.hs	-	title: slashes and diff
-7785	test/TermCoupleSpec.hs	-	title: text
-7786	test/TermCoupleSpec.hs	-	title: keeps an extension
-7787	test/TermCoupleSpec.hs	-	hub: bash gets the mark gutter
-7788	test/TermCoupleSpec.hs	-	hub: the pty is a column narrower for it
-7789	test/TermCoupleSpec.hs	-	hub: marks make blocks
-7790	test/TermCoupleSpec.hs	-	hub: the failed command
-7791	test/TermCoupleSpec.hs	-	hub: its times
-7792	test/TermCoupleSpec.hs	-	hub: the passing one
-7793	test/TermCoupleSpec.hs	-	hub: a tick and a cross in the gutter
-7794	test/TermCoupleSpec.hs	-	hub: the gutter is drawn
-7795	test/TermCoupleSpec.hs	-	hub: a failed build's errors go to the driver
-7796	test/TermCoupleSpec.hs	-	hub: grep -n output is not errors
-7797	test/TermCoupleSpec.hs	-	hub: jumping back scrolls to a prompt
-7798	test/TermCoupleSpec.hs	-	hub: the failed command is marked on the scroll bar
-7799	test/TermCoupleSpec.hs	-	hub: and on to the live screen
-7800	test/TermCoupleSpec.hs	-	hub: a click on a cross selects the output
-7801	test/TermCoupleSpec.hs	-	errors: the active document gets its share
-7802	test/TermCoupleSpec.hs	-	errors: the status says how many
-7803	test/TermCoupleSpec.hs	-	errors: a lint pass keeps them
-7804	test/TermCoupleSpec.hs	-	errors: F8 jumps to it
-7805	test/TermCoupleSpec.hs	-	errors: past the file's last, F8 opens the next file
-7806	test/TermCoupleSpec.hs	-	errors: another document has none
-7807	test/TermCoupleSpec.hs	-	errors: the same command clean clears them
-7808	test/TermCoupleSpec.hs	-	errors: Next Problem is offered for them
-7809	test/TermCoupleSpec.hs	-	ctl: text opens a document
-7810	test/TermCoupleSpec.hs	-	ctl: a table opens in the table view
-7811	test/TermCoupleSpec.hs	-	ctl: acknowledged, left open while it waits
-7812	test/TermCoupleSpec.hs	-	ctl: nothing to say while the tab is open
-7813	test/TermCoupleSpec.hs	-	ctl: the status says who waits
-7814	test/TermCoupleSpec.hs	-	ctl: closing the tab answers the client
-7815	test/TermCoupleSpec.hs	-	ctl: and forgets it
-7816	test/TermCoupleSpec.hs	-	ctl: a path opens through the usual open
-7817	test/TermCoupleSpec.hs	-	ctl: and is closed at once
-7818	test/TermCoupleSpec.hs	-	ctl: a file that never opened is an error
-7819	test/TermCoupleSpec.hs	-	ctl: a second document gets its own name
-7820	test/TermCoupleSpec.hs	-	ctl: the pipe's command names it
-7821	test/TermCoupleSpec.hs	-	send: the line and Enter
-7822	test/TermCoupleSpec.hs	-	send: the cursor moves on
-7823	test/TermCoupleSpec.hs	-	send: a selection as typed lines
-7824	test/TermCoupleSpec.hs	-	filter: the command and its input
-7825	test/TermCoupleSpec.hs	-	filter: the output replaces it
-7826	test/TermCoupleSpec.hs	-	filter: one undo brings it back
-7827	test/TermCoupleSpec.hs	-	filter: an edit meanwhile keeps the document
-7828	test/TermCoupleSpec.hs	-	filter: a failure says why
+7779	test/TermCoupleSpec.hs	couple	sniff: csv
+7780	test/TermCoupleSpec.hs	couple	sniff: tsv
+7781	test/TermCoupleSpec.hs	couple	sniff: prose
+7782	test/TermCoupleSpec.hs	couple	sniff: one line is not a table
+7783	test/TermCoupleSpec.hs	couple	title: csv
+7784	test/TermCoupleSpec.hs	couple	title: slashes and diff
+7785	test/TermCoupleSpec.hs	couple	title: text
+7786	test/TermCoupleSpec.hs	couple	title: keeps an extension
+7787	test/TermCoupleSpec.hs	couple	hub: bash gets the mark gutter
+7788	test/TermCoupleSpec.hs	couple	hub: the pty is a column narrower for it
+7789	test/TermCoupleSpec.hs	couple	hub: marks make blocks
+7790	test/TermCoupleSpec.hs	couple	hub: the failed command
+7791	test/TermCoupleSpec.hs	couple	hub: its times
+7792	test/TermCoupleSpec.hs	couple	hub: the passing one
+7793	test/TermCoupleSpec.hs	couple	hub: a tick and a cross in the gutter
+7794	test/TermCoupleSpec.hs	couple	hub: the gutter is drawn
+7795	test/TermCoupleSpec.hs	couple_io	hub: a failed build's errors go to the driver
+7796	test/TermCoupleSpec.hs	couple_io	hub: grep -n output is not errors
+7797	test/TermCoupleSpec.hs	couple	hub: jumping back scrolls to a prompt
+7798	test/TermCoupleSpec.hs	couple	hub: the failed command is marked on the scroll bar
+7799	test/TermCoupleSpec.hs	couple	hub: and on to the live screen
+7800	test/TermCoupleSpec.hs	couple	hub: a click on a cross selects the output
+7801	test/TermCoupleSpec.hs	couple	errors: the active document gets its share
+7802	test/TermCoupleSpec.hs	couple	errors: the status says how many
+7803	test/TermCoupleSpec.hs	couple	errors: a lint pass keeps them
+7804	test/TermCoupleSpec.hs	couple	errors: F8 jumps to it
+7805	test/TermCoupleSpec.hs	couple	errors: past the file's last, F8 opens the next file
+7806	test/TermCoupleSpec.hs	couple	errors: another document has none
+7807	test/TermCoupleSpec.hs	couple	errors: the same command clean clears them
+7808	test/TermCoupleSpec.hs	couple	errors: Next Problem is offered for them
+7809	test/TermCoupleSpec.hs	couple_io	ctl: text opens a document
+7810	test/TermCoupleSpec.hs	couple_io	ctl: a table opens in the table view
+7811	test/TermCoupleSpec.hs	terminal_io	ctl: acknowledged, left open while it waits
+7812	test/TermCoupleSpec.hs	terminal_io	ctl: nothing to say while the tab is open
+7813	test/TermCoupleSpec.hs	couple_io	ctl: the status says who waits
+7814	test/TermCoupleSpec.hs	terminal_io	ctl: closing the tab answers the client
+7815	test/TermCoupleSpec.hs	terminal_io	ctl: and forgets it
+7816	test/TermCoupleSpec.hs	couple_io	ctl: a path opens through the usual open
+7817	test/TermCoupleSpec.hs	couple_io	ctl: and is closed at once
+7818	test/TermCoupleSpec.hs	couple_io	ctl: a file that never opened is an error
+7819	test/TermCoupleSpec.hs	couple_io	ctl: a second document gets its own name
+7820	test/TermCoupleSpec.hs	couple	ctl: the pipe's command names it
+7821	test/TermCoupleSpec.hs	couple	send: the line and Enter
+7822	test/TermCoupleSpec.hs	couple	send: the cursor moves on
+7823	test/TermCoupleSpec.hs	couple	send: a selection as typed lines
+7824	test/TermCoupleSpec.hs	couple	filter: the command and its input
+7825	test/TermCoupleSpec.hs	couple	filter: the output replaces it
+7826	test/TermCoupleSpec.hs	couple	filter: one undo brings it back
+7827	test/TermCoupleSpec.hs	couple	filter: an edit meanwhile keeps the document
+7828	test/TermCoupleSpec.hs	couple	filter: a failure says why
 7829	test/TermCoupleSpec.hs	-	filter: a stale generation is dropped
-7830	test/TermCoupleSpec.hs	-	couple: openTextDoc from a pager clears edPager
-7831	test/TermCoupleSpec.hs	-	couple: CtlText from a pager clears edPager and enters table for CSV
-7832	test/TermCoupleSpec.hs	-	couple: H2 pseudo-path docs have no Revert and refuse in-place Save
-7833	test/TermCoupleSpec.hs	-	rerun: on
-7834	test/TermCoupleSpec.hs	-	rerun: a save types it again
-7835	test/TermCoupleSpec.hs	-	rerun: the result on the status line
-7836	test/TermCoupleSpec.hs	-	rerun: never over a running command
-7837	test/TermCoupleSpec.hs	-	links: a path under the pointer is asked about
-7838	test/TermCoupleSpec.hs	-	links: once found, the hint
-7839	test/TermCoupleSpec.hs	-	links: and the underline
+7830	test/TermCoupleSpec.hs	couple_io	couple: openTextDoc from a pager clears edPager
+7831	test/TermCoupleSpec.hs	couple_io	couple: CtlText from a pager clears edPager and enters table for CSV
+7832	test/TermCoupleSpec.hs	couple_io	couple: H2 pseudo-path docs have no Revert and refuse in-place Save
+7833	test/TermCoupleSpec.hs	couple	rerun: on
+7834	test/TermCoupleSpec.hs	couple	rerun: a save types it again
+7835	test/TermCoupleSpec.hs	terminal_io	rerun: the result on the status line
+7836	test/TermCoupleSpec.hs	couple	rerun: never over a running command
+7837	test/TermCoupleSpec.hs	couple	links: a path under the pointer is asked about
+7838	test/TermCoupleSpec.hs	couple	links: once found, the hint
+7839	test/TermCoupleSpec.hs	couple	links: and the underline
 7840	test/TermCoupleSpec.hs	-	links: not found, no hint
-7841	test/TermCoupleSpec.hs	-	links: an OSC 8 target is a link
-7842	test/TermCoupleSpec.hs	-	links: the child's OSC 8 target never reaches the real terminal
-7843	test/TermCoupleSpec.hs	-	links: Ctrl+Click opens it
-7844	test/TermCoupleSpec.hs	-	filter driver: output
-7845	test/TermCoupleSpec.hs	-	filter driver: a failure
-7846	test/TermCoupleSpec.hs	-	nonce: the integration's command line is trusted
-7847	test/TermCoupleSpec.hs	-	nonce: output that prints a command line is not trusted
-7848	test/TermCoupleSpec.hs	-	nonce: its summary says so
-7849	test/TermCoupleSpec.hs	-	nonce: Rerun on Save refuses a forged command line
-7850	test/TermCoupleSpec.hs	-	nonce: a save after it types nothing
-7851	test/TermCoupleSpec.hs	-	nonce: a command line with no nonce is not trusted
-7852	test/TermCoupleSpec.hs	-	rerun: text at the prompt is never run over
-7853	test/TermCoupleSpec.hs	-	rerun: nor text after the cursor
-7854	test/TermCoupleSpec.hs	-	rerun: a long command line is shown cut, with an ellipsis
+7841	test/TermCoupleSpec.hs	couple	links: an OSC 8 target is a link
+7842	test/TermCoupleSpec.hs	couple	links: the child's OSC 8 target never reaches the real terminal
+7843	test/TermCoupleSpec.hs	couple	links: Ctrl+Click opens it
+7844	test/TermCoupleSpec.hs	couple_io	filter driver: output
+7845	test/TermCoupleSpec.hs	couple_io	filter driver: a failure
+7846	test/TermCoupleSpec.hs	couple	nonce: the integration's command line is trusted
+7847	test/TermCoupleSpec.hs	couple	nonce: output that prints a command line is not trusted
+7848	test/TermCoupleSpec.hs	couple	nonce: its summary says so
+7849	test/TermCoupleSpec.hs	couple	nonce: Rerun on Save refuses a forged command line
+7850	test/TermCoupleSpec.hs	couple	nonce: a save after it types nothing
+7851	test/TermCoupleSpec.hs	couple	nonce: a command line with no nonce is not trusted
+7852	test/TermCoupleSpec.hs	couple	rerun: text at the prompt is never run over
+7853	test/TermCoupleSpec.hs	couple	rerun: nor text after the cursor
+7854	test/TermCoupleSpec.hs	couple	rerun: a long command line is shown cut, with an ellipsis
 7855	test/TermCoupleSpec.hs	-	typeable: C0, DEL and C1 go
 7856	test/TermCoupleSpec.hs	-	typeable: what is kept stays
-7857	test/TermCoupleSpec.hs	-	rerun: the typed command has no escape
-7858	test/TermCoupleSpec.hs	-	csv read-only: the views are tables
-7859	test/TermCoupleSpec.hs	-	csv read-only: piped text, editing keys are inert
-7860	test/TermCoupleSpec.hs	-	csv read-only: a read-only file, editing keys are inert
-7861	test/TermCoupleSpec.hs	-	csv read-only: a key says why
-7862	test/TermCoupleSpec.hs	-	csv read-only: the Edit menu has no Cut, Paste, Undo or Replace
-7863	test/TermCoupleSpec.hs	-	csv read-only: the actions are refused
-7864	test/TermCoupleSpec.hs	-	csv: a writable table still edits
-7865	test/TermCoupleSpec.hs	-	ctl queue: an open while one loads waits its turn
+7857	test/TermCoupleSpec.hs	couple	rerun: the typed command has no escape
+7858	test/TermCoupleSpec.hs	couple_io	csv read-only: the views are tables
+7859	test/TermCoupleSpec.hs	couple_io	csv read-only: piped text, editing keys are inert
+7860	test/TermCoupleSpec.hs	couple_io	csv read-only: a read-only file, editing keys are inert
+7861	test/TermCoupleSpec.hs	couple_io	csv read-only: a key says why
+7862	test/TermCoupleSpec.hs	couple_io	csv read-only: the Edit menu has no Cut, Paste, Undo or Replace
+7863	test/TermCoupleSpec.hs	couple_io	csv read-only: the actions are refused
+7864	test/TermCoupleSpec.hs	couple_io	csv: a writable table still edits
+7865	test/TermCoupleSpec.hs	terminal_io	ctl queue: an open while one loads waits its turn
 7866	test/TermCoupleSpec.hs	-	ctl queue: and is acknowledged at once
 7867	test/TermCoupleSpec.hs	-	ctl queue: later requests queue behind it
-7868	test/TermCoupleSpec.hs	-	ctl queue: nothing is taken while the load runs
-7869	test/TermCoupleSpec.hs	-	ctl queue: once it settles the next open runs
+7868	test/TermCoupleSpec.hs	terminal_io	ctl queue: nothing is taken while the load runs
+7869	test/TermCoupleSpec.hs	terminal_io	ctl queue: once it settles the next open runs
 7870	test/TermCoupleSpec.hs	-	ctl queue: then the next
 7871	test/TermCoupleSpec.hs	-	ctl queue: bounded
 7872	test/TermCoupleSpec.hs	-	ctl queue: 64 MiB of text waits
@@ -7877,88 +7877,88 @@ id	source	rust	assertion
 7876	test/TermCoupleSpec.hs	-	ctl queue: a path still fits beside it
 7877	test/TermCoupleSpec.hs	-	outq: order kept, sliced
 7878	test/TermCoupleSpec.hs	-	outq: past the cap a chunk is refused whole
-7879	test/TermCoupleSpec.hs	-	outq: the count waits for the write
+7879	test/TermCoupleSpec.hs	terminal_io	outq: the count waits for the write
 7880	test/TermCoupleSpec.hs	-	outq: a closed queue takes nothing
-7881	test/TermCoupleSpec.hs	-	outq: empty bytes are free
-7882	test/TermCoupleSpec.hs	-	outq: the cap holds the largest paste
-7883	test/TermCoupleSpec.hs	-	ctl dismiss: the dialogs were open
-7884	test/TermCoupleSpec.hs	-	ctl dismiss: an open closes Find
-7885	test/TermCoupleSpec.hs	-	ctl dismiss: and Settings
-7886	test/TermCoupleSpec.hs	-	alt screen: the primary had marks
-7887	test/TermCoupleSpec.hs	-	alt screen: no gutter marks over a full-screen program
-7888	test/TermCoupleSpec.hs	-	alt screen: no block under a row
-7889	test/TermCoupleSpec.hs	-	alt screen: no failure marks on the bar
-7890	test/TermCoupleSpec.hs	-	alt screen: a link is read from what it shows
-7891	test/TermCoupleSpec.hs	-	alt screen: back on the primary the marks return
-7892	test/TermCoupleSpec.hs	-	links: a combining mark takes no cell
-7893	test/TermCoupleSpec.hs	-	links: cell to char past a combining mark
-7894	test/TermCoupleSpec.hs	-	links: a candidate after a combining mark
-7895	test/TermCoupleSpec.hs	-	links: OSC 8 percent-encoding is UTF-8
-7896	test/TermCoupleSpec.hs	-	links: OSC 8 bad UTF-8 is lenient
-7897	test/TermCoupleSpec.hs	-	links: OSC 8 encoded control characters are refused
-7898	test/TermCoupleSpec.hs	-	filter: dropped while the table shows
-7899	test/TermCoupleSpec.hs	-	errors: an automatic scan with no file leaves the status
-7900	test/TermCoupleSpec.hs	-	errors: Errors from Output says no file exists
-7901	test/TermCoupleSpec.hs	-	errors: found ones still land
-7902	test/TermCoupleSpec.hs	-	errors: paths are deduped and capped
-7903	test/TermCoupleSpec.hs	-	uifix filter: the selection is the input
-7904	test/TermCoupleSpec.hs	-	uifix filter: the round trip rebuilt the buffer behind the counters
-7905	test/TermCoupleSpec.hs	-	uifix filter: a result for the text that was there is dropped
-7906	test/TermCoupleSpec.hs	-	uifix filter: a round trip that changed nothing still takes it
-7907	test/TermCoupleSpec.hs	-	uifix filter: a result while the table shows is dropped
-7908	test/TermCoupleSpec.hs	-	uifix filter: a buffer replaced under the document counter is refused
-7909	test/TermCoupleSpec.hs	-	uifix filter: the fingerprint tells texts apart, not slices
-7910	test/TermCoupleSpec.hs	-	uifix ctl: an open during a picture write is queued, not run
-7911	test/TermCoupleSpec.hs	-	uifix ctl: and stays queued while it runs
-7912	test/TermCoupleSpec.hs	-	uifix ctl: it runs once the write has settled
-7913	test/TermCoupleSpec.hs	-	uifix ctl: piped text waits too
-7914	test/TermCoupleSpec.hs	-	uifix hints: an editable table offers its editing keys
-7915	test/TermCoupleSpec.hs	-	uifix hints: a read-only table does not
-7916	test/TermCoupleSpec.hs	-	uifix hints: none of its buttons answers read-only
-7917	test/TermCoupleSpec.hs	-	uifix hints: its Save As button opens Save As
-7918	test/TermCoupleSpec.hs	-	uifix hints: Alt+T shows the text
-7919	test/TermCoupleSpec.hs	-	uifix errors: three forms read
-7920	test/TermCoupleSpec.hs	-	uifix errors: each message owns its bytes
-7921	test/TermCoupleSpec.hs	-	frame: a whole frame
-7922	test/TermCoupleSpec.hs	-	frame: truncated
-7923	test/TermCoupleSpec.hs	-	frame: oversized is refused
-7924	test/TermCoupleSpec.hs	-	frame: a stalled 16 MiB claim is still waiting
-7925	test/TermCoupleSpec.hs	-	frame: and has not allocated the claim (0 bytes)
-7926	test/TermCoupleSpec.hs	-	private: 0700, ours
-7927	test/TermCoupleSpec.hs	-	private: group bits refused
+7881	test/TermCoupleSpec.hs	terminal_io	outq: empty bytes are free
+7882	test/TermCoupleSpec.hs	terminal_io	outq: the cap holds the largest paste
+7883	test/TermCoupleSpec.hs	couple_io	ctl dismiss: the dialogs were open
+7884	test/TermCoupleSpec.hs	couple_io	ctl dismiss: an open closes Find
+7885	test/TermCoupleSpec.hs	couple_io	ctl dismiss: and Settings
+7886	test/TermCoupleSpec.hs	couple	alt screen: the primary had marks
+7887	test/TermCoupleSpec.hs	couple	alt screen: no gutter marks over a full-screen program
+7888	test/TermCoupleSpec.hs	couple	alt screen: no block under a row
+7889	test/TermCoupleSpec.hs	couple	alt screen: no failure marks on the bar
+7890	test/TermCoupleSpec.hs	couple	alt screen: a link is read from what it shows
+7891	test/TermCoupleSpec.hs	couple	alt screen: back on the primary the marks return
+7892	test/TermCoupleSpec.hs	couple	links: a combining mark takes no cell
+7893	test/TermCoupleSpec.hs	couple	links: cell to char past a combining mark
+7894	test/TermCoupleSpec.hs	couple	links: a candidate after a combining mark
+7895	test/TermCoupleSpec.hs	couple	links: OSC 8 percent-encoding is UTF-8
+7896	test/TermCoupleSpec.hs	couple	links: OSC 8 bad UTF-8 is lenient
+7897	test/TermCoupleSpec.hs	couple	links: OSC 8 encoded control characters are refused
+7898	test/TermCoupleSpec.hs	couple	filter: dropped while the table shows
+7899	test/TermCoupleSpec.hs	couple_io	errors: an automatic scan with no file leaves the status
+7900	test/TermCoupleSpec.hs	couple_io	errors: Errors from Output says no file exists
+7901	test/TermCoupleSpec.hs	couple_io	errors: found ones still land
+7902	test/TermCoupleSpec.hs	couple_io	errors: paths are deduped and capped
+7903	test/TermCoupleSpec.hs	couple	uifix filter: the selection is the input
+7904	test/TermCoupleSpec.hs	couple	uifix filter: the round trip rebuilt the buffer behind the counters
+7905	test/TermCoupleSpec.hs	couple	uifix filter: a result for the text that was there is dropped
+7906	test/TermCoupleSpec.hs	couple	uifix filter: a round trip that changed nothing still takes it
+7907	test/TermCoupleSpec.hs	couple	uifix filter: a result while the table shows is dropped
+7908	test/TermCoupleSpec.hs	couple	uifix filter: a buffer replaced under the document counter is refused
+7909	test/TermCoupleSpec.hs	couple	uifix filter: the fingerprint tells texts apart, not slices
+7910	test/TermCoupleSpec.hs	terminal_io	uifix ctl: an open during a picture write is queued, not run
+7911	test/TermCoupleSpec.hs	terminal_io	uifix ctl: and stays queued while it runs
+7912	test/TermCoupleSpec.hs	terminal_io	uifix ctl: it runs once the write has settled
+7913	test/TermCoupleSpec.hs	terminal_io	uifix ctl: piped text waits too
+7914	test/TermCoupleSpec.hs	couple_io	uifix hints: an editable table offers its editing keys
+7915	test/TermCoupleSpec.hs	couple_io	uifix hints: a read-only table does not
+7916	test/TermCoupleSpec.hs	couple_io	uifix hints: none of its buttons answers read-only
+7917	test/TermCoupleSpec.hs	couple_io	uifix hints: its Save As button opens Save As
+7918	test/TermCoupleSpec.hs	couple_io	uifix hints: Alt+T shows the text
+7919	test/TermCoupleSpec.hs	couple	uifix errors: three forms read
+7920	test/TermCoupleSpec.hs	couple	uifix errors: each message owns its bytes
+7921	test/TermCoupleSpec.hs	shell	frame: a whole frame
+7922	test/TermCoupleSpec.hs	shell	frame: truncated
+7923	test/TermCoupleSpec.hs	shell	frame: oversized is refused
+7924	test/TermCoupleSpec.hs	shell	frame: a stalled 16 MiB claim is still waiting
+7925	test/TermCoupleSpec.hs	shell	frame: and has not allocated the claim (0 bytes)
+7926	test/TermCoupleSpec.hs	shell	private: 0700, ours
+7927	test/TermCoupleSpec.hs	shell	private: group bits refused
 7928	test/TermCoupleSpec.hs	-	private: another owner refused
-7929	test/TermCoupleSpec.hs	-	private: a symlink refused
-7930	test/TermCoupleSpec.hs	-	private: a file refused
-7931	test/TermCoupleSpec.hs	-	base: 0755 of ours is fine
-7932	test/TermCoupleSpec.hs	-	base: world-writable refused
-7933	test/TermCoupleSpec.hs	-	base: group-writable refused
+7929	test/TermCoupleSpec.hs	shell	private: a symlink refused
+7930	test/TermCoupleSpec.hs	shell	private: a file refused
+7931	test/TermCoupleSpec.hs	shell	base: 0755 of ours is fine
+7932	test/TermCoupleSpec.hs	shell	base: world-writable refused
+7933	test/TermCoupleSpec.hs	shell	base: group-writable refused
 7934	test/TermCoupleSpec.hs	-	base: someone else's refused
-7935	test/TermCoupleSpec.hs	-	base: ours and group-writable can be narrowed
+7935	test/TermCoupleSpec.hs	shell	base: ours and group-writable can be narrowed
 7936	test/TermCoupleSpec.hs	-	base: someone else's is not touched
-7937	test/TermCoupleSpec.hs	-	base: a symlink is not touched
-7938	test/TermCoupleSpec.hs	-	base: one that is fine needs nothing
-7939	test/TermCoupleSpec.hs	-	base: a 0775 cache directory of ours becomes usable
-7940	test/TermCoupleSpec.hs	-	base: narrowed to 0700
-7941	test/TermCoupleSpec.hs	-	base: a missing one is made 0700
-7942	test/TermCoupleSpec.hs	-	base: a file is refused, briefly
+7937	test/TermCoupleSpec.hs	shell	base: a symlink is not touched
+7938	test/TermCoupleSpec.hs	shell	base: one that is fine needs nothing
+7939	test/TermCoupleSpec.hs	shell	base: a 0775 cache directory of ours becomes usable
+7940	test/TermCoupleSpec.hs	shell	base: narrowed to 0700
+7941	test/TermCoupleSpec.hs	shell	base: a missing one is made 0700
+7942	test/TermCoupleSpec.hs	shell	base: a file is refused, briefly
 7943	test/TermCoupleSpec.hs	-	private note: why first, home as ~, then what is off
 7944	test/TermCoupleSpec.hs	-	private note: a long path is cut in its middle (95 cells)
-7945	test/TermCoupleSpec.hs	-	private: made 0700 and ours
-7946	test/TermCoupleSpec.hs	-	private: files written 0600
-7947	test/TermCoupleSpec.hs	-	private: a planted symlink is not followed
-7948	test/TermCoupleSpec.hs	-	private: no .. paths
-7949	test/TermCoupleSpec.hs	-	private: nothing written outside
-7950	test/TermCoupleSpec.hs	-	filter: over the limit it is stopped
-7951	test/TermCoupleSpec.hs	-	filter: promptly (1.0184203840326518 s)
-7952	test/TermCoupleSpec.hs	-	filter: its background child is gone too
-7953	test/TermCoupleSpec.hs	-	filter: output over the cap is stopped
-7954	test/TermCoupleSpec.hs	-	filter: at once (1.2556340079754591e-2 s)
-7955	test/TermCoupleSpec.hs	-	filter: one that ignores SIGTERM is killed
-7956	test/TermCoupleSpec.hs	-	filter: teardown stops a running filter (1.885988749563694e-4 s)
-7957	test/TermCoupleSpec.hs	-	pty writer: 200 KiB to a sleeping child returns at once (8.961884304881096e-5 s)
-7958	test/TermCoupleSpec.hs	-	pty writer: past the cap the input is dropped and said
-7959	test/TermCoupleSpec.hs	-	pty writer: closing a blocked terminal is prompt (3.054765984416008e-3 s)
-7960	test/TermCoupleSpec.hs	-	pty writer: a closed terminal takes nothing, quietly
+7945	test/TermCoupleSpec.hs	shell	private: made 0700 and ours
+7946	test/TermCoupleSpec.hs	shell	private: files written 0600
+7947	test/TermCoupleSpec.hs	shell	private: a planted symlink is not followed
+7948	test/TermCoupleSpec.hs	shell	private: no .. paths
+7949	test/TermCoupleSpec.hs	shell	private: nothing written outside
+7950	test/TermCoupleSpec.hs	couple_io	filter: over the limit it is stopped
+7951	test/TermCoupleSpec.hs	couple_io	filter: promptly (1.0184203840326518 s)
+7952	test/TermCoupleSpec.hs	couple_io	filter: its background child is gone too
+7953	test/TermCoupleSpec.hs	couple_io	filter: output over the cap is stopped
+7954	test/TermCoupleSpec.hs	couple_io	filter: at once (1.2556340079754591e-2 s)
+7955	test/TermCoupleSpec.hs	couple_io	filter: one that ignores SIGTERM is killed
+7956	test/TermCoupleSpec.hs	couple_io	filter: teardown stops a running filter (1.885988749563694e-4 s)
+7957	test/TermCoupleSpec.hs	terminal_io	pty writer: 200 KiB to a sleeping child returns at once (8.961884304881096e-5 s)
+7958	test/TermCoupleSpec.hs	terminal_io	pty writer: past the cap the input is dropped and said
+7959	test/TermCoupleSpec.hs	terminal_io	pty writer: closing a blocked terminal is prompt (3.054765984416008e-3 s)
+7960	test/TermCoupleSpec.hs	terminal_io	pty writer: a closed terminal takes nothing, quietly
 7961	test/RenderCacheSpec.hs	-	theme remap contract (ThemeDark: no remap)
 7962	test/RenderCacheSpec.hs	-	theme remap contract (ThemeLight: no remap)
 7963	test/RenderCacheSpec.hs	-	theme remap exact pass-through (ThemeCherryBlossom)

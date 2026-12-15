@@ -190,22 +190,7 @@ impl Live {
             read += n;
             let finished = t.blocks.finished;
             let events = t.feed_at(&data[..n], self.clock());
-            if finished != t.blocks.finished
-                && t.blocks.rerunning
-                && let Some(b) = t.blocks.completed()
-            {
-                *status = format!(
-                    "{} {} {}",
-                    b.badge(),
-                    b.command,
-                    if b.exit == Some(0) {
-                        "passed"
-                    } else {
-                        "failed"
-                    }
-                );
-                t.blocks.rerunning = false;
-            }
+            rerun_result(t, finished, status);
             for event in events {
                 match event {
                     Event::Reply(bytes) => {
@@ -575,3 +560,22 @@ impl Shells {
 #[cfg(test)]
 #[path = "../../tests/original/terminal_io.rs"]
 pub(crate) mod original_terminal_io;
+
+fn rerun_result(t: &mut Tab, finished: u64, status: &mut String) {
+    if finished != t.blocks.finished
+        && t.blocks.rerunning
+        && let Some(b) = t.blocks.completed()
+    {
+        *status = format!(
+            "{} {} {}",
+            b.badge(),
+            b.command,
+            match b.exit {
+                Some(0) => "passed".to_owned(),
+                Some(n) => format!("failed, exit {n}"),
+                None => "failed".to_owned(),
+            }
+        );
+        t.blocks.rerunning = false;
+    }
+}

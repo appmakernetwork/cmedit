@@ -255,4 +255,138 @@ pub(crate) fn run(t: &mut Checks) {
         ),
         (2, 2, 2),
     );
+    frames(t);
+    modes(t);
+}
+
+pub(crate) fn local(tmp: &Scratch) -> (super::Server, UnixStream) {
+    let dir = Directory::create(&tmp.0).unwrap();
+    let path = dir.0.join("ctl");
+    let listener = listen(&path).unwrap();
+    let c = UnixStream::connect(path).unwrap();
+    c.set_nonblocking(true).unwrap();
+    (
+        super::Server {
+            listener,
+            dir,
+            peers: vec![],
+            more: false,
+        },
+        c,
+    )
+}
+pub(crate) fn response(c: &mut UnixStream, tag: u8) -> bool {
+    super::response(c, tag).is_ok()
+}
+fn frames(t: &mut Checks) {
+    use super::Peer;
+    use crate::control::{Content, MAX_FRAME, Request};
+    let header = |n: usize| [&[0xc1, 1][..], &(n as u32).to_be_bytes()].concat();
+    let receive = |s: &[u8], closed: bool| {
+        let (mut w, stream) = UnixStream::pair().unwrap();
+        stream.set_nonblocking(true).unwrap();
+        w.write_all(s).unwrap();
+        if closed {
+            drop(w)
+        }
+        let mut peer = Peer {
+            stream,
+            data: vec![],
+            since: std::time::Instant::now(),
+            wait: None,
+        };
+        let mut budget = super::BATCH;
+        let r = peer.receive(&mut budget);
+        (r, peer.data.capacity())
+    };
+    let req = Request {
+        content: Content::Open("/w/x".into(), None),
+        wait: false,
+    };
+    t.eq(
+        7921,
+        receive(&req.encode().unwrap(), true).0.unwrap(),
+        Some(req),
+    );
+    let mut h = header(1000);
+    h.extend([0; 10]);
+    t.ok(
+        7922,
+        receive(&h, true)
+            .0
+            .is_err_and(|e| e.to_string().to_lowercase().contains("truncated")),
+    );
+    t.ok(
+        7923,
+        receive(&header(MAX_FRAME + 1), true)
+            .0
+            .is_err_and(|e| e.to_string().contains("too large")),
+    );
+    let mut h = header(16 * 1024 * 1024);
+    h.extend([0; 1000]);
+    let (r, cap) = receive(&h, false);
+    t.ok(7924, matches!(r, Ok(None)));
+    t.ok(7925, cap < 4 * 1024 * 1024);
+}
+fn modes(t: &mut Checks) {
+    use super::private;
+    use std::os::unix::fs::{MetadataExt, symlink};
+    let tmp = Scratch::new();
+    let d = tmp.0.join("loose");
+    fs::create_dir(&d).unwrap();
+    let mode = |p: &Path| fs::metadata(p).unwrap().mode() & 0o777;
+    let set = |m| fs::set_permissions(&d, fs::Permissions::from_mode(m)).unwrap();
+    set(0o700);
+    t.ok(7926, private(&d, false).is_ok());
+    set(0o750);
+    t.ok(7927, private(&d, false).is_err());
+    let link = tmp.0.join("link");
+    symlink(&d, &link).unwrap();
+    set(0o700);
+    t.ok(7929, private(&link, false).is_err());
+    let file = tmp.file("plain", b"");
+    t.ok(7930, private(&file, false).is_err());
+    set(0o755);
+    t.ok(7931, private(&d, false).is_ok());
+    set(0o1777);
+    t.ok(7932, private(&d, false).is_err());
+    set(0o775);
+    t.ok(7933, private(&d, false).is_err());
+    t.ok(7935, private(&d, true).is_ok() && mode(&d) == 0o700);
+    set(0o775);
+    t.ok(7937, private(&link, true).is_err() && mode(&d) == 0o775);
+    set(0o755);
+    t.ok(7938, private(&d, true).is_ok() && mode(&d) == 0o755);
+    set(0o775);
+    t.ok(
+        7939,
+        private(&d, true).is_ok() && private(&d, false).is_ok(),
+    );
+    t.eq(7940, mode(&d), 0o700);
+    let p = tmp.0.join("fresh");
+    t.ok(7941, private(&p, true).is_ok() && mode(&p) == 0o700);
+    t.ok(
+        7942,
+        private(&file, true).is_err_and(|e| e.to_string().contains("is not a directory")),
+    );
+    let dir = Directory::create(&tmp.0).unwrap();
+    t.ok(
+        7945,
+        private(&dir.0, false).is_ok()
+            && mode(&dir.0) == 0o700
+            && fs::metadata(&dir.0).unwrap().uid() == fs::metadata(&tmp.0).unwrap().uid(),
+    );
+    fs::create_dir(dir.0.join("a")).unwrap();
+    let rc = dir.write("a/rc", "one").unwrap();
+    let b = dir.write("b", "two").unwrap();
+    t.ok(7946, mode(&rc) == 0o600 && mode(&b) == 0o600);
+    let victim = tmp.file("victim", "keep");
+    fs::remove_file(&b).unwrap();
+    symlink(&victim, &b).unwrap();
+    let ok = dir.write("b", "evil").is_ok();
+    let unchanged = fs::read_to_string(victim).unwrap() == "keep";
+    assert!(unchanged, "the private writer followed a symlink");
+    t.ok(7947, ok && unchanged && !b.is_symlink());
+    t.ok(7948, dir.write("../x", "no").is_err());
+    t.ok(7949, !tmp.0.join("x").exists());
 }

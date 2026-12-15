@@ -140,4 +140,157 @@ pub(crate) fn run(t: &mut Checks) {
             && later == [("allowed".into(), true)]
             && e.status == "allowed",
     );
+    rerun(t);
+    #[cfg(target_os = "linux")]
+    socket(t);
+    #[cfg(target_os = "linux")]
+    writer(t);
+}
+fn rerun(t: &mut Checks) {
+    use crate::original::couple::{run_at, sh};
+    let mut e = sh();
+    run_at(&mut e, 1000, "make test", "ok\r\n", 0);
+    let done = tab(&e).blocks.finished;
+    active(&mut e).blocks.rerunning = true;
+    run_at(&mut e, 5000, "make test", "FAIL\r\n", 1);
+    let mut status = String::new();
+    super::rerun_result(active(&mut e), done, &mut status);
+    t.ok(7835, status.starts_with("✗ make test failed, exit 1"));
+}
+#[cfg(target_os = "linux")]
+fn socket(t: &mut Checks) {
+    use crate::{
+        control::{
+            CLOSED,
+            Content::{Open, Text},
+            OK, Request as R,
+        },
+        input::Key,
+        original::{Scratch, couple::sh},
+        platform::control::original_shell::{local, response},
+    };
+    use std::io::{Read, Write};
+    let tmp = Scratch::new();
+    let base = || {
+        let (server, c) = local(&tmp);
+        (
+            super::Shells {
+                server: Some(server),
+                ..Default::default()
+            },
+            c,
+            sh(),
+        )
+    };
+    let (mut driver, mut client, mut e) = base();
+    let req = |content, wait| R { content, wait }.encode().unwrap();
+    let text = || Text("".into(), "a,b\n1,2\n".into());
+    let no_data = |c: &mut std::os::unix::net::UnixStream| {
+        c.read(&mut [0])
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock)
+    };
+    client.write_all(&req(text(), true)).unwrap();
+    driver.pump(&mut e);
+    t.ok(
+        7811,
+        response(&mut client, OK) && no_data(&mut client) && e.doc().readonly,
+    );
+    driver.pump(&mut e);
+    t.ok(7812, no_data(&mut client));
+    let id = e.doc().id;
+    e.update(Key::Ctrl('w'));
+    driver.pump(&mut e);
+    t.ok(7814, response(&mut client, CLOSED));
+    t.ok(
+        7815,
+        !e.docs.iter().any(|d| d.id == id) && client.read(&mut [0]).ok() == Some(0),
+    );
+    let path = tmp.file("x.txt", "x\n");
+    for busy in [true, false] {
+        let (mut d, mut c, mut e) = base();
+        let id = e.doc().id;
+        e.picture_busy = busy;
+        if !busy {
+            e.loading = Some(("a.pdf".into(), 0))
+        }
+        c.write_all(&req(Open(path.clone(), None), false)).unwrap();
+        d.pump(&mut e);
+        t.ok(
+            if busy { 7910 } else { 7865 },
+            e.doc().id == id && no_data(&mut c),
+        );
+        d.pump(&mut e);
+        t.ok(
+            if busy { 7911 } else { 7868 },
+            e.doc().id == id && no_data(&mut c),
+        );
+        e.picture_busy = false;
+        e.loading = None;
+        d.pump(&mut e);
+        t.ok(
+            if busy { 7912 } else { 7869 },
+            e.doc().path.as_ref() == Some(&path) && response(&mut c, OK),
+        );
+    }
+    let (mut d, mut c, mut e) = base();
+    let id = e.doc().id;
+    e.picture_busy = true;
+    c.write_all(&req(text(), false)).unwrap();
+    d.pump(&mut e);
+    t.ok(7913, e.doc().id == id && no_data(&mut c));
+}
+#[cfg(target_os = "linux")]
+fn writer(t: &mut Checks) {
+    use super::{Live, MAX_QUEUE, Pty, Shells};
+    use crate::{original::Scratch, terminal::Request};
+    let tmp = Scratch::new();
+    let mut cmd = std::process::Command::new("/bin/sh");
+    cmd.env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .current_dir(&tmp.0)
+        .args(["-c", "exec sleep 30"]);
+    let pty = Pty::spawn(cmd, 24, 80, None).unwrap();
+    let mut e = shell();
+    let id = tab(&e).id;
+    let mut driver = Shells::default();
+    let mut live = Live {
+        pty,
+        pending: Default::default(),
+        size: (24, 80, None),
+        sync: None,
+        started: Instant::now(),
+        due: None,
+        ramp: 0,
+        directory: None,
+    };
+    t.ok(7881, live.enqueue(b"") && live.pending.is_empty());
+    t.ok(7882, std::hint::black_box(MAX_QUEUE) > 32 * 1024 * 1024);
+    driver.live.insert(id, live);
+    let chunk = vec![b'a'; 200 * 1024];
+    e.status.clear();
+    let now = Instant::now();
+    driver.apply(&mut e, Request::Write(id, chunk));
+    t.ok(
+        7957,
+        e.status.is_empty() && now.elapsed() < Duration::from_millis(200),
+    );
+    let l = driver.live.get_mut(&id).unwrap();
+    let n = l.pending.len();
+    l.write().unwrap();
+    t.ok(7879, l.pending.len() < n && !l.pending.is_empty());
+    let n = l.pending.len();
+    driver.apply(&mut e, Request::Write(id, vec![b'b'; MAX_QUEUE]));
+    t.ok(
+        7958,
+        e.status.contains("queue full") && driver.live[&id].pending.len() == n,
+    );
+    let at = Instant::now();
+    driver.apply(&mut e, Request::Close(id));
+    t.ok(
+        7959,
+        at.elapsed() < Duration::from_secs(2) && driver.live.is_empty(),
+    );
+    e.status.clear();
+    driver.apply(&mut e, Request::Write(id, b"x".to_vec()));
+    t.ok(7960, e.status.is_empty() && driver.live.is_empty());
 }

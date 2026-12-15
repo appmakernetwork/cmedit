@@ -4,6 +4,7 @@ pub mod graphics;
 mod keys;
 mod line;
 mod parse;
+pub(crate) use parse::percent_decode;
 mod style;
 pub use line::{Glyph, text};
 use line::{HistoryLine, Row};

@@ -80,6 +80,12 @@ impl Directory {
         Ok(dir)
     }
     fn write(&self, file: &str, contents: &str) -> io::Result<PathBuf> {
+        if !Path::new(file)
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+        {
+            return Err(io::Error::other("Expected a local shell hook name"));
+        }
         let path = self.0.join(file);
         let mut f = OpenOptions::new()
             .write(true)

@@ -94,6 +94,10 @@ impl Editor {
             }
         };
         let d = self.doc();
+        if d.id == task.id && d.table.is_some() {
+            self.status = "The document is not showing text — nothing was replaced".into();
+            return;
+        }
         if !self.can_filter()
             || d.id != task.id
             || d.revision != task.revision

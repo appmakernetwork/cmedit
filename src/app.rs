@@ -949,3 +949,7 @@ pub fn run_display(
 #[cfg(test)]
 #[path = "../tests/original/picture_output.rs"]
 pub(crate) mod original_picture_output;
+
+#[cfg(test)]
+#[path = "../tests/original/couple_io.rs"]
+pub(crate) mod original_couple_io;

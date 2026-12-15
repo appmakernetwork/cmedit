@@ -51,6 +51,20 @@ pub fn capture(
     run(cmd, input, deadline, limit, stop, false)
 }
 
+/// A filter shell can own a pipeline. Cancellation must stop the whole
+/// group even if the shell has already exited and a child holds the pipes.
+pub(crate) fn filter_output(
+    cmd: &mut Command,
+    input: &[u8],
+    deadline: Instant,
+    limit: usize,
+    stop: &Cancellation,
+) -> io::Result<Output> {
+    use std::os::unix::process::CommandExt;
+    cmd.process_group(0);
+    run(cmd, input, deadline, limit, stop, true)
+}
+
 pub(crate) fn status_output(
     cmd: &mut Command,
     deadline: Instant,

@@ -15,6 +15,7 @@ pub fn capture(
 ) -> io::Result<Output> {
     Err(io::ErrorKind::Unsupported.into())
 }
+pub(crate) use capture as filter_output;
 pub(crate) fn status_output(
     cmd: &mut Command,
     deadline: Instant,

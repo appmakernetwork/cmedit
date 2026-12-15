@@ -1,7 +1,7 @@
 use crate::{
     editor::Filter,
     jobs::Cancellation,
-    platform::process::{capture, shell},
+    platform::process::{filter_output, shell},
 };
 use std::time::{Duration, Instant};
 
@@ -12,7 +12,7 @@ pub(super) fn run(task: &Filter, stop: &Cancellation) -> Result<String, String> 
     }
     let mut cmd = shell(&task.command);
     cmd.current_dir(&task.cwd);
-    let out = capture(
+    let out = filter_output(
         &mut cmd,
         input.as_bytes(),
         Instant::now() + Duration::from_secs(60),
@@ -25,7 +25,9 @@ pub(super) fn run(task: &Filter, stop: &Cancellation) -> Result<String, String> 
         let line = why.lines().next().unwrap_or_default();
         return Err(format!(
             "Filter failed ({}): {}",
-            out.status,
+            out.status
+                .code()
+                .map_or_else(|| out.status.to_string(), |n| format!("exit {n}")),
             crate::width::take_cells(line, 300)
         ));
     }

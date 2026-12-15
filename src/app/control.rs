@@ -27,7 +27,9 @@ pub(super) fn open(e: &mut Editor, r: Request) -> Result<Option<u64>, String> {
         }
         Content::Text(title, text) => {
             let name = if title.is_empty() {
-                e.terminal.tab().map(|t| t.pipe_title()).unwrap_or_default()
+                e.terminal
+                    .tab()
+                    .map_or_else(|| "stdin".into(), |t| t.pipe_title())
             } else {
                 title
             };
