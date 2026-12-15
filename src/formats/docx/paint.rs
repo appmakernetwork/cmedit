@@ -39,6 +39,8 @@ struct Painter<'a, 'b> {
     points: usize,
     steps: usize,
     limited: bool,
+    missing_image: bool,
+    missing_glyph: bool,
     resolve: &'a Resolver<'a>,
     stop: &'a dyn Fn() -> bool,
     record: Option<&'b mut dyn FnMut(Placement)>,
@@ -60,6 +62,8 @@ pub fn scene(
         points: 2_000_000,
         steps: COMMANDS,
         limited: false,
+        missing_image: false,
+        missing_glyph: false,
         resolve,
         stop,
         record,
@@ -105,6 +109,14 @@ pub fn scene(
     }));
     let mut s = Scene::new(page.width, page.height, vec![contents]);
     s.glyphs = p.glyphs.into();
+    if p.missing_glyph {
+        s.warnings
+            .push("some characters have no glyph in an installed font".into())
+    }
+    if p.missing_image {
+        s.warnings
+            .push("A picture on this page could not be decoded".into())
+    }
     if p.limited {
         s.warnings.push("Partial DOCX page — display limit".into())
     }
@@ -252,6 +264,7 @@ impl Painter<'_, '_> {
                 }
                 if !ch.is_whitespace() {
                     let gid = face.glyph(ch).unwrap_or(0);
+                    self.missing_glyph |= gid == 0;
                     let key = (Arc::as_ptr(face) as usize, gid);
                     let path = self
                         .paths
@@ -440,6 +453,7 @@ impl Painter<'_, '_> {
                         .alpha(*opacity),
                     )
                 } else {
+                    self.missing_image = true;
                     missing = true
                 }
             }

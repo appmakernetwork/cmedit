@@ -5,7 +5,7 @@ mod draw;
 mod geometry;
 mod layout;
 #[cfg(test)]
-pub(crate) use layout::{original_docx_fixture, original_word_checkpoint};
+pub(crate) use layout::{original_docx_fixture, original_word_checkpoint, original_word_layout};
 mod lines;
 #[cfg(test)]
 pub(crate) use lines::original_word_shape;

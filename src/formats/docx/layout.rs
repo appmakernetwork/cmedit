@@ -121,12 +121,33 @@ impl Page {
         self.retained
     }
 }
+struct CachedRows {
+    block: usize,
+    width: f32,
+    next: usize,
+    rows: Vec<Line>,
+}
+impl CachedRows {
+    fn new(pos: &Position, width: f32, rows: Vec<Line>) -> Self {
+        Self {
+            block: pos.block,
+            width,
+            next: pos.row,
+            rows,
+        }
+    }
+}
+
 pub struct Flow<'a> {
     pub doc: &'a Model,
     pub cursor: Position,
     pub fuel: usize,
     pub stop: &'a dyn Fn() -> bool,
-    cached: Option<(usize, f32, Vec<Line>)>,
+    cached: Option<CachedRows>,
+    // Test-only observation of layer boundaries before page items are
+    // flattened. No text, glyphs, or model references are retained here.
+    #[cfg(test)]
+    trace: original_word_layout::Layers,
 }
 fn story(
     doc: &Model,
@@ -150,13 +171,14 @@ fn anchor(a: Anchor, margin: f32, span: f32, outer: f32, para: f32, n: f32) -> f
     } else {
         (margin, span)
     };
-    origin
+    let position = origin
         + a.offset
         + match a.align {
             Align::Right => len - n,
             Align::Center => (len - n) * 0.5,
             _ => 0.,
-        }
+        };
+    position.clamp(0., (outer - n).max(0.))
 }
 type Anchored = (Item, Option<(Rect, Wrap)>, bool);
 fn floats(p: &Paragraph, sec: &Section, x: f32, width: f32, y: f32) -> Vec<Anchored> {
@@ -215,9 +237,14 @@ impl<'a> Flow<'a> {
             fuel,
             stop,
             cached: None,
+            #[cfg(test)]
+            trace: Default::default(),
         }
     }
     pub fn page(&mut self, index: usize) -> Result<(Page, bool)> {
+        self.page_with_limit(index, LINES)
+    }
+    fn page_with_limit(&mut self, index: usize, line_limit: usize) -> Result<(Page, bool)> {
         let mut pos = self.cursor;
         let doc = self.doc;
         if doc.sections.is_empty() {
@@ -232,6 +259,14 @@ impl<'a> Flow<'a> {
             value: pos.number,
             format: &section.format,
         };
+        #[cfg(test)]
+        {
+            self.trace = original_word_layout::Layers {
+                index,
+                number: page_number.value,
+                ..Default::default()
+            };
+        }
         let [mt, mr, mb, ml] = section.margins;
         let width = (section.w - ml - mr).max(1.);
         let mut page = Page {
@@ -263,6 +298,12 @@ impl<'a> Flow<'a> {
         let mut top = mt.max((section.head + head.height).min(section.h * 0.45));
         let bottom = section.h - mb.max((section.foot + foot.height).min(section.h * 0.45));
         page.add(&head.ops, ml, section.head)?;
+        #[cfg(test)]
+        {
+            self.trace.header_height = head.height;
+            self.trace.footer_height = foot.height;
+            self.trace.top = top;
+        }
 
         let mut y = top;
         let mut col = 0;
@@ -285,7 +326,7 @@ impl<'a> Flow<'a> {
             if (self.stop)() {
                 return Err("Cancelled");
             }
-            if lines_done >= LINES {
+            if lines_done >= line_limit {
                 break;
             }
             let sec = &doc.sections[pos.section];
@@ -320,10 +361,13 @@ impl<'a> Flow<'a> {
                     switch = Some(Break::Column);
                     continue;
                 }
-                pos.blank = matches!(
-                    (next.start, (index + 2).is_multiple_of(2)),
-                    (Start::Odd, true) | (Start::Even, false)
-                );
+                // A fixed restart takes precedence. Without one, use the
+                // logical number following the current section's last page.
+                pos.blank = next.number.is_none()
+                    && matches!(
+                        (next.start, (pos.number + 1).is_multiple_of(2)),
+                        (Start::Odd, true) | (Start::Even, false)
+                    );
                 pos.natural = false;
                 break;
             }
@@ -387,11 +431,12 @@ impl<'a> Flow<'a> {
                 y: y + gap,
                 obstacles: &obstacles,
             };
-            let rows = if let Some((i, w, rows)) = self.cached.take()
-                && i == pos.block
-                && w == width
+            let rows = if let Some(cached) = self.cached.take()
+                && cached.block == pos.block
+                && cached.width == width
             {
-                rows
+                pos.row = cached.next;
+                cached.rows
             } else {
                 match b {
                     Block::Para(p) => {
@@ -416,7 +461,10 @@ impl<'a> Flow<'a> {
             if pos.row > 0 && first && para.is_none() {
                 let headers = rows.iter().take_while(|r| r.header).count();
                 let h = rows[..headers].iter().map(|r| r.height).sum::<f32>();
-                if headers <= pos.row && room > h + rows[pos.row].height.min(14.) {
+                if headers <= pos.row
+                    && headers < line_limit.saturating_sub(lines_done)
+                    && room > h + rows[pos.row].height.min(14.)
+                {
                     for r in &rows[..headers] {
                         page.add(&r.ops, x, y)?;
                         y += r.height;
@@ -463,7 +511,13 @@ impl<'a> Flow<'a> {
                     }
                 }
                 if fit < len {
-                    if p.style.keep && initial && !first || p.style.widow && !first && fit < 2 {
+                    // Moving the paragraph can only keep it together if
+                    // it will fit in an empty column. A three-line paragraph
+                    // also has no legal 2+2 split under widow control.
+                    let together = initial
+                        && (p.style.keep || p.style.widow && len == 3)
+                        && prefix(&rows, bottom - top) == len;
+                    if !first && (together || p.style.widow && fit < 2) {
                         fit = 0
                     } else if p.style.widow && fit > 2 && len == fit + 1 {
                         fit -= 1
@@ -472,7 +526,7 @@ impl<'a> Flow<'a> {
             }
             if fit == 0 && !first && !rows[pos.row].split {
                 obstacles.truncate(prev_obstacles);
-                self.cached = Some((pos.block, width, rows));
+                self.cached = Some(CachedRows::new(&pos, width, rows));
                 pos.natural = true;
                 switch = Some(Break::Column);
                 continue;
@@ -485,7 +539,7 @@ impl<'a> Flow<'a> {
                     .iter()
                     .any(|&(_, end)| end <= room + 0.01)
             {
-                self.cached = Some((pos.block, width, rows));
+                self.cached = Some(CachedRows::new(&pos, width, rows));
                 pos.natural = true;
                 switch = Some(Break::Column);
                 continue;
@@ -502,7 +556,7 @@ impl<'a> Flow<'a> {
             }
             y += gap;
             let mut merged = Vec::<MergedCell>::new();
-            for _ in 0..fit.max(1).min(LINES - lines_done) {
+            for _ in 0..fit.max(1).min(line_limit - lines_done) {
                 let row = &rows[pos.row];
                 let mut add_notes: Vec<(i32, Line)> = vec![];
                 let mut delta = 0.;
@@ -645,7 +699,7 @@ impl<'a> Flow<'a> {
             } else {
                 let can_split =
                     para.is_none() && (resuming || rows[pos.row].split) && bottom - y > 1.;
-                self.cached = Some((pos.block, width, rows));
+                self.cached = Some(CachedRows::new(&pos, width, rows));
                 after_prev = 0.;
                 if switch.is_none() && !can_split {
                     switch = Some(Break::Column);
@@ -658,6 +712,13 @@ impl<'a> Flow<'a> {
             }
         }
         page.columns(&doc.sections[section_start], top, bottom - reserved)?;
+        #[cfg(test)]
+        {
+            let n = behind.len();
+            self.trace.header = n..n + head.ops.len();
+            self.trace.body = n + head.ops.len()..n + page.items.len();
+            self.trace.bottom = bottom - reserved;
+        }
         if !notes.is_empty() {
             let mut at = bottom - reserved;
             page.note_rule(ml, at + doc.note_separator * 0.5, plain.width);
@@ -667,12 +728,25 @@ impl<'a> Flow<'a> {
                 at += n.height + n.after
             }
         }
+        #[cfg(test)]
+        {
+            let footer = behind.len() + page.items.len();
+            self.trace.notes = self.trace.body.end..footer;
+            self.trace.footer = footer..footer + foot.ops.len();
+        }
         page.add(&foot.ops, ml, section.h - section.foot - foot.height)?;
         if !behind.is_empty() {
             behind.extend(page.items);
             page.items = behind
         }
         page.items.extend(front);
+        // A paragraph resumes at its atom offset. A row index into its
+        // remaining lines belongs only to the cache, since a cold resume
+        // computes a new suffix starting at row zero. Table rows, by
+        // contrast, are stable source coordinates.
+        if matches!(doc.blocks.get(pos.block), Some(Block::Para(_))) {
+            pos.row = 0;
+        }
         if !finished && !pos.progressed_from(&self.cursor) {
             return Err("DOCX pagination stopped making progress");
         }
@@ -807,3 +881,7 @@ pub(crate) mod original_docx_fixture;
 #[cfg(test)]
 #[path = "../../../tests/original/word_checkpoint.rs"]
 pub(crate) mod original_word_checkpoint;
+
+#[cfg(test)]
+#[path = "../../../tests/original/word_layout.rs"]
+pub(crate) mod original_word_layout;

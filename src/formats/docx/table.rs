@@ -54,7 +54,7 @@ pub fn story(blocks: &[Block], area: Area<'_>, fuel: &mut usize, cell: bool) -> 
 pub(super) fn proportional(w: f32, total: f32, sum: f32) -> f32 {
     w * total / sum
 }
-fn columns(t: &Table, width: f32) -> Vec<f32> {
+pub(super) fn columns(t: &Table, width: f32) -> Vec<f32> {
     let n = t
         .rows
         .iter()

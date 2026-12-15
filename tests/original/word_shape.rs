@@ -639,7 +639,7 @@ pub(crate) fn absent(id: usize) -> bool {
     let missing = |i: usize| matches!(std::path::Path::new(TT[i]).try_exists(), Ok(false));
     match id {
         8313..=8316 => missing(0),
-        8317 => missing(1),
+        8317 | 10125..=10126 => missing(1),
         8318 => missing(2),
         8319 => missing(0) || missing(3),
         8320 => missing(0) || missing(4),

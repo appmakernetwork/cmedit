@@ -9996,137 +9996,137 @@ id	source	rust	assertion
 9995	test/TextOverlaySpec.hs	gui_surface	Incremental menu hover matches cold render byte-for-byte (zero double-shadow)
 9996	test/TextOverlaySpec.hs	gui_surface	Incremental menu close matches cold render byte-for-byte (zero shadow ghosting)
 9997	test/TextOverlaySpec.hs	gui_surface	Incremental menu close restores exact pre-menu surface
-9998	test/DocLayoutSpec.hs	-	doclayout: words wrap at the right margin, 18 per line
-9999	test/DocLayoutSpec.hs	-	doclayout: lines start at the left margin and keep their trailing space
-10000	test/DocLayoutSpec.hs	-	doclayout: single lines are 10 pt apart and the first baseline is 8 pt below the top
-10001	test/DocLayoutSpec.hs	-	doclayout: the body text reproduces the paragraph exactly
-10002	test/DocLayoutSpec.hs	-	doclayout: lines share their band: prTop and prBottom per line
-10003	test/DocLayoutSpec.hs	-	doclayout: an overlong word breaks at the margin (93 characters of 5 pt)
-10004	test/DocLayoutSpec.hs	-	doclayout: right alignment ends every line at the margin
-10005	test/DocLayoutSpec.hs	-	doclayout: centred lines are centred
-10006	test/DocLayoutSpec.hs	-	doclayout: justified lines reach the margin except the last
-10007	test/DocLayoutSpec.hs	-	doclayout: a justified line may shrink its spaces by up to a quarter to fit
-10008	test/DocLayoutSpec.hs	-	doclayout: distributed lines reach the margin, the last included
-10009	test/DocLayoutSpec.hs	-	doclayout: left and first-line indents
-10010	test/DocLayoutSpec.hs	-	doclayout: a hanging indent starts the first line left of the rest
-10011	test/DocLayoutSpec.hs	-	doclayout: a default tab advances to the next half-inch stop
-10012	test/DocLayoutSpec.hs	-	doclayout: a right tab ends its text at the stop
-10013	test/DocLayoutSpec.hs	-	doclayout: a centre tab centres its text on the stop
-10014	test/DocLayoutSpec.hs	-	doclayout: a decimal tab aligns the decimal point on the stop
-10015	test/DocLayoutSpec.hs	-	doclayout: a dot leader fills the tab's gap with untexted glyphs
-10016	test/DocLayoutSpec.hs	-	doclayout: a hanging indent is a tab stop for the first line
-10017	test/DocLayoutSpec.hs	-	doclayout: a list label sits at the first-line position and its tab reaches the hanging indent
-10018	test/DocLayoutSpec.hs	-	doclayout: list label glyphs carry their text
-10019	test/DocLayoutSpec.hs	-	doclayout: PAGE is set as glyphs in the section's format
-10020	test/DocLayoutSpec.hs	-	doclayout: NUMPAGES is a placeholder with its width reserved from the cached text
-10021	test/DocLayoutSpec.hs	-	doclayout: space after and space before collapse to the larger
-10022	test/DocLayoutSpec.hs	-	doclayout: contextual spacing drops the spacing between paragraphs of one style
-10023	test/DocLayoutSpec.hs	-	doclayout: contextual spacing keeps the spacing between different styles
-10024	test/DocLayoutSpec.hs	-	doclayout: space before applies at the top of the first page
-10025	test/DocLayoutSpec.hs	-	doclayout: double line spacing doubles the pitch
-10026	test/DocLayoutSpec.hs	-	doclayout: exact line spacing is exact
-10027	test/DocLayoutSpec.hs	-	doclayout: at-least spacing never shrinks a line
-10028	test/DocLayoutSpec.hs	-	doclayout: a one-unit exact line still advances by at least a point
-10029	test/DocLayoutSpec.hs	-	doclayout: lines snap to the document grid
-10030	test/DocLayoutSpec.hs	-	doclayout: a top border pushes the text down by its space and width, and shading sits under it
-10031	test/DocLayoutSpec.hs	-	doclayout: automatic text over a dark shading is white
-10032	test/DocLayoutSpec.hs	-	doclayout: a page break mid-paragraph ends the page and resumes after it
-10033	test/DocLayoutSpec.hs	-	doclayout: the continuation is not a new paragraph and the next block follows
-10034	test/DocLayoutSpec.hs	-	doclayout: a page break as a paragraph's last inline finishes it; the next page starts with the next block
-10035	test/DocLayoutSpec.hs	-	doclayout: a page break as a paragraph's first inline starts the page before it
-10036	test/DocLayoutSpec.hs	-	doclayout: consecutive page breaks make empty pages, one break per page
-10037	test/DocLayoutSpec.hs	-	doclayout: page break before starts a new page, and does nothing at a page top
-10038	test/DocLayoutSpec.hs	-	doclayout: a column break moves to the next column on the same page
-10039	test/DocLayoutSpec.hs	-	doclayout: a column break in the last column is a page break
-10040	test/DocLayoutSpec.hs	-	doclayout: a line break ends the line
-10041	test/DocLayoutSpec.hs	-	doclayout: keep-with-next moves a heading at the bottom of a page to the next
-10042	test/DocLayoutSpec.hs	-	doclayout: widow control never leaves one line at the top of a page
-10043	test/DocLayoutSpec.hs	-	doclayout: a three-line paragraph that would leave a widow moves whole
-10044	test/DocLayoutSpec.hs	-	doclayout: widow control never leaves one line at the bottom of a page (orphan)
-10045	test/DocLayoutSpec.hs	-	doclayout: without widow control the paragraph splits where it falls
-10046	test/DocLayoutSpec.hs	-	doclayout: keep lines together moves the whole paragraph
-10047	test/DocLayoutSpec.hs	-	doclayout: a keep-lines paragraph taller than a page splits anyway
-10048	test/DocLayoutSpec.hs	-	doclayout: a keep-with-next chain longer than a page breaks cleanly
-10049	test/DocLayoutSpec.hs	-	doclayout: a long document paginates and every checkpoint advances
-10050	test/DocLayoutSpec.hs	-	doclayout: the last page has no successor
-10051	test/DocLayoutSpec.hs	-	doclayout: every page's successor is the next checkpoint (one code path)
-10052	test/DocLayoutSpec.hs	-	doclayout: resuming from any checkpoint reproduces the following pages
-10053	test/DocLayoutSpec.hs	-	doclayout: no text is lost or duplicated across pages
-10054	test/DocLayoutSpec.hs	-	doclayout: no line leaves the body
-10055	test/DocLayoutSpec.hs	-	doclayout: page numbers count up and psParOrd never falls
-10056	test/DocLayoutSpec.hs	-	doclayout: layPage and laySectPage are the checkpoint's
-10057	test/DocLayoutSpec.hs	-	doclayout: the page cap stops the unfold
-10058	test/DocLayoutSpec.hs	-	doclayout: the line cap still ends every page with progress
-10059	test/DocLayoutSpec.hs	-	doclayout: an empty document is one page
-10060	test/DocLayoutSpec.hs	-	doclayout: header heights are memoised and a tall header pushes the body down
-10061	test/DocLayoutSpec.hs	-	doclayout: the footer prints the page number
-10062	test/DocLayoutSpec.hs	-	doclayout: header text sits at the header distance
-10063	test/DocLayoutSpec.hs	-	doclayout: sections sharing one header share its measurement
-10064	test/DocLayoutSpec.hs	-	doclayout: the header reservation is clamped so the body keeps room
-10065	test/DocLayoutSpec.hs	-	doclayout: table cells sit in their grid columns with their margins, rows stack below their top rules
-10066	test/DocLayoutSpec.hs	-	doclayout: collapsed borders draw each shared edge
-10067	test/DocLayoutSpec.hs	-	doclayout: the stronger border wins a shared edge
-10068	test/DocLayoutSpec.hs	-	doclayout: a long table splits across pages, a row at a time
-10069	test/DocLayoutSpec.hs	-	doclayout: header rows repeat at the top of continuation pages
-10070	test/DocLayoutSpec.hs	-	doclayout: table checkpoints address rows
-10071	test/DocLayoutSpec.hs	-	doclayout: a row taller than a page splits, each cell keeping its cursor
-10072	test/DocLayoutSpec.hs	-	doclayout: a can't-split row moves to the next page whole
-10073	test/DocLayoutSpec.hs	-	doclayout: a can't-split row taller than a page splits anyway
-10074	test/DocLayoutSpec.hs	-	doclayout: a merged cell spans its rows and the last row grows to fit it
-10075	test/DocLayoutSpec.hs	-	doclayout: auto-fit widens a column to its widest unbreakable content
-10076	test/DocLayoutSpec.hs	-	doclayout: auto-fit tables are measured once, in the environment
-10077	test/DocLayoutSpec.hs	-	doclayout: a nested table is laid out inside its cell
-10078	test/DocLayoutSpec.hs	-	doclayout: rotated cell text is in a turned frame
-10079	test/DocLayoutSpec.hs	-	doclayout: a footnote reference prints its number and the note goes to the page bottom
-10080	test/DocLayoutSpec.hs	-	doclayout: the footnote area sits above the bottom margin with a separator
-10081	test/DocLayoutSpec.hs	-	doclayout: footnotes are numbered in order across pages
-10082	test/DocLayoutSpec.hs	-	doclayout: every note is set exactly once
-10083	test/DocLayoutSpec.hs	-	doclayout: body and notes never overlap
-10084	test/DocLayoutSpec.hs	-	doclayout: footnote checkpoints advance
-10085	test/DocLayoutSpec.hs	-	doclayout: a long footnote continues on following pages, strictly monotone
-10086	test/DocLayoutSpec.hs	-	doclayout: footnote numbers can restart on every page
-10087	test/DocLayoutSpec.hs	-	doclayout: endnotes follow the body at the end of the document
-10088	test/DocLayoutSpec.hs	-	doclayout: endnotes continue on FlowEndnotes pages
-10089	test/DocLayoutSpec.hs	-	doclayout: a next-page section starts a page with its own size
-10090	test/DocLayoutSpec.hs	-	doclayout: an odd-page section after page 1 inserts a parity blank
-10091	test/DocLayoutSpec.hs	-	doclayout: the parity blank is empty
-10092	test/DocLayoutSpec.hs	-	doclayout: an even-page section after page 1 needs no blank
-10093	test/DocLayoutSpec.hs	-	doclayout: a restart of the wrong parity gets no blank
-10094	test/DocLayoutSpec.hs	-	doclayout: a continuous section continues on the same page
-10095	test/DocLayoutSpec.hs	-	doclayout: a continuous multi-column section is balanced
-10096	test/DocLayoutSpec.hs	-	doclayout: the section after a balanced one starts below it
-10097	test/DocLayoutSpec.hs	-	doclayout: columns get a separator rule
-10098	test/DocLayoutSpec.hs	-	doclayout: page numbers and parity blanks stay consistent across many sections
-10099	test/DocLayoutSpec.hs	-	doclayout: square wrap moves the lines beside a float to its right
-10100	test/DocLayoutSpec.hs	-	doclayout: the float is placed in the body layer at its box
-10101	test/DocLayoutSpec.hs	-	doclayout: top-and-bottom wrap puts the text below the float
-10102	test/DocLayoutSpec.hs	-	doclayout: no wrap leaves the text alone; in front or behind by layer
-10103	test/DocLayoutSpec.hs	-	doclayout: a float above its anchor is honoured by a re-flow of the page
-10104	test/DocLayoutSpec.hs	-	doclayout: a split paragraph never places its float twice
-10105	test/DocLayoutSpec.hs	-	doclayout: resolveFloat keeps a float on the page
-10106	test/DocLayoutSpec.hs	-	docpaint: the paper comes first and the bounds are the page
-10107	test/DocLayoutSpec.hs	-	docpaint: one selection glyph per character, in order, with line bands
-10108	test/DocLayoutSpec.hs	-	docpaint: selection glyphs are numbered in reading order
-10109	test/DocLayoutSpec.hs	-	docpaint: NUMPAGES shows the total, or an ellipsis while it is unknown
-10110	test/DocLayoutSpec.hs	-	docpaint: text-box text is selectable, placed where the drawing puts it
-10111	test/DocLayoutSpec.hs	-	docpaint: a picture with no decode is a placeholder with a note
-10112	test/DocLayoutSpec.hs	-	docpaint: pageImages reports the inline picture with its box
-10113	test/DocLayoutSpec.hs	-	doclayout: the pending footnote queue is capped and kept in order
-10114	test/DocLayoutSpec.hs	-	doclayout: consecutive checkpoints carry the queue's tail, not a rebuilt copy
-10115	test/DocLayoutSpec.hs	-	doclayout: footnote numbers restart at a continuous section, and not again on its next page
-10116	test/DocLayoutSpec.hs	-	doclayout: a float whose anchor the re-flow moves on leaves no hole
-10117	test/DocLayoutSpec.hs	-	doclayout: doNotUseHTMLParagraphAutoSpacing adds the spacing up
-10118	test/DocLayoutSpec.hs	-	doclayout: justified spaces shrink only in compatibility mode 15
-10119	test/DocLayoutSpec.hs	-	doclayout: psParOrd never jumps to the end inside a merged table
-10120	test/DocLayoutSpec.hs	-	doclayout: a forced break past the break window keeps clusters whole
-10121	test/DocLayoutSpec.hs	-	doclayout: an unwrapped text-box line is cut at its cap, the next paragraph kept
-10122	test/DocLayoutSpec.hs	-	doclayout: a text box's text is capped in total, with a note
-10123	test/DocLayoutSpec.hs	-	doclayout: vertical outside is the bottom on odd pages, the top on even; inside mirrors it
-10124	test/DocLayoutSpec.hs	-	doclayout: auto-fit measurements retain no shaped units
-10125	test/DocLayoutSpec.hs	-	docpaint: a character no face has is drawn as a box, with a page note
-10126	test/DocLayoutSpec.hs	-	docpaint: the missing glyph takes at least half an em
-10127	test/DocLayoutSpec.hs	-	doclayout: random models paginate, every checkpoint advancing
-10128	test/DocLayoutSpec.hs	-	doclayout: hostile models (tiny exact lines, huge words, empty cells) terminate
+9998	test/DocLayoutSpec.hs	word_layout	doclayout: words wrap at the right margin, 18 per line
+9999	test/DocLayoutSpec.hs	word_layout	doclayout: lines start at the left margin and keep their trailing space
+10000	test/DocLayoutSpec.hs	word_layout	doclayout: single lines are 10 pt apart and the first baseline is 8 pt below the top
+10001	test/DocLayoutSpec.hs	word_layout	doclayout: the body text reproduces the paragraph exactly
+10002	test/DocLayoutSpec.hs	word_layout	doclayout: lines share their band: prTop and prBottom per line
+10003	test/DocLayoutSpec.hs	word_layout	doclayout: an overlong word breaks at the margin (93 characters of 5 pt)
+10004	test/DocLayoutSpec.hs	word_layout	doclayout: right alignment ends every line at the margin
+10005	test/DocLayoutSpec.hs	word_layout	doclayout: centred lines are centred
+10006	test/DocLayoutSpec.hs	word_layout	doclayout: justified lines reach the margin except the last
+10007	test/DocLayoutSpec.hs	word_layout	doclayout: a justified line may shrink its spaces by up to a quarter to fit
+10008	test/DocLayoutSpec.hs	word_layout	doclayout: distributed lines reach the margin, the last included
+10009	test/DocLayoutSpec.hs	word_layout	doclayout: left and first-line indents
+10010	test/DocLayoutSpec.hs	word_layout	doclayout: a hanging indent starts the first line left of the rest
+10011	test/DocLayoutSpec.hs	word_layout	doclayout: a default tab advances to the next half-inch stop
+10012	test/DocLayoutSpec.hs	word_layout	doclayout: a right tab ends its text at the stop
+10013	test/DocLayoutSpec.hs	word_layout	doclayout: a centre tab centres its text on the stop
+10014	test/DocLayoutSpec.hs	word_layout	doclayout: a decimal tab aligns the decimal point on the stop
+10015	test/DocLayoutSpec.hs	word_layout	doclayout: a dot leader fills the tab's gap with untexted glyphs
+10016	test/DocLayoutSpec.hs	word_layout	doclayout: a hanging indent is a tab stop for the first line
+10017	test/DocLayoutSpec.hs	word_layout	doclayout: a list label sits at the first-line position and its tab reaches the hanging indent
+10018	test/DocLayoutSpec.hs	word_layout	doclayout: list label glyphs carry their text
+10019	test/DocLayoutSpec.hs	word_layout	doclayout: PAGE is set as glyphs in the section's format
+10020	test/DocLayoutSpec.hs	word_layout	doclayout: NUMPAGES is a placeholder with its width reserved from the cached text
+10021	test/DocLayoutSpec.hs	word_layout	doclayout: space after and space before collapse to the larger
+10022	test/DocLayoutSpec.hs	word_layout	doclayout: contextual spacing drops the spacing between paragraphs of one style
+10023	test/DocLayoutSpec.hs	word_layout	doclayout: contextual spacing keeps the spacing between different styles
+10024	test/DocLayoutSpec.hs	word_layout	doclayout: space before applies at the top of the first page
+10025	test/DocLayoutSpec.hs	word_layout	doclayout: double line spacing doubles the pitch
+10026	test/DocLayoutSpec.hs	word_layout	doclayout: exact line spacing is exact
+10027	test/DocLayoutSpec.hs	word_layout	doclayout: at-least spacing never shrinks a line
+10028	test/DocLayoutSpec.hs	word_layout	doclayout: a one-unit exact line still advances by at least a point
+10029	test/DocLayoutSpec.hs	word_layout	doclayout: lines snap to the document grid
+10030	test/DocLayoutSpec.hs	word_layout	doclayout: a top border pushes the text down by its space and width, and shading sits under it
+10031	test/DocLayoutSpec.hs	word_layout	doclayout: automatic text over a dark shading is white
+10032	test/DocLayoutSpec.hs	word_layout	doclayout: a page break mid-paragraph ends the page and resumes after it
+10033	test/DocLayoutSpec.hs	word_layout	doclayout: the continuation is not a new paragraph and the next block follows
+10034	test/DocLayoutSpec.hs	word_layout	doclayout: a page break as a paragraph's last inline finishes it; the next page starts with the next block
+10035	test/DocLayoutSpec.hs	word_layout	doclayout: a page break as a paragraph's first inline starts the page before it
+10036	test/DocLayoutSpec.hs	word_layout	doclayout: consecutive page breaks make empty pages, one break per page
+10037	test/DocLayoutSpec.hs	word_layout	doclayout: page break before starts a new page, and does nothing at a page top
+10038	test/DocLayoutSpec.hs	word_layout	doclayout: a column break moves to the next column on the same page
+10039	test/DocLayoutSpec.hs	word_layout	doclayout: a column break in the last column is a page break
+10040	test/DocLayoutSpec.hs	word_layout	doclayout: a line break ends the line
+10041	test/DocLayoutSpec.hs	word_layout	doclayout: keep-with-next moves a heading at the bottom of a page to the next
+10042	test/DocLayoutSpec.hs	word_layout	doclayout: widow control never leaves one line at the top of a page
+10043	test/DocLayoutSpec.hs	word_layout	doclayout: a three-line paragraph that would leave a widow moves whole
+10044	test/DocLayoutSpec.hs	word_layout	doclayout: widow control never leaves one line at the bottom of a page (orphan)
+10045	test/DocLayoutSpec.hs	word_layout	doclayout: without widow control the paragraph splits where it falls
+10046	test/DocLayoutSpec.hs	word_layout	doclayout: keep lines together moves the whole paragraph
+10047	test/DocLayoutSpec.hs	word_layout	doclayout: a keep-lines paragraph taller than a page splits anyway
+10048	test/DocLayoutSpec.hs	word_layout	doclayout: a keep-with-next chain longer than a page breaks cleanly
+10049	test/DocLayoutSpec.hs	word_layout	doclayout: a long document paginates and every checkpoint advances
+10050	test/DocLayoutSpec.hs	word_layout	doclayout: the last page has no successor
+10051	test/DocLayoutSpec.hs	word_layout	doclayout: every page's successor is the next checkpoint (one code path)
+10052	test/DocLayoutSpec.hs	word_layout	doclayout: resuming from any checkpoint reproduces the following pages
+10053	test/DocLayoutSpec.hs	word_layout	doclayout: no text is lost or duplicated across pages
+10054	test/DocLayoutSpec.hs	word_layout	doclayout: no line leaves the body
+10055	test/DocLayoutSpec.hs	word_layout	doclayout: page numbers count up and psParOrd never falls
+10056	test/DocLayoutSpec.hs	word_layout	doclayout: layPage and laySectPage are the checkpoint's
+10057	test/DocLayoutSpec.hs	word_layout	doclayout: the page cap stops the unfold
+10058	test/DocLayoutSpec.hs	word_layout	doclayout: the line cap still ends every page with progress
+10059	test/DocLayoutSpec.hs	word_layout	doclayout: an empty document is one page
+10060	test/DocLayoutSpec.hs	word_layout	doclayout: header heights are memoised and a tall header pushes the body down
+10061	test/DocLayoutSpec.hs	word_layout	doclayout: the footer prints the page number
+10062	test/DocLayoutSpec.hs	word_layout	doclayout: header text sits at the header distance
+10063	test/DocLayoutSpec.hs	word_layout	doclayout: sections sharing one header share its measurement
+10064	test/DocLayoutSpec.hs	word_layout	doclayout: the header reservation is clamped so the body keeps room
+10065	test/DocLayoutSpec.hs	word_layout	doclayout: table cells sit in their grid columns with their margins, rows stack below their top rules
+10066	test/DocLayoutSpec.hs	word_layout	doclayout: collapsed borders draw each shared edge
+10067	test/DocLayoutSpec.hs	word_layout	doclayout: the stronger border wins a shared edge
+10068	test/DocLayoutSpec.hs	word_layout	doclayout: a long table splits across pages, a row at a time
+10069	test/DocLayoutSpec.hs	word_layout	doclayout: header rows repeat at the top of continuation pages
+10070	test/DocLayoutSpec.hs	word_layout	doclayout: table checkpoints address rows
+10071	test/DocLayoutSpec.hs	word_layout	doclayout: a row taller than a page splits, each cell keeping its cursor
+10072	test/DocLayoutSpec.hs	word_layout	doclayout: a can't-split row moves to the next page whole
+10073	test/DocLayoutSpec.hs	word_layout	doclayout: a can't-split row taller than a page splits anyway
+10074	test/DocLayoutSpec.hs	word_layout	doclayout: a merged cell spans its rows and the last row grows to fit it
+10075	test/DocLayoutSpec.hs	word_layout	doclayout: auto-fit widens a column to its widest unbreakable content
+10076	test/DocLayoutSpec.hs	word_layout	doclayout: auto-fit tables are measured once, in the environment
+10077	test/DocLayoutSpec.hs	word_layout	doclayout: a nested table is laid out inside its cell
+10078	test/DocLayoutSpec.hs	word_layout	doclayout: rotated cell text is in a turned frame
+10079	test/DocLayoutSpec.hs	word_layout	doclayout: a footnote reference prints its number and the note goes to the page bottom
+10080	test/DocLayoutSpec.hs	word_layout	doclayout: the footnote area sits above the bottom margin with a separator
+10081	test/DocLayoutSpec.hs	word_layout	doclayout: footnotes are numbered in order across pages
+10082	test/DocLayoutSpec.hs	word_layout	doclayout: every note is set exactly once
+10083	test/DocLayoutSpec.hs	word_layout	doclayout: body and notes never overlap
+10084	test/DocLayoutSpec.hs	word_layout	doclayout: footnote checkpoints advance
+10085	test/DocLayoutSpec.hs	word_layout	doclayout: a long footnote continues on following pages, strictly monotone
+10086	test/DocLayoutSpec.hs	word_layout	doclayout: footnote numbers can restart on every page
+10087	test/DocLayoutSpec.hs	word_layout	doclayout: endnotes follow the body at the end of the document
+10088	test/DocLayoutSpec.hs	word_layout	doclayout: endnotes continue on FlowEndnotes pages
+10089	test/DocLayoutSpec.hs	word_layout	doclayout: a next-page section starts a page with its own size
+10090	test/DocLayoutSpec.hs	word_layout	doclayout: an odd-page section after page 1 inserts a parity blank
+10091	test/DocLayoutSpec.hs	word_layout	doclayout: the parity blank is empty
+10092	test/DocLayoutSpec.hs	word_layout	doclayout: an even-page section after page 1 needs no blank
+10093	test/DocLayoutSpec.hs	word_layout	doclayout: a restart of the wrong parity gets no blank
+10094	test/DocLayoutSpec.hs	word_layout	doclayout: a continuous section continues on the same page
+10095	test/DocLayoutSpec.hs	word_layout	doclayout: a continuous multi-column section is balanced
+10096	test/DocLayoutSpec.hs	word_layout	doclayout: the section after a balanced one starts below it
+10097	test/DocLayoutSpec.hs	word_layout	doclayout: columns get a separator rule
+10098	test/DocLayoutSpec.hs	word_layout	doclayout: page numbers and parity blanks stay consistent across many sections
+10099	test/DocLayoutSpec.hs	word_layout	doclayout: square wrap moves the lines beside a float to its right
+10100	test/DocLayoutSpec.hs	word_layout	doclayout: the float is placed in the body layer at its box
+10101	test/DocLayoutSpec.hs	word_layout	doclayout: top-and-bottom wrap puts the text below the float
+10102	test/DocLayoutSpec.hs	word_layout	doclayout: no wrap leaves the text alone; in front or behind by layer
+10103	test/DocLayoutSpec.hs	word_layout	doclayout: a float above its anchor is honoured by a re-flow of the page
+10104	test/DocLayoutSpec.hs	word_layout	doclayout: a split paragraph never places its float twice
+10105	test/DocLayoutSpec.hs	word_layout	doclayout: resolveFloat keeps a float on the page
+10106	test/DocLayoutSpec.hs	word_layout	docpaint: the paper comes first and the bounds are the page
+10107	test/DocLayoutSpec.hs	word_layout	docpaint: one selection glyph per character, in order, with line bands
+10108	test/DocLayoutSpec.hs	word_layout	docpaint: selection glyphs are numbered in reading order
+10109	test/DocLayoutSpec.hs	word_layout	docpaint: NUMPAGES shows the total, or an ellipsis while it is unknown
+10110	test/DocLayoutSpec.hs	word_layout	docpaint: text-box text is selectable, placed where the drawing puts it
+10111	test/DocLayoutSpec.hs	word_layout	docpaint: a picture with no decode is a placeholder with a note
+10112	test/DocLayoutSpec.hs	word_layout	docpaint: pageImages reports the inline picture with its box
+10113	test/DocLayoutSpec.hs	word_layout	doclayout: the pending footnote queue is capped and kept in order
+10114	test/DocLayoutSpec.hs	word_layout	doclayout: consecutive checkpoints carry the queue's tail, not a rebuilt copy
+10115	test/DocLayoutSpec.hs	word_layout	doclayout: footnote numbers restart at a continuous section, and not again on its next page
+10116	test/DocLayoutSpec.hs	word_layout	doclayout: a float whose anchor the re-flow moves on leaves no hole
+10117	test/DocLayoutSpec.hs	word_layout	doclayout: doNotUseHTMLParagraphAutoSpacing adds the spacing up
+10118	test/DocLayoutSpec.hs	word_layout	doclayout: justified spaces shrink only in compatibility mode 15
+10119	test/DocLayoutSpec.hs	word_layout	doclayout: psParOrd never jumps to the end inside a merged table
+10120	test/DocLayoutSpec.hs	word_layout	doclayout: a forced break past the break window keeps clusters whole
+10121	test/DocLayoutSpec.hs	word_layout	doclayout: an unwrapped text-box line is cut at its cap, the next paragraph kept
+10122	test/DocLayoutSpec.hs	word_layout	doclayout: a text box's text is capped in total, with a note
+10123	test/DocLayoutSpec.hs	word_layout	doclayout: vertical outside is the bottom on odd pages, the top on even; inside mirrors it
+10124	test/DocLayoutSpec.hs	word_layout	doclayout: auto-fit measurements retain no shaped units
+10125	test/DocLayoutSpec.hs	word_layout	docpaint: a character no face has is drawn as a box, with a page note
+10126	test/DocLayoutSpec.hs	word_layout	docpaint: the missing glyph takes at least half an em
+10127	test/DocLayoutSpec.hs	word_layout	doclayout: random models paginate, every checkpoint advancing
+10128	test/DocLayoutSpec.hs	word_layout	doclayout: hostile models (tiny exact lines, huge words, empty cells) terminate
 10129	test/DocxDrawSpec.hs	-	preset: all requested presets are defined
 10130	test/DocxDrawSpec.hs	-	preset: every preset evaluates to finite non-empty paths at defaults
 10131	test/DocxDrawSpec.hs	-	preset: every preset stays finite at extreme adjust values
