@@ -1,6 +1,9 @@
 //! Calculate only cells whose producer supplied a formula without an
 //! answer. Unsupported expressions stay blank. Nothing is written back.
 mod functions;
+#[cfg(test)]
+#[path = "../../../../tests/original/formula.rs"]
+pub(crate) mod original;
 mod parse;
 mod value;
 use super::Grid;

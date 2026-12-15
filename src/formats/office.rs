@@ -1,6 +1,8 @@
 //! ZIP-based readers. Content is selected by archive members, never by a
 //! filename extension. Unsupported mappings fall back to a read-only listing.
 mod formula;
+#[cfg(test)]
+pub(crate) use formula::original as original_formula;
 pub(super) mod odt;
 mod prose;
 use super::{

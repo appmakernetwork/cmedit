@@ -52,13 +52,13 @@ struct ResultRow {
     difference: Option<String>,
 }
 
-struct Checks {
+pub(crate) struct Checks {
     results: Vec<Option<ResultRow>>,
 }
 
 impl Checks {
     #[track_caller]
-    fn eq<T: Debug + PartialEq<U>, U: Debug>(&mut self, id: usize, got: T, want: U) {
+    pub(crate) fn eq<T: Debug + PartialEq<U>, U: Debug>(&mut self, id: usize, got: T, want: U) {
         let at = Location::caller();
         let module = at
             .file()
@@ -95,7 +95,7 @@ impl Checks {
     }
 
     #[track_caller]
-    fn ok(&mut self, id: usize, predicate: bool) {
+    pub(crate) fn ok(&mut self, id: usize, predicate: bool) {
         self.eq(id, predicate, true);
     }
 
@@ -224,6 +224,7 @@ fn reference_assertions() {
     vt_keys::run(&mut t);
     input::run(&mut t);
     files::run(&mut t);
+    crate::formats::office::original_formula::run(&mut t);
     buffer::run(&mut t);
     t.finish(&std::env::var("CMEDIT_ORIGINAL").unwrap_or_default());
 }

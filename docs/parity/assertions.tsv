@@ -1215,144 +1215,144 @@ id	source	rust	assertion
 1214	test/Spec.hs	-	an untouched formatted view shows no cursor
 1215	test/Spec.hs	-	Esc clears the formatted view's selection
 1216	test/Spec.hs	-	a plain arrow scrolls without disturbing the selection
-1217	test/Spec.hs	-	sum of a range (=SUM(A1:A5))
-1218	test/Spec.hs	-	precedence (=(2+3)*4^2-10/4)
-1219	test/Spec.hs	-	left-associative ^ (=2^3^2)
-1220	test/Spec.hs	-	unary minus (=-A1+5)
-1221	test/Spec.hs	-	percent (=50%*A2)
-1222	test/Spec.hs	-	concatenation (="a"&1&TRUE)
-1223	test/Spec.hs	-	comparison (=A1<A2)
-1224	test/Spec.hs	-	text compares case-insensitively (="AB"="ab")
-1225	test/Spec.hs	-	a blank is zero (=J5+1)
-1226	test/Spec.hs	-	text that looks like a number coerces (="3"+1)
-1227	test/Spec.hs	-	text that does not is an error (="three"+1)
-1228	test/Spec.hs	-	average (=AVERAGE(A1:A5))
-1229	test/Spec.hs	-	min and max (=MIN(A1:A5)&"/"&MAX(A1:A5))
-1230	test/Spec.hs	-	count is numbers only (=COUNT(A1:B5))
-1231	test/Spec.hs	-	counta is non-blank (=COUNTA(A1:B5))
-1232	test/Spec.hs	-	median (=MEDIAN(A1:A5))
-1233	test/Spec.hs	-	product (=PRODUCT(A1:A3))
-1234	test/Spec.hs	-	a range skips text (=SUM(A1:B5))
-1235	test/Spec.hs	-	sumproduct (=SUMPRODUCT(A1:A3,A1:A3))
-1236	test/Spec.hs	-	if true (=IF(A1>5,"yes","no"))
-1237	test/Spec.hs	-	if false (=IF(A1>50,"yes","no"))
-1238	test/Spec.hs	-	if with no else (=IF(A1>50,"yes"))
-1239	test/Spec.hs	-	nested if (=IF(SUM(A1:A5)>100,ROUND(AVERAGE(A1:A5),1),0))
-1240	test/Spec.hs	-	and/or (=AND(A1>5,A2>5)&"|"&OR(A1>500,A2>500))
-1241	test/Spec.hs	-	not (=NOT(A1>5))
-1242	test/Spec.hs	-	iferror catches (=IFERROR(A1/0,"oops"))
-1243	test/Spec.hs	-	iferror passes through (=IFERROR(A1+1,"oops"))
-1244	test/Spec.hs	-	if short-circuits (=IF(A1=0,A2/A1,"safe"))
-1245	test/Spec.hs	-	sumif (=SUMIF(A1:A5,">=20"))
-1246	test/Spec.hs	-	countif (=COUNTIF(A1:A5,">15"))
-1247	test/Spec.hs	-	countif on text (=COUNTIF(B1:B5,"row3"))
-1248	test/Spec.hs	-	countif wildcard (=COUNTIF(B1:B5,"row*"))
-1249	test/Spec.hs	-	sumif with a separate sum range (=SUMIF(B1:B5,"row3",A1:A5))
-1250	test/Spec.hs	-	averageif (=AVERAGEIF(A1:A5,">=20"))
-1251	test/Spec.hs	-	round (=ROUND(10/3,2))
-1252	test/Spec.hs	-	round half away from zero (=ROUND(2.5,0))
-1253	test/Spec.hs	-	round negative half away (=ROUND(-2.5,0))
-1254	test/Spec.hs	-	roundup (=ROUNDUP(3.01,1))
-1255	test/Spec.hs	-	rounddown (=ROUNDDOWN(3.99,1))
-1256	test/Spec.hs	-	round to tens (=ROUND(1234,-2))
-1257	test/Spec.hs	-	abs and mod (=MOD(17,5)&"|"&ABS(-4.5))
-1258	test/Spec.hs	-	int truncates downward (=INT(-1.5))
-1259	test/Spec.hs	-	power and sqrt (=POWER(2,10)&"|"&SQRT(16))
-1260	test/Spec.hs	-	mod by zero (=MOD(1,0))
-1261	test/Spec.hs	-	sqrt of a negative (=SQRT(-1))
-1262	test/Spec.hs	-	upper/left/len (=UPPER(LEFT("hello world",5))&"-"&LEN("abc"))
-1263	test/Spec.hs	-	right and mid (=RIGHT("abcdef",2)&MID("abcdef",2,3))
-1264	test/Spec.hs	-	trim collapses (=TRIM("  a   b  "))
-1265	test/Spec.hs	-	concatenate (=CONCATENATE("a",1,"b"))
-1266	test/Spec.hs	-	substitute (=SUBSTITUTE("a-b-c","-","+"))
-1267	test/Spec.hs	-	textjoin skips blanks (=TEXTJOIN(",",TRUE,B1:B3))
-1268	test/Spec.hs	-	vlookup exact (=VLOOKUP(30,A1:B5,2,FALSE))
-1269	test/Spec.hs	-	vlookup missing (=VLOOKUP(31,A1:B5,2,FALSE))
-1270	test/Spec.hs	-	match (=MATCH(30,A1:A5,0))
-1271	test/Spec.hs	-	index (=INDEX(B1:B5,2))
-1272	test/Spec.hs	-	is-functions (=ISNUMBER(A1)&ISTEXT(B1)&ISBLANK(J5))
-1273	test/Spec.hs	-	a whole-column range (=SUM(A:A))
-1274	test/Spec.hs	-	a whole-row range (=SUM(1:1))
-1275	test/Spec.hs	-	a cross-sheet reference (=Other!A1+1)
-1276	test/Spec.hs	-	an unknown sheet (=Nope!A1)
-1277	test/Spec.hs	-	dollar signs are ignored (=$A$1+1)
-1278	test/Spec.hs	-	division by zero (=A1/0)
-1279	test/Spec.hs	-	an error propagates through arithmetic (=A1/0+1)
-1280	test/Spec.hs	-	an error literal in the source (=NA()+1)
-1281	test/Spec.hs	-	an unsupported function leaves the cell blank
-1282	test/Spec.hs	-	an unsupported function is not counted as computed
-1283	test/Spec.hs	-	an unsupported function is counted as unsupported
-1284	test/Spec.hs	-	a formula that does not parse leaves the cell blank
-1285	test/Spec.hs	-	a formula that does not parse is counted
-1286	test/Spec.hs	-	a formula that works is counted as computed
-1287	test/Spec.hs	-	the supported set covers what generated workbooks use
-1288	test/Spec.hs	-	no clock-dependent functions are claimed
-1289	test/Spec.hs	-	a formula that reads another formula's cell
-1290	test/Spec.hs	-	a circular reference is reported, not followed
-1291	test/Spec.hs	-	a 500-deep reference chain resolves
-1292	test/Spec.hs	-	every link of it is computed
-1293	test/Spec.hs	-	a cell that refers to itself is circular too
-1294	test/Spec.hs	-	a range that includes the formula's own cell is circular
-1295	test/Spec.hs	-	INDEX addresses row and column
-1296	test/Spec.hs	-	INDEX with a MATCH row
-1297	test/Spec.hs	-	INDEX along a single column
-1298	test/Spec.hs	-	INDEX outside the block is #REF!
-1299	test/Spec.hs	-	VLOOKUP answers from the matching row
-1300	test/Spec.hs	-	VLOOKUP approximate takes the last key not above
-1301	test/Spec.hs	-	VLOOKUP exact with no match is #N/A
-1302	test/Spec.hs	-	HLOOKUP keys on the first row
-1303	test/Spec.hs	-	CEILING rounds a negative up
-1304	test/Spec.hs	-	FLOOR rounds a negative down
-1305	test/Spec.hs	-	CEILING and FLOOR on positives
-1306	test/Spec.hs	-	SUBSTITUTE honours the instance
-1307	test/Spec.hs	-	SUBSTITUTE without one replaces all
-1308	test/Spec.hs	-	an integer result has no decimal point
-1309	test/Spec.hs	-	a fraction keeps its digits
-1310	test/Spec.hs	-	float noise is not shown
-1311	test/Spec.hs	-	zero
-1312	test/Spec.hs	-	a negative
-1313	test/Spec.hs	-	a formula parses with or without a leading =
-1314	test/Spec.hs	-	an unknown function makes the whole formula unsupported
-1315	test/Spec.hs	-	REPT up to the limit (=LEN(REPT("x",32767)))
-1316	test/Spec.hs	-	REPT over the limit (=REPT("x",32768))
-1317	test/Spec.hs	-	REPT by length, not count (=REPT("abcd",8192))
-1318	test/Spec.hs	-	REPT of nothing is nothing (=LEN(REPT("",1000000000)))
-1319	test/Spec.hs	-	nested REPT (=REPT(REPT(REPT("x",1000),1000),1000))
-1320	test/Spec.hs	-	an error has no length (=LEN(REPT(REPT("x",1000),1000)))
-1321	test/Spec.hs	-	a huge REPT count (=REPT("x",1E+300))
-1322	test/Spec.hs	-	concatenation over the limit (=REPT("x",20000)&REPT("y",20000))
-1323	test/Spec.hs	-	concatenation under it (=LEN(REPT("x",20000)&REPT("y",12767)))
-1324	test/Spec.hs	-	CONCATENATE over the limit (=CONCATENATE(REPT("x",20000),REPT("y",20000)))
-1325	test/Spec.hs	-	CONCAT under it (=CONCAT(B1:B3,"-",A1))
-1326	test/Spec.hs	-	TEXTJOIN over the limit (=TEXTJOIN(REPT("-",20000),TRUE,B1:B5))
-1327	test/Spec.hs	-	TEXTJOIN under it (=TEXTJOIN(", ",TRUE,B1:B3))
-1328	test/Spec.hs	-	SUBSTITUTE that grows too far (=SUBSTITUTE(REPT("a",1000),"a",REPT("b",1000)))
-1329	test/Spec.hs	-	SUBSTITUTE that fits (=LEN(SUBSTITUTE(REPT("a",100),"a","bcd")))
-1330	test/Spec.hs	-	doubling by reference fits until it does not
-1331	test/Spec.hs	-	and every one of those cells was answered
-1332	test/Spec.hs	-	a ? matches one character (=COUNTIF(B1:B5,"row?"))
-1333	test/Spec.hs	-	a * matches any run (=COUNTIF(B1:B5,"*w3"))
-1334	test/Spec.hs	-	stars and literals interleave (=COUNTIF(B1:B5,"r*o*w*5"))
-1335	test/Spec.hs	-	a star may match nothing (=COUNTIF(B1:B5,"row1*"))
-1336	test/Spec.hs	-	the whole cell must match (=COUNTIF(B1:B5,"ow?"))
-1337	test/Spec.hs	-	many stars against a long cell
-1338	test/Spec.hs	-	cells are read as the numbers they always were
-1339	test/Spec.hs	-	five thousand digits are text
-1340	test/Spec.hs	-	whole-sheet sums under the real budget
-1341	test/Spec.hs	-	the budget is spent across the workbook, not per formula
-1342	test/Spec.hs	-	what it did not reach is counted as not computed
-1343	test/Spec.hs	-	the formulas it reached are right, and the rest are left blank
-1344	test/Spec.hs	-	a sheet of whole-sheet sums stops at the budget
-1345	test/Spec.hs	-	and does so promptly (1.441221684217453e-7s)
-1346	test/Spec.hs	-	a bare short name is not a cell reference
-1347	test/Spec.hs	-	a range parses as an area
-1348	test/Spec.hs	-	a formula with a cached value is shown and never recomputed
-1349	test/Spec.hs	-	a formula with no cached value is recorded for evaluation
-1350	test/Spec.hs	-	an empty formula element is still recorded
-1351	test/Spec.hs	-	the formula source is never displayed
-1352	test/Spec.hs	-	resolveFormulas fills the cells it is given
-1353	test/Spec.hs	-	resolveFormulas counts what it did
-1354	test/Spec.hs	-	a workbook with no uncached formulas is untouched
+1217	test/Spec.hs	formula	sum of a range (=SUM(A1:A5))
+1218	test/Spec.hs	formula	precedence (=(2+3)*4^2-10/4)
+1219	test/Spec.hs	formula	left-associative ^ (=2^3^2)
+1220	test/Spec.hs	formula	unary minus (=-A1+5)
+1221	test/Spec.hs	formula	percent (=50%*A2)
+1222	test/Spec.hs	formula	concatenation (="a"&1&TRUE)
+1223	test/Spec.hs	formula	comparison (=A1<A2)
+1224	test/Spec.hs	formula	text compares case-insensitively (="AB"="ab")
+1225	test/Spec.hs	formula	a blank is zero (=J5+1)
+1226	test/Spec.hs	formula	text that looks like a number coerces (="3"+1)
+1227	test/Spec.hs	formula	text that does not is an error (="three"+1)
+1228	test/Spec.hs	formula	average (=AVERAGE(A1:A5))
+1229	test/Spec.hs	formula	min and max (=MIN(A1:A5)&"/"&MAX(A1:A5))
+1230	test/Spec.hs	formula	count is numbers only (=COUNT(A1:B5))
+1231	test/Spec.hs	formula	counta is non-blank (=COUNTA(A1:B5))
+1232	test/Spec.hs	formula	median (=MEDIAN(A1:A5))
+1233	test/Spec.hs	formula	product (=PRODUCT(A1:A3))
+1234	test/Spec.hs	formula	a range skips text (=SUM(A1:B5))
+1235	test/Spec.hs	formula	sumproduct (=SUMPRODUCT(A1:A3,A1:A3))
+1236	test/Spec.hs	formula	if true (=IF(A1>5,"yes","no"))
+1237	test/Spec.hs	formula	if false (=IF(A1>50,"yes","no"))
+1238	test/Spec.hs	formula	if with no else (=IF(A1>50,"yes"))
+1239	test/Spec.hs	formula	nested if (=IF(SUM(A1:A5)>100,ROUND(AVERAGE(A1:A5),1),0))
+1240	test/Spec.hs	formula	and/or (=AND(A1>5,A2>5)&"|"&OR(A1>500,A2>500))
+1241	test/Spec.hs	formula	not (=NOT(A1>5))
+1242	test/Spec.hs	formula	iferror catches (=IFERROR(A1/0,"oops"))
+1243	test/Spec.hs	formula	iferror passes through (=IFERROR(A1+1,"oops"))
+1244	test/Spec.hs	formula	if short-circuits (=IF(A1=0,A2/A1,"safe"))
+1245	test/Spec.hs	formula	sumif (=SUMIF(A1:A5,">=20"))
+1246	test/Spec.hs	formula	countif (=COUNTIF(A1:A5,">15"))
+1247	test/Spec.hs	formula	countif on text (=COUNTIF(B1:B5,"row3"))
+1248	test/Spec.hs	formula	countif wildcard (=COUNTIF(B1:B5,"row*"))
+1249	test/Spec.hs	formula	sumif with a separate sum range (=SUMIF(B1:B5,"row3",A1:A5))
+1250	test/Spec.hs	formula	averageif (=AVERAGEIF(A1:A5,">=20"))
+1251	test/Spec.hs	formula	round (=ROUND(10/3,2))
+1252	test/Spec.hs	formula	round half away from zero (=ROUND(2.5,0))
+1253	test/Spec.hs	formula	round negative half away (=ROUND(-2.5,0))
+1254	test/Spec.hs	formula	roundup (=ROUNDUP(3.01,1))
+1255	test/Spec.hs	formula	rounddown (=ROUNDDOWN(3.99,1))
+1256	test/Spec.hs	formula	round to tens (=ROUND(1234,-2))
+1257	test/Spec.hs	formula	abs and mod (=MOD(17,5)&"|"&ABS(-4.5))
+1258	test/Spec.hs	formula	int truncates downward (=INT(-1.5))
+1259	test/Spec.hs	formula	power and sqrt (=POWER(2,10)&"|"&SQRT(16))
+1260	test/Spec.hs	formula	mod by zero (=MOD(1,0))
+1261	test/Spec.hs	formula	sqrt of a negative (=SQRT(-1))
+1262	test/Spec.hs	formula	upper/left/len (=UPPER(LEFT("hello world",5))&"-"&LEN("abc"))
+1263	test/Spec.hs	formula	right and mid (=RIGHT("abcdef",2)&MID("abcdef",2,3))
+1264	test/Spec.hs	formula	trim collapses (=TRIM("  a   b  "))
+1265	test/Spec.hs	formula	concatenate (=CONCATENATE("a",1,"b"))
+1266	test/Spec.hs	formula	substitute (=SUBSTITUTE("a-b-c","-","+"))
+1267	test/Spec.hs	formula	textjoin skips blanks (=TEXTJOIN(",",TRUE,B1:B3))
+1268	test/Spec.hs	formula	vlookup exact (=VLOOKUP(30,A1:B5,2,FALSE))
+1269	test/Spec.hs	formula	vlookup missing (=VLOOKUP(31,A1:B5,2,FALSE))
+1270	test/Spec.hs	formula	match (=MATCH(30,A1:A5,0))
+1271	test/Spec.hs	formula	index (=INDEX(B1:B5,2))
+1272	test/Spec.hs	formula	is-functions (=ISNUMBER(A1)&ISTEXT(B1)&ISBLANK(J5))
+1273	test/Spec.hs	formula	a whole-column range (=SUM(A:A))
+1274	test/Spec.hs	formula	a whole-row range (=SUM(1:1))
+1275	test/Spec.hs	formula	a cross-sheet reference (=Other!A1+1)
+1276	test/Spec.hs	formula	an unknown sheet (=Nope!A1)
+1277	test/Spec.hs	formula	dollar signs are ignored (=$A$1+1)
+1278	test/Spec.hs	formula	division by zero (=A1/0)
+1279	test/Spec.hs	formula	an error propagates through arithmetic (=A1/0+1)
+1280	test/Spec.hs	formula	an error literal in the source (=NA()+1)
+1281	test/Spec.hs	formula	an unsupported function leaves the cell blank
+1282	test/Spec.hs	formula	an unsupported function is not counted as computed
+1283	test/Spec.hs	formula	an unsupported function is counted as unsupported
+1284	test/Spec.hs	formula	a formula that does not parse leaves the cell blank
+1285	test/Spec.hs	formula	a formula that does not parse is counted
+1286	test/Spec.hs	formula	a formula that works is counted as computed
+1287	test/Spec.hs	formula	the supported set covers what generated workbooks use
+1288	test/Spec.hs	formula	no clock-dependent functions are claimed
+1289	test/Spec.hs	formula	a formula that reads another formula's cell
+1290	test/Spec.hs	formula	a circular reference is reported, not followed
+1291	test/Spec.hs	formula	a 500-deep reference chain resolves
+1292	test/Spec.hs	formula	every link of it is computed
+1293	test/Spec.hs	formula	a cell that refers to itself is circular too
+1294	test/Spec.hs	formula	a range that includes the formula's own cell is circular
+1295	test/Spec.hs	formula	INDEX addresses row and column
+1296	test/Spec.hs	formula	INDEX with a MATCH row
+1297	test/Spec.hs	formula	INDEX along a single column
+1298	test/Spec.hs	formula	INDEX outside the block is #REF!
+1299	test/Spec.hs	formula	VLOOKUP answers from the matching row
+1300	test/Spec.hs	formula	VLOOKUP approximate takes the last key not above
+1301	test/Spec.hs	formula	VLOOKUP exact with no match is #N/A
+1302	test/Spec.hs	formula	HLOOKUP keys on the first row
+1303	test/Spec.hs	formula	CEILING rounds a negative up
+1304	test/Spec.hs	formula	FLOOR rounds a negative down
+1305	test/Spec.hs	formula	CEILING and FLOOR on positives
+1306	test/Spec.hs	formula	SUBSTITUTE honours the instance
+1307	test/Spec.hs	formula	SUBSTITUTE without one replaces all
+1308	test/Spec.hs	formula	an integer result has no decimal point
+1309	test/Spec.hs	formula	a fraction keeps its digits
+1310	test/Spec.hs	formula	float noise is not shown
+1311	test/Spec.hs	formula	zero
+1312	test/Spec.hs	formula	a negative
+1313	test/Spec.hs	formula	a formula parses with or without a leading =
+1314	test/Spec.hs	formula	an unknown function makes the whole formula unsupported
+1315	test/Spec.hs	formula	REPT up to the limit (=LEN(REPT("x",32767)))
+1316	test/Spec.hs	formula	REPT over the limit (=REPT("x",32768))
+1317	test/Spec.hs	formula	REPT by length, not count (=REPT("abcd",8192))
+1318	test/Spec.hs	formula	REPT of nothing is nothing (=LEN(REPT("",1000000000)))
+1319	test/Spec.hs	formula	nested REPT (=REPT(REPT(REPT("x",1000),1000),1000))
+1320	test/Spec.hs	formula	an error has no length (=LEN(REPT(REPT("x",1000),1000)))
+1321	test/Spec.hs	formula	a huge REPT count (=REPT("x",1E+300))
+1322	test/Spec.hs	formula	concatenation over the limit (=REPT("x",20000)&REPT("y",20000))
+1323	test/Spec.hs	formula	concatenation under it (=LEN(REPT("x",20000)&REPT("y",12767)))
+1324	test/Spec.hs	formula	CONCATENATE over the limit (=CONCATENATE(REPT("x",20000),REPT("y",20000)))
+1325	test/Spec.hs	formula	CONCAT under it (=CONCAT(B1:B3,"-",A1))
+1326	test/Spec.hs	formula	TEXTJOIN over the limit (=TEXTJOIN(REPT("-",20000),TRUE,B1:B5))
+1327	test/Spec.hs	formula	TEXTJOIN under it (=TEXTJOIN(", ",TRUE,B1:B3))
+1328	test/Spec.hs	formula	SUBSTITUTE that grows too far (=SUBSTITUTE(REPT("a",1000),"a",REPT("b",1000)))
+1329	test/Spec.hs	formula	SUBSTITUTE that fits (=LEN(SUBSTITUTE(REPT("a",100),"a","bcd")))
+1330	test/Spec.hs	formula	doubling by reference fits until it does not
+1331	test/Spec.hs	formula	and every one of those cells was answered
+1332	test/Spec.hs	formula	a ? matches one character (=COUNTIF(B1:B5,"row?"))
+1333	test/Spec.hs	formula	a * matches any run (=COUNTIF(B1:B5,"*w3"))
+1334	test/Spec.hs	formula	stars and literals interleave (=COUNTIF(B1:B5,"r*o*w*5"))
+1335	test/Spec.hs	formula	a star may match nothing (=COUNTIF(B1:B5,"row1*"))
+1336	test/Spec.hs	formula	the whole cell must match (=COUNTIF(B1:B5,"ow?"))
+1337	test/Spec.hs	formula	many stars against a long cell
+1338	test/Spec.hs	formula	cells are read as the numbers they always were
+1339	test/Spec.hs	formula	five thousand digits are text
+1340	test/Spec.hs	formula	whole-sheet sums under the real budget
+1341	test/Spec.hs	formula	the budget is spent across the workbook, not per formula
+1342	test/Spec.hs	formula	what it did not reach is counted as not computed
+1343	test/Spec.hs	formula	the formulas it reached are right, and the rest are left blank
+1344	test/Spec.hs	formula	a sheet of whole-sheet sums stops at the budget
+1345	test/Spec.hs	formula	and does so promptly (1.441221684217453e-7s)
+1346	test/Spec.hs	formula	a bare short name is not a cell reference
+1347	test/Spec.hs	formula	a range parses as an area
+1348	test/Spec.hs	formula	a formula with a cached value is shown and never recomputed
+1349	test/Spec.hs	formula	a formula with no cached value is recorded for evaluation
+1350	test/Spec.hs	formula	an empty formula element is still recorded
+1351	test/Spec.hs	formula	the formula source is never displayed
+1352	test/Spec.hs	formula	resolveFormulas fills the cells it is given
+1353	test/Spec.hs	formula	resolveFormulas counts what it did
+1354	test/Spec.hs	formula	a workbook with no uncached formulas is untouched
 1355	test/Spec.hs	-	a sheet inside its budget is whole
 1356	test/Spec.hs	-	a sheet over its budget is cut to it, and says so
 1357	test/Spec.hs	-	no budget, no cells
