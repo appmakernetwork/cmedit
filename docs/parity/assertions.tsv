@@ -6829,234 +6829,234 @@ id	source	rust	assertion
 6828	test/PtySpec.hs	-	procstat: sampleTree finds shell and sleep child with sane RSS
 6829	test/PtySpec.hs	-	procstat: sampleTreeScan fallback finds shell and sleep child
 6830	test/PtySpec.hs	-	procstat: sampleTree on missing pid returns empty list
-6831	test/VtKeysSpec.hs	-	vtkeys: char ascii a
-6832	test/VtKeysSpec.hs	-	vtkeys: char space
-6833	test/VtKeysSpec.hs	-	vtkeys: char utf8 e-acute
-6834	test/VtKeysSpec.hs	-	vtkeys: char utf8 CJK
-6835	test/VtKeysSpec.hs	-	vtkeys: char utf8 emoji
-6836	test/VtKeysSpec.hs	-	vtkeys: ctrl-a
-6837	test/VtKeysSpec.hs	-	vtkeys: ctrl-c
-6838	test/VtKeysSpec.hs	-	vtkeys: ctrl-z
-6839	test/VtKeysSpec.hs	-	vtkeys: ctrl-A
-6840	test/VtKeysSpec.hs	-	vtkeys: ctrl-Z
-6841	test/VtKeysSpec.hs	-	vtkeys: ctrl-@
-6842	test/VtKeysSpec.hs	-	vtkeys: ctrl-space
-6843	test/VtKeysSpec.hs	-	vtkeys: ctrl-2
-6844	test/VtKeysSpec.hs	-	vtkeys: ctrl-[
-6845	test/VtKeysSpec.hs	-	vtkeys: ctrl-3
-6846	test/VtKeysSpec.hs	-	vtkeys: ctrl-\
-6847	test/VtKeysSpec.hs	-	vtkeys: ctrl-4
-6848	test/VtKeysSpec.hs	-	vtkeys: ctrl-]
-6849	test/VtKeysSpec.hs	-	vtkeys: ctrl-5
-6850	test/VtKeysSpec.hs	-	vtkeys: ctrl-^
-6851	test/VtKeysSpec.hs	-	vtkeys: ctrl-6
-6852	test/VtKeysSpec.hs	-	vtkeys: ctrl-_
-6853	test/VtKeysSpec.hs	-	vtkeys: ctrl-/
-6854	test/VtKeysSpec.hs	-	vtkeys: ctrl-7
-6855	test/VtKeysSpec.hs	-	vtkeys: ctrl-?
-6856	test/VtKeysSpec.hs	-	vtkeys: ctrl-8
-6857	test/VtKeysSpec.hs	-	vtkeys: ctrl-0 legacy
-6858	test/VtKeysSpec.hs	-	vtkeys: ctrl-0 kitty
-6859	test/VtKeysSpec.hs	-	vtkeys: alt-a
-6860	test/VtKeysSpec.hs	-	vtkeys: alt-e-acute
-6861	test/VtKeysSpec.hs	-	vtkeys: alt-del
-6862	test/VtKeysSpec.hs	-	vtkeys: ctrl-shift-f legacy
-6863	test/VtKeysSpec.hs	-	vtkeys: ctrl-shift-f kitty
-6864	test/VtKeysSpec.hs	-	vtkeys: ctrl-shift-F kitty
-6865	test/VtKeysSpec.hs	-	vtkeys: up normal
-6866	test/VtKeysSpec.hs	-	vtkeys: down normal
-6867	test/VtKeysSpec.hs	-	vtkeys: right normal
-6868	test/VtKeysSpec.hs	-	vtkeys: left normal
-6869	test/VtKeysSpec.hs	-	vtkeys: up app cursor
-6870	test/VtKeysSpec.hs	-	vtkeys: down app cursor
-6871	test/VtKeysSpec.hs	-	vtkeys: right app cursor
-6872	test/VtKeysSpec.hs	-	vtkeys: left app cursor
-6873	test/VtKeysSpec.hs	-	vtkeys: up shift
-6874	test/VtKeysSpec.hs	-	vtkeys: down alt
-6875	test/VtKeysSpec.hs	-	vtkeys: right shift+alt
-6876	test/VtKeysSpec.hs	-	vtkeys: left ctrl
-6877	test/VtKeysSpec.hs	-	vtkeys: up ctrl+shift
-6878	test/VtKeysSpec.hs	-	vtkeys: down ctrl+alt
-6879	test/VtKeysSpec.hs	-	vtkeys: right all mods
-6880	test/VtKeysSpec.hs	-	vtkeys: home normal
-6881	test/VtKeysSpec.hs	-	vtkeys: end normal
-6882	test/VtKeysSpec.hs	-	vtkeys: home app cursor
-6883	test/VtKeysSpec.hs	-	vtkeys: end app cursor
-6884	test/VtKeysSpec.hs	-	vtkeys: home ctrl
-6885	test/VtKeysSpec.hs	-	vtkeys: end shift app cursor
-6886	test/VtKeysSpec.hs	-	vtkeys: insert
-6887	test/VtKeysSpec.hs	-	vtkeys: delete
-6888	test/VtKeysSpec.hs	-	vtkeys: pageup
-6889	test/VtKeysSpec.hs	-	vtkeys: pagedown
-6890	test/VtKeysSpec.hs	-	vtkeys: insert shift
-6891	test/VtKeysSpec.hs	-	vtkeys: delete ctrl
-6892	test/VtKeysSpec.hs	-	vtkeys: pageup alt+ctrl
-6893	test/VtKeysSpec.hs	-	vtkeys: pagedown shift
-6894	test/VtKeysSpec.hs	-	vtkeys: F1
-6895	test/VtKeysSpec.hs	-	vtkeys: F2
-6896	test/VtKeysSpec.hs	-	vtkeys: F3
-6897	test/VtKeysSpec.hs	-	vtkeys: F4
-6898	test/VtKeysSpec.hs	-	vtkeys: F1 shift
-6899	test/VtKeysSpec.hs	-	vtkeys: F2 ctrl
-6900	test/VtKeysSpec.hs	-	vtkeys: F3 alt
-6901	test/VtKeysSpec.hs	-	vtkeys: F4 ctrl+shift
-6902	test/VtKeysSpec.hs	-	vtkeys: F5
-6903	test/VtKeysSpec.hs	-	vtkeys: F6
-6904	test/VtKeysSpec.hs	-	vtkeys: F7
-6905	test/VtKeysSpec.hs	-	vtkeys: F8
-6906	test/VtKeysSpec.hs	-	vtkeys: F9
-6907	test/VtKeysSpec.hs	-	vtkeys: F10
-6908	test/VtKeysSpec.hs	-	vtkeys: F11
-6909	test/VtKeysSpec.hs	-	vtkeys: F12
-6910	test/VtKeysSpec.hs	-	vtkeys: F5 shift
-6911	test/VtKeysSpec.hs	-	vtkeys: F12 ctrl
-6912	test/VtKeysSpec.hs	-	vtkeys: F0 out of range
-6913	test/VtKeysSpec.hs	-	vtkeys: F13 out of range
-6914	test/VtKeysSpec.hs	-	vtkeys: enter default
-6915	test/VtKeysSpec.hs	-	vtkeys: enter LNM
-6916	test/VtKeysSpec.hs	-	vtkeys: mod-enter legacy
-6917	test/VtKeysSpec.hs	-	vtkeys: mod-enter kitty
-6918	test/VtKeysSpec.hs	-	vtkeys: tab
-6919	test/VtKeysSpec.hs	-	vtkeys: backtab
-6920	test/VtKeysSpec.hs	-	vtkeys: backspace
-6921	test/VtKeysSpec.hs	-	vtkeys: esc legacy
-6922	test/VtKeysSpec.hs	-	vtkeys: esc kitty disambiguate
-6923	test/VtKeysSpec.hs	-	vtkeys: esc kitty bit2 only
-6924	test/VtKeysSpec.hs	-	vtkeys: esc kitty bits 1|2
-6925	test/VtKeysSpec.hs	-	vtkeys: paste via encodeKey
-6926	test/VtKeysSpec.hs	-	vtkeys: paste truncated via encodeKey
-6927	test/VtKeysSpec.hs	-	vtkeys: mouse via encodeKey off
-6928	test/VtKeysSpec.hs	-	vtkeys: mouse via encodeKey SGR
-6929	test/VtKeysSpec.hs	-	vtkeys: KResize -> Nothing
-6930	test/VtKeysSpec.hs	-	vtkeys: KFocus -> Nothing
-6931	test/VtKeysSpec.hs	-	vtkeys: KReply -> Nothing
-6932	test/VtKeysSpec.hs	-	vtkeys: KUnknown -> Nothing
-6933	test/VtKeysSpec.hs	-	vtkeys kitty: 1: plain a stays text
-6934	test/VtKeysSpec.hs	-	vtkeys kitty: 1: shifted A stays text
-6935	test/VtKeysSpec.hs	-	vtkeys kitty: 1: ! stays text
-6936	test/VtKeysSpec.hs	-	vtkeys kitty: 1: utf8 stays text
-6937	test/VtKeysSpec.hs	-	vtkeys kitty: 1: enter stays CR
-6938	test/VtKeysSpec.hs	-	vtkeys kitty: 1: tab stays HT
-6939	test/VtKeysSpec.hs	-	vtkeys kitty: 1: backspace stays DEL
-6940	test/VtKeysSpec.hs	-	vtkeys kitty: 1: ctrl-a
-6941	test/VtKeysSpec.hs	-	vtkeys kitty: 1: ctrl-c (no SIGINT byte)
-6942	test/VtKeysSpec.hs	-	vtkeys kitty: 1: ctrl-A folds to a
-6943	test/VtKeysSpec.hs	-	vtkeys kitty: 1: ctrl-space
-6944	test/VtKeysSpec.hs	-	vtkeys kitty: 1: ctrl-[ is not Esc
-6945	test/VtKeysSpec.hs	-	vtkeys kitty: 1: ctrl-\
-6946	test/VtKeysSpec.hs	-	vtkeys kitty: 1: ctrl-/
-6947	test/VtKeysSpec.hs	-	vtkeys kitty: 1: ctrl-2
-6948	test/VtKeysSpec.hs	-	vtkeys kitty: 1: ctrl-shift-`
-6949	test/VtKeysSpec.hs	-	vtkeys kitty: 1: alt-a
-6950	test/VtKeysSpec.hs	-	vtkeys kitty: 1: alt-A is alt+shift+a
-6951	test/VtKeysSpec.hs	-	vtkeys kitty: 1: alt-.
-6952	test/VtKeysSpec.hs	-	vtkeys kitty: 1: alt-e-acute
-6953	test/VtKeysSpec.hs	-	vtkeys kitty: 1: alt-backspace
-6954	test/VtKeysSpec.hs	-	vtkeys kitty: 1: ESC + C0 is ctrl+alt
-6955	test/VtKeysSpec.hs	-	vtkeys kitty: 1: ctrl-tab
-6956	test/VtKeysSpec.hs	-	vtkeys kitty: 1: shift-tab
-6957	test/VtKeysSpec.hs	-	vtkeys kitty: 1: mod-enter
-6958	test/VtKeysSpec.hs	-	vtkeys kitty: 1: esc
-6959	test/VtKeysSpec.hs	-	vtkeys kitty: 1: up ignores DECCKM
-6960	test/VtKeysSpec.hs	-	vtkeys kitty: 1: home ignores DECCKM
-6961	test/VtKeysSpec.hs	-	vtkeys kitty: 1: ctrl-left
-6962	test/VtKeysSpec.hs	-	vtkeys kitty: 1: end shift
-6963	test/VtKeysSpec.hs	-	vtkeys kitty: 1: delete
-6964	test/VtKeysSpec.hs	-	vtkeys kitty: 1: pageup ctrl
-6965	test/VtKeysSpec.hs	-	vtkeys kitty: 1: F1 is CSI P
-6966	test/VtKeysSpec.hs	-	vtkeys kitty: 1: F2 shift
-6967	test/VtKeysSpec.hs	-	vtkeys kitty: 1: F3 is CSI 13~
-6968	test/VtKeysSpec.hs	-	vtkeys kitty: 1: F3 ctrl is CSI 13;5~
-6969	test/VtKeysSpec.hs	-	vtkeys kitty: 1: F4
-6970	test/VtKeysSpec.hs	-	vtkeys kitty: 1: F5 unchanged
-6971	test/VtKeysSpec.hs	-	vtkeys kitty: 1: F12 alt
-6972	test/VtKeysSpec.hs	-	vtkeys kitty: 1: F13 private code
-6973	test/VtKeysSpec.hs	-	vtkeys kitty: 1: F35 ctrl
-6974	test/VtKeysSpec.hs	-	vtkeys kitty: 1: F36 none
-6975	test/VtKeysSpec.hs	-	vtkeys kitty: 1: paste unchanged
-6976	test/VtKeysSpec.hs	-	vtkeys kitty: 2: ctrl-a legacy
-6977	test/VtKeysSpec.hs	-	vtkeys kitty: 2: up app cursor legacy
-6978	test/VtKeysSpec.hs	-	vtkeys kitty: 2: F1 legacy
-6979	test/VtKeysSpec.hs	-	vtkeys kitty: 1|2: ctrl-a press has no event type
-6980	test/VtKeysSpec.hs	-	vtkeys kitty: 4: ctrl-shift-f legacy
-6981	test/VtKeysSpec.hs	-	vtkeys kitty: 1|4: ctrl-shift-f
-6982	test/VtKeysSpec.hs	-	vtkeys kitty: 1|4: alt-A
-6983	test/VtKeysSpec.hs	-	vtkeys kitty: 1|4: alt-a has no alternate
-6984	test/VtKeysSpec.hs	-	vtkeys kitty: 1|4: ctrl-shift-` has no alternate
-6985	test/VtKeysSpec.hs	-	vtkeys kitty: 1|4: A stays text
-6986	test/VtKeysSpec.hs	-	vtkeys kitty: 8: a
-6987	test/VtKeysSpec.hs	-	vtkeys kitty: 1|8: a
-6988	test/VtKeysSpec.hs	-	vtkeys kitty: 1|8: A is shift+a
-6989	test/VtKeysSpec.hs	-	vtkeys kitty: 1|8: !
-6990	test/VtKeysSpec.hs	-	vtkeys kitty: 1|8: space
-6991	test/VtKeysSpec.hs	-	vtkeys kitty: 1|8: e-acute
-6992	test/VtKeysSpec.hs	-	vtkeys kitty: 1|8: E-acute is shift+e-acute
-6993	test/VtKeysSpec.hs	-	vtkeys kitty: 1|8: emoji
-6994	test/VtKeysSpec.hs	-	vtkeys kitty: 1|8: enter
-6995	test/VtKeysSpec.hs	-	vtkeys kitty: 1|8: enter under LNM
-6996	test/VtKeysSpec.hs	-	vtkeys kitty: 1|8: tab
-6997	test/VtKeysSpec.hs	-	vtkeys kitty: 1|8: backspace
-6998	test/VtKeysSpec.hs	-	vtkeys kitty: 1|8: esc
-6999	test/VtKeysSpec.hs	-	vtkeys kitty: 1|8: ctrl-a
-7000	test/VtKeysSpec.hs	-	vtkeys kitty: 8: esc (implies disambiguate)
-7001	test/VtKeysSpec.hs	-	vtkeys kitty: 8: up app cursor
-7002	test/VtKeysSpec.hs	-	vtkeys kitty: 1|16: a stays text
-7003	test/VtKeysSpec.hs	-	vtkeys kitty: 1|8|16: a
-7004	test/VtKeysSpec.hs	-	vtkeys kitty: 1|8|16: A
-7005	test/VtKeysSpec.hs	-	vtkeys kitty: 1|8|16: e-acute
-7006	test/VtKeysSpec.hs	-	vtkeys kitty: 1|8|16: ctrl-a has no text
-7007	test/VtKeysSpec.hs	-	vtkeys kitty: 1|8|16: alt-a has no text
-7008	test/VtKeysSpec.hs	-	vtkeys kitty: 1|8|16: enter has no text
-7009	test/VtKeysSpec.hs	-	vtkeys kitty: 31: a
-7010	test/VtKeysSpec.hs	-	vtkeys kitty: 31: A
-7011	test/VtKeysSpec.hs	-	vtkeys kitty: 31: !
-7012	test/VtKeysSpec.hs	-	vtkeys kitty: 31: ctrl-shift-f
-7013	test/VtKeysSpec.hs	-	vtkeys kitty: 31: alt-A
-7014	test/VtKeysSpec.hs	-	vtkeys kitty: 31: shift-tab
-7015	test/VtKeysSpec.hs	-	vtkeys kitty: 31: right ctrl+shift
-7016	test/VtKeysSpec.hs	-	vtkeys kitty: 31: F3
-7017	test/VtKeysSpec.hs	-	vtkeys kitty: 31: insert
-7018	test/VtKeysSpec.hs	-	vtkeys kitty: 31: mouse unchanged
-7019	test/VtKeysSpec.hs	-	vtkeys kitty: 31: resize
-7020	test/VtKeysSpec.hs	-	vtkeys mouse: mouse off drops press
-7021	test/VtKeysSpec.hs	-	vtkeys mouse: x10 accepts press, drops mods
-7022	test/VtKeysSpec.hs	-	vtkeys mouse: x10 drops release
-7023	test/VtKeysSpec.hs	-	vtkeys mouse: x10 drops drag
-7024	test/VtKeysSpec.hs	-	vtkeys mouse: normal accepts press+release
-7025	test/VtKeysSpec.hs	-	vtkeys mouse: normal drops drag
-7026	test/VtKeysSpec.hs	-	vtkeys mouse: button-evt accepts button drag
-7027	test/VtKeysSpec.hs	-	vtkeys mouse: button-evt drops hover (MBNone)
-7028	test/VtKeysSpec.hs	-	vtkeys mouse: any-evt accepts hover (MBNone, pressed=False)
-7029	test/VtKeysSpec.hs	-	vtkeys mouse: middle press
-7030	test/VtKeysSpec.hs	-	vtkeys mouse: wheel up
-7031	test/VtKeysSpec.hs	-	vtkeys mouse: wheel down
-7032	test/VtKeysSpec.hs	-	vtkeys mouse: wheel left
-7033	test/VtKeysSpec.hs	-	vtkeys mouse: wheel right
-7034	test/VtKeysSpec.hs	-	vtkeys mouse: back button (8)
-7035	test/VtKeysSpec.hs	-	vtkeys mouse: forward button (9)
-7036	test/VtKeysSpec.hs	-	vtkeys mouse: shift+alt+ctrl left press
-7037	test/VtKeysSpec.hs	-	vtkeys mouse: default release uses button 3
-7038	test/VtKeysSpec.hs	-	vtkeys mouse: default max coord 222 (1-based 223)
-7039	test/VtKeysSpec.hs	-	vtkeys mouse: default over cap col 223 -> Nothing
-7040	test/VtKeysSpec.hs	-	vtkeys mouse: default over cap row 223 -> Nothing
-7041	test/VtKeysSpec.hs	-	vtkeys mouse: utf8 small coords
-7042	test/VtKeysSpec.hs	-	vtkeys mouse: utf8 multibyte coords (99, 199)
-7043	test/VtKeysSpec.hs	-	vtkeys mouse: utf8 over cap 2015 -> Nothing
-7044	test/VtKeysSpec.hs	-	vtkeys mouse: urxvt press
-7045	test/VtKeysSpec.hs	-	vtkeys mouse: urxvt release uses 35
-7046	test/VtKeysSpec.hs	-	vtkeys mouse: urxvt ctrl+left press
-7047	test/VtKeysSpec.hs	-	vtkeys mouse: sgr-pixels uses mePx when present
-7048	test/VtKeysSpec.hs	-	vtkeys mouse: sgr-pixels falls back to cells when mePx Nothing
-7049	test/VtKeysSpec.hs	-	vtkeys mouse: sgr-pixels release
-7050	test/VtKeysSpec.hs	-	vtkeys paste: plain maps LF to CR
-7051	test/VtKeysSpec.hs	-	vtkeys paste: plain preserves UTF-8
-7052	test/VtKeysSpec.hs	-	vtkeys paste: bracketed wraps in ESC[200~ .. ESC[201~
-7053	test/VtKeysSpec.hs	-	vtkeys paste: bracketed strips ESC so payload cannot close bracket
-7054	test/VtKeysSpec.hs	-	vtkeys paste: bracketed strips C1 0x80..0x9f (incl. CSI 0x9b) and keeps 0xa0
-7055	test/VtKeysSpec.hs	-	vtkeys focus: off -> Nothing (in)
-7056	test/VtKeysSpec.hs	-	vtkeys focus: off -> Nothing (out)
-7057	test/VtKeysSpec.hs	-	vtkeys focus: on -> CSI I (in)
-7058	test/VtKeysSpec.hs	-	vtkeys focus: on -> CSI O (out)
+6831	test/VtKeysSpec.hs	vt_keys	vtkeys: char ascii a
+6832	test/VtKeysSpec.hs	vt_keys	vtkeys: char space
+6833	test/VtKeysSpec.hs	vt_keys	vtkeys: char utf8 e-acute
+6834	test/VtKeysSpec.hs	vt_keys	vtkeys: char utf8 CJK
+6835	test/VtKeysSpec.hs	vt_keys	vtkeys: char utf8 emoji
+6836	test/VtKeysSpec.hs	vt_keys	vtkeys: ctrl-a
+6837	test/VtKeysSpec.hs	vt_keys	vtkeys: ctrl-c
+6838	test/VtKeysSpec.hs	vt_keys	vtkeys: ctrl-z
+6839	test/VtKeysSpec.hs	vt_keys	vtkeys: ctrl-A
+6840	test/VtKeysSpec.hs	vt_keys	vtkeys: ctrl-Z
+6841	test/VtKeysSpec.hs	vt_keys	vtkeys: ctrl-@
+6842	test/VtKeysSpec.hs	vt_keys	vtkeys: ctrl-space
+6843	test/VtKeysSpec.hs	vt_keys	vtkeys: ctrl-2
+6844	test/VtKeysSpec.hs	vt_keys	vtkeys: ctrl-[
+6845	test/VtKeysSpec.hs	vt_keys	vtkeys: ctrl-3
+6846	test/VtKeysSpec.hs	vt_keys	vtkeys: ctrl-\
+6847	test/VtKeysSpec.hs	vt_keys	vtkeys: ctrl-4
+6848	test/VtKeysSpec.hs	vt_keys	vtkeys: ctrl-]
+6849	test/VtKeysSpec.hs	vt_keys	vtkeys: ctrl-5
+6850	test/VtKeysSpec.hs	vt_keys	vtkeys: ctrl-^
+6851	test/VtKeysSpec.hs	vt_keys	vtkeys: ctrl-6
+6852	test/VtKeysSpec.hs	vt_keys	vtkeys: ctrl-_
+6853	test/VtKeysSpec.hs	vt_keys	vtkeys: ctrl-/
+6854	test/VtKeysSpec.hs	vt_keys	vtkeys: ctrl-7
+6855	test/VtKeysSpec.hs	vt_keys	vtkeys: ctrl-?
+6856	test/VtKeysSpec.hs	vt_keys	vtkeys: ctrl-8
+6857	test/VtKeysSpec.hs	vt_keys	vtkeys: ctrl-0 legacy
+6858	test/VtKeysSpec.hs	vt_keys	vtkeys: ctrl-0 kitty
+6859	test/VtKeysSpec.hs	vt_keys	vtkeys: alt-a
+6860	test/VtKeysSpec.hs	vt_keys	vtkeys: alt-e-acute
+6861	test/VtKeysSpec.hs	vt_keys	vtkeys: alt-del
+6862	test/VtKeysSpec.hs	vt_keys	vtkeys: ctrl-shift-f legacy
+6863	test/VtKeysSpec.hs	vt_keys	vtkeys: ctrl-shift-f kitty
+6864	test/VtKeysSpec.hs	vt_keys	vtkeys: ctrl-shift-F kitty
+6865	test/VtKeysSpec.hs	vt_keys	vtkeys: up normal
+6866	test/VtKeysSpec.hs	vt_keys	vtkeys: down normal
+6867	test/VtKeysSpec.hs	vt_keys	vtkeys: right normal
+6868	test/VtKeysSpec.hs	vt_keys	vtkeys: left normal
+6869	test/VtKeysSpec.hs	vt_keys	vtkeys: up app cursor
+6870	test/VtKeysSpec.hs	vt_keys	vtkeys: down app cursor
+6871	test/VtKeysSpec.hs	vt_keys	vtkeys: right app cursor
+6872	test/VtKeysSpec.hs	vt_keys	vtkeys: left app cursor
+6873	test/VtKeysSpec.hs	vt_keys	vtkeys: up shift
+6874	test/VtKeysSpec.hs	vt_keys	vtkeys: down alt
+6875	test/VtKeysSpec.hs	vt_keys	vtkeys: right shift+alt
+6876	test/VtKeysSpec.hs	vt_keys	vtkeys: left ctrl
+6877	test/VtKeysSpec.hs	vt_keys	vtkeys: up ctrl+shift
+6878	test/VtKeysSpec.hs	vt_keys	vtkeys: down ctrl+alt
+6879	test/VtKeysSpec.hs	vt_keys	vtkeys: right all mods
+6880	test/VtKeysSpec.hs	vt_keys	vtkeys: home normal
+6881	test/VtKeysSpec.hs	vt_keys	vtkeys: end normal
+6882	test/VtKeysSpec.hs	vt_keys	vtkeys: home app cursor
+6883	test/VtKeysSpec.hs	vt_keys	vtkeys: end app cursor
+6884	test/VtKeysSpec.hs	vt_keys	vtkeys: home ctrl
+6885	test/VtKeysSpec.hs	vt_keys	vtkeys: end shift app cursor
+6886	test/VtKeysSpec.hs	vt_keys	vtkeys: insert
+6887	test/VtKeysSpec.hs	vt_keys	vtkeys: delete
+6888	test/VtKeysSpec.hs	vt_keys	vtkeys: pageup
+6889	test/VtKeysSpec.hs	vt_keys	vtkeys: pagedown
+6890	test/VtKeysSpec.hs	vt_keys	vtkeys: insert shift
+6891	test/VtKeysSpec.hs	vt_keys	vtkeys: delete ctrl
+6892	test/VtKeysSpec.hs	vt_keys	vtkeys: pageup alt+ctrl
+6893	test/VtKeysSpec.hs	vt_keys	vtkeys: pagedown shift
+6894	test/VtKeysSpec.hs	vt_keys	vtkeys: F1
+6895	test/VtKeysSpec.hs	vt_keys	vtkeys: F2
+6896	test/VtKeysSpec.hs	vt_keys	vtkeys: F3
+6897	test/VtKeysSpec.hs	vt_keys	vtkeys: F4
+6898	test/VtKeysSpec.hs	vt_keys	vtkeys: F1 shift
+6899	test/VtKeysSpec.hs	vt_keys	vtkeys: F2 ctrl
+6900	test/VtKeysSpec.hs	vt_keys	vtkeys: F3 alt
+6901	test/VtKeysSpec.hs	vt_keys	vtkeys: F4 ctrl+shift
+6902	test/VtKeysSpec.hs	vt_keys	vtkeys: F5
+6903	test/VtKeysSpec.hs	vt_keys	vtkeys: F6
+6904	test/VtKeysSpec.hs	vt_keys	vtkeys: F7
+6905	test/VtKeysSpec.hs	vt_keys	vtkeys: F8
+6906	test/VtKeysSpec.hs	vt_keys	vtkeys: F9
+6907	test/VtKeysSpec.hs	vt_keys	vtkeys: F10
+6908	test/VtKeysSpec.hs	vt_keys	vtkeys: F11
+6909	test/VtKeysSpec.hs	vt_keys	vtkeys: F12
+6910	test/VtKeysSpec.hs	vt_keys	vtkeys: F5 shift
+6911	test/VtKeysSpec.hs	vt_keys	vtkeys: F12 ctrl
+6912	test/VtKeysSpec.hs	vt_keys	vtkeys: F0 out of range
+6913	test/VtKeysSpec.hs	vt_keys	vtkeys: F13 out of range
+6914	test/VtKeysSpec.hs	vt_keys	vtkeys: enter default
+6915	test/VtKeysSpec.hs	vt_keys	vtkeys: enter LNM
+6916	test/VtKeysSpec.hs	vt_keys	vtkeys: mod-enter legacy
+6917	test/VtKeysSpec.hs	vt_keys	vtkeys: mod-enter kitty
+6918	test/VtKeysSpec.hs	vt_keys	vtkeys: tab
+6919	test/VtKeysSpec.hs	vt_keys	vtkeys: backtab
+6920	test/VtKeysSpec.hs	vt_keys	vtkeys: backspace
+6921	test/VtKeysSpec.hs	vt_keys	vtkeys: esc legacy
+6922	test/VtKeysSpec.hs	vt_keys	vtkeys: esc kitty disambiguate
+6923	test/VtKeysSpec.hs	vt_keys	vtkeys: esc kitty bit2 only
+6924	test/VtKeysSpec.hs	vt_keys	vtkeys: esc kitty bits 1|2
+6925	test/VtKeysSpec.hs	vt_keys	vtkeys: paste via encodeKey
+6926	test/VtKeysSpec.hs	vt_keys	vtkeys: paste truncated via encodeKey
+6927	test/VtKeysSpec.hs	vt_keys	vtkeys: mouse via encodeKey off
+6928	test/VtKeysSpec.hs	vt_keys	vtkeys: mouse via encodeKey SGR
+6929	test/VtKeysSpec.hs	vt_keys	vtkeys: KResize -> Nothing
+6930	test/VtKeysSpec.hs	vt_keys	vtkeys: KFocus -> Nothing
+6931	test/VtKeysSpec.hs	vt_keys	vtkeys: KReply -> Nothing
+6932	test/VtKeysSpec.hs	vt_keys	vtkeys: KUnknown -> Nothing
+6933	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: plain a stays text
+6934	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: shifted A stays text
+6935	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: ! stays text
+6936	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: utf8 stays text
+6937	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: enter stays CR
+6938	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: tab stays HT
+6939	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: backspace stays DEL
+6940	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: ctrl-a
+6941	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: ctrl-c (no SIGINT byte)
+6942	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: ctrl-A folds to a
+6943	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: ctrl-space
+6944	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: ctrl-[ is not Esc
+6945	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: ctrl-\
+6946	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: ctrl-/
+6947	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: ctrl-2
+6948	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: ctrl-shift-`
+6949	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: alt-a
+6950	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: alt-A is alt+shift+a
+6951	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: alt-.
+6952	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: alt-e-acute
+6953	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: alt-backspace
+6954	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: ESC + C0 is ctrl+alt
+6955	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: ctrl-tab
+6956	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: shift-tab
+6957	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: mod-enter
+6958	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: esc
+6959	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: up ignores DECCKM
+6960	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: home ignores DECCKM
+6961	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: ctrl-left
+6962	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: end shift
+6963	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: delete
+6964	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: pageup ctrl
+6965	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: F1 is CSI P
+6966	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: F2 shift
+6967	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: F3 is CSI 13~
+6968	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: F3 ctrl is CSI 13;5~
+6969	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: F4
+6970	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: F5 unchanged
+6971	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: F12 alt
+6972	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: F13 private code
+6973	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: F35 ctrl
+6974	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: F36 none
+6975	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1: paste unchanged
+6976	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 2: ctrl-a legacy
+6977	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 2: up app cursor legacy
+6978	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 2: F1 legacy
+6979	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1|2: ctrl-a press has no event type
+6980	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 4: ctrl-shift-f legacy
+6981	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1|4: ctrl-shift-f
+6982	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1|4: alt-A
+6983	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1|4: alt-a has no alternate
+6984	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1|4: ctrl-shift-` has no alternate
+6985	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1|4: A stays text
+6986	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 8: a
+6987	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1|8: a
+6988	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1|8: A is shift+a
+6989	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1|8: !
+6990	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1|8: space
+6991	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1|8: e-acute
+6992	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1|8: E-acute is shift+e-acute
+6993	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1|8: emoji
+6994	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1|8: enter
+6995	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1|8: enter under LNM
+6996	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1|8: tab
+6997	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1|8: backspace
+6998	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1|8: esc
+6999	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1|8: ctrl-a
+7000	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 8: esc (implies disambiguate)
+7001	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 8: up app cursor
+7002	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1|16: a stays text
+7003	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1|8|16: a
+7004	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1|8|16: A
+7005	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1|8|16: e-acute
+7006	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1|8|16: ctrl-a has no text
+7007	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1|8|16: alt-a has no text
+7008	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 1|8|16: enter has no text
+7009	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 31: a
+7010	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 31: A
+7011	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 31: !
+7012	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 31: ctrl-shift-f
+7013	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 31: alt-A
+7014	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 31: shift-tab
+7015	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 31: right ctrl+shift
+7016	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 31: F3
+7017	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 31: insert
+7018	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 31: mouse unchanged
+7019	test/VtKeysSpec.hs	vt_keys	vtkeys kitty: 31: resize
+7020	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: mouse off drops press
+7021	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: x10 accepts press, drops mods
+7022	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: x10 drops release
+7023	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: x10 drops drag
+7024	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: normal accepts press+release
+7025	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: normal drops drag
+7026	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: button-evt accepts button drag
+7027	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: button-evt drops hover (MBNone)
+7028	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: any-evt accepts hover (MBNone, pressed=False)
+7029	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: middle press
+7030	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: wheel up
+7031	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: wheel down
+7032	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: wheel left
+7033	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: wheel right
+7034	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: back button (8)
+7035	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: forward button (9)
+7036	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: shift+alt+ctrl left press
+7037	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: default release uses button 3
+7038	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: default max coord 222 (1-based 223)
+7039	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: default over cap col 223 -> Nothing
+7040	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: default over cap row 223 -> Nothing
+7041	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: utf8 small coords
+7042	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: utf8 multibyte coords (99, 199)
+7043	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: utf8 over cap 2015 -> Nothing
+7044	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: urxvt press
+7045	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: urxvt release uses 35
+7046	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: urxvt ctrl+left press
+7047	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: sgr-pixels uses mePx when present
+7048	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: sgr-pixels falls back to cells when mePx Nothing
+7049	test/VtKeysSpec.hs	vt_keys	vtkeys mouse: sgr-pixels release
+7050	test/VtKeysSpec.hs	vt_keys	vtkeys paste: plain maps LF to CR
+7051	test/VtKeysSpec.hs	vt_keys	vtkeys paste: plain preserves UTF-8
+7052	test/VtKeysSpec.hs	vt_keys	vtkeys paste: bracketed wraps in ESC[200~ .. ESC[201~
+7053	test/VtKeysSpec.hs	vt_keys	vtkeys paste: bracketed strips ESC so payload cannot close bracket
+7054	test/VtKeysSpec.hs	vt_keys	vtkeys paste: bracketed strips C1 0x80..0x9f (incl. CSI 0x9b) and keeps 0xa0
+7055	test/VtKeysSpec.hs	vt_keys	vtkeys focus: off -> Nothing (in)
+7056	test/VtKeysSpec.hs	vt_keys	vtkeys focus: off -> Nothing (out)
+7057	test/VtKeysSpec.hs	vt_keys	vtkeys focus: on -> CSI I (in)
+7058	test/VtKeysSpec.hs	vt_keys	vtkeys focus: on -> CSI O (out)
 7059	test/SixelSpec.hs	-	sixel: tiny image is 3x6
 7060	test/SixelSpec.hs	-	sixel: tiny exact pixels
 7061	test/SixelSpec.hs	-	sixel: tiny buffer length
@@ -8399,232 +8399,232 @@ id	source	rust	assertion
 8398	test/XmlNsSpec.hs	-	ordinal: total on every truncation of a body
 8399	test/XmlNsSpec.hs	-	xmlns: noRels resolves nothing
 8400	test/XmlNsSpec.hs	-	docxdraw: the placeholder parsers are total
-8401	test/IconsSpec.hs	-	icons: every kind has SVG source
-8402	test/IconsSpec.hs	-	icons: no SVG uses <text>
-8403	test/IconsSpec.hs	-	icons: IkFolder parses
-8404	test/IconsSpec.hs	-	icons: IkFolderUp parses
-8405	test/IconsSpec.hs	-	icons: IkFile parses
-8406	test/IconsSpec.hs	-	icons: IkText parses
-8407	test/IconsSpec.hs	-	icons: IkMarkdown parses
-8408	test/IconsSpec.hs	-	icons: IkCode parses
-8409	test/IconsSpec.hs	-	icons: IkHaskell parses
-8410	test/IconsSpec.hs	-	icons: IkPython parses
-8411	test/IconsSpec.hs	-	icons: IkJavaScript parses
-8412	test/IconsSpec.hs	-	icons: IkTypeScript parses
-8413	test/IconsSpec.hs	-	icons: IkC parses
-8414	test/IconsSpec.hs	-	icons: IkRust parses
-8415	test/IconsSpec.hs	-	icons: IkGo parses
-8416	test/IconsSpec.hs	-	icons: IkShell parses
-8417	test/IconsSpec.hs	-	icons: IkHtml parses
-8418	test/IconsSpec.hs	-	icons: IkXml parses
-8419	test/IconsSpec.hs	-	icons: IkCss parses
-8420	test/IconsSpec.hs	-	icons: IkSql parses
-8421	test/IconsSpec.hs	-	icons: IkJson parses
-8422	test/IconsSpec.hs	-	icons: IkConfig parses
-8423	test/IconsSpec.hs	-	icons: IkBuild parses
-8424	test/IconsSpec.hs	-	icons: IkLicense parses
-8425	test/IconsSpec.hs	-	icons: IkLog parses
-8426	test/IconsSpec.hs	-	icons: IkCsv parses
-8427	test/IconsSpec.hs	-	icons: IkSpreadsheet parses
-8428	test/IconsSpec.hs	-	icons: IkDocument parses
-8429	test/IconsSpec.hs	-	icons: IkPresentation parses
-8430	test/IconsSpec.hs	-	icons: IkPdf parses
-8431	test/IconsSpec.hs	-	icons: IkBook parses
-8432	test/IconsSpec.hs	-	icons: IkImage parses
-8433	test/IconsSpec.hs	-	icons: IkVector parses
-8434	test/IconsSpec.hs	-	icons: IkArchive parses
-8435	test/IconsSpec.hs	-	icons: IkBinary parses
-8436	test/IconsSpec.hs	-	icons: IkFont parses
-8437	test/IconsSpec.hs	-	icons: IkAudio parses
-8438	test/IconsSpec.hs	-	icons: IkVideo parses
-8439	test/IconsSpec.hs	-	icons: every kind has a label
-8440	test/IconsSpec.hs	-	icons: parent tile
-8441	test/IconsSpec.hs	-	icons: IkFolder at 48x48
-8442	test/IconsSpec.hs	-	icons: IkFolder at 96x64
-8443	test/IconsSpec.hs	-	icons: IkFolder at 32x32
-8444	test/IconsSpec.hs	-	icons: IkFolderUp at 48x48
-8445	test/IconsSpec.hs	-	icons: IkFolderUp at 96x64
-8446	test/IconsSpec.hs	-	icons: IkFolderUp at 32x32
-8447	test/IconsSpec.hs	-	icons: IkFile at 48x48
-8448	test/IconsSpec.hs	-	icons: IkFile at 96x64
-8449	test/IconsSpec.hs	-	icons: IkFile at 32x32
-8450	test/IconsSpec.hs	-	icons: IkText at 48x48
-8451	test/IconsSpec.hs	-	icons: IkText at 96x64
-8452	test/IconsSpec.hs	-	icons: IkText at 32x32
-8453	test/IconsSpec.hs	-	icons: IkMarkdown at 48x48
-8454	test/IconsSpec.hs	-	icons: IkMarkdown at 96x64
-8455	test/IconsSpec.hs	-	icons: IkMarkdown at 32x32
-8456	test/IconsSpec.hs	-	icons: IkCode at 48x48
-8457	test/IconsSpec.hs	-	icons: IkCode at 96x64
-8458	test/IconsSpec.hs	-	icons: IkCode at 32x32
-8459	test/IconsSpec.hs	-	icons: IkHaskell at 48x48
-8460	test/IconsSpec.hs	-	icons: IkHaskell at 96x64
-8461	test/IconsSpec.hs	-	icons: IkHaskell at 32x32
-8462	test/IconsSpec.hs	-	icons: IkPython at 48x48
-8463	test/IconsSpec.hs	-	icons: IkPython at 96x64
-8464	test/IconsSpec.hs	-	icons: IkPython at 32x32
-8465	test/IconsSpec.hs	-	icons: IkJavaScript at 48x48
-8466	test/IconsSpec.hs	-	icons: IkJavaScript at 96x64
-8467	test/IconsSpec.hs	-	icons: IkJavaScript at 32x32
-8468	test/IconsSpec.hs	-	icons: IkTypeScript at 48x48
-8469	test/IconsSpec.hs	-	icons: IkTypeScript at 96x64
-8470	test/IconsSpec.hs	-	icons: IkTypeScript at 32x32
-8471	test/IconsSpec.hs	-	icons: IkC at 48x48
-8472	test/IconsSpec.hs	-	icons: IkC at 96x64
-8473	test/IconsSpec.hs	-	icons: IkC at 32x32
-8474	test/IconsSpec.hs	-	icons: IkRust at 48x48
-8475	test/IconsSpec.hs	-	icons: IkRust at 96x64
-8476	test/IconsSpec.hs	-	icons: IkRust at 32x32
-8477	test/IconsSpec.hs	-	icons: IkGo at 48x48
-8478	test/IconsSpec.hs	-	icons: IkGo at 96x64
-8479	test/IconsSpec.hs	-	icons: IkGo at 32x32
-8480	test/IconsSpec.hs	-	icons: IkShell at 48x48
-8481	test/IconsSpec.hs	-	icons: IkShell at 96x64
-8482	test/IconsSpec.hs	-	icons: IkShell at 32x32
-8483	test/IconsSpec.hs	-	icons: IkHtml at 48x48
-8484	test/IconsSpec.hs	-	icons: IkHtml at 96x64
-8485	test/IconsSpec.hs	-	icons: IkHtml at 32x32
-8486	test/IconsSpec.hs	-	icons: IkXml at 48x48
-8487	test/IconsSpec.hs	-	icons: IkXml at 96x64
-8488	test/IconsSpec.hs	-	icons: IkXml at 32x32
-8489	test/IconsSpec.hs	-	icons: IkCss at 48x48
-8490	test/IconsSpec.hs	-	icons: IkCss at 96x64
-8491	test/IconsSpec.hs	-	icons: IkCss at 32x32
-8492	test/IconsSpec.hs	-	icons: IkSql at 48x48
-8493	test/IconsSpec.hs	-	icons: IkSql at 96x64
-8494	test/IconsSpec.hs	-	icons: IkSql at 32x32
-8495	test/IconsSpec.hs	-	icons: IkJson at 48x48
-8496	test/IconsSpec.hs	-	icons: IkJson at 96x64
-8497	test/IconsSpec.hs	-	icons: IkJson at 32x32
-8498	test/IconsSpec.hs	-	icons: IkConfig at 48x48
-8499	test/IconsSpec.hs	-	icons: IkConfig at 96x64
-8500	test/IconsSpec.hs	-	icons: IkConfig at 32x32
-8501	test/IconsSpec.hs	-	icons: IkBuild at 48x48
-8502	test/IconsSpec.hs	-	icons: IkBuild at 96x64
-8503	test/IconsSpec.hs	-	icons: IkBuild at 32x32
-8504	test/IconsSpec.hs	-	icons: IkLicense at 48x48
-8505	test/IconsSpec.hs	-	icons: IkLicense at 96x64
-8506	test/IconsSpec.hs	-	icons: IkLicense at 32x32
-8507	test/IconsSpec.hs	-	icons: IkLog at 48x48
-8508	test/IconsSpec.hs	-	icons: IkLog at 96x64
-8509	test/IconsSpec.hs	-	icons: IkLog at 32x32
-8510	test/IconsSpec.hs	-	icons: IkCsv at 48x48
-8511	test/IconsSpec.hs	-	icons: IkCsv at 96x64
-8512	test/IconsSpec.hs	-	icons: IkCsv at 32x32
-8513	test/IconsSpec.hs	-	icons: IkSpreadsheet at 48x48
-8514	test/IconsSpec.hs	-	icons: IkSpreadsheet at 96x64
-8515	test/IconsSpec.hs	-	icons: IkSpreadsheet at 32x32
-8516	test/IconsSpec.hs	-	icons: IkDocument at 48x48
-8517	test/IconsSpec.hs	-	icons: IkDocument at 96x64
-8518	test/IconsSpec.hs	-	icons: IkDocument at 32x32
-8519	test/IconsSpec.hs	-	icons: IkPresentation at 48x48
-8520	test/IconsSpec.hs	-	icons: IkPresentation at 96x64
-8521	test/IconsSpec.hs	-	icons: IkPresentation at 32x32
-8522	test/IconsSpec.hs	-	icons: IkPdf at 48x48
-8523	test/IconsSpec.hs	-	icons: IkPdf at 96x64
-8524	test/IconsSpec.hs	-	icons: IkPdf at 32x32
-8525	test/IconsSpec.hs	-	icons: IkBook at 48x48
-8526	test/IconsSpec.hs	-	icons: IkBook at 96x64
-8527	test/IconsSpec.hs	-	icons: IkBook at 32x32
-8528	test/IconsSpec.hs	-	icons: IkImage at 48x48
-8529	test/IconsSpec.hs	-	icons: IkImage at 96x64
-8530	test/IconsSpec.hs	-	icons: IkImage at 32x32
-8531	test/IconsSpec.hs	-	icons: IkVector at 48x48
-8532	test/IconsSpec.hs	-	icons: IkVector at 96x64
-8533	test/IconsSpec.hs	-	icons: IkVector at 32x32
-8534	test/IconsSpec.hs	-	icons: IkArchive at 48x48
-8535	test/IconsSpec.hs	-	icons: IkArchive at 96x64
-8536	test/IconsSpec.hs	-	icons: IkArchive at 32x32
-8537	test/IconsSpec.hs	-	icons: IkBinary at 48x48
-8538	test/IconsSpec.hs	-	icons: IkBinary at 96x64
-8539	test/IconsSpec.hs	-	icons: IkBinary at 32x32
-8540	test/IconsSpec.hs	-	icons: IkFont at 48x48
-8541	test/IconsSpec.hs	-	icons: IkFont at 96x64
-8542	test/IconsSpec.hs	-	icons: IkFont at 32x32
-8543	test/IconsSpec.hs	-	icons: IkAudio at 48x48
-8544	test/IconsSpec.hs	-	icons: IkAudio at 96x64
-8545	test/IconsSpec.hs	-	icons: IkAudio at 32x32
-8546	test/IconsSpec.hs	-	icons: IkVideo at 48x48
-8547	test/IconsSpec.hs	-	icons: IkVideo at 96x64
-8548	test/IconsSpec.hs	-	icons: IkVideo at 32x32
-8549	test/IconsSpec.hs	-	icons: wide box leaves the sides clear
-8550	test/IconsSpec.hs	-	icons: wide box draws in the middle
-8551	test/IconsSpec.hs	-	icons: tall box leaves the top clear
-8552	test/IconsSpec.hs	-	icons: zero size refused
-8553	test/IconsSpec.hs	-	icons: negative size refused
-8554	test/IconsSpec.hs	-	icons: huge size refused
-8555	test/IconsSpec.hs	-	icons: classify dir
-8556	test/IconsSpec.hs	-	icons: classify dir with ext
-8557	test/IconsSpec.hs	-	icons: classify dir dotted
-8558	test/IconsSpec.hs	-	icons: classify parent
-8559	test/IconsSpec.hs	-	icons: classify parent path
-8560	test/IconsSpec.hs	-	icons: classify haskell
-8561	test/IconsSpec.hs	-	icons: classify cabal
-8562	test/IconsSpec.hs	-	icons: classify upper ext
-8563	test/IconsSpec.hs	-	icons: classify mixed ext
-8564	test/IconsSpec.hs	-	icons: classify png
-8565	test/IconsSpec.hs	-	icons: classify jxl
-8566	test/IconsSpec.hs	-	icons: classify svg
-8567	test/IconsSpec.hs	-	icons: classify svgz
-8568	test/IconsSpec.hs	-	icons: classify csv
-8569	test/IconsSpec.hs	-	icons: classify tsv
-8570	test/IconsSpec.hs	-	icons: classify xlsx
-8571	test/IconsSpec.hs	-	icons: classify ods
-8572	test/IconsSpec.hs	-	icons: classify docx
-8573	test/IconsSpec.hs	-	icons: classify odt
-8574	test/IconsSpec.hs	-	icons: classify rtf
-8575	test/IconsSpec.hs	-	icons: classify epub
-8576	test/IconsSpec.hs	-	icons: classify pptx
-8577	test/IconsSpec.hs	-	icons: classify zip
-8578	test/IconsSpec.hs	-	icons: classify tar.gz
-8579	test/IconsSpec.hs	-	icons: classify jar
-8580	test/IconsSpec.hs	-	icons: classify markdown
-8581	test/IconsSpec.hs	-	icons: classify readme
-8582	test/IconsSpec.hs	-	icons: classify txt
-8583	test/IconsSpec.hs	-	icons: classify python
-8584	test/IconsSpec.hs	-	icons: classify js
-8585	test/IconsSpec.hs	-	icons: classify ts
-8586	test/IconsSpec.hs	-	icons: classify c
-8587	test/IconsSpec.hs	-	icons: classify cpp header
-8588	test/IconsSpec.hs	-	icons: classify rust
-8589	test/IconsSpec.hs	-	icons: classify go
-8590	test/IconsSpec.hs	-	icons: classify shell
-8591	test/IconsSpec.hs	-	icons: classify bashrc
-8592	test/IconsSpec.hs	-	icons: classify html
-8593	test/IconsSpec.hs	-	icons: classify xml
-8594	test/IconsSpec.hs	-	icons: classify css
-8595	test/IconsSpec.hs	-	icons: classify sql
-8596	test/IconsSpec.hs	-	icons: classify json
-8597	test/IconsSpec.hs	-	icons: classify yaml
-8598	test/IconsSpec.hs	-	icons: classify toml
-8599	test/IconsSpec.hs	-	icons: classify gitignore
-8600	test/IconsSpec.hs	-	icons: classify env dotfile
-8601	test/IconsSpec.hs	-	icons: classify editorconfig
-8602	test/IconsSpec.hs	-	icons: classify lock
-8603	test/IconsSpec.hs	-	icons: classify java
-8604	test/IconsSpec.hs	-	icons: classify makefile
-8605	test/IconsSpec.hs	-	icons: classify makefile lower
-8606	test/IconsSpec.hs	-	icons: classify gnumakefile
-8607	test/IconsSpec.hs	-	icons: classify makefile.am
-8608	test/IconsSpec.hs	-	icons: classify dockerfile
-8609	test/IconsSpec.hs	-	icons: classify dockerfile.dev
-8610	test/IconsSpec.hs	-	icons: classify cmakelists
-8611	test/IconsSpec.hs	-	icons: classify license
-8612	test/IconsSpec.hs	-	icons: classify licence.md
-8613	test/IconsSpec.hs	-	icons: classify copying
-8614	test/IconsSpec.hs	-	icons: classify log
-8615	test/IconsSpec.hs	-	icons: classify rotated log
-8616	test/IconsSpec.hs	-	icons: classify font
-8617	test/IconsSpec.hs	-	icons: classify audio
-8618	test/IconsSpec.hs	-	icons: classify video
-8619	test/IconsSpec.hs	-	icons: classify exe
-8620	test/IconsSpec.hs	-	icons: classify so
-8621	test/IconsSpec.hs	-	icons: classify no ext
-8622	test/IconsSpec.hs	-	icons: classify unknown ext
-8623	test/IconsSpec.hs	-	icons: classify trailing dot
-8624	test/IconsSpec.hs	-	icons: classify trailing slash dir
-8625	test/IconsSpec.hs	-	icons: cell glyphs are one cell
-8626	test/IconsSpec.hs	-	icons: folder glyph differs from files
+8401	test/IconsSpec.hs	icons	icons: every kind has SVG source
+8402	test/IconsSpec.hs	icons	icons: no SVG uses <text>
+8403	test/IconsSpec.hs	icons	icons: IkFolder parses
+8404	test/IconsSpec.hs	icons	icons: IkFolderUp parses
+8405	test/IconsSpec.hs	icons	icons: IkFile parses
+8406	test/IconsSpec.hs	icons	icons: IkText parses
+8407	test/IconsSpec.hs	icons	icons: IkMarkdown parses
+8408	test/IconsSpec.hs	icons	icons: IkCode parses
+8409	test/IconsSpec.hs	icons	icons: IkHaskell parses
+8410	test/IconsSpec.hs	icons	icons: IkPython parses
+8411	test/IconsSpec.hs	icons	icons: IkJavaScript parses
+8412	test/IconsSpec.hs	icons	icons: IkTypeScript parses
+8413	test/IconsSpec.hs	icons	icons: IkC parses
+8414	test/IconsSpec.hs	icons	icons: IkRust parses
+8415	test/IconsSpec.hs	icons	icons: IkGo parses
+8416	test/IconsSpec.hs	icons	icons: IkShell parses
+8417	test/IconsSpec.hs	icons	icons: IkHtml parses
+8418	test/IconsSpec.hs	icons	icons: IkXml parses
+8419	test/IconsSpec.hs	icons	icons: IkCss parses
+8420	test/IconsSpec.hs	icons	icons: IkSql parses
+8421	test/IconsSpec.hs	icons	icons: IkJson parses
+8422	test/IconsSpec.hs	icons	icons: IkConfig parses
+8423	test/IconsSpec.hs	icons	icons: IkBuild parses
+8424	test/IconsSpec.hs	icons	icons: IkLicense parses
+8425	test/IconsSpec.hs	icons	icons: IkLog parses
+8426	test/IconsSpec.hs	icons	icons: IkCsv parses
+8427	test/IconsSpec.hs	icons	icons: IkSpreadsheet parses
+8428	test/IconsSpec.hs	icons	icons: IkDocument parses
+8429	test/IconsSpec.hs	icons	icons: IkPresentation parses
+8430	test/IconsSpec.hs	icons	icons: IkPdf parses
+8431	test/IconsSpec.hs	icons	icons: IkBook parses
+8432	test/IconsSpec.hs	icons	icons: IkImage parses
+8433	test/IconsSpec.hs	icons	icons: IkVector parses
+8434	test/IconsSpec.hs	icons	icons: IkArchive parses
+8435	test/IconsSpec.hs	icons	icons: IkBinary parses
+8436	test/IconsSpec.hs	icons	icons: IkFont parses
+8437	test/IconsSpec.hs	icons	icons: IkAudio parses
+8438	test/IconsSpec.hs	icons	icons: IkVideo parses
+8439	test/IconsSpec.hs	icons	icons: every kind has a label
+8440	test/IconsSpec.hs	icons	icons: parent tile
+8441	test/IconsSpec.hs	icons	icons: IkFolder at 48x48
+8442	test/IconsSpec.hs	icons	icons: IkFolder at 96x64
+8443	test/IconsSpec.hs	icons	icons: IkFolder at 32x32
+8444	test/IconsSpec.hs	icons	icons: IkFolderUp at 48x48
+8445	test/IconsSpec.hs	icons	icons: IkFolderUp at 96x64
+8446	test/IconsSpec.hs	icons	icons: IkFolderUp at 32x32
+8447	test/IconsSpec.hs	icons	icons: IkFile at 48x48
+8448	test/IconsSpec.hs	icons	icons: IkFile at 96x64
+8449	test/IconsSpec.hs	icons	icons: IkFile at 32x32
+8450	test/IconsSpec.hs	icons	icons: IkText at 48x48
+8451	test/IconsSpec.hs	icons	icons: IkText at 96x64
+8452	test/IconsSpec.hs	icons	icons: IkText at 32x32
+8453	test/IconsSpec.hs	icons	icons: IkMarkdown at 48x48
+8454	test/IconsSpec.hs	icons	icons: IkMarkdown at 96x64
+8455	test/IconsSpec.hs	icons	icons: IkMarkdown at 32x32
+8456	test/IconsSpec.hs	icons	icons: IkCode at 48x48
+8457	test/IconsSpec.hs	icons	icons: IkCode at 96x64
+8458	test/IconsSpec.hs	icons	icons: IkCode at 32x32
+8459	test/IconsSpec.hs	icons	icons: IkHaskell at 48x48
+8460	test/IconsSpec.hs	icons	icons: IkHaskell at 96x64
+8461	test/IconsSpec.hs	icons	icons: IkHaskell at 32x32
+8462	test/IconsSpec.hs	icons	icons: IkPython at 48x48
+8463	test/IconsSpec.hs	icons	icons: IkPython at 96x64
+8464	test/IconsSpec.hs	icons	icons: IkPython at 32x32
+8465	test/IconsSpec.hs	icons	icons: IkJavaScript at 48x48
+8466	test/IconsSpec.hs	icons	icons: IkJavaScript at 96x64
+8467	test/IconsSpec.hs	icons	icons: IkJavaScript at 32x32
+8468	test/IconsSpec.hs	icons	icons: IkTypeScript at 48x48
+8469	test/IconsSpec.hs	icons	icons: IkTypeScript at 96x64
+8470	test/IconsSpec.hs	icons	icons: IkTypeScript at 32x32
+8471	test/IconsSpec.hs	icons	icons: IkC at 48x48
+8472	test/IconsSpec.hs	icons	icons: IkC at 96x64
+8473	test/IconsSpec.hs	icons	icons: IkC at 32x32
+8474	test/IconsSpec.hs	icons	icons: IkRust at 48x48
+8475	test/IconsSpec.hs	icons	icons: IkRust at 96x64
+8476	test/IconsSpec.hs	icons	icons: IkRust at 32x32
+8477	test/IconsSpec.hs	icons	icons: IkGo at 48x48
+8478	test/IconsSpec.hs	icons	icons: IkGo at 96x64
+8479	test/IconsSpec.hs	icons	icons: IkGo at 32x32
+8480	test/IconsSpec.hs	icons	icons: IkShell at 48x48
+8481	test/IconsSpec.hs	icons	icons: IkShell at 96x64
+8482	test/IconsSpec.hs	icons	icons: IkShell at 32x32
+8483	test/IconsSpec.hs	icons	icons: IkHtml at 48x48
+8484	test/IconsSpec.hs	icons	icons: IkHtml at 96x64
+8485	test/IconsSpec.hs	icons	icons: IkHtml at 32x32
+8486	test/IconsSpec.hs	icons	icons: IkXml at 48x48
+8487	test/IconsSpec.hs	icons	icons: IkXml at 96x64
+8488	test/IconsSpec.hs	icons	icons: IkXml at 32x32
+8489	test/IconsSpec.hs	icons	icons: IkCss at 48x48
+8490	test/IconsSpec.hs	icons	icons: IkCss at 96x64
+8491	test/IconsSpec.hs	icons	icons: IkCss at 32x32
+8492	test/IconsSpec.hs	icons	icons: IkSql at 48x48
+8493	test/IconsSpec.hs	icons	icons: IkSql at 96x64
+8494	test/IconsSpec.hs	icons	icons: IkSql at 32x32
+8495	test/IconsSpec.hs	icons	icons: IkJson at 48x48
+8496	test/IconsSpec.hs	icons	icons: IkJson at 96x64
+8497	test/IconsSpec.hs	icons	icons: IkJson at 32x32
+8498	test/IconsSpec.hs	icons	icons: IkConfig at 48x48
+8499	test/IconsSpec.hs	icons	icons: IkConfig at 96x64
+8500	test/IconsSpec.hs	icons	icons: IkConfig at 32x32
+8501	test/IconsSpec.hs	icons	icons: IkBuild at 48x48
+8502	test/IconsSpec.hs	icons	icons: IkBuild at 96x64
+8503	test/IconsSpec.hs	icons	icons: IkBuild at 32x32
+8504	test/IconsSpec.hs	icons	icons: IkLicense at 48x48
+8505	test/IconsSpec.hs	icons	icons: IkLicense at 96x64
+8506	test/IconsSpec.hs	icons	icons: IkLicense at 32x32
+8507	test/IconsSpec.hs	icons	icons: IkLog at 48x48
+8508	test/IconsSpec.hs	icons	icons: IkLog at 96x64
+8509	test/IconsSpec.hs	icons	icons: IkLog at 32x32
+8510	test/IconsSpec.hs	icons	icons: IkCsv at 48x48
+8511	test/IconsSpec.hs	icons	icons: IkCsv at 96x64
+8512	test/IconsSpec.hs	icons	icons: IkCsv at 32x32
+8513	test/IconsSpec.hs	icons	icons: IkSpreadsheet at 48x48
+8514	test/IconsSpec.hs	icons	icons: IkSpreadsheet at 96x64
+8515	test/IconsSpec.hs	icons	icons: IkSpreadsheet at 32x32
+8516	test/IconsSpec.hs	icons	icons: IkDocument at 48x48
+8517	test/IconsSpec.hs	icons	icons: IkDocument at 96x64
+8518	test/IconsSpec.hs	icons	icons: IkDocument at 32x32
+8519	test/IconsSpec.hs	icons	icons: IkPresentation at 48x48
+8520	test/IconsSpec.hs	icons	icons: IkPresentation at 96x64
+8521	test/IconsSpec.hs	icons	icons: IkPresentation at 32x32
+8522	test/IconsSpec.hs	icons	icons: IkPdf at 48x48
+8523	test/IconsSpec.hs	icons	icons: IkPdf at 96x64
+8524	test/IconsSpec.hs	icons	icons: IkPdf at 32x32
+8525	test/IconsSpec.hs	icons	icons: IkBook at 48x48
+8526	test/IconsSpec.hs	icons	icons: IkBook at 96x64
+8527	test/IconsSpec.hs	icons	icons: IkBook at 32x32
+8528	test/IconsSpec.hs	icons	icons: IkImage at 48x48
+8529	test/IconsSpec.hs	icons	icons: IkImage at 96x64
+8530	test/IconsSpec.hs	icons	icons: IkImage at 32x32
+8531	test/IconsSpec.hs	icons	icons: IkVector at 48x48
+8532	test/IconsSpec.hs	icons	icons: IkVector at 96x64
+8533	test/IconsSpec.hs	icons	icons: IkVector at 32x32
+8534	test/IconsSpec.hs	icons	icons: IkArchive at 48x48
+8535	test/IconsSpec.hs	icons	icons: IkArchive at 96x64
+8536	test/IconsSpec.hs	icons	icons: IkArchive at 32x32
+8537	test/IconsSpec.hs	icons	icons: IkBinary at 48x48
+8538	test/IconsSpec.hs	icons	icons: IkBinary at 96x64
+8539	test/IconsSpec.hs	icons	icons: IkBinary at 32x32
+8540	test/IconsSpec.hs	icons	icons: IkFont at 48x48
+8541	test/IconsSpec.hs	icons	icons: IkFont at 96x64
+8542	test/IconsSpec.hs	icons	icons: IkFont at 32x32
+8543	test/IconsSpec.hs	icons	icons: IkAudio at 48x48
+8544	test/IconsSpec.hs	icons	icons: IkAudio at 96x64
+8545	test/IconsSpec.hs	icons	icons: IkAudio at 32x32
+8546	test/IconsSpec.hs	icons	icons: IkVideo at 48x48
+8547	test/IconsSpec.hs	icons	icons: IkVideo at 96x64
+8548	test/IconsSpec.hs	icons	icons: IkVideo at 32x32
+8549	test/IconsSpec.hs	icons	icons: wide box leaves the sides clear
+8550	test/IconsSpec.hs	icons	icons: wide box draws in the middle
+8551	test/IconsSpec.hs	icons	icons: tall box leaves the top clear
+8552	test/IconsSpec.hs	icons	icons: zero size refused
+8553	test/IconsSpec.hs	icons	icons: negative size refused
+8554	test/IconsSpec.hs	icons	icons: huge size refused
+8555	test/IconsSpec.hs	icons	icons: classify dir
+8556	test/IconsSpec.hs	icons	icons: classify dir with ext
+8557	test/IconsSpec.hs	icons	icons: classify dir dotted
+8558	test/IconsSpec.hs	icons	icons: classify parent
+8559	test/IconsSpec.hs	icons	icons: classify parent path
+8560	test/IconsSpec.hs	icons	icons: classify haskell
+8561	test/IconsSpec.hs	icons	icons: classify cabal
+8562	test/IconsSpec.hs	icons	icons: classify upper ext
+8563	test/IconsSpec.hs	icons	icons: classify mixed ext
+8564	test/IconsSpec.hs	icons	icons: classify png
+8565	test/IconsSpec.hs	icons	icons: classify jxl
+8566	test/IconsSpec.hs	icons	icons: classify svg
+8567	test/IconsSpec.hs	icons	icons: classify svgz
+8568	test/IconsSpec.hs	icons	icons: classify csv
+8569	test/IconsSpec.hs	icons	icons: classify tsv
+8570	test/IconsSpec.hs	icons	icons: classify xlsx
+8571	test/IconsSpec.hs	icons	icons: classify ods
+8572	test/IconsSpec.hs	icons	icons: classify docx
+8573	test/IconsSpec.hs	icons	icons: classify odt
+8574	test/IconsSpec.hs	icons	icons: classify rtf
+8575	test/IconsSpec.hs	icons	icons: classify epub
+8576	test/IconsSpec.hs	icons	icons: classify pptx
+8577	test/IconsSpec.hs	icons	icons: classify zip
+8578	test/IconsSpec.hs	icons	icons: classify tar.gz
+8579	test/IconsSpec.hs	icons	icons: classify jar
+8580	test/IconsSpec.hs	icons	icons: classify markdown
+8581	test/IconsSpec.hs	icons	icons: classify readme
+8582	test/IconsSpec.hs	icons	icons: classify txt
+8583	test/IconsSpec.hs	icons	icons: classify python
+8584	test/IconsSpec.hs	icons	icons: classify js
+8585	test/IconsSpec.hs	icons	icons: classify ts
+8586	test/IconsSpec.hs	icons	icons: classify c
+8587	test/IconsSpec.hs	icons	icons: classify cpp header
+8588	test/IconsSpec.hs	icons	icons: classify rust
+8589	test/IconsSpec.hs	icons	icons: classify go
+8590	test/IconsSpec.hs	icons	icons: classify shell
+8591	test/IconsSpec.hs	icons	icons: classify bashrc
+8592	test/IconsSpec.hs	icons	icons: classify html
+8593	test/IconsSpec.hs	icons	icons: classify xml
+8594	test/IconsSpec.hs	icons	icons: classify css
+8595	test/IconsSpec.hs	icons	icons: classify sql
+8596	test/IconsSpec.hs	icons	icons: classify json
+8597	test/IconsSpec.hs	icons	icons: classify yaml
+8598	test/IconsSpec.hs	icons	icons: classify toml
+8599	test/IconsSpec.hs	icons	icons: classify gitignore
+8600	test/IconsSpec.hs	icons	icons: classify env dotfile
+8601	test/IconsSpec.hs	icons	icons: classify editorconfig
+8602	test/IconsSpec.hs	icons	icons: classify lock
+8603	test/IconsSpec.hs	icons	icons: classify java
+8604	test/IconsSpec.hs	icons	icons: classify makefile
+8605	test/IconsSpec.hs	icons	icons: classify makefile lower
+8606	test/IconsSpec.hs	icons	icons: classify gnumakefile
+8607	test/IconsSpec.hs	icons	icons: classify makefile.am
+8608	test/IconsSpec.hs	icons	icons: classify dockerfile
+8609	test/IconsSpec.hs	icons	icons: classify dockerfile.dev
+8610	test/IconsSpec.hs	icons	icons: classify cmakelists
+8611	test/IconsSpec.hs	icons	icons: classify license
+8612	test/IconsSpec.hs	icons	icons: classify licence.md
+8613	test/IconsSpec.hs	icons	icons: classify copying
+8614	test/IconsSpec.hs	icons	icons: classify log
+8615	test/IconsSpec.hs	icons	icons: classify rotated log
+8616	test/IconsSpec.hs	icons	icons: classify font
+8617	test/IconsSpec.hs	icons	icons: classify audio
+8618	test/IconsSpec.hs	icons	icons: classify video
+8619	test/IconsSpec.hs	icons	icons: classify exe
+8620	test/IconsSpec.hs	icons	icons: classify so
+8621	test/IconsSpec.hs	icons	icons: classify no ext
+8622	test/IconsSpec.hs	icons	icons: classify unknown ext
+8623	test/IconsSpec.hs	icons	icons: classify trailing dot
+8624	test/IconsSpec.hs	icons	icons: classify trailing slash dir
+8625	test/IconsSpec.hs	icons	icons: cell glyphs are one cell
+8626	test/IconsSpec.hs	icons	icons: folder glyph differs from files
 8627	test/ThumbSpec.hs	-	thumb fit: landscape fills the width
 8628	test/ThumbSpec.hs	-	thumb fit: portrait fills the height
 8629	test/ThumbSpec.hs	-	thumb fit: never larger than the source
