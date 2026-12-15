@@ -105,7 +105,14 @@ impl Theme {
         }
     }
     pub fn character(&self, r: &mut Format, n: &E<'_>) {
+        self.apply_character(r, n, None);
+    }
+    /// A paragraph or character style toggles its inherited emphasis. A
+    /// basedOn chain defines a single style, so all its members use the
+    /// same base. Direct formatting instead sets the flag unconditionally.
+    fn apply_character(&self, r: &mut Format, n: &E<'_>, base: Option<&Format>) {
         for c in &n.children {
+            let toggle = |flag: fn(&Format) -> bool| c.on() && !base.is_some_and(flag);
             match c.name {
                 "rFonts" => {
                     let face = c.attr("ascii");
@@ -126,12 +133,12 @@ impl Theme {
                         r.family = key(&alt)
                     }
                 }
-                "b" => r.style.bold = c.on(),
-                "i" => r.style.italic = c.on(),
+                "b" => r.style.bold = toggle(|f| f.style.bold),
+                "i" => r.style.italic = toggle(|f| f.style.italic),
                 "u" => r.style.underline = c.on(),
-                "strike" | "dstrike" => r.style.strike = c.on(),
-                "caps" => r.caps = c.on(),
-                "smallCaps" => r.small = c.on(),
+                "strike" | "dstrike" => r.style.strike = toggle(|f| f.style.strike),
+                "caps" => r.caps = toggle(|f| f.caps),
+                "smallCaps" => r.small = toggle(|f| f.small),
                 "vanish" | "webHidden" => r.hidden = c.on(),
                 "sz" => {
                     if let Some(sz) = c.n() {
@@ -242,6 +249,7 @@ pub struct Sheet<'a> {
     pub base: ParagraphStyle,
     pub math_family: Arc<str>,
     default: Arc<str>,
+    default_character: Option<Arc<str>>,
     entries: HashMap<Arc<str>, &'a E<'a>>,
     paragraphs: HashMap<Arc<str>, ParagraphStyle>,
     embedded: HashMap<(String, bool, bool), Arc<Face>>,
@@ -253,6 +261,7 @@ impl<'a> Sheet<'a> {
         let mut base = ParagraphStyle::default();
         let mut entries = HashMap::new();
         let mut default: Arc<str> = "Normal".into();
+        let mut default_character = None;
         if let Some(s) = root {
             if let Some(d) = s.child("docDefaults") {
                 if let Some(r) = d.find("rPr") {
@@ -264,10 +273,12 @@ impl<'a> Sheet<'a> {
             }
             for entry in s.all("style").take(4096) {
                 let id = key(&entry.attr("styleId"));
-                if entry.attr("type") == "paragraph"
-                    && matches!(entry.attr("default").as_ref(), "1" | "true")
-                {
-                    default = id.clone()
+                if matches!(entry.attr("default").as_ref(), "1" | "true" | "on") {
+                    match entry.attr("type").as_ref() {
+                        "paragraph" => default = id.clone(),
+                        "character" => default_character = Some(id.clone()),
+                        _ => {}
+                    }
                 }
                 entries.insert(id, entry);
             }
@@ -311,6 +322,7 @@ impl<'a> Sheet<'a> {
             theme,
             entries,
             default,
+            default_character,
             math_family: "Cambria Math".into(),
             base,
             paragraphs: HashMap::new(),
@@ -366,7 +378,8 @@ impl<'a> Sheet<'a> {
                     self.theme.paragraph(&mut p, n)
                 }
                 if let Some(n) = style.child("rPr") {
-                    self.theme.character(&mut p.run, n)
+                    self.theme
+                        .apply_character(&mut p.run, n, Some(&self.base.run))
                 }
             }
             if self.paragraphs.len() < 4096 {
@@ -381,15 +394,22 @@ impl<'a> Sheet<'a> {
     }
     pub fn run(&self, base: &Format, pr: Option<&E<'_>>) -> Format {
         let mut r = base.clone();
-        if let Some(pr) = pr {
-            let id = pr.get("rStyle");
-            if !id.is_empty() {
-                for s in self.chain(&id) {
-                    if let Some(n) = s.child("rPr") {
-                        self.theme.character(&mut r, n)
-                    }
+        let named = pr.map(|p| p.get("rStyle")).filter(|id| {
+            !id.is_empty()
+                && id.len() <= 512
+                && self
+                    .entries
+                    .get(id.as_ref())
+                    .is_some_and(|s| s.attr("type") == "character")
+        });
+        if let Some(id) = named.as_deref().or(self.default_character.as_deref()) {
+            for s in self.chain(id) {
+                if let Some(n) = s.child("rPr") {
+                    self.theme.apply_character(&mut r, n, Some(base))
                 }
             }
+        }
+        if let Some(pr) = pr {
             self.theme.character(&mut r, pr)
         }
         r

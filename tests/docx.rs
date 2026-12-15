@@ -145,6 +145,38 @@ fn resolved_styles_numbering_and_read_only_graphics() {
     assert!(output.image.pixels.iter().any(|p| p[0] < 120))
 }
 #[test]
+fn inherited_emphasis_toggles_once_per_style_and_direct_formatting_wins() {
+    let styles = r#"<w:styles>
+        <w:style w:type="paragraph" w:styleId="Lead"><w:rPr><w:b/></w:rPr></w:style>
+        <w:style w:type="character" w:styleId="Default" w:default="1"><w:rPr><w:i/></w:rPr></w:style>
+        <w:style w:type="character" w:styleId="Strong"><w:rPr><w:b/></w:rPr></w:style>
+        <w:style w:type="character" w:styleId="Link"><w:basedOn w:val="Strong"/><w:rPr><w:b/><w:u/></w:rPr></w:style>
+    </w:styles>"#;
+    let source = r#"<w:body><w:p><w:pPr><w:pStyle w:val="Lead"/></w:pPr>
+        <w:r><w:t>A</w:t></w:r>
+        <w:r><w:rPr><w:rStyle w:val="Link"/></w:rPr><w:t>B</w:t></w:r>
+        <w:r><w:rPr><w:rStyle w:val="Link"/><w:b/></w:rPr><w:t>C</w:t></w:r>
+        <w:r><w:rPr><w:rStyle w:val="Missing"/><w:b w:val="0"/></w:rPr><w:t>D</w:t></w:r>
+    </w:p></w:body>"#;
+    let data = zip(&[("word/document.xml", source), ("word/styles.xml", styles)]);
+    let s = page(&open(&data), 0);
+    let actual = s
+        .glyphs
+        .iter()
+        .map(|g| (g.style.bold, g.style.italic, g.style.underline))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        actual,
+        [
+            (true, true, false),
+            (false, false, true),
+            (true, false, true),
+            (false, true, false)
+        ]
+    );
+}
+
+#[test]
 fn hidden_list_numbers_keep_the_level_indent_and_tab() {
     let nums = r#"<w:numbering><w:abstractNum w:abstractNumId="1">
       <w:lvl w:ilvl="0"><w:numFmt w:val="none"/><w:lvlText w:val=""/>
