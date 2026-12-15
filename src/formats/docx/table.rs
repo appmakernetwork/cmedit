@@ -51,6 +51,9 @@ pub fn story(blocks: &[Block], area: Area<'_>, fuel: &mut usize, cell: bool) -> 
         ..Line::default()
     })
 }
+pub(super) fn proportional(w: f32, total: f32, sum: f32) -> f32 {
+    w * total / sum
+}
 fn columns(t: &Table, width: f32) -> Vec<f32> {
     let n = t
         .rows
@@ -94,7 +97,7 @@ fn columns(t: &Table, width: f32) -> Vec<f32> {
     };
     let mut edges = vec![x];
     for w in grid {
-        x += w * total / sum;
+        x += proportional(w, total, sum);
         edges.push(x)
     }
     edges

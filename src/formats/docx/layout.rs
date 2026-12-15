@@ -9,6 +9,10 @@ use super::{
 use crate::vector::{Matrix, Point, Rect};
 use std::collections::HashSet;
 
+pub(super) const LINES: usize = 2000;
+pub(super) const OBSTACLES: usize = 64;
+pub(super) const NEW_NOTES: usize = 128;
+
 pub struct Page {
     pub width: f32,
     pub height: f32,
@@ -265,7 +269,7 @@ impl<'a> Flow<'a> {
             if (self.stop)() {
                 return Err("Cancelled");
             }
-            if lines_done >= 2000 {
+            if lines_done >= LINES {
                 break;
             }
             let sec = &doc.sections[pos.section];
@@ -357,7 +361,7 @@ impl<'a> Flow<'a> {
             };
             obstacles.retain(|(r, _): &(Rect, Wrap)| r.bottom() > y);
             let prev_obstacles = obstacles.len();
-            obstacles.extend(floats.iter().filter_map(|t| t.1).take(64));
+            obstacles.extend(floats.iter().filter_map(|t| t.1).take(OBSTACLES));
             let area = Area {
                 width,
                 rules: doc.rules,
@@ -482,7 +486,7 @@ impl<'a> Flow<'a> {
             }
             y += gap;
             let mut merged = Vec::<MergedCell>::new();
-            for _ in 0..fit.max(1).min(2000 - lines_done) {
+            for _ in 0..fit.max(1).min(LINES - lines_done) {
                 let row = &rows[pos.row];
                 let mut add_notes: Vec<(i32, Line)> = vec![];
                 let mut delta = 0.;
@@ -498,7 +502,7 @@ impl<'a> Flow<'a> {
                         let gap = previous.map_or(doc.note_separator, |n| n.after + n.trailing);
                         delta += gap + note.height - note.trailing;
                         add_notes.push((id, note));
-                        if add_notes.len() > 128 {
+                        if add_notes.len() > NEW_NOTES {
                             break;
                         }
                     }

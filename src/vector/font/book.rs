@@ -5,6 +5,7 @@ use std::{
     collections::HashMap,
     sync::{Arc, OnceLock},
 };
+pub(super) const MAX_FACES: usize = 32;
 pub type Resolver<'a> = dyn Fn(&str, bool, bool) -> Option<Arc<Face>> + 'a;
 pub fn bundled(family: &str) -> Arc<Face> {
     static FACES: [OnceLock<Arc<Face>>; 3] = [const { OnceLock::new() }; 3];
@@ -55,7 +56,8 @@ impl<'a> Book<'a> {
         if let Some(id) = self.keys.get(&key) {
             return *id;
         }
-        if self.keys.len() >= 64 || self.faces.len() >= 32 || self.bytes >= 48 * 1024 * 1024 {
+        if self.keys.len() >= 64 || self.faces.len() >= MAX_FACES || self.bytes >= 48 * 1024 * 1024
+        {
             return 0;
         }
         let face = (self.resolve)(name, bold, italic).unwrap_or_else(|| bundled(name));

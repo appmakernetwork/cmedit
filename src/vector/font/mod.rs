@@ -6,6 +6,8 @@ mod cmap;
 mod program;
 pub mod text;
 mod type1;
+#[cfg(test)]
+pub(crate) const MAX_FACES: usize = book::MAX_FACES;
 pub use book::{Book, Resolver, bundled};
 mod glyf;
 mod gpos;

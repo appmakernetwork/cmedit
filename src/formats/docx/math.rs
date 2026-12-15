@@ -14,6 +14,8 @@ mod scripts;
 use row::{Class, Style, pack, portion};
 use scripts::Scripts;
 
+pub(super) const MATH_DEPTH: usize = 32;
+
 #[derive(Default)]
 struct MathBox {
     width: f32,
@@ -165,7 +167,7 @@ impl Composer<'_, '_> {
         }
     }
     fn run(&mut self, e: &E<'_>, style: Style, depth: usize) -> MathBox {
-        if self.left == 0 || depth > 32 {
+        if self.left == 0 || depth > MATH_DEPTH {
             return MathBox::default();
         }
         self.left -= 1;

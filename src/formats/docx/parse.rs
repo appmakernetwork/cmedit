@@ -10,6 +10,10 @@ use super::{
 };
 use crate::vector::font::Resolver;
 
+pub(super) const BLOCKS: usize = 200000;
+pub(super) const TABLE_DEPTH: u8 = 8;
+pub(super) const FIELD_DEPTH: usize = 16;
+
 pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) -> Result<Model> {
     let body = pkg.xml(&pkg.main).ok_or("Invalid DOCX body")?;
     let styles = pkg.tree("styles");
@@ -224,7 +228,7 @@ impl Parser<'_> {
     }
     fn body(&mut self, e: &E<'_>) -> Result<()> {
         self.charge(64)?;
-        if self.model.blocks.len() >= 200000 {
+        if self.model.blocks.len() >= BLOCKS {
             return Err("DOCX block limit");
         }
         match (e.ns, e.name) {
@@ -260,7 +264,7 @@ impl Parser<'_> {
         for c in &e.children {
             match (c.ns, c.name) {
                 (Ns::Word, "p") => out.push(Block::Para(Box::new(self.paragraph(c)?))),
-                (Ns::Word, "tbl") if depth < 8 => {
+                (Ns::Word, "tbl") if depth < TABLE_DEPTH => {
                     out.push(Block::Table(Box::new(self.table(c, depth)?)))
                 }
                 (Ns::Word, "tbl") => self.model.warn("Nested table limit"),
@@ -285,27 +289,15 @@ impl Parser<'_> {
         }
         if let Some(e) = e {
             if let Some(page) = e.child("pgSz") {
-                s.w = page
-                    .pt("w")
-                    .filter(|&v| v > 0.)
-                    .unwrap_or(s.w)
-                    .clamp(36., 3168.);
-                s.h = page
-                    .pt("h")
-                    .filter(|&v| v > 0.)
-                    .unwrap_or(s.h)
-                    .clamp(36., 3168.);
+                s.w = page.pt("w").filter(|&v| v > 0.).unwrap_or(s.w);
+                s.h = page.pt("h").filter(|&v| v > 0.).unwrap_or(s.h);
             }
             if let Some(m) = e.child("pgMar") {
                 for (i, k) in ["top", "right", "bottom", "left"].iter().enumerate() {
-                    s.margins[i] = m
-                        .pt(k)
-                        .unwrap_or(s.margins[i])
-                        .abs()
-                        .min(if i % 2 == 0 { s.h } else { s.w } * 0.48);
+                    s.margins[i] = m.pt(k).unwrap_or(s.margins[i]);
                 }
-                s.head = m.pt("header").unwrap_or(36.).clamp(0., s.h * 0.48);
-                s.foot = m.pt("footer").unwrap_or(36.).clamp(0., s.h * 0.48);
+                s.head = m.pt("header").unwrap_or(36.);
+                s.foot = m.pt("footer").unwrap_or(36.);
             }
             if let Some(n) = e.child("pgNumType") {
                 s.number = n.int("start").map(|n| n.max(0) as usize);
@@ -325,7 +317,7 @@ impl Parser<'_> {
                     "lines" | "linesAndChars" | "snapToChars"
                 )
             {
-                s.pitch = grid.pt("linePitch").unwrap_or(0.).clamp(0., 256.)
+                s.pitch = grid.pt("linePitch").unwrap_or(0.)
             }
             for r in &e.children {
                 let target = match r.name {
@@ -343,32 +335,11 @@ impl Parser<'_> {
                 }
             }
         }
-        for (i, m) in s.margins.iter_mut().enumerate() {
-            *m = m.min(if i % 2 == 0 { s.h } else { s.w } * 0.48)
-        }
-        let width = (s.w - s.margins[1] - s.margins[3]).max(1.);
-        s.cols = vec![(width, 0.)];
-        if let Some(cols) = e.and_then(|n| n.child("cols")) {
-            let count = cols.int("num").unwrap_or(1).clamp(1, 16) as usize;
-            let space = cols
-                .pt("space")
-                .unwrap_or(36.)
-                .clamp(0., width / count as f32);
-            s.separator = matches!(cols.attr("sep").as_ref(), "true" | "1");
-            s.cols = vec![
-                (
-                    ((width - space * (count - 1) as f32) / count as f32).max(1.),
-                    space
-                );
-                count
-            ];
-            for (i, col) in cols.all("col").take(count).enumerate() {
-                if let Some(w) = col.pt("w") {
-                    s.cols[i].0 = w.clamp(1., width)
-                }
-                s.cols[i].1 = col.pt("space").unwrap_or(space).clamp(0., width);
-            }
-        }
+        geometry(
+            &mut s,
+            e.is_some_and(|n| n.child("pgMar").is_some()),
+            e.and_then(|n| n.child("cols")),
+        );
         self.section_start = s.end;
         self.model.sections.push(s)
     }
@@ -452,7 +423,7 @@ impl Parser<'_> {
             (Ns::Word, "fldChar") => {
                 match e.attr("fldCharType").as_ref() {
                     "begin" => {
-                        if self.field.len() < 16 {
+                        if self.field.len() < FIELD_DEPTH {
                             self.field.push(FieldState {
                                 reading: true,
                                 ..Default::default()
@@ -808,6 +779,43 @@ impl Parser<'_> {
             self.line += 1
         }
         Ok(table)
+    }
+}
+/// Apply the same dimension limits to supplied and inherited defaults,
+/// then size columns relative to the remaining body width.
+pub(super) fn geometry(s: &mut Section, explicit_margins: bool, columns: Option<&E<'_>>) {
+    s.w = s.w.clamp(36., 3168.);
+    s.h = s.h.clamp(36., 3168.);
+    s.pitch = s.pitch.clamp(0., 256.);
+    if explicit_margins {
+        s.head = s.head.clamp(0., s.h * 0.48);
+        s.foot = s.foot.clamp(0., s.h * 0.48);
+    }
+    for (i, m) in s.margins.iter_mut().enumerate() {
+        *m = m.abs().min(if i % 2 == 0 { s.h } else { s.w } * 0.48)
+    }
+    let width = (s.w - s.margins[1] - s.margins[3]).max(1.);
+    s.cols = vec![(width, 0.)];
+    if let Some(cols) = columns {
+        let count = cols.int("num").unwrap_or(1).clamp(1, 16) as usize;
+        let space = cols
+            .pt("space")
+            .unwrap_or(36.)
+            .clamp(0., width / count as f32);
+        s.separator = matches!(cols.attr("sep").as_ref(), "true" | "1");
+        s.cols = vec![
+            (
+                ((width - space * (count - 1) as f32) / count as f32).max(1.),
+                space
+            );
+            count
+        ];
+        for (i, col) in cols.all("col").take(count).enumerate() {
+            if let Some(w) = col.pt("w") {
+                s.cols[i].0 = w.clamp(1., width)
+            }
+            s.cols[i].1 = col.pt("space").unwrap_or(space).clamp(0., width);
+        }
     }
 }
 fn margins(e: Option<&E<'_>>, mut padding: [f32; 4]) -> [f32; 4] {

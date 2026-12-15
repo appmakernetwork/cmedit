@@ -32,6 +32,8 @@ use std::{
     sync::Arc,
 };
 
+const PAGES: usize = 5000;
+
 fn script(text: &str) -> Option<&'static str> {
     for c in text.chars() {
         match c as u32 {
@@ -210,7 +212,7 @@ impl Book {
             if done {
                 return Ok(());
             }
-            if pages.len() >= 5000 {
+            if pages.len() >= PAGES {
                 return Err("DOCX page limit");
             }
         }
@@ -263,3 +265,7 @@ pub(crate) mod original_word;
 #[cfg(test)]
 #[path = "../../../tests/original/symbol_fonts.rs"]
 pub(crate) mod original_symbol_fonts;
+
+#[cfg(test)]
+#[path = "../../../tests/original/word_model.rs"]
+pub(crate) mod original_word_model;

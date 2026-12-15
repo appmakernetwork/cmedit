@@ -753,6 +753,32 @@ id	reason	observed
 8002	The row reuses its syntax run allocation without rescanning, but Rust owns independent cells on successive screens.	expected true, saw false
 8003	The row reuses its syntax run allocation without rescanning, but Rust owns independent cells on successive screens.	expected true, saw false
 8004	The row reuses its syntax run allocation without rescanning, but Rust owns independent cells on successive screens.	expected true, saw false
+8146	The EMU reader clamps 123456789 at the Word integer limit of 100 million before point conversion.	expected None, saw Some((123456789, 10078740))
+8150	The attribute clamp is tighter for EMU. Point-to-grid casts saturate at native i64 limits.	expected ([1099511627776, -1099511627776], [true, true, true, true, true, true]), saw ([10078740, -10078740], [true, true, true, true, false, false])
+8151	The single-precision point grid saturates infinities and overflowing literals at i64 limits.	expected [0, 0, 1099511627776, -1099511627776, 640], saw [0, 9223372036854775807, 9223372036854775807, -9223372036854775808, 640]
+8153	Table percentage widths are capped at 100%, not ten times the body width.	expected [12345, 50, 0, 0, 1, 100], saw [12345, 50, 0, 0, 1, 10]
+8155	Auto leading truncates to whole twips. At the smallest input this loses the remaining subdivision.	expected [15360, 30720, 17664, 64, 1], saw [15360, 30720, 17664, 64, 0]
+8156	The object stores an f32 rotation without reducing a full turn to zero.	expected [true, true, true], saw [false, true, false]
+8157	The parser converts negative page numbers to zero before unsigned formatting.	expected ["12", "07", "10", "-3"], saw ["12", "07", "10", "0"]
+8163	Page dimensions are clamped to 36–3168 pt in the Rust reader.	expected [9216, 2027520], saw [46080, 4055040]
+8166	Header and footer distances are each capped at 48% of page height.	expected [0.0, 3168.0, 0.0], saw [0.0, 1520.64, 0.0]
+8168	An explicit trailing column gap survives normalization.	expected [(216.0, 36.0), (216.0, 0.0)], saw [(216.0, 36.0), (216.0, 4.95)]
+8169	Individual widths are clamped but columns whose total exceeds the body are retained.	expected [(468.0, 0.0)], saw [(450.0, 36.0), (450.0, 0.0)]
+8170	The Word reader currently takes at most 16 section columns.	expected 45, saw 16
+8175	The default in-memory model has no sections. The parser supplies them for a document.	expected (1, 0, Some(0)), saw (0, 0, None)
+8177	The per-row note guard, per-series chart point cap and per-book face cap differ from the reference limits.	expected [200000, 5000, 2000, 64, 64, 32, 8, 16, 32, 16, 200, 10000, 16, 256, 24], saw [200000, 5000, 2000, 64, 128, 32, 8, 16, 32, 16, 200, 4096, 16, 256, 32]
+8178	The drawing's image fill captures the whole group. The embedded text box never requests its Inner face.	expected [], saw ["inner"]
+8180	The Word reader requests Arial for the entire mixed run and makes no eastAsia request for SimSun.	expected [true, true, true, true, true], saw [true, true, false, false, true]
+8181	A Word run makes the same resolver request for symbols and operators as for Latin text. Equations do request Cambria Math.	expected [true, true, true], saw [false, false, true]
+8182	Resolver requests carry no per-script need mask. The five single-character probes all yield the same request list.	expected (5, true, true, true), saw (1, false, true, true)
+8183	When a family is absent the resolver uses a bundled face without trying the font table's alternate names.	expected ([("foo mono", true, false), ("bar mono", true, false), ("baz", true, false)], [("other", false, true)]), saw ([("foo mono", true, false)], [("other", false, true)])
+8184	The font book stops recording distinct requests after 64 keys.	expected 256, saw 64
+8185	The group is represented by its first blip. The inline and fill pictures survive, the nested and text-box pictures do not.	expected ["word/media/fill.png", "word/media/inline.png", "word/media/inner.png", "word/media/pic.png"], saw ["word/media/fill.png", "word/media/inline.png"]
+8187	The image used for the drawing drops the inner object. The resolved model contains two objects.	expected 3, saw 2
+8188	The list, body, table and header retain the assigned text and families, but the text box is missing.	expected [true, true, true, true, true], saw [true, true, false, true, true]
+8193	Column proportions use floating-point multiplication and division with grid rounding. The caller guards zero sums, and the primitive alone has no symmetric clamp.	expected [8, 4, -3, 0, 1099511627776, 1099511627776, -1099511627776, 250], saw [8, 4, -4, 9223372036854775807, 1099511758848, 9223372036854775807, -9223372036854775808, 250]
+8194	The f32 points representation loses the final grid unit near 2^40.	expected [0, 1, 7, 1279, 1281, 92160, 762394, 1099511627775, -12345], saw [0, 1, 7, 1279, 1281, 92160, 762394, 1099511627776, -12345]
+8195	Word stores a 2049-character run whole, uses binary image budgets and allows different spacing and indent ranges.	expected (Some(2048), 8000000, 32000000, 1584.0, 1584.0), saw (Some(2049), 8388608, 33554432, 100.0, 32000.0)
 8335	The OOXML reader matches by local name. A preceding w:val shadows the unprefixed val.	expected ("2", "1"), saw ("1", "1")
 8337	The underlying attribute iterator also exposes xmlns declarations.	expected 4, saw 6
 8343	The unqualified id lookup also finds r:id. The element has no own-namespace-only lookup.	expected (true, true), saw (true, false)

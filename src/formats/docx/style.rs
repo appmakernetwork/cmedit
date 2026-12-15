@@ -5,6 +5,9 @@ use crate::vector::{
     Pixel,
     font::{self, Face},
 };
+pub(super) const EMBEDDED: usize = 16;
+pub(super) const STYLE_DEPTH: usize = 32;
+
 pub fn key(s: &str) -> Arc<str> {
     if s.len() > 512 {
         Arc::from("")
@@ -338,7 +341,7 @@ impl<'a> Sheet<'a> {
                             .link(part, &entry.attr("id"))
                             .and_then(|name| pkg.bytes(name))
                         && data.len() <= left
-                        && embedded.len() < 16
+                        && embedded.len() < EMBEDDED
                     {
                         left -= data.len();
                         let mut bytes = data.to_vec();
@@ -383,7 +386,7 @@ impl<'a> Sheet<'a> {
     pub fn chain(&self, name: &str) -> Vec<&'a E<'a>> {
         let mut out: Vec<&'a E<'a>> = vec![];
         let mut current = key(name);
-        for _ in 0..32 {
+        for _ in 0..STYLE_DEPTH {
             let Some(&e) = self.entries.get(&current) else {
                 break;
             };

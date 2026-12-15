@@ -3,7 +3,7 @@
 use super::*;
 use labels::{Title, format_number};
 
-const TICKS: usize = 200;
+pub(in crate::formats::docx) const TICKS: usize = 200;
 const AXIS: Pixel = [140, 140, 140, 255];
 const GRID: Pixel = [217, 217, 217, 255];
 

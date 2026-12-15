@@ -46,7 +46,7 @@ pub fn format(n: usize, kind: &str) -> String {
         }
         "decimalZero" => format!("{n:02}"),
         "chicago" if (1..=16).contains(&n) => {
-            ["*", "†", "‡", "`"][(n - 1) % 4].repeat(n.div_ceil(4))
+            ["*", "†", "‡", "\u{a7}"][(n - 1) % 4].repeat(n.div_ceil(4))
         }
         "none" | "bullet" => String::new(),
         _ => n.to_string(),

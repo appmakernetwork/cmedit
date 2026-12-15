@@ -310,6 +310,9 @@ fn units<'a>(p: &'a Paragraph, page: PageNumber<'_>, limit: &mut usize) -> Resul
     }
     Ok(all)
 }
+pub(super) fn auto_height(text: f32, k: i32) -> f32 {
+    ((text * 20.).round() as i64 * k as i64 / 240) as f32 / 20.
+}
 fn measure(p: &Paragraph, atoms: &[Atom<'_>], last: bool, pitch: f32) -> (f32, f32, f32) {
     let mut metrics =
         if atoms.is_empty() || (last && atoms.iter().all(|a| matches!(a.kind, Unit::Note(_)))) {
@@ -344,7 +347,7 @@ fn measure(p: &Paragraph, atoms: &[Atom<'_>], last: bool, pitch: f32) -> (f32, f
         Leading::Exact(x) => (x, asc + gap + (x - natural) * asc / natural.max(0.1)),
         Leading::AtLeast(x) => (x.max(natural), asc + gap + (x - natural).max(0.)),
         Leading::Auto(k) => {
-            let t = ((text * 20.).round() as i64 * k as i64 / 240) as f32 / 20.;
+            let t = auto_height(text, k);
             (natural + t - text, asc + gap)
         }
     };

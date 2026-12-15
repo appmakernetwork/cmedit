@@ -10,6 +10,9 @@ use crate::{
     formats::{image, svg},
     vector::{font::Resolver, *},
 };
+pub(super) const PAGE_PIXELS: usize = 32 * 1024 * 1024;
+pub(super) const IMAGE_PIXELS: usize = 8 * 1024 * 1024;
+
 const COMMANDS: usize = 240_000;
 pub(super) enum RasterPlan {
     Native,
@@ -53,7 +56,7 @@ pub fn scene(
         glyphs: vec![],
         paths: HashMap::new(),
         images: HashMap::new(),
-        left: 32 * 1024 * 1024,
+        left: PAGE_PIXELS,
         points: 2_000_000,
         steps: COMMANDS,
         limited: false,
@@ -354,7 +357,7 @@ impl Painter<'_, '_> {
                 let t = s.view_box().fit(unit, "none");
                 Some(Node::group(s.nodes).at(t))
             } else {
-                let budget = self.left.min(8 * 1024 * 1024);
+                let budget = self.left.min(IMAGE_PIXELS);
                 let img = match raster_plan(image::jpeg_dimensions(bytes), budget)? {
                     RasterPlan::Jpeg(den) => image::jpeg_stored(bytes, den, self.stop).ok()?,
                     RasterPlan::Native => image::read(bytes).ok()?,

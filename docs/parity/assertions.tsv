@@ -8141,59 +8141,59 @@ id	source	rust	assertion
 8140	test/RenderCacheSpec.hs	render_cache	pager-rtf-pdf: return to plain text
 8141	test/RenderCacheSpec.hs	render_cache	render cache drops closed 7.5 MB buffer (retained 0 MB, keepalive=160)
 8142	test/RenderCacheSpec.hs	render_cache	render cache Revert/reload does not pin old buffer (1-copy=9 MB, after-reload=9 MB, keepalive=160)
-8143	test/DocModelSpec.hs	-	docmodel: a point is 1280 units in every OOXML unit
-8144	test/DocModelSpec.hs	-	docmodel: an inch is 92160 units (1440 twips, 914400 EMU)
-8145	test/DocModelSpec.hs	-	docmodel: 635 EMU are exactly 64 units
-8146	test/DocModelSpec.hs	-	docmodel: EMU conversion rounds to nearest (error at most 317/635 unit, under 1/2560 pt)
-8147	test/DocModelSpec.hs	-	docmodel: EMU conversion is odd-symmetric
-8148	test/DocModelSpec.hs	-	docmodel: EMU conversion is monotone
-8149	test/DocModelSpec.hs	-	docmodel: EMU rounding goes to the nearer unit, not down
-8150	test/DocModelSpec.hs	-	docmodel: absurd attribute values clamp instead of overflowing
-8151	test/DocModelSpec.hs	-	docmodel: ptToTwip64 is total (NaN, infinities, huge values)
-8152	test/DocModelSpec.hs	-	docmodel: units convert to points exactly
-8153	test/DocModelSpec.hs	-	docmodel: pct50Of (fiftieths of a percent)
-8154	test/DocModelSpec.hs	-	docmodel: pct100kOf (thousandths of a percent, signed)
-8155	test/DocModelSpec.hs	-	docmodel: line240Of (240ths of a line)
-8156	test/DocModelSpec.hs	-	docmodel: angleRad (60000ths of a degree)
-8157	test/DocModelSpec.hs	-	docmodel: formatNumber decimal and zero-padded
-8158	test/DocModelSpec.hs	-	docmodel: formatNumber letters repeat (z, aa, bb, aaa)
-8159	test/DocModelSpec.hs	-	docmodel: formatNumber roman
-8160	test/DocModelSpec.hs	-	docmodel: formatNumber chicago, bullet, none
-8161	test/DocModelSpec.hs	-	docmodel: formatNumber is total at the extremes
-8162	test/DocModelSpec.hs	-	docmodel: sanitizeSect leaves the default section alone
-8163	test/DocModelSpec.hs	-	docmodel: sanitizeSect clamps the page to 0.1-22 inches
-8164	test/DocModelSpec.hs	-	docmodel: sanitizeSect leaves a non-negative body with non-negative margins
-8165	test/DocModelSpec.hs	-	docmodel: sanitizeSect gives one full-width column when there are none
-8166	test/DocModelSpec.hs	-	docmodel: sanitizeSect bounds header distances and the grid pitch
-8167	test/DocModelSpec.hs	-	docmodel: sanitizeSect is idempotent
-8168	test/DocModelSpec.hs	-	docmodel: sanitizeSect keeps columns that fit and zeroes the last gap
-8169	test/DocModelSpec.hs	-	docmodel: sanitizeSect replaces columns that overflow the body
-8170	test/DocModelSpec.hs	-	docmodel: sanitizeSect caps the column count at Word's 45
-8171	test/DocModelSpec.hs	-	docmodel: strongerBorder: visible beats none, either way round
-8172	test/DocModelSpec.hs	-	docmodel: strongerBorder: wider, then heavier style, then darker
-8173	test/DocModelSpec.hs	-	docmodel: strongerBorder a a == a, and ties keep the first
-8174	test/DocModelSpec.hs	-	docmodel: a zero-width border is not visible
-8175	test/DocModelSpec.hs	-	docmodel: emptyDocModel has one section covering no blocks
-8176	test/DocModelSpec.hs	-	docmodel: header/footer lookup by kind
-8177	test/DocModelSpec.hs	-	docmodel: bounds match plan 5.4
-8178	test/DocModelSpec.hs	-	docmodel: docFaceNeeds reaches body, list label, cell, header, note and text box
-8179	test/DocModelSpec.hs	-	docmodel: docFaceNeeds is in order of first use, distinct, and keeps style bits apart
-8180	test/DocModelSpec.hs	-	docmodel: docFaceNeeds asks only for the slots the text falls in
-8181	test/DocModelSpec.hs	-	docmodel: docFaceNeeds reports symbol codes, and math for an equation's text
-8182	test/DocModelSpec.hs	-	docmodel: charNeeds
-8183	test/DocModelSpec.hs	-	docmodel: faceRequests uses the font table's alternate names and hints
-8184	test/DocModelSpec.hs	-	docmodel: docFaceNeeds is capped
-8185	test/DocModelSpec.hs	-	docmodel: storyImages finds inline, float, fill, group and text-box pictures
-8186	test/DocModelSpec.hs	-	docmodel: objectImages of a plain image and of a placeholder
-8187	test/DocModelSpec.hs	-	docmodel: foldDoc counts every object once
-8188	test/DocModelSpec.hs	-	docmodel: the walk reports text with the properties that set it
-8189	test/DocModelSpec.hs	-	docmodel: bodyParOrds lists body and cell paragraphs in order, and no text box
-8190	test/DocModelSpec.hs	-	docmodel: a Fallback's or a synthesised paragraph repeats the ordinal before it
-8191	test/DocModelSpec.hs	-	docmodel: forceDocModel walks the whole model
-8192	test/DocModelSpec.hs	-	docmodel: mathArgs gives every construct's rows
-8193	test/DocModelSpec.hs	-	docmodel: mulDivT scales without overflow and rounds to nearest
-8194	test/DocModelSpec.hs	-	docmodel: units round-trip through points
-8195	test/DocModelSpec.hs	-	docmodel: the run and picture bounds
+8143	test/DocModelSpec.hs	word_model	docmodel: a point is 1280 units in every OOXML unit
+8144	test/DocModelSpec.hs	word_model	docmodel: an inch is 92160 units (1440 twips, 914400 EMU)
+8145	test/DocModelSpec.hs	word_model	docmodel: 635 EMU are exactly 64 units
+8146	test/DocModelSpec.hs	word_model	docmodel: EMU conversion rounds to nearest (error at most 317/635 unit, under 1/2560 pt)
+8147	test/DocModelSpec.hs	word_model	docmodel: EMU conversion is odd-symmetric
+8148	test/DocModelSpec.hs	word_model	docmodel: EMU conversion is monotone
+8149	test/DocModelSpec.hs	word_model	docmodel: EMU rounding goes to the nearer unit, not down
+8150	test/DocModelSpec.hs	word_model	docmodel: absurd attribute values clamp instead of overflowing
+8151	test/DocModelSpec.hs	word_model	docmodel: ptToTwip64 is total (NaN, infinities, huge values)
+8152	test/DocModelSpec.hs	word_model	docmodel: units convert to points exactly
+8153	test/DocModelSpec.hs	word_model	docmodel: pct50Of (fiftieths of a percent)
+8154	test/DocModelSpec.hs	word_model	docmodel: pct100kOf (thousandths of a percent, signed)
+8155	test/DocModelSpec.hs	word_model	docmodel: line240Of (240ths of a line)
+8156	test/DocModelSpec.hs	word_model	docmodel: angleRad (60000ths of a degree)
+8157	test/DocModelSpec.hs	word_model	docmodel: formatNumber decimal and zero-padded
+8158	test/DocModelSpec.hs	word_model	docmodel: formatNumber letters repeat (z, aa, bb, aaa)
+8159	test/DocModelSpec.hs	word_model	docmodel: formatNumber roman
+8160	test/DocModelSpec.hs	word_model	docmodel: formatNumber chicago, bullet, none
+8161	test/DocModelSpec.hs	word_model	docmodel: formatNumber is total at the extremes
+8162	test/DocModelSpec.hs	word_model	docmodel: sanitizeSect leaves the default section alone
+8163	test/DocModelSpec.hs	word_model	docmodel: sanitizeSect clamps the page to 0.1-22 inches
+8164	test/DocModelSpec.hs	word_model	docmodel: sanitizeSect leaves a non-negative body with non-negative margins
+8165	test/DocModelSpec.hs	word_model	docmodel: sanitizeSect gives one full-width column when there are none
+8166	test/DocModelSpec.hs	word_model	docmodel: sanitizeSect bounds header distances and the grid pitch
+8167	test/DocModelSpec.hs	word_model	docmodel: sanitizeSect is idempotent
+8168	test/DocModelSpec.hs	word_model	docmodel: sanitizeSect keeps columns that fit and zeroes the last gap
+8169	test/DocModelSpec.hs	word_model	docmodel: sanitizeSect replaces columns that overflow the body
+8170	test/DocModelSpec.hs	word_model	docmodel: sanitizeSect caps the column count at Word's 45
+8171	test/DocModelSpec.hs	word_model	docmodel: strongerBorder: visible beats none, either way round
+8172	test/DocModelSpec.hs	word_model	docmodel: strongerBorder: wider, then heavier style, then darker
+8173	test/DocModelSpec.hs	word_model	docmodel: strongerBorder a a == a, and ties keep the first
+8174	test/DocModelSpec.hs	word_model	docmodel: a zero-width border is not visible
+8175	test/DocModelSpec.hs	word_model	docmodel: emptyDocModel has one section covering no blocks
+8176	test/DocModelSpec.hs	word_model	docmodel: header/footer lookup by kind
+8177	test/DocModelSpec.hs	word_model	docmodel: bounds match plan 5.4
+8178	test/DocModelSpec.hs	word_walk	docmodel: docFaceNeeds reaches body, list label, cell, header, note and text box
+8179	test/DocModelSpec.hs	word_walk	docmodel: docFaceNeeds is in order of first use, distinct, and keeps style bits apart
+8180	test/DocModelSpec.hs	word_walk	docmodel: docFaceNeeds asks only for the slots the text falls in
+8181	test/DocModelSpec.hs	word_walk	docmodel: docFaceNeeds reports symbol codes, and math for an equation's text
+8182	test/DocModelSpec.hs	word_walk	docmodel: charNeeds
+8183	test/DocModelSpec.hs	word_walk	docmodel: faceRequests uses the font table's alternate names and hints
+8184	test/DocModelSpec.hs	word_walk	docmodel: docFaceNeeds is capped
+8185	test/DocModelSpec.hs	word_walk	docmodel: storyImages finds inline, float, fill, group and text-box pictures
+8186	test/DocModelSpec.hs	word_walk	docmodel: objectImages of a plain image and of a placeholder
+8187	test/DocModelSpec.hs	word_walk	docmodel: foldDoc counts every object once
+8188	test/DocModelSpec.hs	word_walk	docmodel: the walk reports text with the properties that set it
+8189	test/DocModelSpec.hs	word_walk	docmodel: bodyParOrds lists body and cell paragraphs in order, and no text box
+8190	test/DocModelSpec.hs	word_walk	docmodel: a Fallback's or a synthesised paragraph repeats the ordinal before it
+8191	test/DocModelSpec.hs	word_walk	docmodel: forceDocModel walks the whole model
+8192	test/DocModelSpec.hs	word_walk	docmodel: mathArgs gives every construct's rows
+8193	test/DocModelSpec.hs	word_model	docmodel: mulDivT scales without overflow and rounds to nearest
+8194	test/DocModelSpec.hs	word_model	docmodel: units round-trip through points
+8195	test/DocModelSpec.hs	word_model	docmodel: the run and picture bounds
 8196	test/DocModelSpec.hs	-	doclayout: the initial checkpoint is page 1 at the top of block 0
 8197	test/DocModelSpec.hs	-	doclayout: the initial page number honours pgNumType and the note starts
 8198	test/DocModelSpec.hs	-	doclayout: PageStart equality is structural

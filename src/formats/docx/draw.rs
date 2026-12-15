@@ -9,6 +9,8 @@ use crate::vector::{
     Brush, Gradient, GradientKind, Kind, Matrix, Node, Path, Pen, Pixel, Point, Rect, Spread, Verb,
 };
 
+pub(super) const SHAPE_DEPTH: u8 = 16;
+
 pub struct Frame<'a> {
     pub body: &'a E<'a>,
     pub rect: Rect,
@@ -227,7 +229,7 @@ struct Drawing<'a, 'b> {
 }
 impl<'a> Drawing<'a, '_> {
     fn shape(&mut self, e: &'a E<'a>, r: Rect, parent: Matrix, depth: u8) {
-        if depth > 16 || self.remaining == 0 || self.layers.len() >= 8192 {
+        if depth > SHAPE_DEPTH || self.remaining == 0 || self.layers.len() >= 8192 {
             return;
         }
         self.remaining -= 1;

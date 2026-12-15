@@ -542,15 +542,15 @@ fn attr<T>(s: &str, get: impl FnOnce(&E<'_>) -> T) -> T {
 fn int(s: &str) -> Option<i64> {
     attr(s, |e| e.n().map(i64::from))
 }
-fn twip(s: &str) -> Option<i64> {
+pub(in crate::formats::docx) fn twip(s: &str) -> Option<i64> {
     attr(s, |e| e.pt("val").map(lines::grid))
 }
-fn emu(s: &str) -> Option<i64> {
+pub(in crate::formats::docx) fn emu(s: &str) -> Option<i64> {
     attr(s, |e| {
         e.number("val").map(|_| lines::grid(draw::emu(e, "val")))
     })
 }
-fn half(s: &str) -> Option<i64> {
+pub(in crate::formats::docx) fn half(s: &str) -> Option<i64> {
     let xml = format!("<w:rPr><w:sz w:val='{s}'/></w:rPr>");
     let root = tree(&xml).unwrap();
     let mut fmt = Format {
@@ -560,7 +560,7 @@ fn half(s: &str) -> Option<i64> {
     Theme::default().character(&mut fmt, &root);
     fmt.size.is_finite().then(|| lines::grid(fmt.size))
 }
-fn eighth(s: &str) -> Option<i64> {
+pub(in crate::formats::docx) fn eighth(s: &str) -> Option<i64> {
     let xml = format!("<w:top w:val='single' w:sz='{s}'/>");
     let e = tree(&xml).unwrap();
     e.number("sz")
@@ -740,12 +740,12 @@ fn values(t: &mut Checks) {
         [Some(2500), Some(2500), Some(5000), None],
     );
 }
-fn read(s: &str) -> Option<Model> {
+pub(in crate::formats::docx) fn read(s: &str) -> Option<Model> {
     let zip = package(&[("word/document.xml", s)]);
     let pkg = Package::read(Cursor::new(zip), &|| false).ok()?;
     parse::document(&pkg, &|_, _, _| None, &|| false).ok()
 }
-fn document(s: &str) -> String {
+pub(in crate::formats::docx) fn document(s: &str) -> String {
     format!(
         "<w:document xmlns:w='{W}' xmlns:mc='{MC}' xmlns:wps='{WPS}' xmlns:a='{A}'><w:p>outside the body</w:p><w:body>{s}</w:body><w:p>after the body</w:p></w:document>"
     )

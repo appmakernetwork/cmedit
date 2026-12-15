@@ -11,6 +11,9 @@ use super::{
 fn emu(e: &E<'_>, key: &str) -> f32 {
     e.number(key).unwrap_or(0.) / 12700.
 }
+pub(super) fn fraction(n: f32) -> f32 {
+    (n / 100000.).clamp(-1., 1.)
+}
 fn position(n: Option<&E<'_>>) -> Anchor {
     let Some(e) = n else { return Anchor::default() };
     let anchor = e.attr("relativeFrom");
@@ -99,7 +102,7 @@ pub fn parse(
             && let Some(data) = pkg.bytes(path)
         {
             let crop = e.find("srcRect").map_or([0.; 4], |r| {
-                ["l", "t", "r", "b"].map(|k| (r.number(k).unwrap_or(0.) / 100000.).clamp(-1., 1.))
+                ["l", "t", "r", "b"].map(|k| fraction(r.number(k).unwrap_or(0.)))
             });
             let opacity = blip
                 .find("alphaModFix")

@@ -143,7 +143,7 @@ impl BorderStyle {
         }
     }
 }
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct Border {
     pub color: Pixel,
     pub width: f32,
@@ -382,7 +382,7 @@ pub enum Start {
     Continuous,
     Column,
 }
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Section {
     pub end: usize,
     pub w: f32,

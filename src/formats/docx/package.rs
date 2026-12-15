@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
 };
 const XML_LIMIT: usize = 64 * 1024 * 1024;
-const PARTS: usize = 256;
+pub(super) const PARTS: usize = 256;
 
 use crate::formats::zip::member_path as resolve;
 fn rel_name(base: &str) -> String {
