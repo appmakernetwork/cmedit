@@ -5,7 +5,7 @@ BENCH_DIR ?= target
 export REFERENCE
 export CARGO_NET_OFFLINE := true
 
-.PHONY: import-artwork check-artwork terminal-artwork terminal-sixel
+.PHONY: import-artwork check-artwork terminal-artwork terminal-sixel terminal-sizes
 import-artwork:
 	python3 -B tools/artwork.py --write
 
@@ -18,6 +18,9 @@ terminal-artwork: all
 
 terminal-sixel: all
 	python3 -B tools/terminal_artwork.py --only xterm
+
+terminal-sizes: all
+	python3 -B tools/terminal_artwork.py --font-sweep
 
 .PHONY: gui-test gui-wayland
 gui-test: all
@@ -126,9 +129,12 @@ upstream: all
 compare: all | bench-output
 	python3 -B tools/compare.py --output "$(BENCH_DIR)/compare.json"
 
-.PHONY: bench-table
+.PHONY: bench-table bench-wide
 bench-table: all | bench-output
 	python3 -B tools/table_bench.py --output "$(BENCH_DIR)/table-bench.json"
+
+bench-wide: all | bench-output
+	python3 -B tools/table_bench.py --wide --output "$(BENCH_DIR)/wide-haskell.json"
 
 .PHONY: formats
 formats: all
@@ -216,6 +222,7 @@ benchmarks: all | bench-output
 	python3 -B tools/table_bench.py --runs 5 --output "$(BENCH_DIR)/table-bench.json"
 	python3 -B tools/page_bench.py --runs 5 --output "$(BENCH_DIR)/page-bench.json"
 	python3 -B tools/reader_bench.py --runs 5 --output "$(BENCH_DIR)/reader-bench.json"
+	python3 -B tools/folder_bench.py --runs 5 --report "$(BENCH_DIR)/folder-bench.json"
 	python3 -B tools/report.py "$(BENCH_DIR)"
 	python3 -B tools/check_benchmarks.py "$(BENCH_DIR)" --binaries
 

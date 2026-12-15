@@ -87,15 +87,83 @@ def previous_results(root, name="previous.json"):
         validate(item,report["runs"],languages=("Rust", "Previous"))
     return report
 
-def reader_results(root):
-    """Only include timed readers whose regenerated inputs and exports agree."""
-    path = root / "reader-bench.json"
+def previous_table(root, earlier):
+    path = root / "table-previous.json"
+    if not earlier or not path.is_file():
+        return None
+    report = json.loads(path.read_text())
+    base = json.loads((root / "table-bench.json").read_text())
+    if report["platform"] != earlier["platform"] or report["binaries"] != earlier["binaries"]:
+        print("Skipping earlier table from a different build or host", file=sys.stderr)
+        return None
+    for key in ("fixture_sha256", "bytes", "rows", "keys_per_cell"):
+        assert report[key] == base[key], key
+    validate(report, report["runs"], languages=("Rust", "Previous"))
+    return report
+
+
+def wide_results(root, baseline, other):
+    path = root / ("wide-haskell.json" if other == "Haskell" else "wide.json")
+    if not path.is_file() or baseline is None:
+        return None
+    report = json.loads(path.read_text())
+    if report["platform"] != baseline["platform"] or report["binaries"] != baseline["binaries"]:
+        print("Skipping wide record from a different build or host", file=sys.stderr)
+        return None
+    from table_bench import make_wide
+    with tempfile.TemporaryDirectory() as tmp:
+        fixture = Path(tmp) / "wide.csv"
+        make_wide(fixture)
+        assert fixture.stat().st_size == report["bytes"]
+        assert hashlib.sha256(fixture.read_bytes()).hexdigest() == report["fixture_sha256"]
+    assert report["rows"] == 3 and report["keys_per_cell"] == 8
+    validate(report, report["runs"], languages=("Rust", other))
+    return report
+
+
+def folder_results(root):
+    path = root / "folder-bench.json"
     if not path.is_file():
         return None
     report = json.loads(path.read_text())
     text = json.loads((root / "compare.json").read_text())
-    if report["platform"] != text["platform"] or report["binaries"] != text["binaries"]:
-        print("Skipping reader results from a different build or host", file=sys.stderr)
+    if report["platform"] != text["platform"] or any(
+            report["binaries"][key] != meta for key, meta in text["binaries"].items()):
+        print("Skipping folder results from a different build or host", file=sys.stderr)
+        return None
+    assert (report["directories"], report["keys"], report["warmup"]) == (100, 60, 6)
+    expected = {"open_ms", "key_ms", "p95_ms", "bytes_per_key", "resident_mib",
+                "peak_mib", "uploads_per_key", "icon_placements"}
+    medians = {}
+    for mode in ("cells", "graphics"):
+        medians[mode] = {}
+        for name, binary in report["binaries"].items():
+            assert name in ("Rust", "Haskell", "Previous Rust")
+            assert len(bytes.fromhex(binary["binary_sha256"])) == 32
+            rows = report["samples"][f"{name} ({mode})"]
+            assert len(rows) == report["runs"] > 0
+            for row in rows:
+                assert set(row) == expected and all(math.isfinite(v) and v >= 0 for v in row.values())
+                assert 0 < row["key_ms"] <= row["p95_ms"] and row["open_ms"] > 0
+                assert 0 < row["resident_mib"] <= row["peak_mib"] and row["bytes_per_key"] > 0
+            medians[mode][name] = {k: statistics.median(row[k] for row in rows) for k in expected}
+    return report, medians
+
+
+def reader_results(root, *, previous=False):
+    """Only include timed readers whose regenerated inputs and exports agree."""
+    path = root / ("reader-resize.json" if previous else "reader-bench.json")
+    if not path.is_file():
+        return None
+    report = json.loads(path.read_text())
+    text = json.loads((root / "compare.json").read_text())
+    binaries = report["binaries"]
+    assert set(binaries) == ({"Rust", "Previous"} if previous else set(BINS))
+    if previous:
+        assert len(bytes.fromhex(binaries["Previous"]["binary_sha256"])) == 32
+    if report["platform"] != text["platform"] or any(
+            meta != text["binaries"][name] for name, meta in binaries.items() if name != "Previous"):
+        print(f"Skipping {path.name} from a different build or host", file=sys.stderr)
         return None
     from reader_bench import fixtures
     assert 0 < report["page_keys"] and report["page_keys"] * 37 + 40 < report["paragraphs"] <= 14000
@@ -106,7 +174,7 @@ def reader_results(root):
         assert item["bytes"] == len(data)
         assert item["fixture_sha256"] == hashlib.sha256(data).hexdigest()
         assert item["exported_sha256"] == hashlib.sha256(exported).hexdigest()
-        for language in BINS:
+        for language in binaries:
             samples = item["samples"][language]
             assert len(samples) == report["runs"] > 0
             assert set(item["medians"][language]) == keys
@@ -206,6 +274,9 @@ if __name__=="__main__":
             print(name, "open", pair(row, "open_ms", 2), "ms, page p95", pair(row, "page_p95_ms", 3),
                   "ms, resize", pair(row, "resize_ms", 2), "ms, peak", pair(row, "peak_mib", 2), "MiB")
             slower.extend((name, key) for key in row["Rust"] if row["Rust"][key] >= row["Haskell"][key])
+    resize = reader_results(opts.directory, previous=True)
+    if resize:
+        print(f'Checked {resize["runs"]} pairs per reader against the intermediate Rust release')
     result = workbook_results(opts.directory)
     if result:
         sheet, data = result
@@ -215,6 +286,24 @@ if __name__=="__main__":
     previous = previous_results(opts.directory)
     if previous:
         print(f'Checked {previous["runs"]} alternating runs per text file against the earlier Rust release')
+        table = previous_table(opts.directory, previous)
+        if table:
+            print(f'Checked {table["runs"]} CSV pairs against the same earlier Rust release')
+        wide = wide_results(opts.directory, previous, "Previous")
+        if wide:
+            print(f'Checked {wide["runs"]} wide record pairs against the same earlier Rust release')
+    wide = wide_results(opts.directory, json.loads((opts.directory / "compare.json").read_text()), "Haskell")
+    if wide:
+        row = wide["medians"]
+        print("Wide cell", "key", pair(row, "edit_p50_ms", 4), "ms, peak", pair(row, "peak_rss_mib", 2), "MiB")
+        slower.extend(("wide CSV", key) for key in row["Rust"] if row["Rust"][key] >= row["Haskell"][key])
+    folder = folder_results(opts.directory)
+    if folder:
+        for mode, row in folder[1].items():
+            print("Folder", mode, "open", pair(row, "open_ms", 2), "ms, key p95", pair(row, "p95_ms", 3),
+                  "ms, peak", pair(row, "peak_mib", 2), "MiB")
+            slower.extend(("folder " + mode, key) for key in ("open_ms", "key_ms", "p95_ms", "resident_mib", "peak_mib")
+                          if row["Rust"][key] >= row["Haskell"][key])
     cache = previous_results(opts.directory, "syntax-cache.json")
     if cache:
         data = cache["workloads"]["wide.js"]["medians"]

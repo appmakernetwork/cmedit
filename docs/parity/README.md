@@ -421,13 +421,16 @@ the reference-dependent commands. Linux is the tested host.
 
 | Command | Evidence |
 | --- | --- |
-| `make lint windows-check test-full` | Formatting, Clippy with warnings denied, Windows cross-target type check, then 389 Rust tests in each of debug and release. The three reference-dependent tests run separately under their parity targets. |
-| `make pty` | 63 editor tests using a real pseudo-terminal. Includes signals, terminal restoration, screen reconstruction, mouse, clipboard stubs, config, recovery, concurrent instances, undo, workspace changes, mixed text/CSV session restart and a giant wrapped line. |
-| `make formats images` | Seventeen file and conversion workflows, plus 86 lossless raster, 88 JPEG and 330 WebP comparisons with Pillow and 28 rejected truncated inputs. |
+| `make lint windows-check test-full` | Formatting, Clippy with warnings denied, Windows cross-target type check, then 590 standalone Rust tests in both debug and release. All 13 reference-dependent tests run separately under the parity and artwork targets. |
+| `make pty` | 66 editor tests using a real pseudo-terminal. Includes signals, terminal restoration, screen reconstruction, mouse, clipboard stubs, config, recovery, concurrent instances, undo, workspace changes, mixed text/CSV session restart and a giant wrapped line. |
+| `make formats images` | 22 file and conversion workflows, plus 86 lossless raster, 88 JPEG and 330 WebP comparisons with Pillow and 28 rejected truncated inputs. |
 | `make png-parity` | 356 synthetic PNGs from the original stress generator, compared with Haskell and on a single core. |
 | `make pty-jpeg jpeg-parity` | Six original large-photo scenarios, three additional PTY tests, 705 pixel checks from the upstream generator and 68 additional checks covering independent strips and turns. Run these targets serially as they share a photo fixture. |
 | `make jxl-parity jxl-large image-fuzz` | [JPEG XL fixtures and mutation tests](images.md) with an independent decoder and the reference editor. |
 | `make parity` | Builds [the Haskell driver](../../tools/Oracle.hs) against the reference sources, then replays identical raw key sessions through the two input decoders and pure editors. |
+| `make parity-activity` | Seven Markdown and CSV comparisons covering empty, in-progress and closed terminal histories, with up to 203 commands. |
+| `make parity-rtf` | [Formatted text](#formatted-text) from RTF, DOCX, ODT and EPUB. All 165 exports and 1,320 layouts match the original across 23,153 rows. |
+| `make parity-inflate` | 38 complete streams compared with the original and zlib, plus 22,161 comparisons with the single-symbol path at input and output boundaries and after mutations. |
 | `make parity-menu` | Compares 60 menu snapshots for labels, shortcuts, mnemonics, separators and geometry across ten editor states, plus 41 Settings rows. See [menu coverage](#menu-coverage) for intentionally hidden CSV actions. |
 | `python3 -B tools/input_parity.py` | 9,959 physical input events, including modified keys, extended keypads, every SGR button byte, focus, paste and terminal replies. Rust also decodes each packet one byte at a time. The check compares the event type for terminal replies, leaving the payload to the capability tests. |
 | `python3 tools/parity.py 5000` | 800,143 state comparisons across 5,008 sessions, using seed `0xc0ed17`. Checks buffer text, cursor, selection, modified and overwrite flags, both history depths, internal clipboard and preferred display column. |
@@ -442,16 +445,18 @@ the reference-dependent commands. Linux is the tested host.
 | `make parity-characters` | Checks character classes, simple case mappings and full text case folding for all 1,112,064 Unicode scalars against GHC `Data.Char` and `Data.Text`. Regenerate with `make target/hs-chars` then `python3 tools/character_tables.py` when updating the pinned compiler. |
 | `make parity-regex` | Leftmost matches, empty matches, greedy and lazy repeats, case-sensitive and folded character classes and capture substitutions. The extended run compares 10,084 examples to `Cmedit.Regex`. |
 | `make parity-links` | The extended run checks 10,011 paths and URL-bearing lines for escaped URIs, character offsets and stable OSC 8 IDs. |
-| `make pty-terminal` | 19 panel, shell and editor-client cases and five nested graphics, cursor and mouse scenarios. The teardown check follows only the PID it started. |
+| `make pty-terminal` | 20 panel, shell and editor-client cases and five nested graphics, cursor and mouse scenarios. The teardown check follows only the PID it started. |
 | `make check-artwork` | Original SVG and PNG bytes, embedded fonts, 433 filename results and 231 premultiplied RGBA comparisons across square and rectangular boxes. The badge check uses full SVG bounds as explained in the [asset notes](../../assets/README.md). |
 | `make terminal-artwork` | Live Kitty and Ghostty in private X11 sessions. Checks shared folder icons, both axes of scrolling in text and tables, grid changes and resize, tool palette visibility, popup stacking and real mouse report encoding. |
 | `make parity-sixel terminal-sixel` | [36 byte streams](rendering.md#editor-artwork-and-graphical-menus) compared to Haskell, then folder icons, labels, dropdowns, focus and scrolling in a private XTerm. |
+| `make terminal-sizes` | The 9–13 point sweep checks 15 combinations of terminal and font size for folder clipping and 10 for mixed-script scrolling, cursor placement and saving. |
 | `make pty-folders` and `make pty-transfer` | 57 original folder scenarios, two recursive folder searches, two header zoom and layout tests and ten transfer scenarios with isolated file trees and the original Kitty protocol peer. Transfer fixtures use the work volume because a RAM-backed temporary directory can finish the 4 GiB copy before the simulated cancellation. A separate Rust test cancels immediately after the last chunk. |
-| `make pty-picture` | All 32 standard upstream image editor scenarios and a pixel comparison between live Clone and export. This adapter removes desktop display variables to protect the host clipboard. `make picture-memory` runs both optional large-image measurements on both executables. |
+| `make pty-picture` | All 32 standard upstream image editor scenarios plus comparisons between live Clone and export and a mouse protocol round trip across picture editing and text. This adapter removes desktop display variables to protect the host clipboard. `make picture-memory` runs both optional large-image measurements on both executables. |
 | `make pty-transport` | Eight original transport scenarios plus [exact RGBA comparisons](#terminal-images-and-graphics-transport) for images and overlays. |
 | `make pty-strips` | Ten original text overlay scenarios, two original continuous PDF mode tests and one grid-to-text round trip covering graphical bars, placement ownership and mouse coordinate changes. |
 | `make pty-svg pty-pdf pty-docx` | Original reader and page-strip scenarios, plus SVG source edit/save and fallback tests and a DOCX page/reflow round trip. The Rust close-cycle test samples Linux RSS and idle CPU in place of the GHC collection log. |
 | `make docx-parity` | [Word layout and selection](rendering.md) compares printed words, selectable glyphs, equation rectangles, clipboard text, highlight bounds and rendered pixels. Scripts and footnote markers stay on their line in Rust. |
+| `make docx-charts` | [49 embedded charts](rendering.md#word-charts), 294 copy regions and both ordinary and reversed axis labels. |
 | `make gui-test gui-wayland` | In private displays, exercises editing, saves, clicks, dirty quit, dialogs, Markdown, SVG, GIF playback, WebP, PDF navigation, Word reflow, folder thumbnails, Quick Look and inline rename. X11 shared memory, X11 image uploads and nested Wayland all passed. |
 | `make verify-rendering` | Direct comparisons of [rendered documents and fonts](rendering.md) with the Haskell implementation. Includes malformed documents, installed fonts and icon corpus checks. |
 | `make upstream` | Imports selected original PTY assertions. [The adapter](../../tools/upstream.py) redirects the executable and disposable configuration paths. Coverage includes menus, reload, journals, session restore, bulk saves, tables, search, paging, document bookmarks, PDF and Kitty/sixel mode changes. |
@@ -518,10 +523,27 @@ documents restores the correct mouse protocol.
 
 The standalone build also passed `cargo test --frozen --offline` and
 `cargo build --release --frozen --offline` in a clean source archive
-of `551034a` with an empty Cargo cache and no sibling reference checkout.
-Terminal graphics tests use real PTY bytes and simulated protocol
-replies. Desktop tests used virtual displays. Native Windows, macOS and direct testing on physical terminals
-remain outstanding.
+of `c2e011d` with an empty Cargo cache and no adjacent reference checkout.
+Its optimized executable had the same SHA-256 as the in-tree build.
+
+The Linux PTY checks use silent and simulated capability replies. The
+private-display runs additionally used the real Kitty, Ghostty and XTerm
+emulators. Kitty and Ghostty each ran 50 cycles in cell mode and 50 in
+full graphics mode (`--mouse-cycles 50`). Across 200 cycles of switching
+between picture editing, menus, documents and Find, the capture recorded
+3,820 SGR mouse reports and 600 restores with no legacy mouse reports.
+Native X11 shared memory, X11 image uploads and nested Wayland also passed.
+
+The `x86_64-pc-windows-gnu` release build and all 26 test executables
+linked with MinGW-w64 on Linux. Reproduce with a Windows GNU linker
+on `PATH` and the corresponding Rust target installed.
+
+```sh
+cargo build --release --offline --frozen --target x86_64-pc-windows-gnu --bin cmedit-rs
+cargo test --release --offline --frozen --target x86_64-pc-windows-gnu --no-run
+```
+
+Physical displays, native Windows and macOS remain untested.
 
 ## Menu coverage
 
@@ -657,12 +679,13 @@ reference in `../cmedit`. Both builds can take several minutes.
 1. Expand shared fixtures for key variants, disk formats, conflicting saves,
    clipboard errors and CSV mutations. Keep the first failing replay as a
    regression case. A key mismatch writes `target/divergence.keys`.
-2. Improve rendering and editing on large, mixed-script and wrapped files.
-   Check sub-cell scrolling, graphical fallback lines, and mouse alignment
-   with real Kitty and sixel terminals at multiple font sizes.
-3. Close the measured gaps in DOCX word positions, PDF meshes and SVG text
-   paths. Improve complex-script shaping, PNG decode speed and colour management while retaining
-   size, work and depth limits for untrusted files.
+2. Extend the 9–13 point zoom, fractional scrolling, clipped dropdown and
+   mouse alignment tests to more fonts and terminal emulators. Add
+   complex-script shaping and joined emoji without losing source positions.
+3. Broaden Word pagination and chart fixtures beyond the current corpus.
+   Check the remaining PDF pattern, mesh and colour differences and SVG
+   text paths at additional scales. Profile 16-bit grey and indexed PNGs
+   with the same work and memory limits.
 4. Continue platform work with a native Windows test run, ConPTY, macOS
    process accounting and desktop clipboard checks.
 5. Repeat the [release measurements](../benchmarks/README.md) after each

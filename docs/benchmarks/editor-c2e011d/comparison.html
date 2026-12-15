@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CMeDit benchmark comparison</title>
+<style>
+:root{--rust:var(--chart-1,#087e82);--hs:var(--chart-3,#ac5c2d);--ink:var(--foreground,#202d3c);--quiet:var(--muted-foreground,#52647a);--divider:var(--border,#d6dee6)}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;color:var(--ink);font:14px/1.43 var(--font-sans,system-ui,sans-serif)}
+main{max-width:810px;margin:auto}
+header,.legend,.line{display:flex;align-items:center}
+header{justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:12px}
+.legend{font-weight:600;gap:15px}
+i{display:inline-block;width:10px;height:10px;background:var(--rust);border-radius:2px;margin-right:5px}
+.hs{background:var(--hs)}
+nav{display:grid;width:100%;grid-template-columns:repeat(auto-fit,minmax(103px,1fr));gap:4px}
+#groups{grid-template-columns:repeat(auto-fit,minmax(82px,1fr));gap:0;border-bottom:1px solid var(--divider)}
+#groups button{border:none;border-radius:0;padding:9px 2px;border-bottom:2px solid transparent;font-size:13px;color:var(--quiet);background:none}
+#groups button[aria-pressed=true]{border-color:var(--rust);font-weight:650;color:var(--ink)}
+#metrics{margin-top:10px}
+#compare{font-size:12px;color:var(--quiet)}
+select:focus-visible,button:focus-visible{outline:2px solid var(--ring,var(--rust));outline-offset:1px}
+button:hover{background:var(--secondary,#e6f0f5)}
+select{background:var(--background,#fff);color:inherit;border:1px solid var(--divider);border-radius:var(--radius,5px);font:inherit;padding:4px}
+[hidden]{display:none!important}
+button{font:inherit;font-size:12px;font-weight:500;cursor:pointer;padding:5px 2px;border:1px solid var(--divider);background:transparent;color:inherit;border-radius:var(--radius,5px)}
+button[aria-pressed=true]{background:var(--secondary,#e6f0f5);color:var(--secondary-foreground,#142936);border-color:var(--rust)}
+h2{font-size:16px;margin:0}
+.controls{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:14px 0 8px}
+.controls label{display:flex;align-items:center;font-size:12px;gap:4px;cursor:pointer}
+section{display:grid;grid-template-columns:98px minmax(0,1fr);align-items:center;padding:9px 0;border-top:1px solid var(--divider)}
+section strong{font-size:13px;font-weight:550}
+section strong span{display:block;font-size:11px;font-weight:450;color:var(--quiet);font-variant-numeric:tabular-nums}
+.line{gap:8px;font:12px var(--font-mono,monospace);font-variant-numeric:tabular-nums;margin:2px 0;min-height:16px}
+.line span{flex:1;display:block}
+.line b{display:block;height:11px;border-radius:0 2px 2px 0;min-width:1px}
+.line output{width:72px;text-align:right}
+.rust{background:var(--rust)}
+small{display:block;font-size:12px;line-height:1.5;color:var(--quiet);margin-top:6px}
+@media(max-width:680px){header{gap:6px}nav{grid-template-columns:repeat(3,minmax(0,1fr))}#groups{grid-template-columns:repeat(4,minmax(0,1fr))}#groups button{font-size:12px;padding:6px 1px}section{grid-template-columns:88px minmax(0,1fr)}.line output{width:61px}button{padding:4px 1px}}
+</style>
+</head>
+<body>
+<main>
+<nav id="groups" aria-label="Workload"></nav>
+<nav id="metrics" aria-label="Measurement"></nav>
+<header><div class="legend"><span><i></i>Rust</span><span><i class="hs"></i><span id="other">Haskell</span></span></div>
+<label id="compare" hidden>Compare with <select id="baseline"><option>Haskell</option><option>Earlier Rust</option></select></label>
+</header>
+<div class="controls"><h2></h2><select id="format" aria-label="Image format" hidden></select><label><input type="checkbox" id="relative" checked>Scale each pair separately</label></div>
+<div id="bars" aria-live="polite"></div>
+<small id="notes"></small>
+</main>
+<script>
+const groups=[{"name":"Editing","metrics":[["Open RSS","Resident memory after opening (MiB)"],["Open time","Time to first usable frame (ms)"],["Typing p50","Median key-to-frame latency (ms)",4],["Typing p95","95th percentile key-to-frame latency (ms)",4],["Save","Time to save confirmation (ms)"],["Peak RSS","Peak resident memory through save (MiB)"]],"rows":[["Small text",[[6.9414,39.6445],[1.9836,7.6535],[0.0607,0.1758],[0.0703,0.2543],[0.1126,0.2913],[7.6016,42.3008]]],["JavaScript",[[7.3164,41.8789],[2.4432,11.4245],[0.0923,0.1952],[0.1314,0.2765],[0.2696,0.5559],[8.1836,44.0234]]],["Wide JS",[[7.6758,45.6133],[4.7002,27.3835],[0.1493,0.199],[0.2076,0.2843],[0.314,0.4127],[8.5742,47.7578]]],["1 MiB text",[[8.0508,41.5391],[3.3793,15.2178],[0.1161,0.1793],[0.1652,0.2747],[0.5103,0.8636],[8.7461,44.2539]]],["8 MiB log",[[16.2734,56.2656],[13.4398,53.2291],[0.1188,0.178],[0.1959,0.2853],[2.8408,4.6728],[16.5625,58.3711]]],["32 MiB CSV",[[73.0742,236.2578],[212.0661,798.5347],[0.1821,0.8515],[0.2739,1.0975],[13.294,414.8001],[74.25,392.4102]]]],"note":"Medians of 9 paired runs per text file and 5 for CSV in a 120 \u00d7 40 Linux PTY. Each text run has 60 keys. CSV shows the last editable cell.","previous":[["Small text",[[6.9102,6.3633],[1.5901,1.5051],[0.0585,0.0553],[0.0659,0.0631],[0.112,0.105],[7.6211,7.1328]]],["JavaScript",[[7.4062,7.043],[2.0508,2.0959],[0.0924,0.0885],[0.1305,0.119],[0.2656,0.2713],[8.2695,7.7031]]],["Wide JS",[[7.7266,7.332],[4.2284,4.2988],[0.1494,0.1529],[0.2083,0.2027],[0.3349,0.3096],[8.6758,8.0664]]],["1 MiB text",[[8.0898,7.5547],[3.1008,3.0967],[0.1155,0.1104],[0.1564,0.1543],[0.4912,0.4639],[8.875,8.3203]]],["8 MiB log",[[16.3047,15.8398],[13.3849,13.3369],[0.1173,0.1119],[0.1662,0.1631],[2.8388,2.7756],[16.6367,16.0781]]],["32 MiB CSV",[[72.1797,70.9766],[214.1313,250.3589],[0.182,0.1559],[0.2748,0.2741],[13.4081,11.9596],[73.0859,71.3125]]]],"previousNote":"Medians of 15 pairs per text file against the earlier Rust release. Each run has 60 individually rendered keys. CSV uses 5 separate pairs and reports the last editable cell.","other":"Haskell"},{"name":"Folders","metrics":[["Open time","First folder grid (ms)"],["RSS","Resident memory after navigation (MiB)"],["Move p50","Median selection change (ms)",4],["Move p95","95th percentile selection change (ms)",4],["Peak RSS","Peak memory while navigating (MiB)"],["Traffic","Median bytes per selection change",1]],"rows":[["Cell UI",[[5.865511,18.663371],[10.01953125,49.74609375],[0.089132,0.596792],[0.803588,2.216291],[10.01953125,49.74609375],[737.0,710.5]]],["Full graphics",[[19.378558,40.998114],[10.4296875,51.32421875],[0.1041435,0.7801435],[0.79525,2.095762],[11.21484375,51.32421875],[847.0,814.5]]]],"note":"9 runs with 100 folders. Both modes show icons. Timing covers 60 moves per run after 6 warm-up keys. The PTY acknowledges Kitty graphics and compression. Terminal painting is excluded.","previous":[["Cell UI",[[5.865511,5.739477],[10.01953125,9.34765625],[0.089132,0.08551],[0.803588,0.765774],[10.01953125,9.34765625],[737.0,737.0]]],["Full graphics",[[19.378558,20.393945],[10.4296875,9.91796875],[0.1041435,0.0992225],[0.79525,0.752036],[11.21484375,10.59375],[847.0,847.0]]]],"previousNote":null,"other":"Haskell"},{"name":"Reading","metrics":[["Open time","Formatted text \u00b7 first page (ms)"],["Open RSS","Resident memory at open (MiB)"],["Page p50","Median Page Down latency (ms)",4],["Page p95","95th percentile Page Down latency (ms)",4],["Reflow","Resize from 120 to 80 columns (ms)"],["Peak RSS","Peak resident memory (MiB)"]],"rows":[["RTF",[[10.9509,77.1297],[9.5859,69.3789],[0.1126,0.6883],[0.2172,0.8689],[3.3414,18.4286],[11.2109,77.4883]]],["DOCX",[[15.9773,77.9174],[11.2578,53.1641],[0.1702,1.904],[0.2511,4.7314],[3.2871,18.9963],[12.1914,62.9844]]],["ODT",[[12.7737,59.801],[10.7695,54.6211],[0.1723,1.7837],[0.2794,4.6096],[3.3153,18.7623],[11.8281,61.4648]]],["EPUB",[[12.9916,56.1792],[9.9648,50.0078],[0.1763,1.8731],[0.2729,4.8097],[3.5101,19.6259],[12.0938,62.6367]]]],"note":"Medians of 5 pairs with 6,000 paragraphs per document. The test verifies each text export and measures 30 Page Down keys and a resize in a Linux PTY with no graphics replies.","previous":[["RTF",[[10.9939,11.2982],[9.7031,9.3672],[0.1347,0.1154],[0.2555,0.2458],[3.4129,103.7205],[11.3477,10.9609]]],["DOCX",[[17.338,17.5204],[11.2617,11.1797],[0.2251,0.2271],[0.3159,0.3221],[3.3026,106.3401],[12.2578,12.1758]]],["ODT",[[12.8911,14.0633],[10.5586,10.418],[0.2098,0.206],[0.3181,0.3054],[3.2668,101.7832],[11.6016,11.4141]]],["EPUB",[[13.0408,13.2875],[10.0703,9.9688],[0.194,0.1984],[0.3075,0.3202],[3.5714,101.7327],[12.0742,12.0234]]]],"previousNote":"Using the earlier build from the resize experiment. Medians of 5 pairs with 6,000 paragraphs per document. The test verifies each text export and measures 30 Page Down keys and a resize in a Linux PTY with no graphics replies.","other":"Haskell"},{"name":"Pages","metrics":[["First image","First complete Kitty image (ms)"],["Open RSS","Resident memory at first image (MiB)"],["Peak RSS","Peak memory through 500 ms after display (MiB)"]],"rows":[["SVG",[[23.6043,31.7649],[12.543,57.5625],[12.543,59.2734]]],["PDF",[[23.6052,548.7318],[14.6992,62.5469],[14.6992,62.5469]]],["DOCX",[[26.1398,70.8366],[16.8555,73.168],[18.4219,73.4922]]]],"note":"Medians of 5 paired runs in 120 \u00d7 40 PTYs with 8 \u00d7 16 px cells and matching image dimensions. Includes the complete RGBA transfer. Terminal painting is excluded.","previous":null,"previousNote":null,"other":"Haskell"},{"name":"Pictures","metrics":[["Peak RSS","Picture editing \u00b7 peak resident memory (MiB)"]],"rows":[["Crop + redo",[[24.4,91.9]]],["20 heals",[[22.4,80.9]]],["Resize",[[24.7,82.0]]],["Undo",[[24.7,97.2]]]],"note":"One run per editor on a 1,280 \u00d7 1,014 JPEG. The crop ran separately. The other peaks are cumulative across 20 heals, a 50% resize and undo.","previous":null,"previousNote":null,"other":"Haskell"},{"name":"Workbook","metrics":[["XLSX to CSV","Workbook conversion (ms)"],["Peak RSS","Peak memory during conversion (MiB)"]],"rows":[["10,000 rows",[[67.34187202528119,412.4848679639399],[29.57421875,101.703125]]]],"note":"Medians of 5 pairs after warm-up, including startup. Both programs evaluated 40,000 uncached formulas. All 345,096 output bytes matched the expected CSV.","previous":null,"previousNote":null,"other":"Haskell"},{"name":"Decoding","metrics":[["Decode time","Image decode time (ms)"],["Peak RSS","Peak decoder memory (MiB)"]],"rows":{"JPEG":[["Photo 4:2:0",[[4.927,15.633],[9.5703125,21.3359375]]],["Photo 4:4:4",[[6.11,16.146],[9.72265625,21.64453125]]],["Progressive",[[12.865,33.224],[10.06640625,21.328125]]],["28 MP at \u00bc",[[43.311,108.004],[17.43359375,41.80078125]]],["28 MP full",[[45.809,166.164],[120.85546875,146.921875]]]],"PNG":[["RGB photo",[[10.694,10.786],[10.875,19.23046875]]],["16-bit grey",[[6.362,6.049],[9.21484375,17.20703125]]],["Interlaced",[[11.984,16.195],[11.1875,23.375]]],["Screen",[[2.846,4.36],[10.99609375,19.02734375]]],["Noise",[[3.428,5.985],[8.06640625,17.84765625]]]],"GIF":[["Still",[[12.571,18.291],[8.6875,25.18359375]]],["24 frames",[[77.712,84.805],[39.44921875,67.94140625]]]],"WebP":[["Lossless",[[38.807,80.784],[9.75,23.8125]]],["Lossy",[[54.822,111.301],[9.95703125,23.8984375]]],["UI lossless",[[3.853,13.292],[10.4765625,19.93359375]]],["UI + alpha",[[33.212,77.11],[18.45703125,38.46484375]]]],"JPEG XL":[["Photo modular",[[90.626,134.289],[22.85546875,50.484375]]],["Photo VarDCT",[[66.528,160.635],[20.53125,33.26171875]]],["UI modular",[[54.015,108.69],[43.4765625,57.08203125]]],["UI VarDCT",[[113.422,225.061],[44.09765625,55.71875]]],["Rings 4096\u00b2",[[845.831,1052.946],[206.44921875,244.484375]]],["Pills 4096\u00b2",[[907.836,1522.624],[210.62890625,248.5625]]]]},"note":"Medians of 5 paired runs in fresh processes. Timing excludes file reads and pixel hashing. Peak memory includes the input. All frame hashes match.","previous":null,"previousNote":null,"other":"Haskell"},{"name":"Wide CSV","metrics":[["Latency","Editing next to an 8 MiB quoted cell (ms)",4]],"rows":[["Move",[[0.0536,548.8144]]],["Type",[[0.0549,565.6392]]],["Cancel",[[25.3096,616.2189]]],["Undo",[[0.2108,561.4719]]],["Redo",[[0.2085,573.8821]]],["Save",[[3.095,649.9554]]]],"note":"Medians of 5 pairs. The 8 MiB field includes escaped quotes, wide characters and a newline. Move and Type use within-run medians. Cancel includes the Escape timeout.","previous":[["Move",[[0.0543,10.6992]]],["Type",[[0.0585,53.6855]]],["Cancel",[[25.6509,93.0775]]],["Undo",[[0.6302,41.7644]]],["Redo",[[0.6395,41.8432]]],["Save",[[6.376,12.1205]]]],"previousNote":"Medians of 5 pairs. The 8 MiB field includes escaped quotes, wide characters and a newline. Move and Type use within-run medians. Cancel includes the Escape timeout.","other":"Haskell"}];
+const groupNav=document.querySelector("#groups");
+const metricNav=document.querySelector("#metrics");
+const baseline=document.querySelector("#baseline");
+const compare=document.querySelector("#compare");
+const relative=document.querySelector("#relative");
+const format=document.querySelector("#format");
+let active=0, metric=0;
+function button(parent,name,title,action){
+  const b=document.createElement("button");
+  b.textContent=name;
+  b.title=title;
+  b.addEventListener("click",action);
+  parent.append(b);
+}
+function press(nav,index){
+  Array.from(nav.children).forEach((b,j)=>b.setAttribute("aria-pressed",j===index));
+}
+function choose(index){
+  active=index;
+  metric=0;
+  press(groupNav,index);
+  const group=groups[index];
+  metricNav.replaceChildren();
+  group.metrics.forEach(([name,title],i)=>button(metricNav,name,title,()=>{metric=i;show();}));
+  metricNav.hidden=group.metrics.length<2;
+  compare.hidden=!group.previous?.length;
+  if(compare.hidden)baseline.selectedIndex=0;
+  format.hidden=Array.isArray(group.rows);
+  format.replaceChildren();
+  if(!format.hidden)for(const name of Object.keys(group.rows))format.add(new Option(name,name));
+  show();
+}
+function show(){
+  press(metricNav,metric);
+  const group=groups[active];
+  const [,title,digits=2]=group.metrics[metric];
+  document.querySelector("h2").textContent=title;
+  const historical=!compare.hidden && baseline.selectedIndex===1;
+  const other=historical ? "Earlier Rust" : group.other;
+  document.querySelector("#other").textContent=other;
+  const rows=historical ? group.previous : format.hidden ? group.rows : group.rows[format.value];
+  const data=rows.map(([name,values])=>[name,values[metric]]);
+
+  const peak=Math.max(...data.flatMap(r=>r[1]));
+  const graph=document.getElementById("bars");
+  graph.replaceChildren();
+  for(const [name,values] of data){
+    const max=relative.checked ? Math.max(...values) : peak;
+    const group=document.createElement("section");
+    const title=document.createElement("strong");
+    title.textContent=name;
+    const change=document.createElement("span");
+    const delta=100*(values[0]/values[1]-1);
+    const label=Math.abs(delta)<0.05?"Even":delta < -99.9?">99.9% lower":
+      Math.abs(delta).toFixed(1)+"% "+(delta<0?"lower":"higher");
+    change.textContent=label;
+    change.title="Rust relative to "+other;
+    change.setAttribute("aria-label","Rust compared with "+other+" is "+label);
+    title.append(change);
+    const pair=document.createElement("div");
+    for(const [j,v] of values.entries()){
+      const line=document.createElement("div");
+      line.className="line";
+      const rail=document.createElement("span");
+      const bar=document.createElement("b");
+      bar.className=j===0?"rust":"hs";
+      bar.style.width=(100*v/max)+"%";
+      rail.append(bar);
+      const amount=document.createElement("output");
+      amount.textContent=v.toFixed(digits);
+      line.setAttribute("aria-label",name+" "+(j===0?"Rust":other)+" "+v);
+      line.append(rail,amount);
+      pair.append(line);
+    }
+    group.append(title,pair);
+    graph.append(group);
+  }
+  const note=historical && group.previousNote ? group.previousNote : group.note;
+  document.querySelector("#notes").textContent=note+" Lower is better. Percentages compare Rust with "+other+".";
+}
+groups.forEach(({name},i)=>button(groupNav,name,name,()=>choose(i)));
+baseline.onchange=relative.onchange=format.onchange=show;
+choose(0);
+</script>
+</body>
+</html>

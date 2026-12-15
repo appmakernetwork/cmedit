@@ -1,0 +1,458 @@
+{
+  "platform": "Linux-6.12.74+deb13+1-amd64-x86_64-with-glibc2.41",
+  "runs": 5,
+  "paragraphs": 6000,
+  "page_keys": 30,
+  "workloads": {
+    "book.rtf": {
+      "samples": {
+        "Previous": [
+          {
+            "open_ms": 11.228271,
+            "open_mib": 9.37109375,
+            "page_p50_ms": 0.1115525,
+            "page_p95_ms": 0.24583,
+            "resize_ms": 108.419419,
+            "peak_mib": 11.078125
+          },
+          {
+            "open_ms": 11.335211,
+            "open_mib": 9.25390625,
+            "page_p50_ms": 0.11455,
+            "page_p95_ms": 0.264927,
+            "resize_ms": 103.653943,
+            "peak_mib": 10.9609375
+          },
+          {
+            "open_ms": 11.387173,
+            "open_mib": 9.3671875,
+            "page_p50_ms": 0.11836050000000001,
+            "page_p95_ms": 0.247965,
+            "resize_ms": 103.720519,
+            "peak_mib": 10.94921875
+          },
+          {
+            "open_ms": 11.298245,
+            "open_mib": 9.36328125,
+            "page_p50_ms": 0.115402,
+            "page_p95_ms": 0.221432,
+            "resize_ms": 103.6663,
+            "peak_mib": 10.9453125
+          },
+          {
+            "open_ms": 11.154832,
+            "open_mib": 9.44140625,
+            "page_p50_ms": 0.123725,
+            "page_p95_ms": 0.196608,
+            "resize_ms": 120.918083,
+            "peak_mib": 11.0234375
+          }
+        ],
+        "Rust": [
+          {
+            "open_ms": 10.988229,
+            "open_mib": 9.703125,
+            "page_p50_ms": 0.1162995,
+            "page_p95_ms": 0.161661,
+            "resize_ms": 3.331368,
+            "peak_mib": 11.34765625
+          },
+          {
+            "open_ms": 11.244556,
+            "open_mib": 9.58203125,
+            "page_p50_ms": 0.1432005,
+            "page_p95_ms": 0.273316,
+            "resize_ms": 3.504684,
+            "peak_mib": 11.1640625
+          },
+          {
+            "open_ms": 10.907899,
+            "open_mib": 9.890625,
+            "page_p50_ms": 0.11725849999999999,
+            "page_p95_ms": 0.198575,
+            "resize_ms": 3.451927,
+            "peak_mib": 11.47265625
+          },
+          {
+            "open_ms": 10.993933,
+            "open_mib": 9.828125,
+            "page_p50_ms": 0.1576245,
+            "page_p95_ms": 0.255465,
+            "resize_ms": 3.412945,
+            "peak_mib": 11.41015625
+          },
+          {
+            "open_ms": 17.119844,
+            "open_mib": 9.6953125,
+            "page_p50_ms": 0.134661,
+            "page_p95_ms": 0.25661,
+            "resize_ms": 3.207499,
+            "peak_mib": 11.27734375
+          }
+        ]
+      },
+      "medians": {
+        "Previous": {
+          "open_ms": 11.2982,
+          "open_mib": 9.3672,
+          "page_p50_ms": 0.1154,
+          "page_p95_ms": 0.2458,
+          "resize_ms": 103.7205,
+          "peak_mib": 10.9609
+        },
+        "Rust": {
+          "open_ms": 10.9939,
+          "open_mib": 9.7031,
+          "page_p50_ms": 0.1347,
+          "page_p95_ms": 0.2555,
+          "resize_ms": 3.4129,
+          "peak_mib": 11.3477
+        }
+      },
+      "bytes": 690013,
+      "exported_sha256": "49386a9d6ed0589ba5829e67a343aa3ebaecca9c5aab9856d448b5daa7c2850f",
+      "fixture_sha256": "09105523ab7697f1eef3285dbcdee6cf81ec7ce0e441694ed2da104869cf42ba"
+    },
+    "book.docx": {
+      "samples": {
+        "Previous": [
+          {
+            "open_ms": 17.358364,
+            "open_mib": 11.1796875,
+            "page_p50_ms": 0.2069395,
+            "page_p95_ms": 0.322107,
+            "resize_ms": 106.34006,
+            "peak_mib": 12.17578125
+          },
+          {
+            "open_ms": 17.49025,
+            "open_mib": 11.2265625,
+            "page_p50_ms": 0.23772949999999998,
+            "page_p95_ms": 0.301964,
+            "resize_ms": 110.522758,
+            "peak_mib": 12.22265625
+          },
+          {
+            "open_ms": 53.977338,
+            "open_mib": 11.3203125,
+            "page_p50_ms": 0.2412055,
+            "page_p95_ms": 0.373123,
+            "resize_ms": 106.640381,
+            "peak_mib": 12.31640625
+          },
+          {
+            "open_ms": 17.636026,
+            "open_mib": 10.921875,
+            "page_p50_ms": 0.18462499999999998,
+            "page_p95_ms": 0.272453,
+            "resize_ms": 106.121433,
+            "peak_mib": 11.91796875
+          },
+          {
+            "open_ms": 17.520429,
+            "open_mib": 11.0625,
+            "page_p50_ms": 0.2270935,
+            "page_p95_ms": 0.322253,
+            "resize_ms": 106.258984,
+            "peak_mib": 11.99609375
+          }
+        ],
+        "Rust": [
+          {
+            "open_ms": 17.337998,
+            "open_mib": 11.1171875,
+            "page_p50_ms": 0.227412,
+            "page_p95_ms": 0.320741,
+            "resize_ms": 3.437272,
+            "peak_mib": 12.17578125
+          },
+          {
+            "open_ms": 15.981934,
+            "open_mib": 11.203125,
+            "page_p50_ms": 0.1854885,
+            "page_p95_ms": 0.304451,
+            "resize_ms": 3.156837,
+            "peak_mib": 12.13671875
+          },
+          {
+            "open_ms": 17.590582,
+            "open_mib": 11.34765625,
+            "page_p50_ms": 0.22505150000000002,
+            "page_p95_ms": 0.331457,
+            "resize_ms": 3.395402,
+            "peak_mib": 12.34375
+          },
+          {
+            "open_ms": 16.008538,
+            "open_mib": 11.26171875,
+            "page_p50_ms": 0.2919985,
+            "page_p95_ms": 0.315856,
+            "resize_ms": 3.302576,
+            "peak_mib": 12.2578125
+          },
+          {
+            "open_ms": 17.456228,
+            "open_mib": 11.26171875,
+            "page_p50_ms": 0.185606,
+            "page_p95_ms": 0.270492,
+            "resize_ms": 3.246656,
+            "peak_mib": 12.3203125
+          }
+        ]
+      },
+      "medians": {
+        "Previous": {
+          "open_ms": 17.5204,
+          "open_mib": 11.1797,
+          "page_p50_ms": 0.2271,
+          "page_p95_ms": 0.3221,
+          "resize_ms": 106.3401,
+          "peak_mib": 12.1758
+        },
+        "Rust": {
+          "open_ms": 17.338,
+          "open_mib": 11.2617,
+          "page_p50_ms": 0.2251,
+          "page_p95_ms": 0.3159,
+          "resize_ms": 3.3026,
+          "peak_mib": 12.2578
+        }
+      },
+      "bytes": 18754,
+      "exported_sha256": "b434d2146e4bbb3298e1cbb1ecd6c85d778fa5979e3c443150c34f8d28ad006e",
+      "fixture_sha256": "f4566975eec23c1f357780a73c91b0c33df555c0b9b429fdb3a32b2e751f9279"
+    },
+    "book.odt": {
+      "samples": {
+        "Previous": [
+          {
+            "open_ms": 13.02828,
+            "open_mib": 10.27734375,
+            "page_p50_ms": 0.1681555,
+            "page_p95_ms": 0.256532,
+            "resize_ms": 101.586639,
+            "peak_mib": 11.2109375
+          },
+          {
+            "open_ms": 14.063347,
+            "open_mib": 10.41796875,
+            "page_p50_ms": 0.208917,
+            "page_p95_ms": 0.303727,
+            "resize_ms": 118.424125,
+            "peak_mib": 11.4140625
+          },
+          {
+            "open_ms": 24.513928,
+            "open_mib": 10.51953125,
+            "page_p50_ms": 0.189258,
+            "page_p95_ms": 0.305397,
+            "resize_ms": 118.463144,
+            "peak_mib": 11.515625
+          },
+          {
+            "open_ms": 14.077079,
+            "open_mib": 10.58203125,
+            "page_p50_ms": 0.2861395,
+            "page_p95_ms": 0.32569,
+            "resize_ms": 101.783187,
+            "peak_mib": 11.640625
+          },
+          {
+            "open_ms": 13.229729,
+            "open_mib": 10.3984375,
+            "page_p50_ms": 0.20602399999999998,
+            "page_p95_ms": 0.322901,
+            "resize_ms": 101.567775,
+            "peak_mib": 11.39453125
+          }
+        ],
+        "Rust": [
+          {
+            "open_ms": 12.891142,
+            "open_mib": 10.62109375,
+            "page_p50_ms": 0.14925850000000002,
+            "page_p95_ms": 0.249394,
+            "resize_ms": 3.408297,
+            "peak_mib": 11.6796875
+          },
+          {
+            "open_ms": 12.828759,
+            "open_mib": 10.48828125,
+            "page_p50_ms": 0.28056749999999997,
+            "page_p95_ms": 0.350888,
+            "resize_ms": 3.232309,
+            "peak_mib": 11.546875
+          },
+          {
+            "open_ms": 25.69851,
+            "open_mib": 10.87109375,
+            "page_p50_ms": 0.20981499999999997,
+            "page_p95_ms": 0.323676,
+            "resize_ms": 3.266793,
+            "peak_mib": 11.8671875
+          },
+          {
+            "open_ms": 12.652387,
+            "open_mib": 10.54296875,
+            "page_p50_ms": 0.248361,
+            "page_p95_ms": 0.318113,
+            "resize_ms": 3.285825,
+            "peak_mib": 11.6015625
+          },
+          {
+            "open_ms": 12.962018,
+            "open_mib": 10.55859375,
+            "page_p50_ms": 0.1477405,
+            "page_p95_ms": 0.216811,
+            "resize_ms": 3.144701,
+            "peak_mib": 11.5546875
+          }
+        ]
+      },
+      "medians": {
+        "Previous": {
+          "open_ms": 14.0633,
+          "open_mib": 10.418,
+          "page_p50_ms": 0.206,
+          "page_p95_ms": 0.3054,
+          "resize_ms": 101.7832,
+          "peak_mib": 11.4141
+        },
+        "Rust": {
+          "open_ms": 12.8911,
+          "open_mib": 10.5586,
+          "page_p50_ms": 0.2098,
+          "page_p95_ms": 0.3181,
+          "resize_ms": 3.2668,
+          "peak_mib": 11.6016
+        }
+      },
+      "bytes": 18453,
+      "exported_sha256": "b434d2146e4bbb3298e1cbb1ecd6c85d778fa5979e3c443150c34f8d28ad006e",
+      "fixture_sha256": "4896337a2ed639cb561d460ccc75f7622fdef07c7bede2e4a3fe786a10cd42d4"
+    },
+    "book.epub": {
+      "samples": {
+        "Previous": [
+          {
+            "open_ms": 13.128795,
+            "open_mib": 10.0390625,
+            "page_p50_ms": 0.18639,
+            "page_p95_ms": 0.263259,
+            "resize_ms": 101.73269,
+            "peak_mib": 12.04296875
+          },
+          {
+            "open_ms": 13.287535,
+            "open_mib": 9.984375,
+            "page_p50_ms": 0.1983695,
+            "page_p95_ms": 0.26668,
+            "resize_ms": 101.79628,
+            "peak_mib": 12.05078125
+          },
+          {
+            "open_ms": 13.4768,
+            "open_mib": 9.95703125,
+            "page_p50_ms": 0.28631700000000004,
+            "page_p95_ms": 0.320188,
+            "resize_ms": 102.048877,
+            "peak_mib": 12.0234375
+          },
+          {
+            "open_ms": 13.303943,
+            "open_mib": 9.87890625,
+            "page_p50_ms": 0.1932605,
+            "page_p95_ms": 0.354052,
+            "resize_ms": 101.502162,
+            "peak_mib": 11.8203125
+          },
+          {
+            "open_ms": 13.078259,
+            "open_mib": 9.96875,
+            "page_p50_ms": 0.21031450000000002,
+            "page_p95_ms": 0.36022,
+            "resize_ms": 101.680884,
+            "peak_mib": 11.97265625
+          }
+        ],
+        "Rust": [
+          {
+            "open_ms": 12.836585,
+            "open_mib": 10.2265625,
+            "page_p50_ms": 0.18329600000000001,
+            "page_p95_ms": 0.275758,
+            "resize_ms": 3.571355,
+            "peak_mib": 12.23046875
+          },
+          {
+            "open_ms": 12.998947,
+            "open_mib": 10.05859375,
+            "page_p50_ms": 0.2157625,
+            "page_p95_ms": 0.315831,
+            "resize_ms": 3.598352,
+            "peak_mib": 12.06640625
+          },
+          {
+            "open_ms": 13.15529,
+            "open_mib": 10.03125,
+            "page_p50_ms": 0.2117725,
+            "page_p95_ms": 0.298494,
+            "resize_ms": 3.611092,
+            "peak_mib": 12.03515625
+          },
+          {
+            "open_ms": 13.040819,
+            "open_mib": 10.0859375,
+            "page_p50_ms": 0.19401849999999998,
+            "page_p95_ms": 0.313086,
+            "resize_ms": 3.506257,
+            "peak_mib": 12.08984375
+          },
+          {
+            "open_ms": 13.136554,
+            "open_mib": 10.0703125,
+            "page_p50_ms": 0.18590299999999998,
+            "page_p95_ms": 0.307452,
+            "resize_ms": 3.463052,
+            "peak_mib": 12.07421875
+          }
+        ]
+      },
+      "medians": {
+        "Previous": {
+          "open_ms": 13.2875,
+          "open_mib": 9.9688,
+          "page_p50_ms": 0.1984,
+          "page_p95_ms": 0.3202,
+          "resize_ms": 101.7327,
+          "peak_mib": 12.0234
+        },
+        "Rust": {
+          "open_ms": 13.0408,
+          "open_mib": 10.0703,
+          "page_p50_ms": 0.194,
+          "page_p95_ms": 0.3075,
+          "resize_ms": 3.5714,
+          "peak_mib": 12.0742
+        }
+      },
+      "bytes": 29020,
+      "exported_sha256": "b434d2146e4bbb3298e1cbb1ecd6c85d778fa5979e3c443150c34f8d28ad006e",
+      "fixture_sha256": "e7d3501926f456fe45ef73a1d439d8aeba1635c1a4089686a6c666fab1c31275"
+    }
+  },
+  "binaries": {
+    "Previous": {
+      "version": "CMeDit Rust 0.1.0",
+      "binary_sha256": "76db6c5c29bef805d80e7fe89cb1c6ce1c465de5ff574ce39fed3a9f6da6ce30",
+      "commit": null,
+      "size": 10452240
+    },
+    "Rust": {
+      "version": "CMeDit Rust 0.1.0",
+      "binary_sha256": "a0820bf9eabc6f6f0faef76260eb63c40a5c10715ade454f012c0e2ff844296e",
+      "commit": "c2e011d5a3e48643034895c118f15c4e1a093c79",
+      "size": 10719520
+    }
+  }
+}

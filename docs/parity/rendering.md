@@ -9,7 +9,7 @@ tests also compare layout data.
 | Input | Result against Haskell | Largest share of different pixels on any page |
 | --- | --- | ---: |
 | [17 SVG fixtures](svg.tsv) | All within 1% | 0.028% on text along a path |
-| 2,404 SVG icons under `/usr/share/icons` | All within 1% at 256 × 256 | 0.62% |
+| 2,404 SVG icons under `/usr/share/icons` | All within 1% at 256 × 256 | 0.43% |
 | [13 PDF fixtures](pdf.tsv) | All within 1% | 0.134% on tiling patterns |
 | [37 DOCX fixtures](docx.tsv) | All 98 pages matched in size and met the pixel threshold | 0.0051% on section page counts |
 
@@ -179,6 +179,13 @@ image. The test moves focus to the explorer and back, cuts and restores
 the item, toggles Details, and scrolls to the end and back. Plain
 background pixels in the antialiased name are transparent, preserving
 the terminal's original colour even when the palette lacks that RGB.
+
+`make terminal-sizes` repeats the dropdown check at 9, 10, 11, 12 and
+13 points. It passed at all 15 combinations of terminal and font size.
+The XTerm test locates the selected icon using cursor addresses and the
+dimensions in the Sixel headers. All ten Kitty and Ghostty mixed-text
+cases also passed. Each clicked the intended source line after a partial
+scroll and verified the whole saved file.
 
 `make parity-sixel` compares 36 byte streams to `Cmedit.Gfx`, including
 partial bands, transparency at alpha 127 and 128, and all 252 registers

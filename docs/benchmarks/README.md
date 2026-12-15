@@ -1,9 +1,12 @@
 # Release benchmark results
 
-See the [updated editor measurements](editor-551034a/README.md) for Rust
-`551034a`, including an additional comparison with the Rust build at
-`1ad9de1`. This page keeps the earlier measurements with their original
-executables, fixtures and decoder data.
+See the [15 December measurements](editor-c2e011d/README.md) and
+[interactive report](editor-c2e011d/comparison.html) for Rust `c2e011d`.
+They include text and table editing, the folder grid, formatted readers,
+graphical pages, workbook conversion, image editing and 22 decoder
+workloads. The [previous editor measurements](editor-551034a/README.md)
+cover `551034a`. The rest of this page keeps the older measurements
+with their original executables, fixtures and decoder data.
 
 Measured on 2026-12-13 UTC, with both editors on the same Linux host.
 All paired measurements used Rust `a382a56` and Haskell `378ba67`.
@@ -67,7 +70,8 @@ measure accuracy separately.
 
 ## Image decoding
 
-For the later Rust JPEG optimizations, see the [paired Rust measurements](jpeg.md).
+For later Rust optimizations, see the [JPEG comparison](jpeg.md) and
+[PNG comparison](png.md).
 The results below use the earlier binaries named at the top of this page.
 
 The [paired decoder runs](codec-bench.json) cover five pairs per input,

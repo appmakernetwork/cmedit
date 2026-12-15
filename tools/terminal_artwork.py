@@ -21,7 +21,7 @@ from PIL import Image
 from gui_test import BIN, Session, display, page_documents, stop, until
 
 
-def command(name):
+def command(name, points=11):
     exe = shutil.which(os.getenv(name.upper(), name))
     if not exe:
         raise RuntimeError('missing ' + name + ' (set ' + name.upper() + ' to its path)')
@@ -30,20 +30,20 @@ def command(name):
                 '-xrm', '*numColorRegisters: 256', '-xrm', '*sixelScrolling: true',
                 '-xrm', '*metaSendsEscape: true', '-xrm', '*altSendsEscape: true',
                 '-xrm', '*modifyOtherKeys: 2', '-xrm', '*eightBitInput: false',
-                '-geometry', '106x39', '-fa', 'DejaVu Sans Mono', '-fs', '11',
+                '-geometry', '106x39', '-fa', 'DejaVu Sans Mono', '-fs', str(points),
                 '-bg', '#171827', '-fg', '#c7c7d3', '-e']
     if name == 'kitty':
         return [exe, '--config', 'NONE', '-o', 'linux_display_server=x11',
                 '-o', 'initial_window_width=106c', '-o', 'initial_window_height=39c',
-                '-o', 'font_size=11', '-o', 'remember_window_size=no',
+                '-o', f'font_size={points}', '-o', 'remember_window_size=no',
                 '-o', 'confirm_os_window_close=0', '--']
     return [exe, '--config-default-files=false', '--gtk-single-instance=false',
             '--window-decoration=false', '--window-width=106', '--window-height=39',
-            '--font-size=11', '--confirm-close-surface=false', '-e']
+            f'--font-size={points}', '--confirm-close-surface=false', '-e']
 
 
 @contextmanager
-def terminal(name, output, root, graphics=False):
+def terminal(name, output, root, graphics=False, points=11):
     with tempfile.TemporaryDirectory(prefix='cm-graphics-') as tmp:
         home = Path(tmp)
         with display(home, 'x11') as (env, client):
@@ -54,7 +54,7 @@ def terminal(name, output, root, graphics=False):
             args = [str(BIN), *(['--text-render=kitty'] if graphics else []), str(root)]
             data, wire = home / 'in.raw', home / 'out.raw'
             log = home / 'terminal.log'
-            cmd = command(name) + ['script', '-qefc', shlex.join(args),
+            cmd = command(name, points) + ['script', '-qefc', shlex.join(args),
                                    '--log-in', str(data), '--log-out', str(wire)]
             with log.open('wb') as err:
                 proc = subprocess.Popen(cmd, env=client, cwd=home, start_new_session=True,
@@ -135,7 +135,7 @@ def pointer_ready(session, data, x, y, step):
     until('mouse motion report', reported)
 
 
-def cropped_icons(name, output, root):
+def cropped_icons(name, output, root, points=11):
     """A terminal-cell dropdown should obscure only its own rectangle."""
     folder = root / ('Grid-' + name)
     folder.mkdir()
@@ -144,7 +144,7 @@ def cropped_icons(name, output, root):
     for i in range(50):
         (folder / f'Document-{i:02}.rs').write_text('fn demo() {}\n')
     sixel = name == 'xterm'
-    with terminal(name, output, folder, graphics=sixel) as (s, data, wire):
+    with terminal(name, output, folder, graphics=sixel, points=points) as (s, data, wire):
         dims = until('terminal metrics', lambda: re.findall(rb'\x1b\[6;(\d+);(\d+)t', data.read_bytes()))
         ch, cw = map(int, dims[-1])
         image = b'\x1bP0;1;0q' if sixel else b'i=300'
@@ -156,17 +156,30 @@ def cropped_icons(name, output, root):
         before = s.capture('crop-start')
         left = (before.width % cw) // 2
         top = (before.height % ch) // 2
-        # In this viewport the View dropdown ends at column 66,
-        # part-way across the third icon and its label.
+        # In this viewport the View dropdown ends at column 66. The
+        # number of tiles across varies with the host's font metrics.
         def band(shot, start, end, first=4, last=13):
             return shot.crop((left + start*cw, top + first*ch, left + end*cw, top + last*ch)).tobytes()
 
         if sixel:
             assert b'\x1b_Ga=p,' not in wire.read_bytes()
             assert b'#' in wire.read_bytes().split(image)[-1]
-            # The empty side of the second label repeats the host's true
+            # Locate the first row from the actual Sixel cursor moves and
+            # raster attributes, independently of the editor's grid math.
+            rasters = re.findall(rb'\x1b\[(\d+);(\d+)H\x1bP0;1;0q"1;1;(\d+);(\d+)', wire.read_bytes())
+            first = sorted(set((int(x)-1, int(w)//cw, int(h)//ch)
+                               for y, x, w, h in rasters if int(y) == 5))
+            assert len(first) >= 3, first
+            start, width, height = first[2]
+            icon_box = (left + start*cw, top + 4*ch, left + (start+width)*cw, top + (4+height)*ch)
+
+            def icon(shot):
+                return shot.crop(icon_box)
+
+            # The empty side of the parent label repeats the host's true
             # background, even when that RGB is absent from the palette.
-            assert band(before, 45, 46, 10, 11) == bytes(host_color(data, None)) * (cw*ch)
+            empty = first[0][0]
+            assert band(before, empty, empty+1, 4+height, 5+height) == bytes(host_color(data, None)) * (cw*ch)
 
         mark = wire.stat().st_size
         s.key('alt+v')
@@ -188,24 +201,24 @@ def cropped_icons(name, output, root):
         if sixel:
             # The selected background changes even when its icon does
             # not. Repainting those cells erases the Sixel on XTerm.
-            normal = band(before, 62, 73, 5, 9)
-            icon_box = (left + 62*cw, top + 5*ch, left + 73*cw, top + 9*ch)
+            normal = icon(before).tobytes()
+            assert len(set(icon(before).getdata())) >= 4
             for focus in ('explorer', 'folder'):
                 mark = wire.stat().st_size
                 s.key('ctrl+b')
                 until('Sixel focus repaint', lambda: wire.read_bytes()[mark:].count(image) >= 2)
                 time.sleep(.2)
                 focused = s.capture('sixel-focus-' + focus)
-                assert len(set(focused.crop(icon_box).getdata())) >= 4, 'missing icon on focus change'
-            assert band(focused, 62, 73, 5, 9) == normal
+                assert len(set(icon(focused).getdata())) >= 4, 'missing icon on focus change'
+            assert icon(focused).tobytes() == normal
             # A half-opacity cut icon must survive the Sixel alpha threshold.
             s.key('ctrl+x')
-            until('dimmed cut icon', lambda: band(s.capture(), 62, 73, 5, 9) != normal)
+            until('dimmed cut icon', lambda: icon(s.capture()).tobytes() != normal)
             time.sleep(.2)
             cut = s.capture('sixel-cut')
-            assert len(set(cut.crop(icon_box).getdata())) >= 4
+            assert len(set(icon(cut).getdata())) >= 4
             s.key('Escape')
-            until('uncut icon', lambda: band(s.capture(), 62, 73, 5, 9) == normal)
+            until('uncut icon', lambda: icon(s.capture()).tobytes() == normal)
             mark = wire.stat().st_size
             s.key('ctrl+2')
             small = image + f'"1;1;{2*cw};{ch}'.encode()
@@ -219,16 +232,16 @@ def cropped_icons(name, output, root):
             s.capture('sixel-bottom')
             s.key('Home', 'Right', 'Right')
             until('grid after scroll', lambda: band(s.capture(), 30, 104, 3, 30) == band(before, 30, 104, 3, 30))
-        print(name, 'clipped folder icons and exact grid restoration passed', flush=True)
+        print(name, f'{points} pt, {cw}×{ch} px', 'clipped folder icons and exact grid restoration passed', flush=True)
 
 
-def mixed_rows(name, output, path):
+def mixed_rows(name, output, path, points=11):
     """Shift a line even the system fallback fonts cannot cover."""
     samples = ["Café e\u0301", "left \U0010fffd right", "漢字 カフェ 中文 한국어",
                "A👨\u200d👩\u200d👧B ❄️", "✓ ← ↑ → ↓", "plain text"]
     lines = [f'Row {i:03} | {samples[i % len(samples)]} | end {i:03}\n' for i in range(90)]
     path.write_text(''.join(lines))
-    with terminal(name, output, path, graphics=True) as (s, data, wire):
+    with terminal(name, output, path, graphics=True, points=points) as (s, data, wire):
         dims = until('cell dimensions', lambda: re.findall(rb'\x1b\[6;(\d+);(\d+)t', data.read_bytes()))
         ch, cw = map(int, dims[-1])
         until('graphics text', lambda: b'i=210' in wire.read_bytes())
@@ -282,7 +295,7 @@ def mixed_rows(name, output, path):
         s.key('ctrl+s')
         lines[7] = lines[7][:5] + 'z' + lines[7][5:]
         until('mixed-script click and save', lambda: path.read_bytes() == ''.join(lines).encode())
-        print(name, 'mixed-script fractional scroll, caret, mouse and save passed', flush=True)
+        print(name, f'{points} pt, {cw}×{ch} px', 'mixed-script fractional scroll, caret, mouse and save passed', flush=True)
 
 
 def document_tracks(name, output, path):
@@ -672,6 +685,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--only', choices=('kitty', 'ghostty', 'xterm'))
     ap.add_argument('--output', type=Path)
+    ap.add_argument('--font-sweep', action='store_true',
+                    help='check dropdown clipping, fractional scrolling and click-to-edit from 9 to 13 points')
     ap.add_argument('--mouse-cycles', type=int, default=0,
                     help='additional picture/menu/document/Find loops per display mode')
     args = ap.parse_args()
@@ -680,6 +695,18 @@ def main():
     if args.output:
         args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='cm-art-') as tmp:
+        if args.font_sweep:
+            for points in range(9, 14):
+                directory = Path(tmp) / str(points)
+                directory.mkdir()
+                output = args.output / f'{points}pt' if args.output else None
+                if output:
+                    output.mkdir(exist_ok=True)
+                for name in ([args.only] if args.only else ['kitty', 'ghostty', 'xterm']):
+                    cropped_icons(name, output, directory, points)
+                    if name != 'xterm':
+                        mixed_rows(name, output, directory / 'mixed.txt', points)
+            return
         if args.only == 'xterm':
             cropped_icons('xterm', args.output, Path(tmp))
             return

@@ -571,7 +571,8 @@ fallback colours. The four named themes keep their own RGB palettes.
 `make soak-long` run local checks. PTY tests require Python 3 on POSIX.
 `make formats` and `make images` also use Pillow for disposable fixtures.
 `make windows-check` checks the preinstalled `x86_64-pc-windows-gnu` Rust
-target. Native Windows execution remains unverified.
+target. The release executable also linked with MinGW-w64 on Linux.
+Native Windows execution remains unverified.
 
 The [artwork and fonts](assets/README.md) are embedded, so builds need
 neither the Haskell checkout nor installed fonts. `make check-artwork`
@@ -594,6 +595,10 @@ scaling can still change the appearance.
 VT340 emulation and 256 colour registers. It checks dropdown edges,
 focus, cut and cancel, switching to Details, and scrolling away and
 back. `make parity-sixel` compares the encoded bytes with Haskell.
+`make terminal-sizes` repeats the folder checks in Kitty, Ghostty and
+XTerm at 9 through 13 points. It also runs the mixed-script scroll,
+click and save test on both Kitty graphics hosts. To select one terminal,
+run `python3 -B tools/terminal_artwork.py --font-sweep --only kitty`.
 
 On POSIX terminals, a resize wakes the input loop through the same
 nonblocking socket as graphical workers. The periodic check still covers
@@ -648,12 +653,15 @@ configuration and avoid sending keystrokes to the logged-in desktop.
 with the reference. See [rendering results](docs/parity/rendering.md) for
 the extra tools and the comparison tolerances.
 
-`make benchmarks` runs paired text, CSV, formatted reader and first-page benchmarks and
-builds an offline chart. Run `make picture-memory bench-workbook` first to
-include picture editing and formula conversion. Set `BENCH_DIR` to keep
-a separate set of results. `make image-bench` adds decoder comparisons
-in the default directory. The [latest editor measurements](docs/benchmarks/editor-551034a/README.md)
-also compare an earlier Rust build using the same text fixtures.
+`make benchmarks` measures text, CSV, folder navigation, formatted reading
+and graphical page loads. It also builds an offline chart. Run
+`make picture-memory bench-workbook bench-wide` first to include picture
+editing, formula conversion and the extremely wide CSV case. Set
+`BENCH_DIR` to keep a separate set of results. `make image-bench` adds
+decoder comparisons in the default directory. See the
+[latest measurements](docs/benchmarks/editor-c2e011d/README.md) and
+[interactive comparison](docs/benchmarks/editor-c2e011d/comparison.html)
+for the Haskell reference and earlier Rust results.
 These comparisons require Linux and the reference checkout's optimized
 `cmedit` binary. Use [`make jpeg-bench`](docs/benchmarks/jpeg.md#reproduce)
 to compare two Rust builds directly with the reference photo. See the
