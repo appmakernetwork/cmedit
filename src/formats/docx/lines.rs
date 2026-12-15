@@ -159,16 +159,22 @@ impl Font {
     }
     pub fn metrics(&self) -> [f32; 3] {
         let m = &self.face.metrics;
-        let [a, d, g] = if m.use_typo && m.typo[0] >= 0. && m.typo[1] <= 0. {
+        let [a, d, g] = if m.use_typo && m.typo[0] >= 0. && m.typo[1] <= 0. && m.typo[0] > m.typo[1]
+        {
             [m.typo[0], -m.typo[1], m.typo[2].max(0.)]
         } else {
             let a = m.ascent.max(m.win[0]).max(0.);
             let d = (-m.descent).max(-m.win[1]).max(0.);
-            [
-                a,
-                d,
-                (m.line_gap - (a - m.ascent) - (d + m.descent)).max(0.),
-            ]
+            if a + d == 0. {
+                // A malformed embedded face must not collapse a line.
+                [0.8, 0.2, 0.]
+            } else {
+                [
+                    a,
+                    d,
+                    (m.line_gap - (a - m.ascent) - (d + m.descent)).max(0.),
+                ]
+            }
         };
         let size = self.size();
         let shift = self.shift();
@@ -249,6 +255,21 @@ impl Atom<'_> {
         let Unit::Char(c) = self.kind else {
             return true;
         };
+        // A space at the end of the line must not strand the next
+        // space, non-breaking character or combining mark on its own.
+        if let Some(n) = next {
+            if matches!(n.kind, Unit::Object(_)) {
+                return true;
+            }
+            if let Unit::Char(other) = n.kind
+                && (matches!(
+                    other,
+                    ' ' | '\u{a0}' | '\u{2011}' | '\u{202f}' | '\u{2060}' | '\u{feff}'
+                ) || char_width(other) == 0)
+            {
+                return false;
+            }
+        }
         if matches!(c, ' ' | '-' | '\u{2010}' | '\u{ad}' | '\u{200b}') {
             return true;
         }
@@ -257,10 +278,10 @@ impl Atom<'_> {
             ..
         }) = next
         {
-            if char_width(*other) == 0
-                || matches!(c, '\u{a0}' | '\u{2011}')
-                || matches!(*other, '\u{a0}' | '\u{2011}')
-            {
+            if matches!(
+                c,
+                '\u{a0}' | '\u{2011}' | '\u{202f}' | '\u{2060}' | '\u{feff}'
+            ) {
                 return false;
             }
             if char_width(c) == 2 || char_width(*other) == 2 {
@@ -269,6 +290,31 @@ impl Atom<'_> {
             }
         }
         false
+    }
+}
+#[derive(Clone, Copy)]
+enum Boundary {
+    None,
+    Allowed,
+    Required(Option<Break>),
+}
+
+/// Whether the row may end before atom i. Explicit breaks still belong
+/// to the line they terminate, including a final hard break.
+fn boundary(atoms: &[Atom<'_>], i: usize) -> Boundary {
+    let prev = i.checked_sub(1).and_then(|n| atoms.get(n));
+    if let Some(Atom {
+        kind: Unit::Break(kind),
+        ..
+    }) = prev
+    {
+        Boundary::Required(Some(*kind))
+    } else if i == atoms.len() {
+        Boundary::Required(None)
+    } else if prev.is_some_and(|a| a.allowed(atoms.get(i))) {
+        Boundary::Allowed
+    } else {
+        Boundary::None
     }
 }
 fn units<'a>(p: &'a Paragraph, page: PageNumber<'_>, limit: &mut usize) -> Result<Vec<Atom<'a>>> {
@@ -603,3 +649,7 @@ pub fn continuation(
     }
     Ok(lines)
 }
+
+#[cfg(test)]
+#[path = "../../../tests/original/word_shape.rs"]
+pub(crate) mod original_word_shape;

@@ -157,6 +157,7 @@ impl Checks {
             // This inventory comes from the Linux build. Shared memory, Unix
             // sockets, shell integration and /proc checks run on that host.
             let platform_skip = crate::vector::font::original_fonts::absent(id)
+                || crate::formats::docx::original_word_shape::absent(id)
                 || (!cfg!(unix)
                     && matches!(id, 8785..=8788 | 8879 | 8895 | 9129..=9131 | 9272..=9273 | 9282..=9284 | 9427..=9430 | 9442..=9444 | 9448..=9450 | 9455 | 9458..=9459 | 9461..=9462 | 9467 | 9825..=9844))
                 || !cfg!(target_os = "linux")
@@ -252,6 +253,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    crate::formats::docx::original_word_shape::run(&mut t);
     crate::formats::docx::original_word_checkpoint::run(&mut t);
     crate::formats::docx::original_word_model::run(&mut t);
     crate::formats::docx::original_xml_ns::run(&mut t);

@@ -7,6 +7,8 @@ mod layout;
 #[cfg(test)]
 pub(crate) use layout::{original_docx_fixture, original_word_checkpoint};
 mod lines;
+#[cfg(test)]
+pub(crate) use lines::original_word_shape;
 mod math;
 mod model;
 mod node;

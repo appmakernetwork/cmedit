@@ -110,6 +110,18 @@ pub fn scene(
     }
     Ok(s)
 }
+pub(super) fn visible(ch: char) -> bool {
+    !matches!(
+        ch,
+        '\u{ad}' | '\u{200b}' | '\u{200c}' | '\u{200d}' | '\u{feff}' | '\u{2060}'
+    ) && !ch.is_control()
+}
+pub(super) fn decoration_metric(font: &Font, (pos, thickness): (f32, f32)) -> (f32, f32) {
+    (
+        -quant(pos * font.size()),
+        quant(thickness * font.size()).max(0.25),
+    )
+}
 impl Painter<'_, '_> {
     fn rule(&mut self, m: Matrix, a: Point, b: Point, border: Border) {
         if a == b || border.width <= 0. {
@@ -181,7 +193,7 @@ impl Painter<'_, '_> {
             let dx = glyph.width();
             let x = pt(at);
             at += glyph.units();
-            if !matches!(ch, '\u{ad}' | '\u{200b}' | '\u{feff}' | '\u{2060}') && !ch.is_control() {
+            if visible(ch) {
                 if let TextRole::Body(band) | TextRole::Field(band, _) | TextRole::Leader(band) =
                     role
                 {
@@ -275,12 +287,7 @@ impl Painter<'_, '_> {
     }
     fn decoration(&mut self, m: Matrix, font: &Font, width: f32) {
         let f = &font.fmt;
-        let metric = |(pos, thickness): (f32, f32)| {
-            (
-                -quant(pos * font.size()),
-                quant(thickness * font.size()).max(0.25),
-            )
-        };
+        let metric = |m| decoration_metric(font, m);
         let bar = |y: f32, t: f32| Rect::new(0., y - t * 0.5, width, t);
         if f.style.underline {
             let color = f.underline_color.unwrap_or(f.color);

@@ -1,6 +1,9 @@
 //! Measure text as it arrives. A tab starts a segment whose left edge
 //! can depend on the width of the following text, up to the line break.
-use super::{Align, Area, Atom, Break, Graphic, ParagraphStyle, PositionTab, Twip64, Unit, grid};
+use super::{
+    Align, Area, Atom, Boundary, Break, Graphic, ParagraphStyle, PositionTab, Twip64, Unit,
+    boundary, grid,
+};
 
 #[derive(Default)]
 struct Segment {
@@ -113,8 +116,11 @@ impl<'a> LineWidth<'a> {
         let mut candidate = 0;
         let mut spaces = 0;
         for (i, &a) in atoms.iter().enumerate() {
+            let edge = boundary(atoms, i + 1);
+            if let Boundary::Required(Some(k)) = edge {
+                return (i + 1, Some(k));
+            }
             match a.kind {
-                Unit::Break(k) => return (i + 1, Some(k)),
                 Unit::Tab(pos) => {
                     self.tab(&mut seg, pos);
                     spaces = 0;
@@ -131,7 +137,7 @@ impl<'a> LineWidth<'a> {
             {
                 return (if candidate > 0 { candidate } else { i }, None);
             }
-            if a.allowed(atoms.get(i + 1)) {
+            if matches!(edge, Boundary::Allowed) {
                 candidate = i + 1;
             }
         }

@@ -789,6 +789,50 @@ id	reason	observed
 8218	With no main body the archive is rejected before selecting any of the thousand XML members.	expected 256, saw 0
 8219	The page parser returns an error on an empty package instead of a placeholder model.	expected Ok((1, true, true)), saw Err("Invalid DOCX body")
 8223	The footer is painted after body text and footnotes. The other layers retain their order.	expected [1, 2, 3, 4, 5, 6, 7, 8], saw [1, 2, 4, 5, 6, 7, 3, 8]
+8225	Word's default size is 11 pt. Explicit half-point sizes are clamped to 0.5–512 pt.	expected [12800, 1280, 2096640], saw [14080, 640, 655360]
+8226	An infinite em value casts to i64::MAX on the Word grid.	expected [6400, 1, 0, 0, 0, -6400], saw [6400, 1, 0, 0, 9223372036854775807, -6400]
+8228	The no-system-font path measures the bundled serif face. It does not assign every glyph a half-em advance.	expected (76800, 0, 0), saw (75866, 0, 0)
+8230	All zero-width characters get zero advance. The visible letters use bundled face widths.	expected (19200, [0, 0, 0, 0, 0, 0], true), saw (22644, [0, 0, 0, 0, 0, 0], true)
+8234	The entire input survives. Its glyphs are assigned to the bundled fallback face.	expected ("ab中文 cd", true), saw ("ab中文 cd", false)
+8235	The fallback face has positive metrics whose ascent and descent sum to more than one em.	expected (12800, true, true, true), saw (15744, true, true, true)
+8236	The Word run selects one face for the entire string. Script hints and per-character font slots are not applied.	expected true, saw false
+8238	An unknown font family maps to a usable bundled face instead of an empty chain.	expected true, saw false
+8242	Hyphen and object break opportunities agree. U+2028 inside a text run is not a mandatory Word break.	expected [[No, No, Yes, End], [No, Yes, Yes, End], [No, No, End, End]], saw [[No, No, Yes, End], [No, Yes, Yes, End], [No, No, No, End]]
+8247	The line fitter does not read doNotUseEastAsianBreakRules or custom prohibited character sets.	expected true, saw false
+8248	Unknown Word drawings get a minimum one-point extent and a four-command crossed rectangle.	expected (([300, 0, 0], 0), ([128000, 51200, 51200], 2), 0), saw (([1280, 1280, 1280], 4), ([128000, 51200, 51200], 4), 4)
+8249	Text without an available system face uses the bundled font's advances and metrics.	expected (25600, 12800, 0), saw (30734, 15744, 0)
+8252	Complex-script characters use the run's ASCII family, including with an explicit complex-script hint.	expected [true, true, true], saw [false, false, false]
+8253	East Asian characters use the run's ASCII family, including with an explicit East Asian hint.	expected [true, true, true], saw [false, false, false]
+8254	The hAnsi slot is not selected separately for extended Latin or emoji.	expected [true, true, true], saw [false, false, false]
+8255	Ambiguous characters use the primary run family instead of the hAnsi slot.	expected true, saw false
+8256	The eastAsia hint leaves ambiguous characters on the primary face.	expected true, saw false
+8257	The cs hint leaves ambiguous characters on the primary face.	expected true, saw false
+8258	Unpaired UTF-16 values are converted safely, but the replacement character is assigned the ASCII face.	expected true, saw false
+8260	All four probe characters use FAscii.	expected [1, 2, 3, 4], saw [1, 1, 1, 1]
+8261	The font book resolves once for the run. The missing z does not switch to the backup face.	expected [1, 5, 1], saw [1, 1, 1]
+8263	With no system faces, Word measures the bundled font instead of a no-face half-em placeholder.	expected (true, [6400, 6400]), saw (false, [7373, 7347])
+8266	The base face lacks the mark and the reader does not try the secondary mark face.	expected [1, 5], saw [1, 1]
+8267	The variation selector and its base are not routed through a secondary face.	expected [[1, 5], [5, 5]], saw [[1, 1], [1, 1]]
+8268	A leading combining mark remains on the primary face.	expected [5], saw [1]
+8270	A substitute Symbol face is probed at the private-use codes without trying alpha or the bullet.	expected [61, 88], saw [0, 0]
+8271	The substitute keeps its ordinary Latin a glyph.	expected [61], saw [5]
+8272	Substitute Wingdings does not search for Unicode check marks across faces.	expected [("WdSub2", 14)], saw [("WdSub1", 0)]
+8273	The second check mark candidate is not tried on the primary substitute.	expected [("WdSub1", 13)], saw [("WdSub1", 0)]
+8278	Spacing applies only to bases. The combining mark has a separate one-scalar source label rather than sharing the base cluster.	expected ([9600, 0, 9600], [(0, 2), (0, 0), (2, 1)]), saw ([9600, 0, 9600], [(0, 1), (1, 1), (2, 1)])
+8280	Word character spacing is limited to 100 pt.	expected [2034560], saw [135040]
+8283	All-caps rendering keeps only the first character of the uppercase expansion for sharp s.	expected ([65, 83, 83, 66], "aßb"), saw ([65, 83, 66], "aßb")
+8285	The script em and rise agree. Rust metrics account for size and shift while the reference keeps the enclosing run metrics.	expected [(8166, 6208, true), (8166, -3251, true)], saw [(8166, 6208, false), (8166, -3251, false)]
+8294	A directly supplied negative em produces signed metrics. The painter's minimum decoration thickness is a quarter point. Parsed run sizes are positive.	expected [[0, 0, 0, 0, 1, 0, 1], [0, 0, 0, 0, 1, 0, 1]], saw [[-85, -25, -10, -12, 320, -28, 320], [0, 0, 0, 0, 320, 0, 320]]
+8295	The selected face's metrics agree, but an unavailable family uses the bundled fallback metrics.	expected (true, [11264, 2816]), saw (true, [11264, 3520])
+8298	Only explicit Word break elements produce mandatory inner breaks. Raw Unicode separators stay in their text run.	expected [[2], [2], [3], [2, 4], [2, 4, 6]], saw [[], [], [], [], []]
+8299	The fitter allows breaks after numeric minus signs and either consecutive hyphen.	expected [[4], [], [], [3]], saw [[4], [1], [2], [2, 3]]
+8301	The line fitter offers no break at a word slash.	expected [[4], [], []], saw [[], [], []]
+8303	Spaces beside parentheses are still break candidates.	expected [[4], [6], [7], []], saw [[2, 4], [2, 4, 6], [7], []]
+8306	There are no general en-dash or em-dash break rules.	expected [[1, 2], [1, 3], [2, 3], [2]], saw [[], [], [], []]
+8310	Small tsu is not in the built-in Japanese prohibited start set.	expected [[], [], [2]], saw [[], [], [1, 2]]
+8311	The Word settings do not disable or replace the built-in Japanese break rules.	expected [[1], [1], [2]], saw [[], [], [1, 2]]
+8319	The Word run stays on Liberation Serif when DejaVu Sans has the missing star.	expected true, saw false
+8320	A substitute Wingdings request does not map its private code through Noto Sans Symbols 2.	expected true, saw false
 8335	The OOXML reader matches by local name. A preceding w:val shadows the unprefixed val.	expected ("2", "1"), saw ("1", "1")
 8337	The underlying attribute iterator also exposes xmlns declarations.	expected 4, saw 6
 8343	The unqualified id lookup also finds r:id. The element has no own-namespace-only lookup.	expected (true, true), saw (true, false)

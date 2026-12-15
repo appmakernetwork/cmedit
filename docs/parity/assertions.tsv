@@ -8223,109 +8223,109 @@ id	source	rust	assertion
 8222	test/DocModelSpec.hs	word_checkpoint	doclayout: header and footer heights default to zero
 8223	test/DocModelSpec.hs	word_checkpoint	doclayout: pageItems flattens frames in paint order
 8224	test/DocModelSpec.hs	word_checkpoint	doclayout: pageImages finds the pictures of placed objects, inside frames too
-8225	test/DocModelSpec.hs	-	textshape: emSize is 640 units per half-point, clamped to Word's range
-8226	test/DocModelSpec.hs	-	textshape: quantEm rounds to nearest and is total
-8227	test/DocModelSpec.hs	-	textshape: the kerning gate needs a threshold the size reaches
-8228	test/DocModelSpec.hs	-	textshape: with no faces every character is half an em
-8229	test/DocModelSpec.hs	-	textshape: shaped runs cover the text exactly, in order
-8230	test/DocModelSpec.hs	-	textshape: zero-width characters take no room
-8231	test/DocModelSpec.hs	-	textshape: every tail re-shapes to the tail of the whole
-8232	test/DocModelSpec.hs	-	textshape: advances are within 0..maxAdvance
-8233	test/DocModelSpec.hs	-	textshape: the tail of a run shapes like the tail of the whole
-8234	test/DocModelSpec.hs	-	textshape: itemise covers mixed-script text with adjacent items
-8235	test/DocModelSpec.hs	-	textshape: fallback metrics are positive and add up to an em
-8236	test/DocModelSpec.hs	-	textshape: charSlot
-8237	test/DocModelSpec.hs	-	textshape: mkFaceKey normalises the family
-8238	test/DocModelSpec.hs	-	textshape: faceChain is empty (not an error) for an unknown key
-8239	test/DocModelSpec.hs	-	textshape: breaks: none at the start, mandatory at the end
-8240	test/DocModelSpec.hs	-	textshape: breaks: after spaces, not before them
-8241	test/DocModelSpec.hs	-	textshape: breaks: no-break space, non-breaking hyphen, combining marks
-8242	test/DocModelSpec.hs	-	textshape: breaks: after a hyphen, around an object, after a line separator
-8243	test/DocModelSpec.hs	-	textshape: breaks: an inline letter (a note mark, a field) never wraps away from its word
-8244	test/DocModelSpec.hs	-	textshape: breaks: a suffix from a line start has the whole text's classes
-8245	test/DocModelSpec.hs	-	textshape: breaks: between ideographs, with kinsoku
-8246	test/DocModelSpec.hs	-	textshape: breaks: out-of-range offsets are NoBreak
-8247	test/DocModelSpec.hs	-	textshape: a document can switch kinsoku off or replace the sets
-8248	test/DocModelSpec.hs	-	docobject: emptyObj and placeholderObj keep the box they were given
-8249	test/DocModelSpec.hs	-	docobject: nullTextKit measures half an em per character
-8250	test/DocModelSpec.hs	-	docxdraw: the placeholder renderDrawing returns exactly its box
-8251	test/TextShapeSpec.hs	-	textshape/charSlot: Basic Latin is SlotAscii under all hints
-8252	test/TextShapeSpec.hs	-	textshape/charSlot: CS scripts are SlotCs under all hints
-8253	test/TextShapeSpec.hs	-	textshape/charSlot: East Asian blocks are SlotEastAsia under all hints
-8254	test/TextShapeSpec.hs	-	textshape/charSlot: non-ambiguous Latin-1/extended/emoji stay SlotHAnsi
-8255	test/TextShapeSpec.hs	-	textshape/charSlot: ambiguous ranges map to SlotHAnsi under HintDefault
-8256	test/TextShapeSpec.hs	-	textshape/charSlot: ambiguous ranges map to SlotEastAsia under HintEastAsia
-8257	test/TextShapeSpec.hs	-	textshape/charSlot: ambiguous ranges map to SlotCs under HintCs
-8258	test/TextShapeSpec.hs	-	textshape/charSlot: lone surrogates do not throw
-8259	test/TextShapeSpec.hs	-	textshape/itemise: empty text produces []
-8260	test/TextShapeSpec.hs	-	textshape/itemise: routes each of the 4 slots to its own face
-8261	test/TextShapeSpec.hs	-	textshape/itemise: missing char in primary falls through to fallback face
-8262	test/TextShapeSpec.hs	-	textshape/itemise: char missing in all faces stays on primary head (draws .notdef)
-8263	test/TextShapeSpec.hs	-	textshape/itemise: empty FaceTable yields noFace and half-em fallback advance
-8264	test/TextShapeSpec.hs	-	textshape/itemise: combining mark attaches to preceding base face when base carries it
-8265	test/TextShapeSpec.hs	-	textshape/itemise: combining mark absent everywhere stays attached to preceding base face
-8266	test/TextShapeSpec.hs	-	textshape/itemise: combining mark absent from base face falls back to face that has it
-8267	test/TextShapeSpec.hs	-	textshape/itemise: variation selector attaches when base has it, falls back when not
-8268	test/TextShapeSpec.hs	-	textshape/itemise: leading combining mark resolves normally via its slot
-8269	test/TextShapeSpec.hs	-	textshape/symbol: real Symbol font draws its own PUA glyph directly
-8270	test/TextShapeSpec.hs	-	textshape/symbol: substitute Symbol maps PUA U+F061/U+F0B7 via puaCandidates
-8271	test/TextShapeSpec.hs	-	textshape/symbol: substitute Symbol maps legacy 0x20..0xFF ('a' -> alpha)
-8272	test/TextShapeSpec.hs	-	textshape/symbol: puaCandidates tried in preference order across fallback chain
-8273	test/TextShapeSpec.hs	-	textshape/symbol: falls back to second puaCandidate when first is absent everywhere
-8274	test/TextShapeSpec.hs	-	textshape/shape: GIDs and single quantEm advances with kerning off
-8275	test/TextShapeSpec.hs	-	textshape/kern: rpKernHp > rpSizeHp keeps kerning off
-8276	test/TextShapeSpec.hs	-	textshape/kern: GPOS preferred over legacy kern and attached to left glyph
-8277	test/TextShapeSpec.hs	-	textshape/kern: falls back to legacy kern when GPOS returns 0
-8278	test/TextShapeSpec.hs	-	textshape/spacing: positive rpSpacing added to bases, skipped on non-spacing combining marks
-8279	test/TextShapeSpec.hs	-	textshape/spacing: large negative spacing clamps sgAdv to 0 (non-negative)
-8280	test/TextShapeSpec.hs	-	textshape/spacing: rpSpacing is clamped to maxRunSpacing
-8281	test/TextShapeSpec.hs	-	textshape/scale: rpScale scales (base + kern) before adding rpSpacing
-8282	test/TextShapeSpec.hs	-	textshape/scale: rpScale is clamped to 1..600
-8283	test/TextShapeSpec.hs	-	textshape/caps: CapsAll maps lowercase to uppercase and expands 'ß' -> "SS" as one cluster
-8284	test/TextShapeSpec.hs	-	textshape/caps: CapsSmall splits uppercase (runEm) and lowercase (80% em) with runEm grMetrics
-8285	test/TextShapeSpec.hs	-	textshape/vertAlign: VertSuper/VertSub scale em to 58%, shift grRise, keep grMetrics at runEm
-8286	test/TextShapeSpec.hs	-	textshape/zeroWidth: every zeroWidthChar gets sgGid = -1 and sgAdv = 0 regardless of cmap/spacing
-8287	test/TextShapeSpec.hs	-	textshape/zeroWidth: kerning does not cross a zeroWidthChar
-8288	test/TextShapeSpec.hs	-	textshape/synth: synthetic bold/italic do not widen advances
-8289	test/TextShapeSpec.hs	-	textshape/clamp: glyph advance is clamped to maxAdvance
-8290	test/TextShapeSpec.hs	-	textshape/metrics: USE_TYPO_METRICS uses sTypoAscender/Descender/LineGap
-8291	test/TextShapeSpec.hs	-	textshape/metrics: degenerate sTypo* with USE_TYPO_METRICS falls back to hhea/win
-8292	test/TextShapeSpec.hs	-	textshape/metrics: non-USE_TYPO_METRICS expands hhea to win and absorbs expansion from LineGap
-8293	test/TextShapeSpec.hs	-	textshape/metrics: malformed zero-height font falls back to 0.8/0.2 em and min thickness 1
-8294	test/TextShapeSpec.hs	-	textshape/metrics: em <= 0 returns zero metrics with thickness 1
-8295	test/TextShapeSpec.hs	-	textshape/metrics: runMetrics uses SlotAscii head and falls back when table empty
-8296	test/TextShapeSpec.hs	-	textshape/breaks: empty text has length 0, offset 0 BreakMandatory, out-of-bounds NoBreak
-8297	test/TextShapeSpec.hs	-	textshape/breaks: basic space breaks after space(s), never before space
-8298	test/TextShapeSpec.hs	-	textshape/breaks: mandatory breaks after LF, CR, CRLF (not between CR and LF), U+2028, U+2029
-8299	test/TextShapeSpec.hs	-	textshape/breaks: hyphen breaks words (foo-bar), not numbers (-5, 1-2) or double hyphens (a--b)
-8300	test/TextShapeSpec.hs	-	textshape/breaks: soft hyphen U+00AD allows break after (even before digit), never before
-8301	test/TextShapeSpec.hs	-	textshape/breaks: slash breaks between words (foo/bar), not before digits (1/2, 2026/11/28)
-8302	test/TextShapeSpec.hs	-	textshape/breaks: numbers with prefixes/postfixes/separators stay together
-8303	test/TextShapeSpec.hs	-	textshape/breaks: never break before closing punctuation or after opening punctuation (even with spaces)
-8304	test/TextShapeSpec.hs	-	textshape/breaks: never break before or after NBSP, U+2011, U+2060, U+202F, U+FEFF
-8305	test/TextShapeSpec.hs	-	textshape/breaks: ZWSP U+200B allows break after, never before
-8306	test/TextShapeSpec.hs	-	textshape/breaks: em-dash breaks before and after except paired or adjacent to parens; en-dash breaks after
-8307	test/TextShapeSpec.hs	-	textshape/breaks: never break before combining marks or ZWJ
-8308	test/TextShapeSpec.hs	-	textshape/breaks: objectChar allows break on both sides; inlineLetter sticks to words
-8309	test/TextShapeSpec.hs	-	textshape/breaks: CJK allows character-level breaks between ideographs
-8310	test/TextShapeSpec.hs	-	textshape/breaks: default kinsoku forbids breaking before '。'/'っ' and after '「'
-8311	test/TextShapeSpec.hs	-	textshape/breaks: setNoteNoKinsoku disables kinsoku; custom sets are respected
-8312	test/TextShapeSpec.hs	-	textshape/breaks: suffix property holds on tricky prose/CJK/newline cases
-8313	test/TextShapeSpec.hs	-	textshape/realfont: Liberation Serif 18pt WAVE width matches TrueType hmtx within 0.005pt
-8314	test/TextShapeSpec.hs	-	textshape/realfont: Liberation Serif 18pt GPOS kerning tightens AVATAR significantly
-8315	test/TextShapeSpec.hs	-	textshape/realfont: Liberation Serif 11pt single line height matches LO (~12.65pt)
-8316	test/TextShapeSpec.hs	-	textshape/realfont: Liberation Serif U+00AD shapes as sgGid = -1, sgAdv = 0 despite cmap entry
-8317	test/TextShapeSpec.hs	-	textshape/realfont: Liberation Sans 18pt GPOS kerning tightens AVATAR
-8318	test/TextShapeSpec.hs	-	textshape/realfont: Liberation Mono has uniform glyph advances across ASCII
-8319	test/TextShapeSpec.hs	-	textshape/realfont: real-font fallback switches from Liberation Serif to DejaVu Sans
-8320	test/TextShapeSpec.hs	-	textshape/realfont: Wingdings PUA U+F0D8 resolves to non-zero GID via Noto Sans Symbols 2
-8321	test/TextShapeSpec.hs	-	textshape/prop: every character belongs to exactly one FaceItem (125 cases)
-8322	test/TextShapeSpec.hs	-	textshape/prop: GlyphRuns partition [0..n-1] and match measureRun across all caps/kern modes
-8323	test/TextShapeSpec.hs	-	textshape/prop: widths are exactly additive across break splits when kerning is off
-8324	test/TextShapeSpec.hs	-	textshape/prop: with kerning on, split width diff equals exact boundary kerning pair
-8325	test/TextShapeSpec.hs	-	textshape/prop: tail re-shapes identically at every cluster boundary (all modes)
-8326	test/TextShapeSpec.hs	-	textshape/prop: lineBreaks suffix property holds across 125 randomized texts
-8327	test/TextShapeSpec.hs	-	textshape/prop: never throws on lone surrogates, 250-mark chains, 10k-char runs, extreme RunProps
+8225	test/DocModelSpec.hs	word_shape	textshape: emSize is 640 units per half-point, clamped to Word's range
+8226	test/DocModelSpec.hs	word_shape	textshape: quantEm rounds to nearest and is total
+8227	test/DocModelSpec.hs	word_shape	textshape: the kerning gate needs a threshold the size reaches
+8228	test/DocModelSpec.hs	word_shape	textshape: with no faces every character is half an em
+8229	test/DocModelSpec.hs	word_shape	textshape: shaped runs cover the text exactly, in order
+8230	test/DocModelSpec.hs	word_shape	textshape: zero-width characters take no room
+8231	test/DocModelSpec.hs	word_shape	textshape: every tail re-shapes to the tail of the whole
+8232	test/DocModelSpec.hs	word_shape	textshape: advances are within 0..maxAdvance
+8233	test/DocModelSpec.hs	word_shape	textshape: the tail of a run shapes like the tail of the whole
+8234	test/DocModelSpec.hs	word_shape	textshape: itemise covers mixed-script text with adjacent items
+8235	test/DocModelSpec.hs	word_shape	textshape: fallback metrics are positive and add up to an em
+8236	test/DocModelSpec.hs	word_shape	textshape: charSlot
+8237	test/DocModelSpec.hs	word_shape	textshape: mkFaceKey normalises the family
+8238	test/DocModelSpec.hs	word_shape	textshape: faceChain is empty (not an error) for an unknown key
+8239	test/DocModelSpec.hs	word_breaks	textshape: breaks: none at the start, mandatory at the end
+8240	test/DocModelSpec.hs	word_breaks	textshape: breaks: after spaces, not before them
+8241	test/DocModelSpec.hs	word_breaks	textshape: breaks: no-break space, non-breaking hyphen, combining marks
+8242	test/DocModelSpec.hs	word_breaks	textshape: breaks: after a hyphen, around an object, after a line separator
+8243	test/DocModelSpec.hs	word_breaks	textshape: breaks: an inline letter (a note mark, a field) never wraps away from its word
+8244	test/DocModelSpec.hs	word_breaks	textshape: breaks: a suffix from a line start has the whole text's classes
+8245	test/DocModelSpec.hs	word_breaks	textshape: breaks: between ideographs, with kinsoku
+8246	test/DocModelSpec.hs	word_breaks	textshape: breaks: out-of-range offsets are NoBreak
+8247	test/DocModelSpec.hs	word_breaks	textshape: a document can switch kinsoku off or replace the sets
+8248	test/DocModelSpec.hs	word_shape	docobject: emptyObj and placeholderObj keep the box they were given
+8249	test/DocModelSpec.hs	word_shape	docobject: nullTextKit measures half an em per character
+8250	test/DocModelSpec.hs	word_shape	docxdraw: the placeholder renderDrawing returns exactly its box
+8251	test/TextShapeSpec.hs	word_shape	textshape/charSlot: Basic Latin is SlotAscii under all hints
+8252	test/TextShapeSpec.hs	word_shape	textshape/charSlot: CS scripts are SlotCs under all hints
+8253	test/TextShapeSpec.hs	word_shape	textshape/charSlot: East Asian blocks are SlotEastAsia under all hints
+8254	test/TextShapeSpec.hs	word_shape	textshape/charSlot: non-ambiguous Latin-1/extended/emoji stay SlotHAnsi
+8255	test/TextShapeSpec.hs	word_shape	textshape/charSlot: ambiguous ranges map to SlotHAnsi under HintDefault
+8256	test/TextShapeSpec.hs	word_shape	textshape/charSlot: ambiguous ranges map to SlotEastAsia under HintEastAsia
+8257	test/TextShapeSpec.hs	word_shape	textshape/charSlot: ambiguous ranges map to SlotCs under HintCs
+8258	test/TextShapeSpec.hs	word_shape	textshape/charSlot: lone surrogates do not throw
+8259	test/TextShapeSpec.hs	word_shape	textshape/itemise: empty text produces []
+8260	test/TextShapeSpec.hs	word_shape	textshape/itemise: routes each of the 4 slots to its own face
+8261	test/TextShapeSpec.hs	word_shape	textshape/itemise: missing char in primary falls through to fallback face
+8262	test/TextShapeSpec.hs	word_shape	textshape/itemise: char missing in all faces stays on primary head (draws .notdef)
+8263	test/TextShapeSpec.hs	word_shape	textshape/itemise: empty FaceTable yields noFace and half-em fallback advance
+8264	test/TextShapeSpec.hs	word_shape	textshape/itemise: combining mark attaches to preceding base face when base carries it
+8265	test/TextShapeSpec.hs	word_shape	textshape/itemise: combining mark absent everywhere stays attached to preceding base face
+8266	test/TextShapeSpec.hs	word_shape	textshape/itemise: combining mark absent from base face falls back to face that has it
+8267	test/TextShapeSpec.hs	word_shape	textshape/itemise: variation selector attaches when base has it, falls back when not
+8268	test/TextShapeSpec.hs	word_shape	textshape/itemise: leading combining mark resolves normally via its slot
+8269	test/TextShapeSpec.hs	word_shape	textshape/symbol: real Symbol font draws its own PUA glyph directly
+8270	test/TextShapeSpec.hs	word_shape	textshape/symbol: substitute Symbol maps PUA U+F061/U+F0B7 via puaCandidates
+8271	test/TextShapeSpec.hs	word_shape	textshape/symbol: substitute Symbol maps legacy 0x20..0xFF ('a' -> alpha)
+8272	test/TextShapeSpec.hs	word_shape	textshape/symbol: puaCandidates tried in preference order across fallback chain
+8273	test/TextShapeSpec.hs	word_shape	textshape/symbol: falls back to second puaCandidate when first is absent everywhere
+8274	test/TextShapeSpec.hs	word_shape	textshape/shape: GIDs and single quantEm advances with kerning off
+8275	test/TextShapeSpec.hs	word_shape	textshape/kern: rpKernHp > rpSizeHp keeps kerning off
+8276	test/TextShapeSpec.hs	word_shape	textshape/kern: GPOS preferred over legacy kern and attached to left glyph
+8277	test/TextShapeSpec.hs	word_shape	textshape/kern: falls back to legacy kern when GPOS returns 0
+8278	test/TextShapeSpec.hs	word_shape	textshape/spacing: positive rpSpacing added to bases, skipped on non-spacing combining marks
+8279	test/TextShapeSpec.hs	word_shape	textshape/spacing: large negative spacing clamps sgAdv to 0 (non-negative)
+8280	test/TextShapeSpec.hs	word_shape	textshape/spacing: rpSpacing is clamped to maxRunSpacing
+8281	test/TextShapeSpec.hs	word_shape	textshape/scale: rpScale scales (base + kern) before adding rpSpacing
+8282	test/TextShapeSpec.hs	word_shape	textshape/scale: rpScale is clamped to 1..600
+8283	test/TextShapeSpec.hs	word_shape	textshape/caps: CapsAll maps lowercase to uppercase and expands 'ß' -> "SS" as one cluster
+8284	test/TextShapeSpec.hs	word_shape	textshape/caps: CapsSmall splits uppercase (runEm) and lowercase (80% em) with runEm grMetrics
+8285	test/TextShapeSpec.hs	word_shape	textshape/vertAlign: VertSuper/VertSub scale em to 58%, shift grRise, keep grMetrics at runEm
+8286	test/TextShapeSpec.hs	word_shape	textshape/zeroWidth: every zeroWidthChar gets sgGid = -1 and sgAdv = 0 regardless of cmap/spacing
+8287	test/TextShapeSpec.hs	word_shape	textshape/zeroWidth: kerning does not cross a zeroWidthChar
+8288	test/TextShapeSpec.hs	word_shape	textshape/synth: synthetic bold/italic do not widen advances
+8289	test/TextShapeSpec.hs	word_shape	textshape/clamp: glyph advance is clamped to maxAdvance
+8290	test/TextShapeSpec.hs	word_shape	textshape/metrics: USE_TYPO_METRICS uses sTypoAscender/Descender/LineGap
+8291	test/TextShapeSpec.hs	word_shape	textshape/metrics: degenerate sTypo* with USE_TYPO_METRICS falls back to hhea/win
+8292	test/TextShapeSpec.hs	word_shape	textshape/metrics: non-USE_TYPO_METRICS expands hhea to win and absorbs expansion from LineGap
+8293	test/TextShapeSpec.hs	word_shape	textshape/metrics: malformed zero-height font falls back to 0.8/0.2 em and min thickness 1
+8294	test/TextShapeSpec.hs	word_shape	textshape/metrics: em <= 0 returns zero metrics with thickness 1
+8295	test/TextShapeSpec.hs	word_shape	textshape/metrics: runMetrics uses SlotAscii head and falls back when table empty
+8296	test/TextShapeSpec.hs	word_breaks	textshape/breaks: empty text has length 0, offset 0 BreakMandatory, out-of-bounds NoBreak
+8297	test/TextShapeSpec.hs	word_breaks	textshape/breaks: basic space breaks after space(s), never before space
+8298	test/TextShapeSpec.hs	word_breaks	textshape/breaks: mandatory breaks after LF, CR, CRLF (not between CR and LF), U+2028, U+2029
+8299	test/TextShapeSpec.hs	word_breaks	textshape/breaks: hyphen breaks words (foo-bar), not numbers (-5, 1-2) or double hyphens (a--b)
+8300	test/TextShapeSpec.hs	word_breaks	textshape/breaks: soft hyphen U+00AD allows break after (even before digit), never before
+8301	test/TextShapeSpec.hs	word_breaks	textshape/breaks: slash breaks between words (foo/bar), not before digits (1/2, 2026/11/28)
+8302	test/TextShapeSpec.hs	word_breaks	textshape/breaks: numbers with prefixes/postfixes/separators stay together
+8303	test/TextShapeSpec.hs	word_breaks	textshape/breaks: never break before closing punctuation or after opening punctuation (even with spaces)
+8304	test/TextShapeSpec.hs	word_breaks	textshape/breaks: never break before or after NBSP, U+2011, U+2060, U+202F, U+FEFF
+8305	test/TextShapeSpec.hs	word_breaks	textshape/breaks: ZWSP U+200B allows break after, never before
+8306	test/TextShapeSpec.hs	word_breaks	textshape/breaks: em-dash breaks before and after except paired or adjacent to parens; en-dash breaks after
+8307	test/TextShapeSpec.hs	word_breaks	textshape/breaks: never break before combining marks or ZWJ
+8308	test/TextShapeSpec.hs	word_breaks	textshape/breaks: objectChar allows break on both sides; inlineLetter sticks to words
+8309	test/TextShapeSpec.hs	word_breaks	textshape/breaks: CJK allows character-level breaks between ideographs
+8310	test/TextShapeSpec.hs	word_breaks	textshape/breaks: default kinsoku forbids breaking before '。'/'っ' and after '「'
+8311	test/TextShapeSpec.hs	word_breaks	textshape/breaks: setNoteNoKinsoku disables kinsoku; custom sets are respected
+8312	test/TextShapeSpec.hs	word_breaks	textshape/breaks: suffix property holds on tricky prose/CJK/newline cases
+8313	test/TextShapeSpec.hs	word_shape	textshape/realfont: Liberation Serif 18pt WAVE width matches TrueType hmtx within 0.005pt
+8314	test/TextShapeSpec.hs	word_shape	textshape/realfont: Liberation Serif 18pt GPOS kerning tightens AVATAR significantly
+8315	test/TextShapeSpec.hs	word_shape	textshape/realfont: Liberation Serif 11pt single line height matches LO (~12.65pt)
+8316	test/TextShapeSpec.hs	word_shape	textshape/realfont: Liberation Serif U+00AD shapes as sgGid = -1, sgAdv = 0 despite cmap entry
+8317	test/TextShapeSpec.hs	word_shape	textshape/realfont: Liberation Sans 18pt GPOS kerning tightens AVATAR
+8318	test/TextShapeSpec.hs	word_shape	textshape/realfont: Liberation Mono has uniform glyph advances across ASCII
+8319	test/TextShapeSpec.hs	word_shape	textshape/realfont: real-font fallback switches from Liberation Serif to DejaVu Sans
+8320	test/TextShapeSpec.hs	word_shape	textshape/realfont: Wingdings PUA U+F0D8 resolves to non-zero GID via Noto Sans Symbols 2
+8321	test/TextShapeSpec.hs	shape_cases	textshape/prop: every character belongs to exactly one FaceItem (125 cases)
+8322	test/TextShapeSpec.hs	shape_cases	textshape/prop: GlyphRuns partition [0..n-1] and match measureRun across all caps/kern modes
+8323	test/TextShapeSpec.hs	shape_cases	textshape/prop: widths are exactly additive across break splits when kerning is off
+8324	test/TextShapeSpec.hs	shape_cases	textshape/prop: with kerning on, split width diff equals exact boundary kerning pair
+8325	test/TextShapeSpec.hs	shape_cases	textshape/prop: tail re-shapes identically at every cluster boundary (all modes)
+8326	test/TextShapeSpec.hs	shape_cases	textshape/prop: lineBreaks suffix property holds across 125 randomized texts
+8327	test/TextShapeSpec.hs	shape_cases	textshape/prop: never throws on lone surrogates, 250-mark chains, 10k-char runs, extreme RunProps
 8328	test/XmlNsSpec.hs	xml_ns	xmlns: Transitional and Strict URIs map to the same namespace
 8329	test/XmlNsSpec.hs	xml_ns	xmlns: the single-family namespaces
 8330	test/XmlNsSpec.hs	xml_ns	xmlns: an unknown URI is NsOther, the empty one NsNone, space is ignored
