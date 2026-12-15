@@ -201,7 +201,7 @@ fn socket(t: &mut Checks) {
     use std::io::{Read, Write};
     let tmp = Scratch::new();
     let base = || {
-        let (server, c) = local(&tmp);
+        let (server, c) = local();
         (
             super::Shells {
                 server: Some(server),

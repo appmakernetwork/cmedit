@@ -28,8 +28,13 @@ fn setup(name: &str, env: &[(&str, &str)]) -> Option<Command> {
 fn val<'a>(c: &'a Command, key: &str) -> Option<&'a str> {
     c.get_envs().find(|(k, _)| k == &key)?.1?.to_str()
 }
-fn sockets(t: &mut Checks, tmp: &Scratch) {
-    let dir = Directory::create(&tmp.0).unwrap();
+// The private directory already has a random name and mode 0700. Nesting it
+// inside TMPDIR and another scratch directory can overflow Linux sun_path.
+fn socket_dir() -> Directory {
+    Directory::create(Path::new("/tmp")).unwrap()
+}
+fn sockets(t: &mut Checks) {
+    let dir = socket_dir();
     let path = dir.0.join("ctl");
     let server = listen(&path).unwrap();
     t.eq(
@@ -53,18 +58,19 @@ fn sockets(t: &mut Checks, tmp: &Scratch) {
     client.read_exact(&mut bytes).unwrap();
     t.eq(6823, &bytes, b"pong:ping-from-client");
     t.ok(6824, listen(&path).is_err());
-    drop((stream, client, server, dir));
-    t.ok(6825, !path.exists());
-    t.ok(6826, UnixStream::connect(&path).is_err());
-    let file = tmp.file("regular", "keep");
+    let file = dir.write("regular", "keep").unwrap();
     t.ok(
         6827,
         listen(&file).is_err() && fs::read(&file).unwrap() == b"keep",
     );
+    fs::remove_file(file).unwrap();
+    drop((stream, client, server, dir));
+    t.ok(6825, !path.exists());
+    t.ok(6826, UnixStream::connect(&path).is_err());
 }
 pub(crate) fn run(t: &mut Checks) {
     let tmp = Scratch::new();
-    sockets(t, &tmp);
+    sockets(t);
     t.eq(
         7777,
         super::editor_command("/usr/bin/cmedit"),
@@ -270,8 +276,8 @@ pub(crate) fn run(t: &mut Checks) {
     modes(t);
 }
 
-pub(crate) fn local(tmp: &Scratch) -> (super::Server, UnixStream) {
-    let dir = Directory::create(&tmp.0).unwrap();
+pub(crate) fn local() -> (super::Server, UnixStream) {
+    let dir = socket_dir();
     let path = dir.0.join("ctl");
     let listener = listen(&path).unwrap();
     let c = UnixStream::connect(path).unwrap();
@@ -424,7 +430,6 @@ pub(crate) fn connect(server: &super::Server) -> UnixStream {
 fn queue(t: &mut Checks) {
     use super::{MAX_PENDING, Peer};
     use crate::control::{Content, ERROR, HEADER, MAX_TEXT, Request};
-    let tmp = Scratch::new();
     let refused = |c: &mut UnixStream| {
         let mut buf = [0; HEADER];
         c.read_exact(&mut buf).is_ok() && buf[1] == ERROR
@@ -438,7 +443,7 @@ fn queue(t: &mut Checks) {
         .unwrap()
     };
     {
-        let (mut s, first) = local(&tmp);
+        let (mut s, first) = local();
         let mut peers = vec![first];
         // Leave requests one byte short so every peer keeps its slot.
         let b = path("/w/q");
@@ -454,7 +459,7 @@ fn queue(t: &mut Checks) {
         assert!(s.receive().is_none());
         t.ok(7871, refused(&mut next));
     }
-    let (mut server, unused) = local(&tmp);
+    let (mut server, unused) = local();
     drop(unused);
     assert!(server.receive().is_none());
     let mut frame = Request {
