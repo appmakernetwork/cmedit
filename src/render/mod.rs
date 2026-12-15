@@ -33,7 +33,7 @@ use highlight::Highlight;
 pub use screen::{Cell, Screen, Style};
 
 pub(crate) fn terminal_colors(e: &Editor) -> (u32, u32) {
-    theme::Theme::resolve(e.theme_name(), e.light_background).terminal_colors()
+    theme::Theme::resolve(e).terminal_colors()
 }
 
 pub fn draw(e: &Editor, s: &mut Screen) {
@@ -55,7 +55,7 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) -> Vec<tiles::Ti
     // Hardware scrolling can move resident Kitty placements independently
     // of the strip cache. Only scroll the cell plane when it owns the view.
     s.can_scroll = e.caps.scroll && !e.graphics();
-    s.theme = theme::Theme::resolve(e.theme_name(), e.light_background);
+    s.theme = theme::Theme::resolve(e);
     if l.rows < 4 || l.cols < 8 {
         *cache = Highlight::default();
         s.string(0, 0, "Resize terminal", Style::Notice);
@@ -65,7 +65,7 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) -> Vec<tiles::Ti
     if let Some((name, frame)) = &e.loading {
         *cache = Highlight::default();
         s.fill(l.rows - 1, 0, l.cols, ' ', Style::Hint);
-        s.string(l.rows - 1, 1, "Esc Cancel", Style::Key);
+        s.string(l.rows - 1, 1, "Esc Cancel", Style::HintKey);
         s.fill(l.rows - 2, 0, l.cols, ' ', Style::Status);
         let spinner = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'][frame % 10];
         s.clip(
@@ -260,8 +260,8 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
         let issues = e.issues.at_line(i);
         let offset = d.row_x(row, v);
         if l.gutter > 0 && row.segment == 0 {
-            let style = if let Some(level) = issues.iter().map(|d| d.severity).min() {
-                Style::Issue(level)
+            let style = if !issues.is_empty() {
+                Style::GutterIssue
             } else if i == d.cursor.line {
                 Style::ActiveNumber
             } else {
@@ -526,7 +526,7 @@ fn chrome(e: &Editor, l: Layout, s: &mut Screen) {
     }
     s.string(status_y, rx, &right, Style::Status);
     for (x, key, label) in hint_positions(e) {
-        s.string(l.rows - 1, x, &key, Style::Key);
+        s.string(l.rows - 1, x, &key, Style::HintKey);
         s.string(l.rows - 1, x + width::cells(&key) + 1, &label, Style::Hint);
     }
 }
@@ -576,7 +576,7 @@ fn dialog(e: &Editor, s: &mut Screen, d: &Dialog) {
             if y >= r.y + r.h - 1 {
                 break;
             }
-            let style = if focused { Style::Input } else { Style::Menu };
+            let style = if focused { Style::Input } else { Style::Field };
             s.fill(y, fx, fw, ' ', style);
             let mut off = 0;
             if focused && j == line {
@@ -615,7 +615,7 @@ fn dialog(e: &Editor, s: &mut Screen, d: &Dialog) {
         let style = if i + d.buttons_start() == d.focus {
             Style::Focus
         } else {
-            Style::Panel
+            Style::Button
         };
         if area.w != 0 {
             let pad = if area.w > 4 { 2 } else { 0 };
@@ -936,8 +936,8 @@ fn draw_menu(s: &mut Screen, m: &crate::menu::Menu) {
     s.cursor = None;
     if let Some(index) = m.bar {
         let (x, title) = crate::menu::positions().nth(index).unwrap();
-        s.fill(0, x - 1, title.len() + 2, ' ', Style::Focus);
-        s.string(0, x, title, Style::Focus);
+        s.fill(0, x - 1, title.len() + 2, ' ', Style::MenuActive);
+        s.string(0, x, title, Style::MenuActive);
     }
     if !m.open {
         return;
@@ -956,7 +956,11 @@ fn draw_menu(s: &mut Screen, m: &crate::menu::Menu) {
     for (i, item) in m.items.iter().enumerate().skip(first).take(r.h - 2) {
         let y = r.y + 1 + i - first;
         let selected = i == m.selected;
-        let style = if selected { Style::Focus } else { Style::Panel };
+        let style = if selected {
+            Style::MenuSelected
+        } else {
+            Style::MenuItem
+        };
         s.fill(y, r.x + 1, r.w - 2, ' ', style);
         let w = width::cells(&item.hint);
         let room = r.w.saturating_sub(w + 5);
@@ -966,7 +970,7 @@ fn draw_menu(s: &mut Screen, m: &crate::menu::Menu) {
                 y,
                 r.x + r.w - 2 - w,
                 &item.hint,
-                if selected { style } else { Style::Border },
+                if selected { style } else { Style::MenuAccel },
             );
         }
     }

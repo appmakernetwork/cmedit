@@ -56,8 +56,11 @@ traffic. This catches a page hidden under an opaque text row, a stale
 folder placement after a full-screen erase, a palette covering a menu,
 and old mouse-report bytes appearing after leaving picture editing.
 The native X11 and Wayland tests use the same PDF and DOCX fixtures.
-These checks cover selected interactions and sizes. Font fallback,
-terminal palette resolution and antialiasing can still vary by host.
+For the two terminal themes, the compositor reads the host's palette and
+background. The test checks actual pixels against those replies in the
+text area, menu bar, dropdown, Git tooltips and scrollbars. These checks
+cover selected interactions and sizes. Font fallback and antialiasing
+can still vary by host.
 
 ## Fonts and input limits
 

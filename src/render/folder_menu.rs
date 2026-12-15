@@ -28,7 +28,6 @@ pub(super) struct Plan {
     cw: usize,
     ch: usize,
     theme: Theme,
-    highlight: Option<[u8; 3]>,
     tip: Option<Badge>,
 }
 pub(super) fn plan(e: &Editor) -> Option<Plan> {
@@ -60,8 +59,7 @@ pub(super) fn plan(e: &Editor) -> Option<Plan> {
         protocol,
         cw,
         ch,
-        theme: Theme::resolve(e.theme_name(), e.light_background),
-        highlight: e.caps.blue,
+        theme: Theme::resolve(e),
         tip: None,
     })
 }
@@ -95,8 +93,7 @@ impl Plan {
             protocol,
             cw,
             ch,
-            theme: Theme::resolve(e.theme_name(), e.light_background),
-            highlight: None,
+            theme: Theme::resolve(e),
             tip: Some(badge),
         })
     }
@@ -253,7 +250,6 @@ impl Plan {
             caret: None,
             theme: self.theme,
         };
-        let bg = self.theme.rgb(Style::Focus).1;
         let menu = e.menu.as_ref().unwrap();
         let first = menu.rect(e.rows, e.cols).1;
         for (i, row) in cells.chunks_exact(r.w).enumerate() {
@@ -267,13 +263,6 @@ impl Plan {
             let at = i * band.pixels.len();
             let dst = &mut image.pixels[at..at + band.pixels.len()];
             dst.copy_from_slice(&band.pixels);
-            if let Some([r, g, b]) = self.highlight {
-                for (j, pixel) in dst.iter_mut().enumerate() {
-                    if row[j % band.width / self.cw].style == Style::Focus && pixel[..3] == bg {
-                        *pixel = [r, g, b, 255];
-                    }
-                }
-            }
         }
         image
     }

@@ -656,7 +656,8 @@ pub fn run_display(
                 }
                 if key == Key::Focus(true) {
                     if !native {
-                        output.write_all(b"\x1b]11;?\x1b\\\x1b[16t\x1b[14t")?;
+                        Terminal::query_colors(&mut output)?;
+                        output.write_all(b"\x1b[16t\x1b[14t")?;
                     }
                     display.refocus();
                     polling.focus();

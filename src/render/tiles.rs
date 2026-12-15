@@ -137,15 +137,6 @@ impl Tile {
         if self.protocol == Protocol::Sixel {
             image.pixels.fill([bg[0], bg[1], bg[2], 255]);
         }
-        if !e.caps.windowed() && !self.theme.paints_background() {
-            fg = if self.selected {
-                [255; 3]
-            } else if self.theme == Theme::Light {
-                [32; 3]
-            } else {
-                [216; 3]
-            };
-        }
         let font = Font::fine(file.dir());
         let mut bold = file.dir();
         let size = label_size(ch);
@@ -325,7 +316,7 @@ impl Tiles {
             let tile = Tile {
                 label: false,
                 badge,
-                theme: super::theme::Theme::resolve(e.theme_name(), e.light_background),
+                theme: super::theme::Theme::resolve(e),
                 cut,
                 rect: r,
                 image,
@@ -450,14 +441,7 @@ impl Tiles {
     }
 }
 pub(super) fn badge_style(b: Badge) -> super::Style {
-    use super::Style;
-    match b.state {
-        State::Untracked => Style::ActiveNumber,
-        State::Staged => Style::String,
-        State::Modified => Style::Number,
-        State::Conflict => Style::Issue(crate::lint::Severity::Error),
-        State::Ignored => Style::Gutter,
-    }
+    Style::Badge(b.state)
 }
 fn stamp(img: &mut Image, b: Badge, theme: Theme, cache: &mut Cache) {
     let n = img.width.min(img.height);
@@ -489,13 +473,7 @@ pub(super) fn stamp_at(
             State::Ignored => return,
         }
     };
-    let color = theme
-        .rgb(if b.state == State::Conflict {
-            Style::Error
-        } else {
-            badge_style(b)
-        })
-        .0;
+    let color = theme.rgb(badge_style(b)).0;
     let badge = cache.badge(mark, color, d);
     for (j, row) in badge.pixels.chunks_exact(d).enumerate() {
         let start = (y + j) * img.width + x;

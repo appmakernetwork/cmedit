@@ -87,6 +87,15 @@ def count(s, color):
     return next((n for n, c in s.capture().getcolors(65536) or [] if c == color), 0)
 
 
+def host_color(data, index):
+    """Use the terminal's own OSC reply as the expected screen colour."""
+    field = rb'([a-fA-F0-9]{1,4})'
+    prefix = b'11' if index is None else b'4;%d' % index
+    pattern = re.compile(rb'\x1b\]' + prefix + rb';rgb:' + b'/'.join([field] * 3))
+    replies = until('host colour ' + str(index), lambda: pattern.findall(data.read_bytes()))
+    return tuple(round(int(c, 16) * 255 / (16 ** len(c) - 1)) for c in replies[-1])
+
+
 def git_listing(base):
     """A temporary repository with one modified and one untracked file."""
     root = base / 'Project'
@@ -134,7 +143,7 @@ def document_tracks(name, output, path):
         img = s.capture()
         x = img.width - (cw + img.width % cw) // 2 - 1
         y = img.height - (5 * ch + img.height % ch) // 2
-        color = (108, 118, 164)
+        color = host_color(data, 8)
 
         def positions(bottom, right):
             shot = s.capture()
@@ -191,6 +200,7 @@ def folder_controls(name, output, folder, graphics=True):
 
         hover(60 * cw, 2 * ch)
         time.sleep(.25)  # let any final size report settle before choosing a tile
+        ink, modified, untracked, panel, track = [host_color(data, i) for i in (0, 3, 4, 7, 8)]
 
         def tip(x, y, label):
             start = wire.stat().st_size
@@ -203,9 +213,9 @@ def folder_controls(name, output, folder, graphics=True):
                 shot = s.capture()
                 area = shot.crop((left + cw, top + ch, left + 32 * cw, top + 2 * ch))
                 colors = {rgb: n for n, rgb in area.getcolors(65536)}
-                badge = (146, 180, 255) if label == 'untracked' else (224, 175, 104)
-                return colors.get((21, 26, 48), 0) > area.width * area.height // 2 and \
-                    colors.get(badge, 0) > 24 and colors.get((192, 202, 240), 0) > 24
+                badge = untracked if label == 'untracked' else modified
+                return colors.get(panel, 0) > area.width * area.height // 2 and \
+                    colors.get(badge, 0) > 24 and colors.get(ink, 0) > 24
 
             until('painted ' + label, visible)
             s.capture(prefix + '-' + label)
@@ -231,7 +241,7 @@ def folder_controls(name, output, folder, graphics=True):
             def thumb(y):
                 strip = img.crop((img.width - cw - 1, y, img.width - 1, y + 1))
                 if graphics:
-                    return any(n >= cw // 2 and rgb == (108, 118, 164)
+                    return any(n >= cw // 2 and rgb == track
                                for n, rgb in strip.getcolors())
                 # The default terminal palette varies. A block spans the
                 # cell, while the vertical line spans one or two pixels.
@@ -316,7 +326,11 @@ def document(name, s, data, wire):
     s.key('alt+w')
     until('graphical Window menu', lambda: b'i=239' in wire.read_bytes()[mark:])
     time.sleep(.2)
-    s.capture('window')
+    img = s.capture('window')
+    colors = {color: n for n, color in img.getcolors(65536)}
+    assert colors.get(host_color(data, None), 0) > img.width * img.height // 3, 'document background'
+    assert colors.get(host_color(data, 4), 0) > img.width * height, 'host menu and status bars'
+    assert colors.get(host_color(data, 7), 0) > 40 * width * height, 'dropdown colour'
     s.key('Escape')
     mark = wire.stat().st_size
     if name == 'kitty':
@@ -328,7 +342,8 @@ def document(name, s, data, wire):
         time.sleep(.25)
         img = s.capture('zoom')
         y0, y1 = 3 * height, img.height - 5 * height
-        assert any(all(img.getpixel((x, y)) == (108, 118, 164) for y in range(y0, y1))
+        line = host_color(data, 8)
+        assert any(all(img.getpixel((x, y)) == line for y in range(y0, y1))
                    for x in range(29 * width, 30 * width)), 'truncated explorer on zoom'
     else:
         # Ghostty itself consumes Ctrl+= and changes the terminal cell.

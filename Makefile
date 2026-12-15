@@ -244,6 +244,7 @@ parity-archives: all
 
 .PHONY: parity-syntax
 parity-syntax: oracle
+	python3 -B tools/theme_styles.py --check
 	$(CARGO) build --release --example syntax_trace
 	python3 -B tools/syntax_parity.py
 	$(CARGO) test --release --lib render::theme::syntax::tests -- --ignored

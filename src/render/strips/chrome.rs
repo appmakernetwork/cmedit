@@ -81,7 +81,7 @@ impl Strips {
                 continue;
             }
             let start = col;
-            let selected = row[start].style == Style::Focus;
+            let selected = row[start].style == Style::MenuActive;
             while col < row.len() && row[col].ch != ' ' {
                 col += 1;
             }
@@ -95,7 +95,7 @@ impl Strips {
                 h: ch.saturating_sub(2),
             };
             let ink = if selected {
-                let (fg, bg) = key.theme.rgb(Style::Focus);
+                let (fg, bg) = key.theme.rgb(Style::MenuActive);
                 rounded(&mut img, rect, ch / 5, opaque(bg));
                 fg
             } else {
@@ -129,7 +129,7 @@ impl Strips {
         let mut img = empty(cw * row.len(), ch);
         let (fg, bg) = key
             .theme
-            .rgb(if status { Style::Status } else { Style::Text });
+            .rgb(if status { Style::Status } else { Style::Hint });
         img.pixels.fill(opaque(bg));
         if status {
             img.pixels[..img.width].fill(opaque(key.theme.rgb(Style::Gutter).0));
@@ -150,7 +150,7 @@ impl Strips {
                 i += 1
             }
             let label = text(&row[start..i]);
-            let bold = style == Style::Key;
+            let bold = matches!(style, Style::Key | Style::HintKey);
             let mut area = Rect {
                 x: start * cw,
                 y: 0,
@@ -158,7 +158,7 @@ impl Strips {
                 h: ch,
             };
             let color = if bold || style == Style::Notice {
-                key.theme.rgb(Style::Key).0
+                key.theme.rgb(style).0
             } else {
                 fg
             };
@@ -171,7 +171,7 @@ impl Strips {
                         ..area
                     },
                     3,
-                    opaque(key.theme.rgb(Style::Selected).1),
+                    opaque(key.theme.rgb(Style::HintKey).1),
                 );
                 area.x += 1;
                 area.w = area.w.saturating_sub(2);
@@ -195,7 +195,7 @@ impl Strips {
         let (cw, ch) = (key.w, key.h);
         let width = row.len() * cw;
         let mut img = empty(width, ch);
-        let (fg, bg) = key.theme.rgb(Style::Panel);
+        let (fg, bg) = key.theme.rgb(Style::MenuItem);
         img.pixels.fill(opaque(bg));
         let edge = opaque(key.theme.rgb(Style::Gutter).0);
         let first = row[0].ch == '┌';
@@ -232,9 +232,9 @@ impl Strips {
             }
             return img;
         }
-        let selected = row[1].style == Style::Focus;
+        let selected = row[1].style == Style::MenuSelected;
         let (ink, hint_ink) = if selected {
-            let (fg, bg) = key.theme.rgb(Style::Focus);
+            let (fg, bg) = key.theme.rgb(Style::MenuSelected);
             rounded(
                 &mut img,
                 Rect {
@@ -248,7 +248,7 @@ impl Strips {
             );
             (fg, fg)
         } else {
-            (fg, key.theme.rgb(Style::Gutter).0)
+            (fg, key.theme.rgb(Style::MenuAccel).0)
         };
         let end = row.len() - 2;
         let split = if hint + 4 < row.len() {

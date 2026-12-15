@@ -247,7 +247,7 @@ impl Strips {
             }
             let wide = row.get(x + 1).is_some_and(|n| n.ch == '\0');
             let w = if wide { 2 * cw } else { cw };
-            let (fg, bg) = key.theme.rgb(c.style);
+            let (fg, bg, flags) = key.theme.raster(c.style);
             if let Some(kind) = c.icon
                 && row.get(x + 1).is_some_and(|n| n.ch == ' ')
             {
@@ -274,30 +274,10 @@ impl Strips {
                 covered = self.file_name(&mut img, key, row, x + 2, file == Some(true));
                 continue;
             }
-            let (bold, italic, underline, strike) = match c.style {
-                Style::Terminal(p) => (
-                    p.flags & crate::vt::BOLD != 0,
-                    p.flags & crate::vt::ITALIC != 0,
-                    p.flags & crate::vt::UNDERLINE != 0,
-                    p.flags & crate::vt::STRIKE != 0,
-                ),
-                Style::Rich(p) => (p.bold, p.italic, p.underline, p.strike),
-                _ => (
-                    matches!(
-                        c.style,
-                        Style::Keyword
-                            | Style::Hot
-                            | Style::MenuStrong
-                            | Style::Focus
-                            | Style::Notice
-                            | Style::Key
-                            | Style::ActiveNumber
-                    ),
-                    false,
-                    false,
-                    false,
-                ),
-            };
+            let bold = flags & crate::vt::BOLD != 0;
+            let italic = flags & crate::vt::ITALIC != 0;
+            let underline = flags & (crate::vt::UNDERLINE | crate::vt::CURL) != 0;
+            let strike = flags & crate::vt::STRIKE != 0;
             let face = style(
                 key.role.mono() && file.is_none(),
                 bold || file == Some(true),
@@ -335,9 +315,6 @@ impl Strips {
                 }
                 if underline && y + 2 == ch || strike && y == ch / 2 {
                     dst.fill([fg[0], fg[1], fg[2], 255]);
-                }
-                if y + 2 == ch && matches!(c.style, Style::Issue(_)) {
-                    dst.fill([236, 80, 72, 255])
                 }
                 if key.caret.is_some_and(|(at, _)| at == x) {
                     let overwrite = key.caret.unwrap().1;

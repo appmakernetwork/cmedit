@@ -10,7 +10,7 @@ use Theme::*;
 use Token::*;
 
 impl Theme {
-    fn ink(self, token: Token) -> Paint {
+    pub(super) fn ink(&self, token: Token) -> Paint {
         // First two columns use the terminal palette (ANSI colour + 1).
         // The four fixed themes specify their foreground as 0xRRGGBB.
         let swatch = match token {
@@ -30,8 +30,8 @@ impl Theme {
             Text | Emph | Strong | Punct => [0; 6],
         };
         let ix = match self {
-            Dark => 0,
-            Light => 1,
+            Dark(_) => 0,
+            Light(_) => 1,
             Cherry => 2,
             Flashbang => 3,
             Midnight => 4,
@@ -40,7 +40,7 @@ impl Theme {
         let fg = swatch[ix];
         let flags = match token {
             Heading | Strong | Keyword => BOLD,
-            Function if matches!(self, Light | Flashbang) => BOLD,
+            Function if matches!(self, Light(_) | Flashbang) => BOLD,
             Comment | Emph => ITALIC,
             Link => UNDERLINE,
             _ => 0,
@@ -51,19 +51,20 @@ impl Theme {
             flags,
         }
     }
-    pub(in crate::render) fn syntax(self, token: Token) -> Style {
+    pub(super) fn token_paint(&self, token: Token) -> Paint {
+        let mut paint = self.ink(token);
+        let text = self.palette().text;
+        paint.bg = text.bg;
+        if paint.fg == 0 {
+            paint.fg = text.fg;
+        }
+        paint
+    }
+    pub(in crate::render) fn syntax(&self, token: Token) -> Style {
         if matches!(token, Text | Punct) {
             return Style::Text;
         }
-        let mut paint = self.ink(token);
-        if let Some(palette) = self.palette() {
-            let rgb = |[r, g, b]: super::Rgb| u32::from_be_bytes([1, r, g, b]);
-            paint.bg = rgb(palette.base);
-            if paint.fg == 0 {
-                paint.fg = rgb(palette.text)
-            }
-        }
-        Style::Terminal(paint)
+        Style::Terminal(self.token_paint(token))
     }
 }
 
@@ -81,7 +82,14 @@ mod tests {
         let reference = String::from_utf8(output.stdout).unwrap();
         let mut lines = reference.lines();
         let mut count = 0;
-        for theme in [Dark, Light, Cherry, Flashbang, Midnight, Graphite] {
+        for theme in [
+            Dark(Default::default()),
+            Light(Default::default()),
+            Cherry,
+            Flashbang,
+            Midnight,
+            Graphite,
+        ] {
             for token in [
                 Text, Keyword, Type, Str, Comment, Number, Function, Builtin, Decorator, Tag, Attr,
                 Heading, Emph, Strong, Code, Link, Punct, Property,

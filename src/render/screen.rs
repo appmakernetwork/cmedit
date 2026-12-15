@@ -12,19 +12,29 @@ pub enum Style {
     #[default]
     Text,
     Menu,
+    MenuActive,
+    MenuItem,
+    MenuSelected,
+    MenuAccel,
     MenuDim,
     MenuStrong,
     Hot,
     Focus,
     Gutter,
+    GutterIssue,
     ActiveNumber,
     Selected,
     Border,
     Panel,
+    Title,
+    Dim,
+    Field,
+    Button,
     Input,
     Status,
     Notice,
     Hint,
+    HintKey,
     Key,
     Scroll,
     Bracket,
@@ -32,6 +42,7 @@ pub enum Style {
     Marker,
     Error,
     Issue(crate::lint::Severity),
+    Badge(crate::folder::git::State),
     Terminal(crate::vt::Paint),
     Rich(crate::formats::Emphasis),
     Pixels(u8, u8),
@@ -41,40 +52,6 @@ pub enum Style {
     Comment,
     Type,
     Operator,
-}
-
-impl Style {
-    pub(super) fn sgr(self) -> &'static str {
-        match self {
-            Self::Terminal(_) | Self::Text | Self::Pixels(_, _) | Self::Rich(_) => "0",
-            Self::Issue(crate::lint::Severity::Error) => "0;4;91",
-            Self::Issue(crate::lint::Severity::Warning) => "0;4;93",
-            Self::Issue(crate::lint::Severity::Info) => "0;4;96",
-            Self::Menu => "0;30;47",
-            Self::MenuDim => "0;2;30;47",
-            Self::MenuStrong => "0;1;30;47",
-            Self::Hot => "0;1;34;47",
-            Self::Focus => "0;1;97;44",
-            Self::Gutter | Self::Marker | Self::Scroll => "0;90",
-            Self::ActiveNumber => "0;1;96",
-            Self::Selected => "0;97;44",
-            Self::Border => "0;1;34;47",
-            Self::Panel => "0;30;47",
-            Self::Input => "0;97;44",
-            Self::Status => "0;30;46",
-            Self::Notice => "0;1;30;46",
-            Self::Hint => "0;37",
-            Self::Key => "0;1;96",
-            Self::Bracket | Self::Find => "0;1;30;103",
-            Self::Error => "0;1;31;47",
-            Self::Keyword => "0;1;95",
-            Self::String => "0;92",
-            Self::Number => "0;93",
-            Self::Comment => "0;90",
-            Self::Type => "0;96",
-            Self::Operator => "0;94",
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -311,7 +288,7 @@ impl Screen {
         if !title.is_empty() {
             let s = format!(" {title} ");
             let tx = x + (w.saturating_sub(width::cells(&s)) / 2).max(1);
-            self.clip(y, tx, w - 2, &s, Style::Border);
+            self.clip(y, tx, w - 2, &s, Style::Title);
         }
     }
     pub fn line_text(&self, y: usize) -> String {

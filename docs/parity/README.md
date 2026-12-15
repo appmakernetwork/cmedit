@@ -137,6 +137,14 @@ The comparison covers foreground colours, bold, italic and underline
 before applying the page background. The PTY and native renderers use
 the same paint values. Pixel-level font appearance depends on the display.
 
+The same target compares 28 interface styles per theme with the original
+menu, status, gutter, selection, dialog, diagnostic and scrollbar colours
+and attributes. To refresh [the embedded palettes](../../src/render/theme/palette.rs)
+after a reference change, run `make oracle` and `python3 -B tools/theme_styles.py`.
+The terminal themes resolve individual ANSI slots through OSC 4 and the
+background through OSC 11. The live Kitty and Ghostty tests compare the
+displayed colours to each terminal's replies.
+
 The [highlight cache](../../src/render/highlight.rs) keeps visible runs
 and at most 8,192 exact line-start checkpoints. After a distant jump,
 the first frame can use nearby context. A single cancellable worker

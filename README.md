@@ -444,6 +444,11 @@ The available themes are `auto`, `dark-terminal`, `light-terminal`, `midnight`,
 `graphite`, `flashbang` and `cherry-blossom`. The [settings table](src/settings.rs)
 defines all exposed options. Command-line flags override startup preferences.
 
+In Auto and the two terminal themes, graphical text, menus, the status bar
+and Git marks follow the terminal's background and 16 ANSI colours. The
+editor reads them again on focus return. Missing replies use CMeDit's
+fallback colours. The four named themes keep their own RGB palettes.
+
 - Config and history use `$XDG_CONFIG_HOME/cmedit-rs` or
   `~/.config/cmedit-rs`. The settings file is named `config`.
 - Draft journals and session snapshots use `$XDG_CACHE_HOME/cmedit-rs` or

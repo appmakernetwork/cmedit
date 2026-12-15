@@ -148,6 +148,36 @@ fn optional_graphics_uses_resident_rows_and_falls_back_on_silent_terminals() {
     assert!(e.config.set("text-render", "invalid").is_err())
 }
 #[test]
+fn a_late_palette_update_repaints_text_and_menus_only_for_terminal_themes() {
+    let mut e = editor("line one\nline two");
+    e.config.graphics = true;
+    e.caps.receive("_Gi=31;OK");
+    e.caps.receive("[6;16;8t");
+    e.update(Key::Alt('f'));
+    let mut r = Renderer::default();
+    r.frame(&e);
+    let mut update = |e: &mut Editor, response: &str, expect: bool| {
+        assert!(!r.frame(e).contains("\x1b_Ga=t"));
+        e.update(Key::Reply(response.into()));
+        let out = r.frame(e);
+        for prefix in ["210", "235", "239"] {
+            let tag = format!("\x1b_Ga=t,f=32,q=2,i={prefix}");
+            assert_eq!(out.contains(&tag), expect, "{response} {prefix}");
+        }
+    };
+    update(&mut e, "]4;7;#aabbcc\x07", true);
+    update(&mut e, "]4;7;rgb:aaaa/bbbb/cccc\x1b\\", false);
+    update(&mut e, "]11;#303540\x1b\\", true);
+    e.config.theme = "graphite".into();
+    // Switching the theme itself creates a fresh set of strips.
+    e.update(Key::Reply("]4;7;#121212\x07".into()));
+    let mut fixed = Renderer::default();
+    fixed.frame(&e);
+    e.update(Key::Reply("]4;7;#ddeeff\x07".into()));
+    assert!(!fixed.frame(&e).contains("\x1b_Ga=t"));
+}
+
+#[test]
 fn unsupported_glyph_rows_stay_native() {
     let mut e = editor("👑e\u{301}");
     e.config.graphics = true;

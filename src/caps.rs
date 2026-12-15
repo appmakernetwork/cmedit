@@ -8,11 +8,45 @@ pub enum Protocol {
 /// Maximum number of samples in a still image sent to the terminal.
 /// Kitty's placement can span more pixels than its uploaded raster.
 pub(crate) const STILL_PIXELS: usize = 2 * 1024 * 1024;
+
+/// The sixteen ANSI slots are reported independently. Keep the same
+/// per-slot fallback as the original graphical compositor (termRGB).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TerminalColors {
+    pub ansi: [[u8; 3]; 16],
+    pub background: Option<[u8; 3]>,
+}
+impl Default for TerminalColors {
+    fn default() -> Self {
+        Self {
+            ansi: [
+                [0, 0, 0],
+                [205, 0, 0],
+                [0, 205, 0],
+                [205, 205, 0],
+                [0, 0, 238],
+                [205, 0, 205],
+                [0, 205, 205],
+                [229, 229, 229],
+                [127, 127, 127],
+                [255, 0, 0],
+                [0, 255, 0],
+                [255, 255, 0],
+                [92, 92, 255],
+                [255, 0, 255],
+                [0, 255, 255],
+                [255, 255, 255],
+            ],
+            background: None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Caps {
     pub pixel_mode: Option<bool>,
     fixed_pixels: bool,
-    pub blue: Option<[u8; 3]>,
+    pub(crate) colors: TerminalColors,
     pub rep: bool,
     pub scroll: bool,
     kitty: bool,
@@ -59,8 +93,23 @@ impl Caps {
     }
     pub fn receive(&mut self, reply: &str) {
         let s = reply.trim_end_matches(['\x1b', '\\', '\x07']);
-        if let Some(rgb) = s.strip_prefix("]4;4;").and_then(osc_color) {
-            self.blue = Some(rgb);
+        if let Some(spec) = s.strip_prefix("]4;") {
+            // Some terminals combine several index/colour pairs in one OSC.
+            let mut fields = spec.split(';');
+            let mut ansi = self.colors.ansi;
+            while let Some(index) = fields.next() {
+                let Some(value) = fields.next() else { return };
+                if index.bytes().all(|b| b.is_ascii_digit())
+                    && let Ok(i @ 0..16) = index.parse::<usize>()
+                    && let Some(rgb) = osc_color(value)
+                {
+                    ansi[i] = rgb;
+                }
+            }
+            self.colors.ansi = ansi;
+        }
+        if let Some(bg) = s.strip_prefix("]11;").and_then(osc_color) {
+            self.colors.background = Some(bg);
         }
         if let Some(flags) = s.strip_prefix("[?").and_then(|s| s.strip_suffix('u'))
             && flags.parse::<u32>().is_ok()
@@ -228,11 +277,21 @@ mod tests {
     fn palette_reply_scales_channels_without_accepting_partial_colours() {
         let mut caps = Caps::default();
         caps.receive("]4;4;rgb:8181/a2a2/bebe\x1b\\");
-        assert_eq!(caps.blue, Some([129, 162, 190]));
+        assert_eq!(caps.colors.ansi[4], [129, 162, 190]);
         for malformed in ["]4;4;rgb:ff/ff", "]4;4;rgb:0/0/0/0", "]4;5;rgb:ff/ff/ff"] {
             caps.receive(malformed);
-            assert_eq!(caps.blue, Some([129, 162, 190]));
+            assert_eq!(caps.colors.ansi[4], [129, 162, 190]);
         }
+        caps.receive("]4;1;#abcdef;15;rgb:0101/0000/ffff;16;#000000\x07");
+        assert_eq!(caps.colors.ansi[1], [171, 205, 239]);
+        assert_eq!(caps.colors.ansi[15], [1, 0, 255]);
+        caps.receive("]4;1;#123456\x1b\\");
+        caps.receive("]4;+1;#abcdef\x07");
+        caps.receive("]4;1;#abcdef;trailing\x07");
+        assert_eq!(caps.colors.ansi[1], [18, 52, 86]);
+        caps.receive("]11;rgb:12/23/34\x07");
+        caps.receive("]11;rgb:0/0\x07");
+        assert_eq!(caps.colors.background, Some([18, 35, 52]));
     }
     #[test]
     fn independent_graphics_probes_accept_reordered_exact_ids() {

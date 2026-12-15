@@ -65,7 +65,7 @@ pub fn draw(s: &mut Screen, st: &Settings, tools: [Option<bool>; 6]) {
         );
     }
     if st.error.is_empty() {
-        s.clip(r.y + r.h - 4, x, w, ROWS[st.selected].help, Style::Border);
+        s.clip(r.y + r.h - 4, x, w, ROWS[st.selected].help, Style::Dim);
     } else {
         s.clip(r.y + r.h - 4, x, w, &st.error, Style::Error);
     }

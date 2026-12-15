@@ -8,7 +8,7 @@ mod style;
 pub use line::{Glyph, text};
 use line::{HistoryLine, Row};
 use std::{borrow::Cow, collections::VecDeque, sync::Arc};
-pub(crate) use style::{BOLD, DIM, HIDDEN, ITALIC, STRIKE, TRUE};
+pub(crate) use style::{BOLD, CURL, DIM, HIDDEN, ITALIC, STRIKE, TRUE};
 pub use style::{Paint, REVERSE, UNDERLINE};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

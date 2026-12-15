@@ -286,7 +286,10 @@ else:
         self.exit()
 
     def test_auto_theme_reply(self):
-        s=self.start()
+        # The current gutter number is yellow on dark backgrounds
+        # and bold blue on light. Footer keycaps use explicit colours.
+        s=self.start("--line-numbers")
+        self.assertIn(b"\x1b[0;93m",s.received)
         self.assertIn(b"\x1b]11;?",s.received)
         count=len(s.received)
         self.send(b"\x1b]11;rgb:ffff/ffff/ffff\x1b\\")

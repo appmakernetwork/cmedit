@@ -122,6 +122,7 @@ main = do
     ["definition"] -> mapM_ (putStrLn . declaration) (lines input)
     ["quick"] -> void (foldM quickStep blankPicker (lines input))
     ["syntax-styles"] -> mapM_ putStrLn tokenStyles
+    ["ui-styles"] -> mapM_ putStrLn uiStyles
     ["syntax"] -> void (foldM syntaxStep S.initialState (lines input))
     ["formula",sheet,lookupSheet] -> formula sheet lookupSheet
     ["retouch"] -> mapM_ (putStrLn . retouch) (lines input)
@@ -178,20 +179,42 @@ quickStep picker (op:body) = do
 
 -- Each row contains the logical foreground and flags, before remapping
 -- default colours onto a theme's page.
+themeList :: [Render.Theme]
+themeList = [Render.defaultTheme,Render.lightTheme,Render.cherryBlossomTheme,
+             Render.flashbangTheme,Render.midnightTheme,Render.graphiteTheme]
+
+color :: Color -> Int
+color (ColorRGB r g b) = 16777216 + fromIntegral r * 65536 + fromIntegral g * 256 + fromIntegral b
+color (Color256 n) = fromIntegral n + 1
+color c = length (takeWhile (/=c) [Default,Black,Red,Green,Yellow,Blue,Magenta,Cyan,White,
+          BrightBlack,BrightRed,BrightGreen,BrightYellow,BrightBlue,BrightMagenta,BrightCyan,BrightWhite])
+
+uiStyles :: [String]
+uiStyles =
+  [ unwords (map show (color fg : color bg : map (fromEnum . (`hasAttr` flags)) attrs))
+  | th <- themeList
+  , get <- [Render.thText,Render.thGutter,Render.thGutterCur,Render.thMenuBar,
+            Render.thMenuActive,Render.thMenuItem,Render.thMenuSel,Render.thMenuAccel,
+            Render.thStatus,Render.thStatusKey,Render.thHint,Render.thHintKey,
+            Render.thSelection,Render.thDialog,Render.thDialogTitle,Render.thField,
+            Render.thFieldFocus,Render.thButton,Render.thButtonFocus,Render.thWhitespace,
+            Render.thFindMatch,Render.thBracket,Render.thScrollbar,
+            diagnostic Render.thDiagErr,diagnostic Render.thDiagWarn,diagnostic Render.thDiagInfo,
+            Render.thGutterDiag,Render.thDialogDim]
+  , let Style fg bg flags = get th ]
+  where
+    diagnostic get th = Style (get th) Default attrNone
+    attrs = [attrBold,attrDim,attrItalic,attrUnderline,attrReverse,attrStrike,attrUndercurl]
+
 tokenStyles :: [String]
 tokenStyles =
     [ unwords (map show [color fg,bold,italic,underline])
-    | theme <- [Render.defaultTheme,Render.lightTheme,Render.cherryBlossomTheme,
-                Render.flashbangTheme,Render.midnightTheme,Render.graphiteTheme]
+    | theme <- themeList
     , tok <- [S.TkText,S.TkKeyword,S.TkType,S.TkString,S.TkComment,S.TkNumber,S.TkFunction,
               S.TkBuiltin,S.TkDecorator,S.TkTag,S.TkAttr,S.TkHeading,S.TkEmph,S.TkStrong,
               S.TkCode,S.TkLink,S.TkPunct,S.TkProperty]
     , let Style fg _ flags = Render.thTokens theme tok
           [bold,italic,underline] = map (fromEnum . (`hasAttr` flags)) [attrBold,attrItalic,attrUnderline] ]
-  where
-    color (ColorRGB r g b) = 16777216 + fromIntegral r * 65536 + fromIntegral g * 256 + fromIntegral b
-    color c = length (takeWhile (/=c) [Default,Black,Red,Green,Yellow,Blue,Magenta,Cyan,White,
-            BrightBlack,BrightRed,BrightGreen,BrightYellow,BrightBlue,BrightMagenta,BrightCyan,BrightWhite])
 
 -- Compare the end of each token run in character coordinates as well as
 -- the complete carry state, including the depth of a nested comment.

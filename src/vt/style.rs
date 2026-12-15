@@ -11,7 +11,7 @@ const BLINK: u16 = 16;
 pub const REVERSE: u16 = 32;
 pub const HIDDEN: u16 = 64;
 pub const STRIKE: u16 = 128;
-const CURL: u16 = 256;
+pub(crate) const CURL: u16 = 256;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Paint {
