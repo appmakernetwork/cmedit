@@ -55,6 +55,8 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
 };
+#[cfg(test)]
+pub(crate) use walk::original_picker;
 
 pub fn config_path() -> Option<PathBuf> {
     env::var_os("XDG_CONFIG_HOME")

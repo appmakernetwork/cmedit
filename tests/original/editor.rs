@@ -311,6 +311,8 @@ pub(super) fn run(t: &mut Checks) {
     lifecycle(t);
     regressions(t);
     quit(t);
+    history(t);
+    complete(t);
 }
 
 fn regressions(t: &mut Checks) {
@@ -458,4 +460,113 @@ fn quit(t: &mut Checks) {
             .iter()
             .any(|f| matches!(f, Effect::Batch(_))),
     );
+}
+
+fn history(t: &mut Checks) {
+    use crate::input::Nav;
+    let nav = |n| Key::Nav(n, Mods::default());
+    let past = || {
+        let mut e = editor("alpha beta gamma");
+        for s in ["alpha", "beta"] {
+            e.update(Key::Ctrl('f'));
+            keys(&mut e, s.chars().map(Key::Char));
+            e.update(Key::Enter);
+        }
+        e.update(Key::Ctrl('f'));
+        e
+    };
+    let mut e = past();
+    t.eq(
+        3545,
+        e.search
+            .find_history
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["beta", "alpha"],
+    );
+    for (i, (n, s)) in [
+        (Nav::Up, "beta"),
+        (Nav::Up, "alpha"),
+        (Nav::Down, "beta"),
+        (Nav::Down, "beta"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        e.update(nav(n));
+        t.eq(3546 + i, value(&e), s)
+    }
+    t.ok(3550, e.search.recall.is_none());
+    let mut e = editor("alpha beta gamma");
+    keys(&mut e, [Key::Ctrl('g'), nav(Nav::Up)]);
+    t.eq(3551, e.dialog.as_ref().map(|d| d.focus), Some(2));
+    let mut e = past();
+    e.update(Key::Char('x'));
+    t.eq(3553, value(&e), "x");
+    let mut e = past();
+    keys(&mut e, [nav(Nav::Left), Key::Char('x')]);
+    t.eq(3554, value(&e), "betxa");
+}
+fn complete(t: &mut Checks) {
+    use crate::input::Nav;
+    let start = |s: &str, c| {
+        let mut e = editor(s);
+        e.doc_mut().cursor = Pos::new(1, c);
+        e
+    };
+    let open = || {
+        let mut e = start("banana band bandit\nba", 2);
+        e.update(Key::Ctrl(' '));
+        e
+    };
+    let mut e = open();
+    let items = |e: &Editor| e.completion.as_ref().map(|c| c.words.clone());
+    t.eq(
+        3555,
+        items(&e).unwrap_or_default(),
+        ["banana", "band", "bandit"],
+    );
+    let line = |e: &Editor| e.doc().buffer.line(1).to_string();
+    t.eq(
+        3556,
+        e.completion
+            .as_ref()
+            .map(|c| {
+                line(&e)
+                    .chars()
+                    .skip(c.start.col)
+                    .take(c.prefix)
+                    .collect::<String>()
+            })
+            .as_deref(),
+        Some("ba"),
+    );
+    keys(&mut e, [Key::Nav(Nav::Down, Mods::default()), Key::Enter]);
+    t.eq(3557, line(&e), "band");
+    t.ok(3558, e.completion.is_none());
+    e.update(Key::Ctrl('z'));
+    t.eq(3559, line(&e), "ba");
+    let mut e = open();
+    keys(&mut e, "nd".chars().map(Key::Char));
+    t.eq(3560, items(&e).unwrap_or_default(), ["bandit"]);
+    e.update(Key::Tab);
+    t.eq(3561, line(&e), "bandit");
+    let mut e = start("banana band\nbana", 4);
+    e.update(Key::Ctrl(' '));
+    t.eq(3562, line(&e), "banana");
+    t.ok(3563, e.completion.is_none());
+    let mut e = open();
+    e.update(Key::Esc);
+    t.ok(3564, e.completion.is_none());
+    t.eq(3565, line(&e), "ba");
+    let mut e = start("banana band bandit\nba", 2);
+    e.doc_mut().path = Some("/w/main.py".into());
+    load(&mut e, "/w/lib.py", "bana");
+    e.doc_mut().cursor = Pos::new(0, 4);
+    e.update(Key::Ctrl(' '));
+    t.eq(3566, e.doc().buffer.line(0).as_ref(), "banana");
+    let mut e = start("zz\nqq", 2);
+    e.update(Key::Ctrl(' '));
+    t.ok(3567, e.status.contains("No completions"));
 }

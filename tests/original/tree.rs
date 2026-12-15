@@ -298,7 +298,8 @@ pub(super) fn run(t: &mut Checks) {
         265,
         e.update(Key::Focus(true)).is_empty() && e.explorer.focused && tree(&e).selected == sel,
     );
-    type_ahead(t)
+    type_ahead(t);
+    files(t);
 }
 fn type_ahead(t: &mut Checks) {
     let items = ["alpha", "beta", "apple", "cherry", "avocado", "berry"].map(|name| Entry {
@@ -326,4 +327,165 @@ fn type_ahead(t: &mut Checks) {
     tree.selected = 2;
     tree.type_ahead('z');
     t.eq(2979, tree.selected, 2)
+}
+
+fn files(t: &mut Checks) {
+    use super::editor::keys;
+    let start = || {
+        let mut e = editor("");
+        e.listed(
+            Explorer,
+            "/w".into(),
+            vec![
+                Entry {
+                    path: "/w/adir".into(),
+                    dir: true,
+                },
+                Entry {
+                    path: "/w/file.txt".into(),
+                    dir: false,
+                },
+            ],
+            true,
+        );
+        e
+    };
+    for (id, k) in [
+        (3525, Key::Function(10, Mods::default())),
+        (3526, Key::Ctrl('p')),
+    ] {
+        let mut e = start();
+        keys(&mut e, [k, Key::Esc]);
+        t.ok(
+            id,
+            e.menu.is_none() && e.picker.is_none() && e.explorer.focused,
+        )
+    }
+    let new = || {
+        let mut e = start();
+        e.update(nav(Nav::Insert));
+        e
+    };
+    let mut e = new();
+    t.ok(
+        3527,
+        e.dialog
+            .as_ref()
+            .is_some_and(|d| matches!(d.kind, Kind::NewPath(_))),
+    );
+    t.ok(
+        3528,
+        e.dialog
+            .as_ref()
+            .is_some_and(|d| d.message.contains("/w/adir")),
+    );
+    keys(&mut e, "notes.md".chars().map(Key::Char));
+    t.ok(
+        3529,
+        e.update(Key::Enter)
+            .contains(&Effect::FileOp(Operation::New(
+                "/w/adir/notes.md".into(),
+                false,
+            ))),
+    );
+    t.ok(3530, e.explorer.focused && e.dialog.is_none());
+    let mut e = new();
+    keys(&mut e, "sub/".chars().map(Key::Char));
+    t.ok(
+        3531,
+        e.update(Key::Enter)
+            .contains(&Effect::FileOp(Operation::New("/w/adir/sub".into(), true))),
+    );
+    let prompt = |key| {
+        let mut e = start();
+        keys(&mut e, [nav(Nav::Down), key]);
+        e
+    };
+    let rename = || prompt(Key::Function(2, Mods::default()));
+    let mut e = rename();
+    t.ok(
+        3532,
+        e.dialog
+            .as_ref()
+            .is_some_and(|d| matches!(d.kind, Kind::RenamePath(_))),
+    );
+    t.eq(
+        3533,
+        e.dialog.as_ref().map(|d| d.value(0)),
+        Some("file.txt"),
+    );
+    e.update(Key::Char('2'));
+    t.ok(
+        3534,
+        e.update(Key::Enter)
+            .contains(&Effect::FileOp(Operation::Rename(
+                "/w/file.txt".into(),
+                "/w/file.txt2".into(),
+            ))),
+    );
+    t.ok(
+        3535,
+        !rename()
+            .update(Key::Enter)
+            .iter()
+            .any(|f| matches!(f, Effect::FileOp(Operation::Rename(..)))),
+    );
+    let del = || prompt(nav(Nav::Delete));
+    let mut e = del();
+    t.ok(
+        3536,
+        e.dialog
+            .as_ref()
+            .is_some_and(|d| matches!(d.kind, Kind::DeletePath(_))),
+    );
+    t.eq(3537, e.dialog.as_ref().map(|d| d.focus), Some(1));
+    t.ok(
+        3538,
+        !e.update(Key::Enter)
+            .iter()
+            .any(|f| matches!(f, Effect::FileOp(Operation::Delete(_)))),
+    );
+    let mut e = del();
+    e.update(Key::Tab);
+    t.ok(
+        3539,
+        e.update(Key::Enter)
+            .contains(&Effect::FileOp(Operation::Delete("/w/file.txt".into()))),
+    );
+    let mut e = del();
+    t.ok(3540, e.update(Key::Esc).is_empty());
+    t.ok(3541, e.explorer.focused && e.dialog.is_none());
+    let mut e = editor(&"line\n".repeat(100));
+    e.doc_mut().path = Some("/w/adir/deep/a.hs".into());
+    e.doc_mut().cursor = crate::buffer::Pos::start(1);
+    e.recents = ["/w/adir/deep/a.hs".into(), "/w/other".into()].into();
+    e.update(Key::Nav(
+        Nav::End,
+        Mods {
+            ctrl: true,
+            ..Default::default()
+        },
+    ));
+    e.file_op_done(
+        Operation::Rename("/w/adir".into(), "/w/bdir".into()),
+        "/w/bdir".into(),
+    );
+    let path = Path::new("/w/bdir/deep/a.hs");
+    t.eq(3542, e.doc().path.as_deref(), Some(path));
+    t.eq(
+        3543,
+        e.recents.iter().map(|p| p.as_path()).collect::<Vec<_>>(),
+        [path, Path::new("/w/other")],
+    );
+    e.update(Key::Nav(
+        Nav::Left,
+        Mods {
+            alt: true,
+            ..Default::default()
+        },
+    ));
+    t.ok(
+        3544,
+        e.doc().path.as_deref() == Some(path) && e.doc().cursor.line == 1,
+    );
 }

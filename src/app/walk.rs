@@ -120,3 +120,7 @@ impl Walk {
         changed
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/picker.rs"]
+pub(crate) mod original_picker;

@@ -28,6 +28,8 @@ mod mouse;
 pub use mouse::PasteTarget;
 mod naming;
 mod navigation;
+#[cfg(test)]
+pub(crate) use navigation::original_navigation;
 mod pager;
 mod pages;
 mod photo;

@@ -92,6 +92,8 @@ id	reason	observed
 3313	After dropping the unsolicited full-size result Rust still accepts the requested 1/2.	expected 1, saw 2
 3314	Since the full-size result was discarded, further zoom can still request it.	expected None, saw Some(1)
 3316	Rust ignores the second unsolicited refinement while 1/2 already covers this view.	expected 2, saw 1
+3513	Go To records a two-line move as a navigation stop.	expected 1, saw 2
+3534	Typing replaces the selected filename. Haskell starts with the caret at the end.	expected true, saw false
 5491	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
 5493	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
 5496	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)

@@ -361,11 +361,15 @@ impl Editor {
             return vec![];
         };
         if action == New {
+            let target = tree.directory();
             self.dialog = Some(
                 Dialog::new(
-                    Kind::NewPath(tree.directory()),
+                    Kind::NewPath(target.clone()),
                     "New File or Folder",
-                    "End the name with / for a folder.",
+                    &format!(
+                        "In {} — end the name with / for a folder.",
+                        target.display()
+                    ),
                     &["Create", "Cancel"],
                 )
                 .field("Name:", ""),
@@ -452,6 +456,7 @@ impl Editor {
         }
         let op = match &d.kind {
             Kind::NewPath(parent) => Operation::New(parent.join(name), folder),
+            Kind::RenamePath(path) if path.file_name() == p.file_name() => return vec![],
             Kind::RenamePath(path) => Operation::Rename(path.clone(), path.with_file_name(name)),
             _ => return vec![],
         };

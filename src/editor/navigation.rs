@@ -169,3 +169,7 @@ impl Editor {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/navigation.rs"]
+pub(crate) mod original_navigation;

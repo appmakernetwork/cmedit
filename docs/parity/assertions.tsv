@@ -3478,94 +3478,94 @@ id	source	rust	assertion
 3477	test/Spec.hs	lines	csv exempt from trim
 3478	test/Spec.hs	lines	background trim is an undoable edit
 3479	test/Spec.hs	lines	save-all trims zipper docs
-3480	test/Spec.hs	-	fuzzy: subsequence matches
-3481	test/Spec.hs	-	fuzzy: non-subsequence fails
-3482	test/Spec.hs	-	fuzzy: case-insensitive
-3483	test/Spec.hs	-	fuzzy: basename beats scatter
-3484	test/Spec.hs	-	fuzzy: consecutive beats gaps
-3485	test/Spec.hs	-	fuzzy positions count
-3486	test/Spec.hs	-	empty query: recents lead
-3487	test/Spec.hs	-	query ranks the editor first
-3488	test/Spec.hs	-	late batch merges into ranking
-3489	test/Spec.hs	-	total counts all matches
-3490	test/Spec.hs	-	streamed picker ranking preserves the selected path
-3491	test/Spec.hs	-	prefix narrowing includes candidates outside the first 256
-3492	test/Spec.hs	-	cached scores and highlights match the reference edi
-3493	test/Spec.hs	-	cached scores and highlights match the reference ed
-3494	test/Spec.hs	-	cached scores and highlights match the reference e
-3495	test/Spec.hs	-	cached scores and highlights match the reference a
-3496	test/Spec.hs	-	cached scores and highlights match the reference ab
-3497	test/Spec.hs	-	cached scores and highlights match the reference Σ
-3498	test/Spec.hs	-	cached scores and highlights match the reference B
-3499	test/Spec.hs	-	cached scores and highlights match the reference no
-3500	test/Spec.hs	-	Ctrl+P opens the picker
-3501	test/Spec.hs	-	Ctrl+P requests the walk
-3502	test/Spec.hs	-	closed picker cancels the running walk
-3503	test/Spec.hs	-	a capped picker reports truncation
-3504	test/Spec.hs	-	Enter opens the top match
-3505	test/Spec.hs	-	picker closes on pick
-3506	test/Spec.hs	-	Esc dismisses picker
-3507	test/Spec.hs	-	Ctrl+P toggles closed
-3508	test/Spec.hs	-	goto moved
-3509	test/Spec.hs	-	goto pushed one stop
-3510	test/Spec.hs	-	Alt+Left returns to origin
-3511	test/Spec.hs	-	forward trail recorded
-3512	test/Spec.hs	-	Alt+Right re-visits
-3513	test/Spec.hs	-	near jump not recorded
-3514	test/Spec.hs	-	Ctrl+End pushes a stop
-3515	test/Spec.hs	-	empty back reports
-3516	test/Spec.hs	-	Alt+1 switched to first file
-3517	test/Spec.hs	-	Alt+Left returns across files
-3518	test/Spec.hs	-	cycling and Back restore the selection
-3519	test/Spec.hs	-	last document follows the switch
-3520	test/Spec.hs	-	switcher needs no filesystem walk
-3521	test/Spec.hs	-	switcher Enter opens most recent
-3522	test/Spec.hs	-	Back restores the parked CSV cell
-3523	test/Spec.hs	-	Alt+Left cannot modify a table
-3524	test/Spec.hs	-	Alt+Shift+Left inserts a column
-3525	test/Spec.hs	-	Escape from the menu restores explorer focus
-3526	test/Spec.hs	-	Escape from Quick Open restores explorer focus
-3527	test/Spec.hs	-	new prompt opens
-3528	test/Spec.hs	-	new prompt names the target dir
-3529	test/Spec.hs	-	create emits the effect
-3530	test/Spec.hs	-	create returns to explorer
-3531	test/Spec.hs	-	trailing slash kept for folders
-3532	test/Spec.hs	-	rename prompt opens
-3533	test/Spec.hs	-	rename seeded with the old name
-3534	test/Spec.hs	-	rename emits old -> new
-3535	test/Spec.hs	-	unchanged rename is inert
-3536	test/Spec.hs	-	delete asks
-3537	test/Spec.hs	-	cancel is preselected
-3538	test/Spec.hs	-	enter on the fresh dialog deletes nothing
-3539	test/Spec.hs	-	delete emits the effect
-3540	test/Spec.hs	-	cancel emits nothing
-3541	test/Spec.hs	-	cancel returns to explorer
-3542	test/Spec.hs	-	rename rewrites active path
-3543	test/Spec.hs	-	rename rewrites recents
-3544	test/Spec.hs	-	rename rewrites nav stops
-3545	test/Spec.hs	-	history records searches, newest first
-3546	test/Spec.hs	-	Up recalls newest
-3547	test/Spec.hs	-	Up again recalls older
-3548	test/Spec.hs	-	Down returns newer
-3549	test/Spec.hs	-	Down past newest restores the draft
-3550	test/Spec.hs	-	browse state ends
-3551	test/Spec.hs	-	no-history Up moves focus
+3480	test/Spec.hs	picker	fuzzy: subsequence matches
+3481	test/Spec.hs	picker	fuzzy: non-subsequence fails
+3482	test/Spec.hs	picker	fuzzy: case-insensitive
+3483	test/Spec.hs	picker	fuzzy: basename beats scatter
+3484	test/Spec.hs	picker	fuzzy: consecutive beats gaps
+3485	test/Spec.hs	picker	fuzzy positions count
+3486	test/Spec.hs	picker	empty query: recents lead
+3487	test/Spec.hs	picker	query ranks the editor first
+3488	test/Spec.hs	picker	late batch merges into ranking
+3489	test/Spec.hs	picker	total counts all matches
+3490	test/Spec.hs	picker	streamed picker ranking preserves the selected path
+3491	test/Spec.hs	picker	prefix narrowing includes candidates outside the first 256
+3492	test/Spec.hs	picker	cached scores and highlights match the reference edi
+3493	test/Spec.hs	picker	cached scores and highlights match the reference ed
+3494	test/Spec.hs	picker	cached scores and highlights match the reference e
+3495	test/Spec.hs	picker	cached scores and highlights match the reference a
+3496	test/Spec.hs	picker	cached scores and highlights match the reference ab
+3497	test/Spec.hs	picker	cached scores and highlights match the reference Σ
+3498	test/Spec.hs	picker	cached scores and highlights match the reference B
+3499	test/Spec.hs	picker	cached scores and highlights match the reference no
+3500	test/Spec.hs	picker	Ctrl+P opens the picker
+3501	test/Spec.hs	picker	Ctrl+P requests the walk
+3502	test/Spec.hs	picker	closed picker cancels the running walk
+3503	test/Spec.hs	picker	a capped picker reports truncation
+3504	test/Spec.hs	picker	Enter opens the top match
+3505	test/Spec.hs	picker	picker closes on pick
+3506	test/Spec.hs	picker	Esc dismisses picker
+3507	test/Spec.hs	picker	Ctrl+P toggles closed
+3508	test/Spec.hs	navigation	goto moved
+3509	test/Spec.hs	navigation	goto pushed one stop
+3510	test/Spec.hs	navigation	Alt+Left returns to origin
+3511	test/Spec.hs	navigation	forward trail recorded
+3512	test/Spec.hs	navigation	Alt+Right re-visits
+3513	test/Spec.hs	navigation	near jump not recorded
+3514	test/Spec.hs	navigation	Ctrl+End pushes a stop
+3515	test/Spec.hs	navigation	empty back reports
+3516	test/Spec.hs	navigation	Alt+1 switched to first file
+3517	test/Spec.hs	navigation	Alt+Left returns across files
+3518	test/Spec.hs	navigation	cycling and Back restore the selection
+3519	test/Spec.hs	navigation	last document follows the switch
+3520	test/Spec.hs	navigation	switcher needs no filesystem walk
+3521	test/Spec.hs	navigation	switcher Enter opens most recent
+3522	test/Spec.hs	navigation	Back restores the parked CSV cell
+3523	test/Spec.hs	navigation	Alt+Left cannot modify a table
+3524	test/Spec.hs	navigation	Alt+Shift+Left inserts a column
+3525	test/Spec.hs	tree	Escape from the menu restores explorer focus
+3526	test/Spec.hs	tree	Escape from Quick Open restores explorer focus
+3527	test/Spec.hs	tree	new prompt opens
+3528	test/Spec.hs	tree	new prompt names the target dir
+3529	test/Spec.hs	tree	create emits the effect
+3530	test/Spec.hs	tree	create returns to explorer
+3531	test/Spec.hs	tree	trailing slash kept for folders
+3532	test/Spec.hs	tree	rename prompt opens
+3533	test/Spec.hs	tree	rename seeded with the old name
+3534	test/Spec.hs	tree	rename emits old -> new
+3535	test/Spec.hs	tree	unchanged rename is inert
+3536	test/Spec.hs	tree	delete asks
+3537	test/Spec.hs	tree	cancel is preselected
+3538	test/Spec.hs	tree	enter on the fresh dialog deletes nothing
+3539	test/Spec.hs	tree	delete emits the effect
+3540	test/Spec.hs	tree	cancel emits nothing
+3541	test/Spec.hs	tree	cancel returns to explorer
+3542	test/Spec.hs	tree	rename rewrites active path
+3543	test/Spec.hs	tree	rename rewrites recents
+3544	test/Spec.hs	tree	rename rewrites nav stops
+3545	test/Spec.hs	editor	history records searches, newest first
+3546	test/Spec.hs	editor	Up recalls newest
+3547	test/Spec.hs	editor	Up again recalls older
+3548	test/Spec.hs	editor	Down returns newer
+3549	test/Spec.hs	editor	Down past newest restores the draft
+3550	test/Spec.hs	editor	browse state ends
+3551	test/Spec.hs	editor	no-history Up moves focus
 3552	test/Spec.hs	-	history file round-trip
-3553	test/Spec.hs	-	typing replaces a seeded term
-3554	test/Spec.hs	-	after an arrow, typing edits in place
-3555	test/Spec.hs	-	candidates nearest-first, deduped
-3556	test/Spec.hs	-	prefix captured
-3557	test/Spec.hs	-	accept replaces the prefix
-3558	test/Spec.hs	-	popup closes on accept
-3559	test/Spec.hs	-	completion is undoable
-3560	test/Spec.hs	-	typing narrows the list
-3561	test/Spec.hs	-	Tab accepts the survivor
-3562	test/Spec.hs	-	single candidate inserts directly
-3563	test/Spec.hs	-	no popup for a single candidate
-3564	test/Spec.hs	-	Esc dismisses
-3565	test/Spec.hs	-	Esc leaves the text alone
-3566	test/Spec.hs	-	other open buffers contribute words
-3567	test/Spec.hs	-	no-completions status
+3553	test/Spec.hs	editor	typing replaces a seeded term
+3554	test/Spec.hs	editor	after an arrow, typing edits in place
+3555	test/Spec.hs	editor	candidates nearest-first, deduped
+3556	test/Spec.hs	editor	prefix captured
+3557	test/Spec.hs	editor	accept replaces the prefix
+3558	test/Spec.hs	editor	popup closes on accept
+3559	test/Spec.hs	editor	completion is undoable
+3560	test/Spec.hs	editor	typing narrows the list
+3561	test/Spec.hs	editor	Tab accepts the survivor
+3562	test/Spec.hs	editor	single candidate inserts directly
+3563	test/Spec.hs	editor	no popup for a single candidate
+3564	test/Spec.hs	editor	Esc dismisses
+3565	test/Spec.hs	editor	Esc leaves the text alone
+3566	test/Spec.hs	editor	other open buffers contribute words
+3567	test/Spec.hs	editor	no-completions status
 3568	test/Spec.hs	-	config theme=light
 3569	test/Spec.hs	-	config theme parse clean
 3570	test/Spec.hs	-	freeze-header defaults on
