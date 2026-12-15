@@ -6,6 +6,7 @@ import csv
 import os
 import random
 import subprocess
+import sys
 
 KEYS = {
     "enter": "\r", "newline": "\x1b[13;2u", "esc": "\x1b", "tab": "\t",
@@ -39,6 +40,9 @@ CASES = [
     (SAMPLE, ["down", "right", "sort", "sort", "undo", "redo", "sort",
               "ctrl-end", "tab", "ctrl-home", "backtab"]),
     ('"redundant",B,""\n1,"X,Y","ab""cd"', ["extend-end", "copy", "esc", "p:hello"]),
+    ('"🙂",""\n"x\ny","B"', ["x", "tab", "界", "backtab", "🙂", "tab", "delete", "undo", "redo"]),
+    ('""', ["before", "delrow", "undo", "redo"]),
+    ('"a"\t"b"\n"c"\t"d"', ["p:x\ty\nz\tw", "p:a\tb\nc\td", "undo", "redo"]),
     ("α\tβ\tγ\n\tλ", ["ctrl-end", "above", "before", "below", "delrow", "delcol",
                      "p:1\t2\n3\t4", "ctrl-home", "extend-end", "copy"]),
     ("a", ["above", "below", "after", "before", "ctrl-end", "x", "enter", "delrow",
@@ -127,19 +131,13 @@ def corpus(n):
         yield random_case(rng)
 
 
-def source_difference(action, a, b, previous, current, original, sep):
+def source_difference(action, a, b, previous, current):
     """Classify only independently verified preservation differences.
 
     Stop that session at the first such difference. Later states after
     different inputs are not counted as matches or as new failures.
     """
     fields = mismatches(a,b)
-    if fields == ["dirty"] and a.split()[5] == "0" and b.split()[5] == "1":
-        def rows(text):
-            # A blank physical record denotes one empty field.
-            return [row or [""] for row in csv.reader(StringIO(text + "\n"), delimiter=sep)]
-        if current != original and rows(original) == rows(current):
-            return "different CSV spelling"
     if action not in ("backspace", "esc", "undo") or fields not in (["cells"], ["dirty","cells"]):
         return None
     if current not in previous:
@@ -182,7 +180,7 @@ def main():
                     matched += 1
                     continue
                 key = actions[step-1] if step else "open"
-                reason = source_difference(key, a, b, source[offset:i], source[i], text, sep)
+                reason = source_difference(key, a, b, source[offset:i], source[i])
                 if reason:
                     preserved[reason] += 1
                     if not opts.strict:

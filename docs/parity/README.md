@@ -471,14 +471,19 @@ It drives real key decoders and the clipboard callback. Each state includes
 the cell cursor, selection anchor, editing position, dirty flag, undo and
 redo depth, copied data, widths, row heights and all field values.
 
-With seed 261213, 3,758 of 4,023 sessions matched throughout. There were
-86,441 matching states. In 252 sessions Haskell added trailing empty
-fields where the Rust port restored the previous short row. In 13 sessions
-the fields matched but CSV spelling changed, so Rust kept the file dirty.
-The replay checks these differences separately against previous bytes
-or Python's CSV reader and stops comparing that session at the first
-difference. Pass `--strict` to fail on those as well. The first failing
-sequence is written to `target/table-divergence.keys`.
+With seed 261213, 3,774 of 4,026 sessions matched throughout. There were
+86,666 matching states. In 252 sessions Haskell added trailing empty
+fields when cancelling or undoing an edit in a missing cell. Rust keeps
+the original short row. The replay checks that the previous bytes were
+restored and that the only extra fields were empty. It stops counting
+that session at the first difference. Pass `--strict` to fail on those
+as well. The first failing sequence goes to `target/table-divergence.keys`.
+
+Returning to the saved values now restores optional quotes, including on
+rows after a multiline field. A changed dirty flag on its own fails the
+comparison. The spelling baseline shares the saved rope and only needs a
+line offset array for quoted tables with embedded newlines. Save All uses
+the positions at dispatch even if editing continues during the write.
 
 The soak driver now sends the table operations through the editor so it
 exercises the same history checkpoints and error handling as interactive

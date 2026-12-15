@@ -14,6 +14,7 @@ pub struct SaveTask {
     pub baseline: Option<Stamp>,
     pub format: Format,
     pub buffer: Buffer,
+    spelling: Option<crate::csv::Spelling>,
 }
 
 pub type SaveResults = Vec<(SaveTask, Result<Stamp, String>)>;
@@ -36,6 +37,7 @@ impl Editor {
                 baseline: d.stamp,
                 format: d.format,
                 buffer: d.buffer.clone(),
+                spelling: d.table.as_ref().and_then(|t| t.save_spelling(&d.buffer)),
             });
         }
         if tasks.is_empty() {
@@ -63,7 +65,7 @@ impl Editor {
                         .iter_mut()
                         .find(|d| d.id == task.id && d.path.as_ref() == Some(&task.path))
                     {
-                        d.saved_snapshot(task.buffer, task.format, stamp);
+                        d.saved_snapshot(task.buffer, task.format, stamp, task.spelling);
                         newer |= d.modified();
                     }
                 }

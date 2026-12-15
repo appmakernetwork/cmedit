@@ -138,6 +138,9 @@ pub struct Document {
     pub buffer: Buffer,
     pub folder: Option<Box<crate::folder::Folder>>,
     pub table: Option<crate::csv::Table>,
+    // Retain the spelling baseline across a round trip through source view.
+    // A deliberate text edit establishes new spellings on the next Alt+T.
+    source_quotes: Option<Box<crate::csv::Spelling>>,
     pub picture: Option<Box<crate::picture::Picture>>,
     pub vector: Option<Box<crate::vector::view::View>>,
     pub image_drag: Option<(crate::vector::Point, crate::vector::Point)>,
@@ -191,6 +194,7 @@ impl Document {
             saved: buffer.clone(),
             folder: None,
             table: None,
+            source_quotes: None,
             image_drag: None,
             image: None,
             animation: None,
@@ -235,8 +239,12 @@ impl Document {
             || self.buffer != self.saved
     }
     pub fn mark_saved(&mut self) {
+        self.source_quotes = None;
         self.recovered = false;
         self.from_snapshot = false;
+        if let Some(t) = &mut self.table {
+            t.spelling = t.save_spelling(&self.buffer);
+        }
         self.saved = self.buffer.clone();
         self.saved_format = self.format;
         self.last = Edit::None;
@@ -255,6 +263,7 @@ impl Document {
         }
     }
     pub fn begin(&mut self, kind: Edit) {
+        self.source_quotes = None;
         self.commit_table_edit();
         if kind != self.last || !matches!(kind, Edit::Type | Edit::Delete | Edit::MoveLine) {
             let s = self.snapshot();
@@ -272,6 +281,7 @@ impl Document {
             self.undo.pop_back()
         };
         let Some(s) = change else { return false };
+        self.source_quotes = None;
         let mut now = self.snapshot();
         now.cell_row = s.cell_row;
         if let Some(format) = s.reload {
@@ -296,6 +306,12 @@ impl Document {
                 self.table = Some(t);
             } else {
                 let _ = self.open_table();
+                if s.cell.is_some()
+                    && s.reload.is_none()
+                    && let Some(next) = &mut self.table
+                {
+                    next.spelling = t.spelling.take();
+                }
             }
             if let Some(table) = &mut self.table {
                 if s.cell.is_some() {
@@ -854,6 +870,7 @@ impl Document {
         self.undo.back_mut().unwrap().reload = Some(self.format);
         self.buffer = d.buffer;
         self.format = d.format;
+        let table = self.table.take().is_some();
         self.mark_saved();
         self.cursor = if follow {
             self.buffer.end()
@@ -861,7 +878,7 @@ impl Document {
             self.buffer.clamp(self.cursor)
         };
         self.anchor = None;
-        if self.table.take().is_some() {
+        if table {
             let _ = self.open_table();
         }
     }
@@ -882,6 +899,14 @@ impl Document {
 }
 
 impl Document {
+    pub(crate) fn close_table(&mut self) {
+        self.commit_table_edit();
+        if let Some(t) = self.table.take() {
+            self.cursor = t.text_position(&self.buffer);
+            self.source_quotes = t.spelling.map(Box::new);
+        }
+    }
+
     pub fn open_table(&mut self) -> Result<(), &'static str> {
         let sep = self
             .path
@@ -890,6 +915,9 @@ impl Document {
             .and_then(crate::csv::delimiter)
             .ok_or("Table view requires a CSV or TSV file")?;
         let mut table = crate::csv::Table::build(&self.buffer, sep)?;
+        if let Some(spelling) = self.source_quotes.take() {
+            table.spelling = Some(*spelling);
+        }
         table.goto_text(&self.buffer, self.cursor);
         self.cursor = table.text_position(&self.buffer);
         self.anchor = None;
@@ -950,7 +978,17 @@ impl Document {
 }
 
 impl Document {
-    pub fn saved_snapshot(&mut self, buffer: Buffer, format: Format, stamp: Stamp) {
+    pub(crate) fn saved_snapshot(
+        &mut self,
+        buffer: Buffer,
+        format: Format,
+        stamp: Stamp,
+        spelling: Option<crate::csv::Spelling>,
+    ) {
+        self.source_quotes = None;
+        if let Some(t) = &mut self.table {
+            t.spelling = spelling;
+        }
         self.saved = buffer;
         self.saved_format = format;
         self.stamp = Some(stamp);

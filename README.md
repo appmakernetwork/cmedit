@@ -194,7 +194,9 @@ Alt+Up/Down inserts a row, Ctrl+Delete removes one and Alt+S sorts by the
 current column. Quoted commas, doubled quotes, embedded newlines and ragged
 rows are supported. Cell edits immediately update the underlying text.
 Enter or Tab groups a cell edit into one undo step. Escape restores the
-original field and row length, keeping redo history. Sorting recognises
+original field and row length, keeping redo history. Restoring the saved
+values of a row also restores its optional quotes. Editing the source
+directly still lets you change the quoting deliberately. Sorting recognises
 dates, times, amounts, percentages and grouped numbers when all non-empty
 values agree on a format. Empty cells stay last in either direction.
 Drag the header borders to change column widths and the gutter `+` to

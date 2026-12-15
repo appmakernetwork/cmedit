@@ -356,6 +356,115 @@ fn rectangular_paste_preserves_the_selection_and_missing_clipboard_fields() {
 }
 
 #[test]
+fn returning_to_the_saved_grid_restores_optional_quotes_and_history() {
+    let initial = "\"🙂\",\"\",b,\"1,2\",\"a\"\"b\"\n\"one\ntwo\",\"α\",c";
+    let mut e = editor("quotes.csv", initial);
+    keys(&mut e, "x\tλ\t");
+    assert!(e.doc().modified());
+    keys(&mut e, "\x1b[H🙂\t\x1b[3~");
+    assert_eq!(e.doc().buffer.text(), initial);
+    assert!(!e.doc().modified());
+    keys(&mut e, "\x1a");
+    assert!(e.doc().modified());
+    keys(&mut e, "\x19");
+    assert_eq!(e.doc().buffer.text(), initial);
+    assert!(!e.doc().modified());
+    e.doc_mut().format.bom = true;
+    assert!(e.doc().modified());
+    let mut encoded = vec![];
+    cmedit_rs::file::encode(e.doc(), &mut encoded).unwrap();
+    assert_eq!(encoded, format!("\u{feff}{initial}\n").as_bytes());
+}
+
+#[test]
+fn cycling_views_keeps_quotes_but_respects_deliberate_source_edits() {
+    let mut e = editor("toggle.csv", "\"a\",b");
+    keys(&mut e, "Z\x1bt\x1bta\r");
+    assert_eq!(e.doc().buffer.text(), "\"a\",b");
+    assert!(!e.doc().modified());
+    keys(&mut e, "\x1bt\x1b[H\x1b[3~\x1b[C\x1b[3~\x1b[H\x1bt");
+    assert_eq!(e.doc().buffer.text(), "a,b");
+    keys(&mut e, "Z\ra\r");
+    assert_eq!(e.doc().buffer.text(), "a,b");
+    assert!(e.doc().modified());
+}
+
+#[test]
+fn saved_quote_positions_are_independent_of_live_line_counts_and_row_sizes() {
+    let initial = "\"a\",\"one\ntwo\"\n\"b\",,\"c\"\n\"d\"\n\"e\",end";
+    let mut b = Buffer::new(initial);
+    let mut t = Table::build(&b, ',').unwrap();
+    for (row, col, val) in [
+        (0, 1, "long\nnew\nrow"),
+        (2, 0, "short"),
+        (3, 0, "z"),
+        (2, 0, "d"),
+        (3, 0, "e"),
+        (0, 1, "one\ntwo"),
+    ] {
+        t.set(&mut b, Cell::new(row, col), val).unwrap();
+    }
+    assert_eq!(b.text(), initial);
+    t.current = Cell::new(1, 0);
+    t.paste(&mut b, "x,y,z\nw").unwrap();
+    assert_ne!(b.text(), initial);
+    t.paste(&mut b, "b,,c\nd").unwrap();
+    assert_eq!(b.text(), initial);
+    t.set(&mut b, Cell::new(2, 1), "").unwrap();
+    assert_eq!(t.row_len(2), 2);
+    assert_eq!(t.row_text(&b, 2), "\"d\",");
+    t.set(&mut b, Cell::new(0, 1), "one").unwrap();
+    assert_eq!(t.first_line(1), 1);
+    assert_eq!(t.value(&b, Cell::new(0, 1)), "one");
+}
+
+#[test]
+fn asynchronous_save_uses_the_quotes_and_multiline_rows_of_its_snapshot() {
+    use cmedit_rs::{document::Stamp, editor::Effect};
+    let mut e = editor("saving.tsv", "\"1\n2\"\ts\n\"A\"\t\"B\"");
+    keys(&mut e, "T\x1b[13;2uV\x1b[13;2uZ\r");
+    let saved = e.doc().buffer.text().into_owned();
+    let Effect::Batch(tasks) = e.save_all(false).pop().unwrap() else {
+        panic!()
+    };
+    keys(&mut e, "X\r\x1b[1;5HQ\r");
+    let stamp = Stamp {
+        modified: std::time::SystemTime::UNIX_EPOCH,
+        len: saved.len() as u64 + 1,
+    };
+    e.batch_done(tasks.into_iter().map(|t| (t, Ok(stamp))).collect());
+    assert!(e.doc().modified());
+    assert_eq!(e.doc().buffer.text(), "Q\ts\nX\t\"B\"");
+    keys(&mut e, "A\r\x1b[1;5HT\x1b[13;2uV\x1b[13;2uZ\r");
+    assert_eq!(e.doc().buffer.text(), saved);
+    assert!(!e.doc().modified());
+    keys(&mut e, "D\r");
+    e.doc_mut().mark_saved();
+    keys(&mut e, "A\r");
+    assert_eq!(e.doc().buffer.text(), "\"T\nV\nZ\"\ts\nA\t\"B\"");
+    assert!(e.doc().modified());
+    keys(&mut e, "D\r");
+    assert!(!e.doc().modified());
+}
+
+#[test]
+fn quotes_are_never_restored_by_ignoring_delimiters_or_unterminated_fields() {
+    for (original, changed, expected) in [
+        ("\"ab\",c", "a", "a,c"),
+        ("\"ab\",c", "cd", "cd,c"),
+        ("\"a,b\",c", "a", "a,c"),
+        ("\"a\",\"open", "a", "a,\"open"),
+        ("\"a\",\"b\"", "\"a\"", "\"\"\"a\"\"\",\"b\""),
+    ] {
+        let mut b = Buffer::new(original);
+        let mut t = Table::build(&b, ',').unwrap();
+        t.set(&mut b, Cell::default(), "different").unwrap();
+        t.set(&mut b, Cell::default(), changed).unwrap();
+        assert_eq!(b.text(), expected, "{original:?}");
+    }
+}
+
+#[test]
 fn cancelling_a_virtual_cell_preserves_exact_source_and_no_redo_side_effects() {
     let mut e = editor("short.csv", "long,header,spans\n\"one\"");
     keys(&mut e, "\x1b[B\x1b[Fz");

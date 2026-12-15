@@ -10,6 +10,7 @@ pub use edit::Structure;
 mod layout;
 mod sheets;
 mod sort;
+mod spelling;
 use crate::{
     buffer::{Buffer, Pos},
     dialog::Field,
@@ -18,6 +19,7 @@ use crate::{
 pub(crate) use layout::Resize;
 pub use layout::{Column, VisibleRow};
 pub(crate) use sheets::Sheets;
+pub(crate) use spelling::Spelling;
 use std::{borrow::Cow, collections::BTreeMap, path::Path};
 
 pub const MAX_FIELDS: usize = 4096;
@@ -98,18 +100,27 @@ pub fn quote(s: &str, sep: char) -> Cow<'_, str> {
 #[derive(Debug, Default)]
 struct Record {
     unclosed: bool,
+    optional_quotes: bool,
     fields: Vec<u32>,
     lines: usize,
     height: usize,
 }
 
 impl Record {
-    fn field(&mut self, s: &str, lo: usize, hi: usize) -> Result<()> {
+    fn field(&mut self, s: &str, lo: usize, hi: usize, sep: char) -> Result<()> {
         if self.fields.len() >= MAX_FIELDS {
             return Err("Too many columns for table view");
         }
         let raw = &s[lo..hi];
         let val = unquote(raw);
+        if !self.optional_quotes
+            && raw.starts_with('"')
+            && raw.ends_with('"')
+            && raw.len() == val.len() + 2
+            && !val.contains([sep, '\n', '"', '\r'])
+        {
+            self.optional_quotes = true;
+        }
         let mut w = 0;
         if val.is_ascii() && !val.contains('\n') {
             w = val.len()
@@ -131,6 +142,7 @@ impl Record {
         }
         let mut rec = Self {
             unclosed: false,
+            optional_quotes: false,
             fields: vec![],
             height: 1,
             lines,
@@ -145,12 +157,12 @@ impl Record {
                 }
                 quoted = !quoted;
             } else if b == sep as u8 && !quoted {
-                rec.field(s, start, i)?;
+                rec.field(s, start, i, sep)?;
                 start = i + 1;
             }
         }
         rec.unclosed = quoted;
-        rec.field(s, start, s.len())?;
+        rec.field(s, start, s.len(), sep)?;
         Ok(rec)
     }
 
@@ -277,6 +289,8 @@ pub struct Table {
     line_index: Vec<usize>,
     counts: Vec<[u32; 33]>,
     cells: usize,
+    quoted_rows: usize,
+    pub(crate) spelling: Option<Spelling>,
 }
 
 impl Table {
@@ -302,9 +316,12 @@ impl Table {
             line_index: vec![],
             counts: vec![],
             cells: 0,
+            quoted_rows: 0,
+            spelling: None,
         };
         records(buf, sep, stop, |_, _, record| {
             t.cells += record.fields.len();
+            t.quoted_rows += usize::from(record.optional_quotes);
             t.counts
                 .resize(t.counts.len().max(record.fields.len()), [0; 33]);
             for (col, hist) in t.counts.iter_mut().enumerate().take(record.fields.len()) {
@@ -325,6 +342,7 @@ impl Table {
                 t.line_index[parent] += t.line_index[i]
             }
         }
+        t.spelling = t.save_spelling(buf);
         Ok(t)
     }
 
@@ -426,6 +444,8 @@ impl Table {
         let prev = std::mem::replace(&mut self.records[row], record);
         let new = &self.records[row];
         self.cells = self.cells - prev.fields.len() + new.fields.len();
+        self.quoted_rows =
+            self.quoted_rows - usize::from(prev.optional_quotes) + usize::from(new.optional_quotes);
         self.counts
             .resize(self.counts.len().max(new.fields.len()), [0; 33]);
         self.widths.resize(self.counts.len(), 3);
@@ -566,6 +586,7 @@ impl Table {
         }
         updated.push_str(&quote(&value, self.sep));
         updated.push_str(&text[b..]);
+        self.restore_spelling(row, &mut updated, 0);
         if updated.len() > MAX_RECORD {
             return Err("Record exceeds 16 MiB table limit");
         }

@@ -134,6 +134,7 @@ impl Table {
             .filter(|a| a.row < table.rows() && a.col < table.cols());
         table.user_heights = std::mem::take(&mut self.user_heights);
         table.user_widths = std::mem::take(&mut self.user_widths);
+        table.spelling = self.spelling.take();
         *self = table;
         *buf = new;
         Ok(())
@@ -185,6 +186,9 @@ impl Table {
                     *buf = copy;
                     return Ok(());
                 }
+                let mut empty = String::new();
+                self.restore_spelling(0, &mut empty, 0);
+                copy = Buffer::new(&empty);
             }
             Col(_) | DeleteCol => {
                 let col = cell.col + usize::from(matches!(action, Col(true)));
@@ -196,6 +200,7 @@ impl Table {
                     if r > 0 {
                         output.push('\n')
                     }
+                    let start = output.len();
                     let raw = self.row_text(buf, r);
                     let mut fields = (0..self.row_len(r))
                         .map(|c| self.raw(&raw, Cell::new(r, c)))
@@ -216,6 +221,7 @@ impl Table {
                         }
                         output.push_str(s);
                     }
+                    self.restore_spelling(r, &mut output, start);
                     if output.len() > 128 * 1024 * 1024 {
                         return Err("Table size limit exceeded");
                     }
@@ -283,6 +289,7 @@ impl Table {
             if j != 0 {
                 text.push('\n')
             }
+            let start = text.len();
             let source = if n > 0 {
                 self.row_text(buf, r)
             } else {
@@ -314,6 +321,10 @@ impl Table {
                 if text.len() > 128 * 1024 * 1024 {
                     return Err("Paste exceeds table limits");
                 }
+            }
+            self.restore_spelling(r, &mut text, start);
+            if text.len() > 128 * 1024 * 1024 {
+                return Err("Paste exceeds table limits");
             }
         }
         let mut next = buf.clone();
@@ -360,6 +371,8 @@ impl Table {
             if r > 0 {
                 out.push('\n')
             }
+            let start = out.len();
+            let before = count;
             let text = self.row_text(buf, r);
             for c in 0..self.row_len(r) {
                 if c > 0 {
@@ -377,6 +390,12 @@ impl Table {
                 } else {
                     out.push_str(raw)
                 }
+                if out.len() > 128 * 1024 * 1024 {
+                    return Err("Replace All exceeds table size limit");
+                }
+            }
+            if count != before {
+                self.restore_spelling(r, &mut out, start);
                 if out.len() > 128 * 1024 * 1024 {
                     return Err("Replace All exceeds table size limit");
                 }

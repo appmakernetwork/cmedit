@@ -777,6 +777,18 @@ else:
         self.exit()
         self.assertEqual(path.read_bytes(),b'name,age\r\n"ab,cd\r\nnext""",5\r\n')
 
+    def test_csv_restoring_saved_values_keeps_quotes_and_drops_dirty_prompt(self):
+        original = b'"heading","notes"\r\n"A","one\r\ntwo"\r\n"B",""\r\n'
+        path = self.start_table(original)
+        self.send(DOWN + DOWN + b"X\tY\t", "Cell B3")
+        self.send(HOME + b"B\t\x1b[3~" + SAVE, "Saved")
+        self.assertEqual(path.read_bytes(), original)
+        # Repeat without saving. Restoring the values should be clean,
+        # so a single Ctrl+Q exits without a confirmation dialog.
+        self.send(HOME + b"X\t" + HOME + b"B\t")
+        self.exit()
+        self.assertEqual(path.read_bytes(), original)
+
     def test_csv_cell_find_typed_sort_and_resize(self):
         path = self.start_table(b'price,description\n$100,"one\ntwo\nthree\nfour\nfive\nsix"\n$9,Paris\n$50,Paris Paris\n')
         s = self.s
