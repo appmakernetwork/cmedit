@@ -3047,44 +3047,44 @@ id	source	rust	assertion
 3046	test/Spec.hs	-	fileMatches not truncated
 3047	test/Spec.hs	-	fileMatches empty term
 3048	test/Spec.hs	-	fileMatches multiline term ignored
-3049	test/Spec.hs	-	py def
-3050	test/Spec.hs	-	py async def
-3051	test/Spec.hs	-	py class
-3052	test/Spec.hs	-	py call is not a def
-3053	test/Spec.hs	-	py prefixed name is not a match
-3054	test/Spec.hs	-	sql create function
-3055	test/Spec.hs	-	sql qualified
-3056	test/Spec.hs	-	sql case-folded name
-3057	test/Spec.hs	-	sql procedure
-3058	test/Spec.hs	-	sql select is not a def
-3059	test/Spec.hs	-	sql drop is not a def
-3060	test/Spec.hs	-	js function
-3061	test/Spec.hs	-	js const arrow
-3062	test/Spec.hs	-	js object key fn
-3063	test/Spec.hs	-	js class method
-3064	test/Spec.hs	-	js class
-3065	test/Spec.hs	-	js call is not a def
-3066	test/Spec.hs	-	js compare is not a def
-3067	test/Spec.hs	-	js keyword stmt is not a def
-3068	test/Spec.hs	-	hs signature
-3069	test/Spec.hs	-	hs equation
-3070	test/Spec.hs	-	hs data
-3071	test/Spec.hs	-	hs use is not a def
-3072	test/Spec.hs	-	sh function
+3049	test/Spec.hs	definitions	py def
+3050	test/Spec.hs	definitions	py async def
+3051	test/Spec.hs	definitions	py class
+3052	test/Spec.hs	definitions	py call is not a def
+3053	test/Spec.hs	definitions	py prefixed name is not a match
+3054	test/Spec.hs	definitions	sql create function
+3055	test/Spec.hs	definitions	sql qualified
+3056	test/Spec.hs	definitions	sql case-folded name
+3057	test/Spec.hs	definitions	sql procedure
+3058	test/Spec.hs	definitions	sql select is not a def
+3059	test/Spec.hs	definitions	sql drop is not a def
+3060	test/Spec.hs	definitions	js function
+3061	test/Spec.hs	definitions	js const arrow
+3062	test/Spec.hs	definitions	js object key fn
+3063	test/Spec.hs	definitions	js class method
+3064	test/Spec.hs	definitions	js class
+3065	test/Spec.hs	definitions	js call is not a def
+3066	test/Spec.hs	definitions	js compare is not a def
+3067	test/Spec.hs	definitions	js keyword stmt is not a def
+3068	test/Spec.hs	definitions	hs signature
+3069	test/Spec.hs	definitions	hs equation
+3070	test/Spec.hs	definitions	hs data
+3071	test/Spec.hs	definitions	hs use is not a def
+3072	test/Spec.hs	definitions	sh function
 3073	test/Spec.hs	search	langOf sql
 3074	test/Spec.hs	search	langOf tsx
 3075	test/Spec.hs	search	langOf none
-3076	test/Spec.hs	-	F12 emits a definition scan
-3077	test/Spec.hs	-	F12 focuses the picker
-3078	test/Spec.hs	-	picker seeded from the open buffer
-3079	test/Spec.hs	-	streamed definition appended
-3080	test/Spec.hs	-	stale-gen definition dropped
-3081	test/Spec.hs	-	defDone clears running
-3082	test/Spec.hs	-	Enter on a closed file emits EffOpen
-3083	test/Spec.hs	-	picker closed after opening
-3084	test/Spec.hs	-	jump target recorded
-3085	test/Spec.hs	-	Esc closes the picker
-3086	test/Spec.hs	-	F12 with no identifier stays in the editor
+3076	test/Spec.hs	definitions	F12 emits a definition scan
+3077	test/Spec.hs	definitions	F12 focuses the picker
+3078	test/Spec.hs	definitions	picker seeded from the open buffer
+3079	test/Spec.hs	definitions	streamed definition appended
+3080	test/Spec.hs	definitions	stale-gen definition dropped
+3081	test/Spec.hs	definitions	defDone clears running
+3082	test/Spec.hs	definitions	Enter on a closed file emits EffOpen
+3083	test/Spec.hs	definitions	picker closed after opening
+3084	test/Spec.hs	definitions	jump target recorded
+3085	test/Spec.hs	definitions	Esc closes the picker
+3086	test/Spec.hs	definitions	F12 with no identifier stays in the editor
 3087	test/Spec.hs	-	glob matches the reference on 400 random cases
 3088	test/Spec.hs	-	glob with many stars is linear (miss)
 3089	test/Spec.hs	-	glob with many stars is linear (hit)

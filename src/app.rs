@@ -3,6 +3,8 @@
 mod animation;
 mod control;
 mod definitions;
+#[cfg(test)]
+pub(crate) use definitions::original as original_definitions;
 mod display;
 mod filter;
 mod folder;
@@ -870,27 +872,7 @@ pub fn run_display(
         repaint |= jobs.thumbs.tick(&mut e);
         repaint |= jobs.preview.tick(&mut e);
         repaint |= jobs.git.tick(&mut e);
-        if jobs.definitions.running() && e.picker.as_ref().is_none_or(|p| p.definition.is_none()) {
-            jobs.definitions.cancel();
-        }
-        if jobs.definitions.running() {
-            for _ in 0..8 {
-                let Some(entries) = jobs.definitions.receive() else {
-                    break;
-                };
-                if let Some(p) = e.picker.as_mut() {
-                    p.add_definitions(entries);
-                    repaint = true;
-                }
-            }
-            if !jobs.definitions.running()
-                && let Some(p) = e.picker.as_mut()
-                && p.definition.is_some()
-            {
-                p.walking = false;
-                repaint = true
-            }
-        }
+        repaint |= definitions::tick(&mut e, &mut jobs.definitions);
         repaint |= jobs.walk.tick(&mut e);
         if e.loading.is_none() {
             repaint |= jobs.lint.tick(&mut e);

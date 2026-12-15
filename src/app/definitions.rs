@@ -16,6 +16,36 @@ use std::{
     sync::mpsc::SyncSender,
 };
 
+#[cfg(test)]
+#[path = "../../tests/original/definitions.rs"]
+pub(crate) mod original;
+
+pub(super) fn tick(e: &mut Editor, worker: &mut Worker<Vec<Entry>>) -> bool {
+    let mut repaint = false;
+    if worker.running() && e.picker.as_ref().is_none_or(|p| p.definition.is_none()) {
+        worker.cancel();
+    }
+    if worker.running() {
+        for _ in 0..8 {
+            let Some(entries) = worker.receive() else {
+                break;
+            };
+            if let Some(p) = e.picker.as_mut() {
+                p.add_definitions(entries);
+                repaint = true;
+            }
+        }
+        if !worker.running()
+            && let Some(p) = e.picker.as_mut()
+            && p.definition.is_some()
+        {
+            p.walking = false;
+            repaint = true
+        }
+    }
+    repaint
+}
+
 struct Scan {
     name: String,
     root: PathBuf,
