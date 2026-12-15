@@ -195,7 +195,7 @@ impl Editor {
                 return vec![];
             }
             if m.y + 2 == l.rows {
-                let right = self.status_right();
+                let (_, _, right) = self.status_bar();
                 let rx = l.cols.saturating_sub(width::cells(&right));
                 if let Some(relative) = m.x.checked_sub(rx) {
                     let zone = |text: &str| {
@@ -232,7 +232,7 @@ impl Editor {
                 return vec![];
             }
             Button::WheelUp | Button::WheelLeft | Button::WheelDown | Button::WheelRight => {
-                if !v.wrap {
+                if !v.wrap && !d.laid_out() {
                     let delta = if matches!(m.button, Button::WheelUp | Button::WheelLeft) {
                         -4
                     } else {
@@ -246,6 +246,9 @@ impl Editor {
             }
             _ => {}
         }
+        if d.laid_out() && m.button != Button::Left {
+            return vec![];
+        }
         if m.drag && m.y < l.top {
             d.scroll(-1, v)
         }
@@ -257,7 +260,7 @@ impl Editor {
             let row = d.step_row(d.top, rel as isize, v);
             d.pos_in_row(row, m.x.saturating_sub(l.left).min(v.width - 1), v)
         });
-        if m.button == Button::Left && m.mods.ctrl && !m.drag && m.x >= l.left {
+        if m.button == Button::Left && m.mods.ctrl && !m.drag && m.x >= l.left && !d.laid_out() {
             return self.definition(p);
         }
         if m.button == Button::Right {
@@ -280,10 +283,18 @@ impl Editor {
             }
         } else {
             if m.x < l.left || m.clicks >= 3 {
-                let (a, b) = d.buffer.line_range(p);
+                let (a, b) = if d.laid_out() {
+                    (Pos::start(p.line), d.buffer.eol(p.line))
+                } else {
+                    d.buffer.line_range(p)
+                };
                 d.select(a, b);
             } else if m.clicks == 2 {
-                let (a, b) = d.buffer.word_range(p);
+                let (a, b) = if d.laid_out() {
+                    d.buffer.reader_word_range(p)
+                } else {
+                    d.buffer.word_range(p)
+                };
                 d.select(a, b);
             } else {
                 d.move_to(p, m.mods.shift)

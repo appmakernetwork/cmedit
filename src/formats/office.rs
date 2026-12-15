@@ -372,6 +372,7 @@ impl Grid {
             title: name.into(),
             body: Buffer::new(&self.text),
             spans: vec![],
+            formatted: None,
         }
     }
 }

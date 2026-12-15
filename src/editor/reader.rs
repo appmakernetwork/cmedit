@@ -4,7 +4,7 @@ use super::{Editor, Effect};
 use crate::{
     buffer::Pos,
     dialog::{Dialog, Kind as DialogKind},
-    document::{Document, Format, Place},
+    document::{Document, Format, Place, Viewport},
     formats::{Kind, Reader},
     input::{Key, Nav},
 };
@@ -22,6 +22,9 @@ impl Document {
     pub fn show_rtf(&mut self) -> Result<(), &'static str> {
         if self.reader.is_some() {
             return Err("Already in a reading view");
+        }
+        if self.buffer.bytes() > crate::formats::rtf::LIMIT {
+            return Err("RTF exceeds 8 MiB");
         }
         let part = crate::formats::rtf::read(&self.buffer.text())?;
         let mut reader = Reader::new(Kind::Rtf, vec![part]);
@@ -53,6 +56,89 @@ impl Document {
     }
     pub fn is_rtf_preview(&self) -> bool {
         self.reader.as_ref().is_some_and(|r| r.markup.is_some())
+    }
+    fn formatting(&self) -> Option<&crate::formats::rtf::Formatting> {
+        let reader = self.reader.as_ref()?;
+        if reader.show_listing {
+            return None;
+        }
+        reader.parts[reader.current].formatted.as_deref()
+    }
+    pub(crate) fn laid_out(&self) -> bool {
+        self.formatting().is_some_and(|f| f.ready())
+    }
+    pub(crate) fn formatted_line(&self, line: usize) -> Option<crate::formats::rtf::Line> {
+        self.formatting()?.line(line)
+    }
+    /// Search, navigation and saved positions address the unwrapped text.
+    /// Selections and the clipboard use the lines actually on screen.
+    pub(crate) fn paragraph_pos(&self, p: Pos) -> Pos {
+        let Some(layout) = self.formatting() else {
+            return p;
+        };
+        self.reader
+            .as_ref()
+            .unwrap()
+            .body()
+            .pos(layout.offset(&self.buffer, p))
+    }
+    pub(crate) fn display_pos(&self, p: Pos) -> Pos {
+        let Some(layout) = self.formatting() else {
+            return p;
+        };
+        layout.position(&self.buffer, self.reader.as_ref().unwrap().body().offset(p))
+    }
+    pub(crate) fn select_reader(&mut self, start: usize, end: usize) {
+        if let Some(layout) = self.formatting() {
+            self.select(
+                layout.position(&self.buffer, start),
+                layout.range_end(&self.buffer, end),
+            );
+        } else {
+            self.select(self.buffer.pos(start), self.buffer.pos(end));
+        }
+    }
+    /// Rebuild only at a geometry change. Release old line numbers before
+    /// a different piece of text can be highlighted at those coordinates.
+    pub(super) fn fit_reader(&mut self, v: Viewport) -> bool {
+        let Some(reader) = self.reader.as_mut().filter(|r| !r.show_listing) else {
+            return false;
+        };
+        let part = &mut reader.parts[reader.current];
+        let Some(layout) = part.formatted.as_deref_mut() else {
+            return false;
+        };
+        if layout.current(v.width, v.tab) {
+            return false;
+        }
+        let cursor = layout.offset(&self.buffer, self.cursor);
+        let top = layout.offset(&self.buffer, Pos::start(self.top.line));
+        let anchor = self
+            .anchor
+            .filter(|_| layout.initial())
+            .map(|p| layout.offset(&self.buffer, p));
+        self.buffer = layout.fit(&part.body, v.width, v.tab);
+        self.cursor = if anchor.is_some_and(|a| a < cursor) {
+            layout.range_end(&self.buffer, cursor)
+        } else {
+            layout.position(&self.buffer, cursor)
+        };
+        self.anchor = anchor.map(|a| layout.position(&self.buffer, a));
+        self.top.line = layout.position(&self.buffer, top).line;
+        self.top.segment = 0;
+        self.left = 0;
+        self.scroll_px = 0;
+        self.accept_projection();
+        true
+    }
+    pub(crate) fn reveal_reader(&mut self, v: Viewport) {
+        if self.laid_out() {
+            self.top.line = self.top.line.clamp(
+                (self.cursor.line + 1).saturating_sub(v.height),
+                self.cursor.line,
+            );
+            self.scroll(0, v)
+        }
     }
     pub(crate) fn leave_rtf(&mut self) {
         if let Some(mut source) = self.reader.as_mut().and_then(|r| r.markup.take()) {
@@ -87,7 +173,8 @@ impl Document {
         if !self.is_rtf() {
             self.leave_rtf();
         } else if self.revision != before {
-            let (top, cursor) = (self.top, self.cursor);
+            let top = self.paragraph_pos(Pos::start(self.top.line));
+            let cursor = self.paragraph_pos(self.cursor);
             self.leave_rtf();
             // A malformed or oversized edit is always recoverable as source.
             if self.show_rtf().is_ok() {
@@ -103,6 +190,9 @@ impl Document {
             return;
         };
         let old = reader.current;
+        if let Some(layout) = reader.parts[old].formatted.as_mut() {
+            layout.reset();
+        }
         reader.current = index.min(reader.parts.len() - 1);
         self.buffer = reader.body().clone();
         let next = reader.sheet().then_some(reader.current);
@@ -152,7 +242,11 @@ impl Document {
         }
         Place {
             unit: self.reader.as_ref().map_or(0, |r| r.current),
-            line: self.cursor.line,
+            line: if self.laid_out() {
+                self.paragraph_pos(Pos::start(self.top.line)).line
+            } else {
+                self.cursor.line
+            },
         }
     }
     pub fn set_place(&mut self, place: Place) {
@@ -171,7 +265,7 @@ impl Document {
         {
             self.set_part(place.unit)
         }
-        self.goto_text(Pos::start(place.line));
+        self.goto_text(self.display_pos(Pos::start(place.line)));
         if self.reader.is_some() {
             self.top.line = self.cursor.line;
             self.top.segment = 0
@@ -183,7 +277,7 @@ impl Document {
         } else if self.unit().is_some() {
             self.set_part(position)
         } else {
-            self.goto_text(Pos::start(position));
+            self.goto_text(self.display_pos(Pos::start(position)));
             if self.reader.is_some() {
                 self.top.line = self.cursor.line;
                 self.top.segment = 0
@@ -195,6 +289,58 @@ impl Document {
             .as_deref()
             .and_then(Path::extension)
             .is_some_and(|s| s.eq_ignore_ascii_case("rtf"))
+    }
+    fn reader_nav(&mut self, nav: Nav, extend: bool, ctrl: bool, v: Viewport) {
+        use Nav::*;
+        let page = v.height as isize;
+        if !extend {
+            // Plain motion scrolls the window, leaving the highlighted
+            // passage available for copying even after it scrolls away.
+            let delta = match nav {
+                Up => -1,
+                Down => 1,
+                PageUp => -page,
+                PageDown => page,
+                Home => -(self.top.line as isize),
+                End => self.buffer.lines() as isize,
+                _ => return,
+            };
+            self.scroll(delta, v);
+            return;
+        }
+        let p = self.cursor;
+        let dest = match nav {
+            Left => self.buffer.left(p),
+            Right => self.buffer.right(p),
+            Home if ctrl => Pos::ZERO,
+            End if ctrl => self.buffer.end(),
+            Home => Pos::start(p.line),
+            End => self.buffer.eol(p.line),
+            Up | Down | PageUp | PageDown => {
+                let count = if matches!(nav, PageUp | PageDown) {
+                    v.height
+                } else {
+                    1
+                };
+                let mut pos = p;
+                for _ in 0..count {
+                    let line = if matches!(nav, Up | PageUp) {
+                        pos.line.saturating_sub(1)
+                    } else {
+                        pos.line + 1
+                    };
+                    let next = self.buffer.clamp(Pos::new(line, pos.col));
+                    if next == pos {
+                        break;
+                    }
+                    pos = next;
+                }
+                pos
+            }
+            _ => return,
+        };
+        self.select(self.anchor.unwrap_or(p), dest);
+        self.reveal_reader(v);
     }
 }
 
@@ -211,6 +357,34 @@ impl Editor {
         }
         let r = d.reader.as_ref()?;
         match key {
+            Key::Nav(nav, mods) if d.laid_out() && !matches!(nav, Nav::Insert | Nav::Delete) => {
+                let v = self.layout().view;
+                self.doc_mut().reader_nav(*nav, mods.shift, mods.ctrl, v);
+                return Some(vec![]);
+            }
+            Key::Char(' ') if d.laid_out() => {
+                let v = self.layout().view;
+                self.doc_mut().scroll(v.height as isize, v);
+                return Some(vec![]);
+            }
+            Key::Ctrl('c') if d.laid_out() && d.selection().is_none() => {
+                self.status = "Nothing selected — drag over the text to select it".into();
+                return Some(vec![]);
+            }
+            Key::Char(_)
+            | Key::Enter
+            | Key::ModEnter
+            | Key::Tab
+            | Key::BackTab
+            | Key::Nav(Nav::Delete, _)
+            | Key::Backspace
+            | Key::Paste(_)
+            | Key::Truncated(_)
+                if d.is_rtf_preview() =>
+            {
+                self.status = "Formatted view is read-only — Alt+T edits the RTF markup".into();
+                return Some(vec![]);
+            }
             Key::Ctrl('z' | 'y') if r.markup.is_some() => {
                 let redo = *key == Key::Ctrl('y');
                 self.status = if self.doc_mut().undo(redo) {

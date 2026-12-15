@@ -334,6 +334,11 @@ pub fn convert(path: &Path, sheet: usize) -> io::Result<Conversion> {
                 reader.parts.len()
             )
         } else {
+            if let Some(layout) = &reader.parts[reader.current].formatted {
+                // The source's final newline describes the markup only.
+                // A plain-text conversion ends each emitted paragraph in LF.
+                d.format.final_newline = layout.count != 0;
+            }
             format!("{} text", reader.kind.name())
         };
         if let Some(note) = reader.formula_note() {
@@ -444,7 +449,7 @@ fn open_for(
         return crate::pager::Pager::open_checked(&path, stop);
     }
     let mut d = open_text(&path, readonly, stop)?;
-    if d.is_rtf() && signature.starts_with(b"{\\rtf") {
+    if d.is_rtf() && crate::formats::rtf::looks_like(signature) {
         let _ = d.show_rtf();
     }
     Ok(d)
@@ -503,7 +508,7 @@ pub(crate) fn search_reader(
     let n = input.read(&mut head).ok()?;
     let signature = &head[..n];
     input.rewind().ok()?;
-    let reader = if signature.starts_with(b"{\\rtf") {
+    let reader = if crate::formats::rtf::looks_like(signature) {
         let mut d = open_text(path, true, Some(stop)).ok()?;
         if !d.is_rtf() || d.stamp != Some(stamp) || stop.stopped() {
             return None;

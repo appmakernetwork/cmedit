@@ -86,8 +86,8 @@ impl Editor {
     fn location(&self) -> Stop {
         Stop {
             index: self.active,
-            pos: self.doc().cursor,
-            anchor: self.doc().anchor,
+            pos: self.doc().paragraph_pos(self.doc().cursor),
+            anchor: self.doc().anchor.map(|p| self.doc().paragraph_pos(p)),
             table: self.doc().table.as_ref().map(|t| (t.current, t.anchor)),
             image: self
                 .doc()
@@ -129,7 +129,7 @@ impl Editor {
             if let Some(i) = stop.unit {
                 d.set_part(i)
             }
-            d.goto_text(stop.pos);
+            d.goto_text(d.display_pos(stop.pos));
             if let (Some(t), Some((cell, anchor))) = (&mut d.table, stop.table) {
                 t.current = cell;
                 t.clamp();

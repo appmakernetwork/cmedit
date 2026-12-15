@@ -361,13 +361,14 @@ impl Editor {
             d.anchor = None;
         } else {
             let pos = hit.pos;
-            if pos.line >= d.buffer.lines()
-                || pos.col.saturating_add(hit.len) > d.buffer.len(pos.line)
-            {
+            let body = d.reader.as_ref().unwrap().body();
+            if pos.line >= body.lines() || pos.col.saturating_add(hit.len) > body.len(pos.line) {
                 self.status = changed.into();
                 return;
             }
-            d.select(pos, crate::buffer::Pos::new(pos.line, pos.col + hit.len));
+            let start = body.offset(pos);
+            d.select_reader(start, start + hit.len);
+            d.reveal_reader(view);
             d.update_desired(view);
         }
         let label = hit.unit.label(hit.kind, hit.pos.line);

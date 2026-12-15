@@ -356,7 +356,7 @@ impl Options<'_> {
             || std::str::from_utf8(&data[..data.len().min(1024)]).is_ok_and(svg::sniff);
         let doc = word(&ext);
         let pkg = package(&ext);
-        let rtf = data.starts_with(b"{\\rtf");
+        let rtf = crate::formats::rtf::looks_like(&data);
         if pdf || image || doc || pkg || rtf {
             let limit = if rtf || self.thumb && image {
                 8 * MIB

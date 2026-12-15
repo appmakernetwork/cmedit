@@ -290,7 +290,7 @@ impl Editor {
                 width,
                 height,
                 tab: cfg.tab_width,
-                wrap: (reading || cfg.wrap) && !table && pager.is_none(),
+                wrap: (reading || cfg.wrap) && !table && pager.is_none() && !self.doc().laid_out(),
             },
             hbar,
             vbar: cfg.vertical_bar,
@@ -309,7 +309,16 @@ impl Editor {
             self.set_prose_position(pos, false);
             return;
         }
-        let v = self.layout().view;
+        let mut v = self.layout().view;
+        if self.doc_mut().fit_reader(v) {
+            if matches!(self.drag, mouse::Drag::Text(_)) {
+                self.drag = mouse::Drag::None;
+            }
+            v = self.layout().view;
+            if self.doc().anchor.is_some() {
+                self.doc_mut().reveal_reader(v);
+            }
+        }
         let freeze = self.config.freeze;
         if let Some(t) = self.doc_mut().table.as_mut() {
             t.ensure_visible(v.width, v.height, freeze)
@@ -885,6 +894,56 @@ pub(crate) fn view_thumb(
 
 pub use crate::menu::positions as menu_positions;
 impl Editor {
+    /// Keep the clickable fields in sync with the status line. Give
+    /// messages room before showing optional reader diagnostics.
+    pub(crate) fn status_bar(&self) -> (String, usize, String) {
+        let d = self.doc();
+        let tabs = if self.docs.len() > 1 {
+            format!("[{}/{}] ", self.active + 1, self.docs.len())
+        } else {
+            String::new()
+        };
+        let left = format!(
+            " {} {}{}{}",
+            if d.modified() { '●' } else { ' ' },
+            tabs,
+            d.name(),
+            if d.readonly
+                && (d.image.is_none() || self.image_protocol().is_none() || self.config.readonly)
+            {
+                " [RO]"
+            } else {
+                ""
+            }
+        );
+        let mut right = self.status_right();
+        if self.prose_view().is_some() {
+            right = format!("Prose   {right}")
+        }
+        if self.strip_metrics().is_some() && self.text_zoom != 100 {
+            right = format!("{}%   {right}", self.text_zoom)
+        }
+        if d.laid_out()
+            && !self.status.is_empty()
+            && crate::width::cells(&left)
+                + crate::width::cells(&right)
+                + crate::width::cells(&self.status)
+                + 4
+                > self.cols
+        {
+            let reader = d.reader.as_ref().unwrap();
+            let unit = d.unit().map_or_else(String::new, |u| {
+                format!("{u} {} of {}   ", reader.current + 1, reader.parts.len())
+            });
+            right = format!(
+                "{unit}Ln {} of {}   {} ",
+                d.top.line + 1,
+                d.buffer.lines(),
+                reader.kind.name()
+            );
+        }
+        (left, 3 + tabs.len(), right)
+    }
     pub fn status_right(&self) -> String {
         let d = self.doc();
         if let Some(f) = &d.folder {
@@ -955,6 +1014,28 @@ impl Editor {
                     "Cell {}   {}   {unit}{kind} ",
                     t.current.name(),
                     r.parts[r.current].title
+                );
+            }
+            if let Some(layout) = r.parts[r.current]
+                .formatted
+                .as_ref()
+                .filter(|l| l.ready() && !r.show_listing)
+            {
+                let sel = match d.selection() {
+                    Some((a, b)) if a.line == b.line => format!("   {} sel", b.col - a.col),
+                    Some((a, b)) => format!("   {} lines sel", b.line - a.line + 1),
+                    None => String::new(),
+                };
+                let label = if d.is_rtf_preview() {
+                    "FORMATTED"
+                } else {
+                    kind
+                };
+                return format!(
+                    "{unit}Ln {} of {}{sel}   {} paras   {label} ",
+                    d.top.line + 1,
+                    d.buffer.lines(),
+                    layout.count
                 );
             }
             return format!(

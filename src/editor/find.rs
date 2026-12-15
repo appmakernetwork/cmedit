@@ -265,7 +265,7 @@ impl Editor {
                 part,
                 start,
                 ordinal,
-            }) = reader_match(reader, &pat, from, backward, inclusive)
+            }) = reader_match(reader, &pat, d.paragraph_pos(from), backward, inclusive)
             else {
                 self.status = format!("Not found: {}", self.search.term.replace('\n', "↵"));
                 return;
@@ -276,7 +276,8 @@ impl Editor {
                 self.doc_mut().set_part(part);
             }
             let d = self.doc_mut();
-            d.select(d.buffer.pos(start), d.buffer.pos(end));
+            d.select_reader(start, end);
+            d.reveal_reader(v);
             d.update_desired(v);
             self.status = ordinal.map_or_else(String::new, |(i, n)| format!("Match {i} of {n}"));
             self.ensure_visible();

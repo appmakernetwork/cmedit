@@ -344,6 +344,20 @@ impl Buffer {
         Pos::new(p.line, col)
     }
 
+    pub(crate) fn reader_word_range(&self, p: Pos) -> (Pos, Pos) {
+        let word = |c: &char| !c.is_ascii() || c.is_ascii_alphanumeric() || *c == '_';
+        let line = self.line(p.line);
+        let (before, after) = line.split_at(byte_at(&line, p.col));
+        let right = after.chars().take_while(word).count();
+        if right == 0 {
+            return (p, p);
+        }
+        let left = before.chars().rev().take_while(word).count();
+        (
+            Pos::new(p.line, p.col - left),
+            Pos::new(p.line, p.col + right),
+        )
+    }
     pub fn word_range(&self, p: Pos) -> (Pos, Pos) {
         let p = self.clamp(p);
         let line = self.line(p.line);

@@ -375,6 +375,14 @@ from the source. Save, Save As and Save All write the markup, including
 pictures and other groups the reader hides. Use `+LINE` when opening an
 RTF file to go straight to a source line.
 
+Use Up and Down to scroll a line, Space or Page Down for a screen, and
+Home or End to reach the top or bottom. Scrolling keeps the selection.
+Drag or use Shift with the movement keys to select. Double-click a
+word or triple-click a displayed line. Ctrl+A selects the whole view.
+Ctrl+C copies the displayed lines without alignment padding. Esc clears
+the selection. Changing the text width or tab size also clears it.
+Use `--convert` to export paragraphs without the display's soft breaks.
+
 ### Reading PDFs and Word documents
 
 Alt+T switches between laid-out pages and reflowed text. With automatic

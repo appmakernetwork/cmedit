@@ -50,7 +50,7 @@ pub enum Style {
     Issue(crate::lint::Severity, crate::vt::Paint),
     Badge(crate::folder::git::State),
     Terminal(crate::vt::Paint),
-    Rich(crate::formats::Emphasis),
+    Rich(crate::formats::Emphasis, Option<[u8; 3]>),
     Pixels(u8, u8),
     Keyword,
     String,

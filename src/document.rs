@@ -284,6 +284,12 @@ impl Document {
         self.saved_format = self.format;
         self.last = Edit::None;
     }
+    /// Resizing a read-only projection is not a file change. Preserve the
+    /// source revision, recovery flags and external modification notice.
+    pub(crate) fn accept_projection(&mut self) {
+        debug_assert!(self.reader.is_some() && self.readonly);
+        self.saved = self.buffer.clone();
+    }
     pub fn history_depths(&self) -> (usize, usize) {
         if self.is_rtf_preview() {
             return self.source_document().history_depths();
@@ -471,6 +477,10 @@ impl Document {
     }
     pub fn pos_in_row(&self, r: Row, x: usize, v: Viewport) -> Pos {
         let (a, b) = self.row_bounds(r, v);
+        let x = x.saturating_sub(
+            self.formatted_line(r.line)
+                .map_or(0, |l| usize::from(l.pad)),
+        );
         let col = self.column(r.line, x + self.row_x(r, v), v.tab).clamp(a, b);
         Pos::new(r.line, col)
     }
@@ -488,6 +498,11 @@ impl Document {
         }
     }
     pub fn ensure_visible(&mut self, v: Viewport) {
+        if self.laid_out() {
+            self.left = 0;
+            self.scroll(0, v);
+            return;
+        }
         if let Some(p) = &self.pager {
             self.cursor.line = self.cursor.line.min(p.total - 1);
             self.top.line = self
@@ -552,6 +567,13 @@ impl Document {
     }
     pub fn scroll(&mut self, delta: isize, v: Viewport) {
         self.top = self.step_row(self.top, delta, v);
+        if self.laid_out() {
+            self.top.line = self
+                .top
+                .line
+                .min(self.buffer.lines().saturating_sub(v.height));
+            return;
+        }
         let row = self.row_at(self.cursor, v);
         let bottom = self.step_row(self.top, v.height as isize - 1, v);
         if row < self.top || row > bottom {

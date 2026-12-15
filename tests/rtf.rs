@@ -144,3 +144,159 @@ fn readonly_markup_protects_the_path_and_edit_actions_guard_the_projection() {
     e.update(TOGGLE);
     assert!(e.doc().readonly);
 }
+
+use cmedit_rs::{
+    input::{Button, Mods, Mouse, Nav},
+    render::{Screen, Style, draw},
+};
+
+fn preview(src: &str, rows: usize, cols: usize) -> Editor {
+    let mut d = Document::new(
+        Buffer::new(src),
+        Format {
+            final_newline: false,
+            ..Default::default()
+        },
+    );
+    d.path = Some("ordinary.rtf".into());
+    d.show_rtf().unwrap();
+    let mut e = Editor::new(rows, cols, Default::default());
+    e.config.vertical_bar = false;
+    e.loaded(d);
+    assert!(!e.layout().view.wrap);
+    e
+}
+fn mouse(x: usize, y: usize, clicks: u8, drag: bool) -> Key {
+    Key::Mouse(Mouse {
+        x,
+        y,
+        clicks,
+        drag,
+        mods: Default::default(),
+        button: Button::Left,
+        pressed: true,
+    })
+}
+
+#[test]
+fn centred_and_indented_text_shares_cell_geometry_with_click_drag_and_caret() {
+    let mut e = preview(
+        r"{\rtf1{\colortbl;\red218\green90\blue123;}\qc\fs36\cf1 Book\par\plain\pard\li480\fi-240 \i 界\tab z\line word\page\pard\qr End\par}",
+        14,
+        32,
+    );
+    e.config.whitespace = true;
+    e.config.tab_width = 4;
+    e.ensure_visible();
+    let mut s = Screen::default();
+    draw(&e, &mut s);
+    assert_eq!(s.line_text(1).trim_end(), "              Book");
+    assert_eq!(s.line_text(3).trim_end(), "    word");
+    assert_eq!(s.line_text(4), "─".repeat(32));
+    assert_eq!(
+        s.line_text(5).trim_end(),
+        "                             End"
+    );
+    assert!(s.cursor.is_none());
+    let Style::Rich(style, Some([218, 90, 123])) = s.cells[s.cols + 14].style else {
+        panic!("expected document colour")
+    };
+    assert!(style.bold);
+    assert_eq!(s.cells[2 * s.cols + 2].ch, '界');
+    assert_eq!(s.cells[2 * s.cols + 2].style, s.cells[2 * s.cols + 3].style);
+    assert_eq!(s.cells[2 * s.cols + 6].ch, 'z');
+    e.update(mouse(0, 2, 1, false));
+    e.update(mouse(6, 2, 1, true));
+    assert_eq!(e.doc().clipboard_text(), "界\t");
+    draw(&e, &mut s);
+    assert_eq!(s.cursor, Some((2, 6)));
+    assert_eq!(s.cells[2 * s.cols + 3].style, Style::Selected);
+    e.update(mouse(4, 3, 3, false));
+    assert_eq!(e.doc().clipboard_text(), "word");
+    e.update(mouse(16, 1, 2, false));
+    assert_eq!(e.doc().clipboard_text(), "Book");
+    e.update(mouse(10, 1, 1, false));
+    assert_eq!(e.doc().cursor, Pos::ZERO);
+    assert!(e.update(Key::Ctrl('c')).is_empty());
+    assert!(e.status.contains("Nothing selected"));
+}
+
+#[test]
+fn a_reader_scrolls_without_changing_selected_text_and_shift_reveals_the_caret() {
+    let text = format!(r"{{\rtf1 {}}}", r"first\par ab\par third\par ".repeat(20));
+    let mut e = preview(&text, 10, 40);
+    e.update(mouse(3, 1, 1, false));
+    let shift = Mods {
+        shift: true,
+        ..Default::default()
+    };
+    e.update(Key::Nav(Nav::Down, shift));
+    assert_eq!(e.doc().clipboard_text(), "st\nab");
+    e.update(Key::Nav(Nav::Down, shift));
+    assert_eq!(e.doc().cursor, Pos::new(2, 2));
+    e.update(Key::Char(' '));
+    assert_eq!(e.doc().top.line, 7);
+    assert_eq!(e.doc().clipboard_text(), "st\nab\nth");
+    e.update(Key::Nav(Nav::End, Default::default()));
+    assert_eq!(e.doc().top.line, 53);
+    assert_eq!(e.doc().reading_position().line, 53);
+    assert!(
+        e.status_right()
+            .contains("Ln 54 of 60   3 lines sel   60 paras")
+    );
+    assert_eq!(e.update(Key::Ctrl('c')), [Effect::Copy]);
+    assert_eq!(e.clipboard, "st\nab\nth");
+    e.update(Key::Nav(Nav::Left, shift));
+    assert_eq!(e.doc().top.line, 2);
+    assert_eq!(e.doc().cursor, Pos::new(2, 1));
+    e.update(Key::Esc);
+    assert!(e.doc().anchor.is_none());
+    e.update(Key::Nav(Nav::Home, Default::default()));
+    e.update(Key::Ctrl('a'));
+    assert_eq!(e.doc().top.line, 0);
+    assert_eq!(e.doc().clipboard_text().lines().count(), 60);
+    assert_eq!(raw(e.doc()), text);
+}
+
+#[test]
+fn search_uses_original_paragraphs_but_copy_and_selection_use_visible_rows() {
+    let text = r"{\rtf1\li480 abcdefghijklmnopqrstuvwx\par\pard one two three four five six seven eight\par \b final\par}";
+    let mut e = preview(text, 7, 16);
+    assert_eq!(e.doc().buffer.line(0), "abcdefghijkl");
+    assert_eq!(e.doc().buffer.line(1), "mnopqrstuvwx");
+    e.search.term = "ijkl".into();
+    e.find(false, true);
+    assert_eq!(e.doc().clipboard_text(), "ijkl");
+    e.search.term = "klmnop".into();
+    e.find(false, true);
+    assert_eq!(e.doc().clipboard_text(), "kl\nmnop");
+    e.search.term = "final".into();
+    e.find(false, true);
+    assert_eq!(e.doc().clipboard_text(), "final");
+    let row = e.doc().cursor.line - e.doc().top.line + 1;
+    assert!(row <= e.layout().view.height);
+    e.update(Key::Esc);
+    let mut s = Screen::default();
+    draw(&e, &mut s);
+    assert!(matches!(s.cells[row*s.cols].style,Style::Rich(style,None) if style.bold));
+    e.update(mouse(0, row, 1, false));
+    e.update(mouse(3, row, 1, true));
+    assert_eq!(e.doc().clipboard_text(), "fin");
+    e.resize(15, 16);
+    assert!(
+        e.doc().anchor.is_some(),
+        "height alone must not change the lines"
+    );
+    e.resize(15, 60);
+    assert!(e.doc().anchor.is_none());
+    e.update(mouse(5, row, 1, true));
+    assert!(e.doc().anchor.is_none(), "no stale drag after reflow");
+    assert_eq!(e.doc().buffer.lines(), 3);
+    e.update(Key::Ctrl('a'));
+    assert_eq!(
+        e.doc().clipboard_text(),
+        "abcdefghijklmnopqrstuvwx\none two three four five six seven eight\nfinal"
+    );
+    assert!(!e.doc().modified());
+    assert_eq!(raw(e.doc()), text);
+}

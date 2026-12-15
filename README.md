@@ -280,7 +280,10 @@ chapter or sheet views. Alt+T toggles the archive listing where available.
 In RTF it toggles between the formatted reader and editable markup,
 including unsaved edits. Undo, Redo, Save, Save As, Save All and crash
 recovery use the original markup. Use `+LINE` when opening a file to
-jump straight to that line of the markup.
+jump straight to that line of the markup. The reader displays paragraph
+indents, alignment, legible document colours, headings, bullets and page
+rules. Arrows and Space scroll. Drag or hold Shift while moving to select.
+Ctrl+C copies the displayed lines and `--convert` exports unwrapped text.
 
 **Workbooks.** Excel and OpenDocument sheets keep their saved answers.
 If a formula has no stored value, the reader can calculate arithmetic,
@@ -559,7 +562,8 @@ checks. Set `REFERENCE=/path/to/cmedit` to change its location. Use
 `make parity-extended` for the larger differential runs. `make parity-width`
 compares all Unicode scalars and replays cursor, clipping and wrapping cases.
 `make parity` also compares cursor movement, word wrap, indentation and scrolling
-across different window sizes. `make parity-csv` replays table edits. [Table comparison notes](docs/parity/README.md#table-replays)
+across different window sizes. `make parity-rtf` compares [formatted text
+and layout](docs/parity/README.md#formatted-text). `make parity-csv` replays table edits. [Table comparison notes](docs/parity/README.md#table-replays)
 explain the remaining short-row and quoting differences.
 Run `make pty-terminal`, `make pty-folders`, `make pty-transfer`,
 `make pty-picture` and `make pty-strips` to exercise each interactive area

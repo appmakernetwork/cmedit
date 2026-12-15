@@ -22,12 +22,14 @@ pub struct Span {
     pub start: usize,
     pub end: usize,
     pub style: Emphasis,
+    pub color: Option<[u8; 3]>,
 }
 #[derive(Debug)]
 pub struct Section {
     pub title: String,
     pub body: Buffer,
     pub spans: Vec<Span>,
+    pub(crate) formatted: Option<Box<rtf::Formatting>>,
 }
 
 impl Section {
@@ -36,6 +38,7 @@ impl Section {
             title: title.into(),
             body: Buffer::new(text.strip_suffix('\n').unwrap_or(text)),
             spans: Vec::new(),
+            formatted: None,
         }
     }
 }
@@ -48,13 +51,17 @@ struct TextBuilder {
 }
 impl TextBuilder {
     fn push(&mut self, c: char, style: Emphasis) {
+        self.tinted(c, style, None)
+    }
+    fn tinted(&mut self, c: char, style: Emphasis, color: Option<[u8; 3]>) {
         if self.text.len() >= 16 * 1024 * 1024 {
             return;
         }
-        if style != Emphasis::default() {
+        if style != Emphasis::default() || color.is_some() {
             if let Some(last) = self.spans.last_mut()
                 && last.end == self.count
                 && last.style == style
+                && last.color == color
             {
                 last.end += 1
             } else if self.spans.len() < 200_000 {
@@ -62,6 +69,7 @@ impl TextBuilder {
                     start: self.count,
                     end: self.count + 1,
                     style,
+                    color,
                 })
             }
         }

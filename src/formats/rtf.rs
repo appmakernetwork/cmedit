@@ -2,14 +2,6 @@
 //! destinations, embedded objects, pictures and binary payloads are skipped.
 use super::{Emphasis, Section, TextBuilder};
 
-#[derive(Clone, Copy)]
-struct State {
-    skip: bool,
-    hidden: bool,
-    uc: usize,
-    emphasis: Emphasis,
-}
-
 pub fn ansi(b: u8) -> char {
     const CP: &str = "€�‚ƒ„…†‡ˆ‰Š‹Œ�Ž��‘’“”•–—˜™š›œ�žŸ";
     if (128..160).contains(&b) {
@@ -19,201 +11,426 @@ pub fn ansi(b: u8) -> char {
     }
 }
 
+mod layout;
+pub(crate) use layout::{Formatting, Line};
+
+pub(crate) const LIMIT: usize = 8 * 1024 * 1024;
+type Color = [u8; 3];
+
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+enum Align {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+struct Paragraph {
+    align: Align,
+    left: i16,
+    first: i16,
+    rule: bool,
+}
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Destination {
+    #[default]
+    Text,
+    Starred,
+    Skip,
+    Colors,
+}
+
+#[derive(Default, Clone, Copy)]
+struct State {
+    dest: Destination,
+    hidden: bool,
+    uc: usize,
+    emphasis: Emphasis,
+    heading: bool,
+    color: Option<Color>,
+    para: Paragraph,
+}
+#[derive(Default)]
+struct Colors {
+    entries: Vec<Option<Color>>,
+    pending: Option<Color>,
+}
+impl Colors {
+    fn component(&mut self, word: &str, n: i64) {
+        let index = match word {
+            "red" => 0,
+            "green" => 1,
+            "blue" => 2,
+            _ => return,
+        };
+        self.pending.get_or_insert([0; 3])[index] = n.clamp(0, 255) as u8;
+    }
+    fn finish(&mut self) {
+        if self.entries.len() < 65536 {
+            self.entries.push(self.pending.take());
+        }
+    }
+}
+
+#[derive(Default)]
+struct Output {
+    body: TextBuilder,
+    formats: Vec<Paragraph>,
+    paragraphs: usize,
+    breaks: usize,
+    start: usize,
+    high: Option<(u16, State)>,
+}
+impl Output {
+    fn push(&mut self, mut c: char, s: State) {
+        if c == '\r' {
+            c = '\n'
+        }
+        self.breaks += usize::from(c == '\n');
+        let style = Emphasis {
+            bold: s.heading || s.emphasis.bold,
+            ..s.emphasis
+        };
+        self.body.tinted(c, style, s.color)
+    }
+    fn flush_high(&mut self) {
+        if let Some((_, state)) = self.high.take() {
+            self.push('�', state)
+        }
+    }
+    fn unicode(&mut self, value: i64, s: State) {
+        let code = if value < 0 { value + 65536 } else { value };
+        if (0xdc00..=0xdfff).contains(&code)
+            && let Some((high, style)) = self.high.take()
+        {
+            let cp = 0x10000 + ((high as u32 - 0xd800) << 10) + (code as u32 - 0xdc00);
+            self.push(char::from_u32(cp).unwrap_or('�'), style);
+            return;
+        }
+        self.flush_high();
+        if (0xd800..=0xdbff).contains(&code) {
+            self.high = Some((code as u16, s));
+        } else {
+            self.push(
+                u32::try_from(code)
+                    .ok()
+                    .and_then(char::from_u32)
+                    .unwrap_or('�'),
+                s,
+            );
+        }
+    }
+    fn paragraph(&mut self, p: Paragraph, rule: bool) {
+        self.flush_high();
+        self.paragraphs += 1;
+        self.formats.push(p);
+        // Only the first hard line of a paragraph has a first-line indent.
+        self.formats.extend(std::iter::repeat_n(
+            Paragraph { first: 0, ..p },
+            self.breaks,
+        ));
+        self.breaks = 0;
+        self.body.push('\n', Emphasis::default());
+        if rule {
+            self.formats.push(Paragraph {
+                rule: true,
+                ..Default::default()
+            });
+            self.body.push('\n', Emphasis::default());
+        }
+        self.start = self.body.count;
+    }
+}
+
+enum Token<'a> {
+    Group,
+    End,
+    Star,
+    Text(char),
+    Word(&'a str, Option<i64>),
+    Other,
+}
+/// Consume one symbol or word, including its optional delimiter. Fallback
+/// text after a Unicode word is counted in tokens, not bytes.
+fn token<'a>(input: &mut &'a str) -> Option<Token<'a>> {
+    let ch = input.chars().next()?;
+    *input = &input[ch.len_utf8()..];
+    match ch {
+        '{' => return Some(Token::Group),
+        '}' => return Some(Token::End),
+        '\\' => {}
+        c => return Some(Token::Text(c)),
+    }
+    let control = *input;
+    let c = input.chars().next()?;
+    *input = &input[c.len_utf8()..];
+    if !c.is_ascii_alphabetic() {
+        return Some(match c {
+            '*' => Token::Star,
+            '{' | '}' | '\\' => Token::Text(c),
+            '~' => Token::Text('\u{a0}'),
+            '_' => Token::Text('‑'),
+            '\'' => {
+                if let Some(value) = input
+                    .get(..2)
+                    .filter(|s| s.as_bytes().iter().all(u8::is_ascii_hexdigit))
+                    .and_then(|s| u8::from_str_radix(s, 16).ok())
+                {
+                    *input = &input[2..];
+                    Token::Text(ansi(value))
+                } else {
+                    Token::Other
+                }
+            }
+            _ => Token::Other,
+        });
+    }
+    let bytes = control.as_bytes();
+    let mut i = bytes.iter().take_while(|c| c.is_ascii_alphabetic()).count();
+    let word = &control[..i];
+    let negative = bytes.get(i) == Some(&b'-') && bytes.get(i + 1).is_some_and(u8::is_ascii_digit);
+    i += usize::from(negative);
+    let start = i;
+    let mut n = 0i64;
+    while let Some(d) = bytes.get(i).filter(|c| c.is_ascii_digit()) {
+        // Keep the reference's bounded decimal fields, consuming all
+        // digits. A binary byte count must cover its entire payload.
+        if word == "bin" {
+            n = n.saturating_mul(10).saturating_add((d - b'0') as i64);
+        } else if i - start < 7 {
+            n = (n * 10 + (d - b'0') as i64).min(1_000_000);
+        }
+        i += 1;
+    }
+    let value = (i > start).then_some(if negative { -n } else { n });
+    i += usize::from(bytes.get(i) == Some(&b' '));
+    *input = &control[i..];
+    Some(Token::Word(word, value))
+}
+
+fn skipped(word: &str) -> bool {
+    matches!(
+        word,
+        "fonttbl"
+            | "filetbl"
+            | "stylesheet"
+            | "listtable"
+            | "listoverridetable"
+            | "revtbl"
+            | "rsidtbl"
+            | "generator"
+            | "info"
+            | "pict"
+            | "object"
+            | "objdata"
+            | "objclass"
+            | "objname"
+            | "objalias"
+            | "objsect"
+            | "themedata"
+            | "nonshppict"
+            | "shppict"
+            | "shp"
+            | "colorschememapping"
+            | "datastore"
+            | "latentstyles"
+            | "xmlnstbl"
+            | "xmlopen"
+            | "header"
+            | "headerl"
+            | "headerr"
+            | "headerf"
+            | "footer"
+            | "footerl"
+            | "footerr"
+            | "footerf"
+            | "footnote"
+            | "ftnsep"
+            | "ftnsepc"
+            | "ftncn"
+            | "aftnsep"
+            | "aftnsepc"
+            | "aftncn"
+            | "annotation"
+            | "atnid"
+            | "atnauthor"
+            | "atndate"
+            | "atnref"
+            | "atnparent"
+            | "bkmkstart"
+            | "bkmkend"
+            | "fldinst"
+            | "template"
+            | "mmathPr"
+            | "wgrffmtfilter"
+    )
+}
+
+pub(crate) fn looks_like(data: &[u8]) -> bool {
+    let bytes = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data);
+    bytes.trim_ascii_start().starts_with(b"{\\rtf")
+}
 pub fn read(text: &str) -> Result<Section, &'static str> {
-    if text.len() > 8 * 1024 * 1024 {
+    if text.len() > LIMIT {
         return Err("RTF exceeds 8 MiB");
     }
-    if !text.trim_start_matches('\u{feff}').starts_with("{\\rtf") {
+    if !looks_like(text.as_bytes()) {
         return Err("Not an RTF file");
     }
-    let bytes = text.as_bytes();
-    let mut out = TextBuilder::default();
+    let mut input = text.trim_start_matches('\u{feff}').trim_ascii_start();
     let mut state = State {
-        skip: false,
-        hidden: false,
         uc: 1,
-        emphasis: Emphasis::default(),
+        ..State::default()
     };
+    let mut out = Output::default();
+    let mut colors = Colors::default();
     let mut stack = Vec::new();
-    let mut skip = 0;
-    let mut i = 0;
-    let mut high = None;
-    while i < bytes.len() {
-        let c = bytes[i];
-        i += 1;
-        let mut emit = None;
-        match c {
-            b'{' => {
+    let mut skip = 0usize;
+    while !input.is_empty() {
+        if input.starts_with(['\r', '\n']) {
+            input = &input[1..];
+            continue;
+        }
+        let Some(t) = token(&mut input) else { break };
+        match t {
+            Token::Group => {
                 if stack.len() >= 256 {
                     return Err("RTF nesting limit");
-                };
+                }
                 stack.push(state);
                 skip = 0;
                 continue;
             }
-            b'}' => {
-                state = stack.pop().ok_or("Unmatched RTF group")?;
+            Token::End => {
+                let outer = stack.pop().ok_or("Unmatched RTF group")?;
+                if stack.is_empty() && (out.body.count > out.start || out.high.is_some()) {
+                    out.paragraph(state.para, false);
+                }
+                state = outer;
                 skip = 0;
                 continue;
             }
-            b'\n' | b'\r' => continue,
-            b'\\' => {
-                let Some(&control) = bytes.get(i) else { break };
-                i += 1;
-                match control {
-                    b'*' => {
-                        state.skip = true;
-                        continue;
-                    }
-                    b'{' | b'}' | b'\\' => emit = Some(control as char),
-                    b'~' => emit = Some('\u{a0}'),
-                    b'_' => emit = Some('‑'),
-                    b'-' => emit = Some('\u{ad}'),
-                    b'\'' => {
-                        if let Some(hex) = bytes.get(i..i + 2) {
-                            emit = std::str::from_utf8(hex)
-                                .ok()
-                                .and_then(|s| u8::from_str_radix(s, 16).ok())
-                                .map(ansi);
-                            i += 2;
-                        }
-                    }
-                    _ if control.is_ascii_alphabetic() => {
-                        let start = i - 1;
-                        while bytes.get(i).is_some_and(u8::is_ascii_alphabetic) {
-                            i += 1
-                        }
-                        let word = &text[start..i];
-                        let neg = bytes.get(i) == Some(&b'-');
-                        if neg {
-                            i += 1
-                        }
-                        let digits = i;
-                        let mut value = 0i64;
-                        while bytes.get(i).is_some_and(u8::is_ascii_digit) {
-                            value = value
-                                .saturating_mul(10)
-                                .saturating_add((bytes[i] - b'0') as i64);
-                            i += 1;
-                        }
-                        let flag = i == digits || value != 0;
-                        let value = if neg { -value } else { value };
-                        if bytes.get(i) == Some(&b' ') {
-                            i += 1
-                        }
-                        if word == "bin" {
-                            i = i.saturating_add(value.max(0) as usize).min(bytes.len());
-                            continue;
-                        }
-                        if skip > 0 {
-                            skip -= 1;
-                            continue;
-                        }
-                        if state.skip {
-                            continue;
-                        }
-                        match word {
-                            "fonttbl" | "colortbl" | "stylesheet" | "generator" | "info"
-                            | "filetbl" | "object" | "objdata" | "pict" | "nonshppict"
-                            | "shppict" | "header" | "footer" | "headerl" | "headerr"
-                            | "footerl" | "footerr" | "fldinst" | "listtable"
-                            | "listoverridetable" | "xmlnstbl" | "themedata" | "datastore"
-                            | "shp" | "annotation" | "footnote" | "revtbl" | "rsidtbl"
-                            | "latentstyles" => state.skip = true,
-                            "v" => state.hidden = flag,
-                            "plain" => {
-                                state.emphasis = Emphasis::default();
-                                state.hidden = false
-                            }
-                            "b" => state.emphasis.bold = flag,
-                            "i" => state.emphasis.italic = flag,
-                            "ul" => state.emphasis.underline = flag,
-                            "ulnone" => state.emphasis.underline = false,
-                            "strike" => state.emphasis.strike = flag,
-                            "uc" => state.uc = value.clamp(0, 32) as usize,
-                            "u" => {
-                                skip = state.uc;
-                                let code = value as u16;
-                                if !state.hidden {
-                                    if (0xd800..=0xdbff).contains(&code) {
-                                        if high.replace(code).is_some() {
-                                            out.push('�', state.emphasis)
-                                        }
-                                        continue;
-                                    }
-                                    let scalar =
-                                        if (0xdc00..=0xdfff).contains(&code) && high.is_some() {
-                                            0x10000
-                                                + ((high.take().unwrap() as u32 - 0xd800) << 10)
-                                                + (code as u32 - 0xdc00)
-                                        } else {
-                                            code as u32
-                                        };
-                                    if high.take().is_some() {
-                                        out.push('�', state.emphasis)
-                                    }
-                                    out.push(char::from_u32(scalar).unwrap_or('�'), state.emphasis);
-                                }
-                                continue;
-                            }
-                            "par" | "line" | "row" | "page" => emit = Some('\n'),
-                            "tab" | "cell" => emit = Some('\t'),
-                            "emdash" => emit = Some('—'),
-                            "endash" => emit = Some('–'),
-                            "bullet" => emit = Some('•'),
-                            "lquote" => emit = Some('‘'),
-                            "rquote" => emit = Some('’'),
-                            "ldblquote" => emit = Some('“'),
-                            "rdblquote" => emit = Some('”'),
-                            "emspace" | "enspace" => emit = Some(' '),
-                            _ => {}
-                        }
-                    }
-                    _ => {}
-                }
+            Token::Word("bin", Some(n)) => {
+                let len = usize::try_from(n.max(0))
+                    .unwrap_or(usize::MAX)
+                    .min(input.len());
+                input = &input[input.ceil_char_boundary(len)..];
+                skip = skip.saturating_sub(1);
+                continue;
             }
-            _ if c < 128 => emit = Some(c as char),
-            _ => {
-                if let Some(ch) = text.get(i - 1..).and_then(|s| s.chars().next()) {
-                    i += ch.len_utf8() - 1;
-                    emit = Some(ch)
-                }
+            _ if skip > 0 => {
+                skip -= 1;
+                continue;
             }
+            _ => {}
         }
-        if skip > 0 {
-            skip -= 1;
+        if state.dest == Destination::Colors {
+            match t {
+                Token::Text(';') => colors.finish(),
+                Token::Word(word, value) => colors.component(word, value.unwrap_or(0)),
+                _ => {}
+            }
             continue;
         }
-        if let Some(ch) = emit
-            && !state.skip
-            && !state.hidden
-        {
-            if high.take().is_some() {
-                out.push('�', state.emphasis)
+        if state.dest == Destination::Starred {
+            state.dest = if matches!(t, Token::Word("pntext" | "listtext", _)) {
+                Destination::Text
+            } else {
+                Destination::Skip
+            };
+            continue;
+        }
+        if state.dest == Destination::Skip {
+            continue;
+        }
+        let c = match t {
+            Token::Star => {
+                state.dest = Destination::Starred;
+                continue;
             }
-            out.push(ch, state.emphasis)
+            Token::Text(c) => c,
+            Token::Word(word, value) => {
+                let flag = value != Some(0);
+                let n = value.unwrap_or(0);
+                let cols = || n.clamp(-1_000_000, 1_000_000).div_euclid(120) as i16;
+                match word {
+                    "colortbl" => {
+                        state.dest = Destination::Colors;
+                        colors.pending = None;
+                    }
+                    "v" => state.hidden = flag,
+                    "plain" => {
+                        state.color = None;
+                        state.emphasis = Emphasis::default();
+                        state.heading = false;
+                    }
+                    "b" => state.emphasis.bold = flag,
+                    "i" => state.emphasis.italic = flag,
+                    "ulnone" => state.emphasis.underline = false,
+                    w if w.starts_with("ul") => state.emphasis.underline = flag,
+                    "strike" | "striked" => state.emphasis.strike = flag,
+                    "fs" => state.heading = n >= 28,
+                    "cf" => {
+                        state.color = usize::try_from(n)
+                            .ok()
+                            .and_then(|i| colors.entries.get(i))
+                            .copied()
+                            .flatten()
+                    }
+                    "pard" => state.para = Paragraph::default(),
+                    "li" => state.para.left = cols(),
+                    "fi" => state.para.first = cols(),
+                    "ql" | "qj" => state.para.align = Align::Left,
+                    "qc" => state.para.align = Align::Center,
+                    "qr" => state.para.align = Align::Right,
+                    "uc" => state.uc = value.unwrap_or(1).clamp(0, 32) as usize,
+                    "u" if value.is_some() => {
+                        skip = state.uc;
+                        if !state.hidden {
+                            out.unicode(n, state);
+                        }
+                    }
+                    "par" | "row" | "nestrow" | "page" | "sect" => {
+                        out.paragraph(state.para, matches!(word, "page" | "sect"));
+                    }
+                    word if skipped(word) => state.dest = Destination::Skip,
+                    _ => {
+                        let ch = match word {
+                            "line" => '\n',
+                            "tab" | "cell" | "nestcell" => '\t',
+                            "emdash" => '—',
+                            "endash" => '–',
+                            "bullet" => '•',
+                            "lquote" => '‘',
+                            "rquote" => '’',
+                            "ldblquote" => '“',
+                            "rdblquote" => '”',
+                            "emspace" | "enspace" | "qmspace" => ' ',
+                            _ => continue,
+                        };
+                        if !state.hidden {
+                            out.flush_high();
+                            out.push(ch, state)
+                        }
+                    }
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        if !state.hidden {
+            out.flush_high();
+            out.push(c, state);
         }
     }
-    if high.is_some() {
-        out.push('�', state.emphasis)
+    out.flush_high();
+    if out.body.count > out.start {
+        out.paragraph(state.para, false);
     }
-    Ok(out.finish("RTF"))
+    let mut part = out.body.finish("RTF");
+    part.formatted = Some(Box::new(Formatting::new(out.formats, out.paragraphs)));
+    Ok(part)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn destinations_styles_and_unicode() {
-        let d=read(r"{\rtf1\ansi{\fonttbl secret;}{\*\generator hidden;}\b Heading\b0\par\v hide\v0 shown\par Caf\'e9 \u233?X \ldblquote q\rdblquote \emdash end\par}").unwrap();
-        assert_eq!(d.body.text(), "Heading\nshown\nCafé éX “q”—end");
-        assert!(d.spans[0].style.bold);
-        assert_eq!(
-            read(r"{\rtf1\uc2 [\u233??]\uc1\u-10179?\u-8704?}")
-                .unwrap()
-                .body
-                .text(),
-            "[é]😀"
-        )
-    }
-}
+mod tests;

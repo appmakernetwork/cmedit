@@ -227,7 +227,12 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
     let mut widest = 0;
     let selection = d.selection();
     let find = e.dialog.as_ref().and_then(|d| d.live_find.as_ref());
-    let brackets = d.buffer.brackets(d.cursor);
+    let markers = e.config.whitespace && d.reader.is_none();
+    let brackets = if d.reader.is_none() {
+        d.buffer.brackets(d.cursor)
+    } else {
+        None
+    };
     let cursor_row = d.row_at(d.cursor, v);
     cache.begin(
         if let Some(r) = &d.reader {
@@ -281,7 +286,13 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
         } else {
             (start, if v.wrap { offset } else { 0 })
         };
-        let max = offset + v.width;
+        let info = d.formatted_line(i);
+        let pad = info.map_or(0, |line| usize::from(line.pad));
+        let left = l.left + pad;
+        let max = offset + v.width.saturating_sub(pad);
+        if info.is_some_and(|line| line.rule) {
+            s.fill(y, l.left, v.width, '─', Style::Gutter);
+        }
         let mut finished = true;
         let mut links = crate::link::window(&d.buffer, i, start, end.min(start + v.width + 128))
             .into_iter()
@@ -304,7 +315,9 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
             .as_ref()
             .filter(|r| !r.show_listing)
             .map_or(&[][..], |r| r.parts[r.current].spans.as_slice());
-        let base = if spans.is_empty() {
+        let base = if let Some(line) = info {
+            line.start as usize
+        } else if spans.is_empty() {
             0
         } else {
             d.buffer.offset(Pos::start(i))
@@ -344,8 +357,8 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
             } else if let Some(span) = spans.first()
                 && span.start <= base + p.col
             {
-                Style::Rich(span.style)
-            } else if e.config.whitespace && width::break_space(c) {
+                Style::Rich(span.style, span.color)
+            } else if markers && width::break_space(c) {
                 Style::Marker
             } else {
                 tokens
@@ -358,11 +371,11 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
                 Some(level) => Style::Issue(level, s.theme.paint(style)),
                 None => style,
             };
-            let screen_x = l.left + x.saturating_sub(offset);
+            let screen_x = left + x.saturating_sub(offset);
             if c == '\t' {
                 let len = (x + a).min(max).saturating_sub(x.max(offset));
                 s.fill(y, screen_x, len, ' ', style);
-                if e.config.whitespace && x >= offset {
+                if markers && x >= offset {
                     s.put(y, screen_x, '→', style)
                 }
             } else if c.is_control() {
@@ -370,7 +383,7 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
                     s.put(y, screen_x, '^', style)
                 }
                 if x + 1 >= offset && x + 1 < max {
-                    s.put(y, l.left + x + 1 - offset, width::caret(c), style)
+                    s.put(y, left + x + 1 - offset, width::caret(c), style)
                 }
             } else if a == 0 {
                 if x > offset {
@@ -382,7 +395,7 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
                 } else if width::combining(c) {
                     s.put(y, screen_x, ' ', style);
                     s.mark(y, screen_x, c)
-                } else if c == ' ' && e.config.whitespace {
+                } else if c == ' ' && markers {
                     s.put(y, screen_x, '·', style)
                 } else if width::invisible(c) {
                     s.put(y, screen_x, ' ', style)
@@ -425,19 +438,14 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
             } else {
                 Style::Marker
             };
-            if e.config.whitespace || style == Style::Selected {
-                s.put(
-                    y,
-                    l.left + x - offset,
-                    if e.config.whitespace { '¶' } else { ' ' },
-                    style,
-                )
+            if !info.is_some_and(|line| line.rule) && (markers || style == Style::Selected) {
+                s.put(y, left + x - offset, if markers { '¶' } else { ' ' }, style)
             }
         }
-        if row == cursor_row && d.reader.is_none() {
+        if row == cursor_row && (d.reader.is_none() || (info.is_some() && d.anchor.is_some())) {
             let col = d.display(d.cursor, v.tab);
             if (offset..max).contains(&col) {
-                s.cursor = Some((y, l.left + col - offset));
+                s.cursor = Some((y, left + col - offset));
             }
         }
         let next = d.step_row(row, 1, v);
@@ -492,35 +500,12 @@ fn chrome(e: &Editor, l: Layout, s: &mut Screen) {
     }
     let status_y = l.rows - 2;
     s.fill(status_y, 0, l.cols, ' ', Style::Status);
-    let tabs = if e.docs.len() > 1 {
-        format!("[{}/{}] ", e.active + 1, e.docs.len())
-    } else {
-        String::new()
-    };
-    let left = format!(
-        " {} {}{}{}",
-        if d.modified() { '●' } else { ' ' },
-        tabs,
-        d.name(),
-        if d.readonly && (d.image.is_none() || e.image_protocol().is_none() || e.config.readonly) {
-            " [RO]"
-        } else {
-            ""
-        }
-    );
-    let mut right = e.status_right();
-    if e.prose_view().is_some() {
-        right = format!("Prose   {right}")
-    }
-    if e.strip_metrics().is_some() && e.text_zoom != 100 {
-        right = format!("{}%   {right}", e.text_zoom)
-    }
+    let (left, first, right) = e.status_bar();
     let rx = l.cols.saturating_sub(width::cells(&right));
     s.clip(status_y, 0, rx, &left, Style::Status);
     if let Some(path) = d.path.as_ref()
         && let Some(uri) = crate::link::file_uri(path)
     {
-        let first = 3 + tabs.len();
         let n = width::cells(&d.name()).min(rx.saturating_sub(first));
         let id = s.register(uri);
         s.link_cells(status_y, first, n, id)

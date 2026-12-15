@@ -22,6 +22,7 @@ import qualified Data.Sequence as Seq
 import qualified Cmedit.About as A
 import qualified Cmedit.Image as I
 import qualified Cmedit.ImageRetouch as R
+import qualified Cmedit.Rtf as Rtf
 import qualified Cmedit.Geom as Geo
 import qualified Cmedit.PageGlyph as PG
 import qualified Cmedit.Pdf as PDF
@@ -125,6 +126,7 @@ main = do
   case args of
     ["pdf-select"] -> mapM_ pdfSelection (lines input)
     ["activity",count] -> putStr (activity (read count))
+    ["rtf"] -> mapM_ (putStrLn . rtfLayout) (lines input)
     ["input"] -> mapM_ (\line -> parse (map read (words line)) >>= putStrLn . inputEvent) (lines input)
     ["scope"] -> mapM_ (putStrLn . searchScope) (lines input)
     ["definition"] -> mapM_ (putStrLn . declaration) (lines input)
@@ -150,6 +152,29 @@ main = do
     ["vtgfx"] -> mapM_ (putStrLn . terminal True) (lines input)
     ["viewport"] -> void (foldM (step True) initial (lines input))
     _ -> void (foldM (step False) initial (lines input))
+
+-- Compare the visible attributes, independent of how either parser
+-- coalesces adjacent runs. Input contains character values, including
+-- literals that would otherwise break this line-oriented protocol.
+rtfLayout :: String -> String
+rtfLayout s = case map read (words s) of
+  w:t:cs -> intercalate "|" $ map row $ toList $
+      Rtf.layoutRtf t w (Rtf.parseRtf (T.pack $ map chr cs))
+  _ -> error "bad RTF sample"
+  where
+    row l = unwords (show (Rtf.rlPad l) : flag (Rtf.rlRule l) :
+                      zipWith (cell l) [0..] (T.unpack $ Rtf.rlText l))
+    flag b = if b then "1" else "0"
+    cell l i c = show (ord c) ++ "/" ++ concatMap flag
+                     [Rtf.rfBold f || Rtf.rfSize f >= 28, Rtf.rfItalic f,
+                      Rtf.rfUnder f, Rtf.rfStrike f] ++ color
+      where
+        f = case [fmt | (a,b,fmt) <- Rtf.rlSpans l, a <= i && i < b] of
+          z:_ -> z
+          [] -> Rtf.defaultFmt
+        color = case Rtf.rfColor f of
+          Just (ColorRGB r g b) -> "/" ++ intercalate "," (map show [r,g,b])
+          _ -> ""
 
 -- Fresh documents keep every path and label deterministic. Include
 -- menu geometry, visible accelerator text and the actual mnemonic.

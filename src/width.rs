@@ -135,20 +135,27 @@ pub(crate) fn break_space(c: char) -> bool {
 
 /// Greedy word wrap with absolute tab stops. Row bounds are character indices.
 pub fn wrap(s: &str, width: usize, tab: usize) -> Vec<(usize, usize)> {
-    if s.is_empty() || width == 0 {
-        return vec![(0, s.chars().count())];
-    }
     let mut rows = Vec::new();
+    wrap_each(s, width, tab, |a, b| rows.push((a, b)));
+    rows
+}
+
+/// Stream spans without allocating a second index for a long paragraph.
+pub(crate) fn wrap_each(s: &str, width: usize, tab: usize, mut push: impl FnMut(usize, usize)) {
+    if s.is_empty() || width == 0 {
+        push(0, s.chars().count());
+        return;
+    }
     let (mut start, mut start_x, mut i, mut x) = (0, 0, 0, 0);
     let mut space = None;
     for c in s.chars() {
         let next = x + advance(tab, x, c);
         if next - start_x > width && i > start {
             let (end, xend) = space.take().unwrap_or((i, x));
-            rows.push((start, end));
+            push(start, end);
             (start, start_x) = (end, xend);
             if next - start_x > width && i > start {
-                rows.push((start, i));
+                push(start, i);
                 (start, start_x) = (i, x);
             }
         }
@@ -158,8 +165,7 @@ pub fn wrap(s: &str, width: usize, tab: usize) -> Vec<(usize, usize)> {
             space = Some((i, x));
         }
     }
-    rows.push((start, i));
-    rows
+    push(start, i);
 }
 
 #[cfg(test)]

@@ -217,13 +217,24 @@ impl Theme {
             Number => self.token_paint(Token::Number),
             String => self.token_paint(Token::Str),
             Comment => self.token_paint(Token::Comment),
-            Rich(e) => flagged(
-                p.text,
-                (u16::from(e.bold) * BOLD)
-                    | (u16::from(e.italic) * ITALIC)
-                    | (u16::from(e.underline) * UNDERLINE)
-                    | (u16::from(e.strike) * STRIKE),
-            ),
+            Rich(e, color) => {
+                let mut text = p.text;
+                if let Some([r, g, b]) = color {
+                    let light = matches!(self, Self::Light(_) | Self::Flashbang | Self::Cherry);
+                    let lum = (299 * r as u32 + 587 * g as u32 + 114 * b as u32) / 1000;
+                    let readable = if light { lum <= 205 } else { lum >= 60 };
+                    if readable {
+                        text.fg = u32::from_be_bytes([1, r, g, b]);
+                    }
+                }
+                flagged(
+                    text,
+                    (u16::from(e.bold) * BOLD)
+                        | (u16::from(e.italic) * ITALIC)
+                        | (u16::from(e.underline) * UNDERLINE)
+                        | (u16::from(e.strike) * STRIKE),
+                )
+            }
             Terminal(p) => p,
             Pixels(top, bottom) => Paint {
                 fg: u32::from(top) + 1,
@@ -246,6 +257,27 @@ impl Theme {
 mod tests {
     use super::*;
     use crate::{folder::git::State, input::Key};
+
+    #[test]
+    fn rich_text_falls_back_only_for_poor_contrast() {
+        let dark = Theme::Dark(Default::default());
+        let light = Theme::Light(Default::default());
+        for (theme, hidden, visible) in [(dark, [59; 3], [60; 3]), (light, [206; 3], [205; 3])] {
+            let rich = |rgb| {
+                Style::Rich(
+                    crate::formats::Emphasis {
+                        italic: true,
+                        ..Default::default()
+                    },
+                    Some(rgb),
+                )
+            };
+            assert_eq!(theme.rgb(rich(hidden)), theme.rgb(Style::Text));
+            assert_eq!(theme.rgb(rich(visible)).0, visible);
+            assert_eq!(theme.rgb(rich([228, 101, 123])).0, [228, 101, 123]);
+            assert_ne!(theme.paint(rich(hidden)), theme.paint(Style::Text));
+        }
+    }
 
     #[test]
     fn auto_uses_host_colors_across_text_chrome_and_git() {

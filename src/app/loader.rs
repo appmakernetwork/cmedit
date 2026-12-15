@@ -54,7 +54,7 @@ fn asynchronous(path: &Path) -> bool {
         && (crate::formats::image::recognized(head)
             || head.starts_with(b"PK")
             || head.windows(5).any(|s| s == b"%PDF-")
-            || head.starts_with(b"{\\rtf"))
+            || crate::formats::rtf::looks_like(head))
 }
 
 fn arrived(e: &mut Editor, path: &Path, target: Target) {

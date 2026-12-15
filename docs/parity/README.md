@@ -233,6 +233,28 @@ synthetic. This measures neither interactive latency nor other formats.
 Use `python3 -B tools/workbook_bench.py --json result.json` to record
 individual measurements, binary hashes and the CSV digest.
 
+## Formatted text
+
+`make parity-rtf` compares 536 layouts with `Cmedit.Rtf`. It checks
+14,300 rows for alignment, first-line and hanging indents, rules, text,
+colour and the rendered character attributes of 64,552 characters.
+Fixtures include the original specification's colour table and hidden
+groups, plus generated paragraphs with tabs, wide text, combining marks
+and hard breaks. Widths range from 1 to 100 cells.
+
+`cargo test --test rtf` exercises selection, navigation, saving the
+source and recovery. `python3 -B tools/format_test.py -k rtf` checks
+copy through OSC 52, resize and byte-preserving saves in a PTY with
+silent and Kitty probes. Reading positions use the source paragraph,
+so a soft wrap need not survive resizing. Copy uses the displayed line
+breaks. Command-line conversion uses the unwrapped paragraphs.
+
+The RTF reader accepts up to 8 MiB of markup and 256 nested groups.
+It skips objects and binary payloads and combines UTF-16 surrogate pairs.
+Images and embedded fonts are preserved in the source but are not
+typeset in this view. Beyond a million laid-out rows the reader uses
+the bounded plain wrapping cache without paragraph alignment or rules.
+
 ## Terminal Activity
 
 `make parity-activity` compares the Markdown report and CSV byte for byte

@@ -538,6 +538,50 @@ class Formats(unittest.TestCase):
         self.assertTrue(s.wait_exit(2))
         self.assertEqual(rtf.read_bytes(),original)
 
+    def test_rtf_centred_drag_reflow_and_copy(self):
+        import base64, fcntl, struct, termios
+        from pty_session import Screen
+        for pixels in (False, True):
+            with self.subTest(pixels=pixels):
+                path=self.home/f"rich{int(pixels)}.rtf"
+                long="A"*80+"end"
+                original=("\ufeff  {\\rtf1{\\colortbl;\\red228\\green101\\blue123;}"
+                          "\\qc\\fs32\\cf1 Book\\par\\pard\\plain "+long+
+                          "\\page Last\\par}").encode()
+                path.write_bytes(original)
+                self.assertEqual(self.convert(path),"Book\n"+long+"\n\nLast\n")
+                args=["--text-render","kitty"] if pixels else []
+                s=Session(str(self.home),args+[path.name],rows=13,cols=81)
+                self.addCleanup(s.close)
+                self.assertTrue(s.wait_screen("Book",5),s.screen.text())
+                self.assertEqual(s.screen.grid[1].index("B"),38)
+                self.assertIn(b"38;2;228;101;123",s.received)
+                if pixels:
+                    s.send(b"\x1b_Gi=31;OK\x1b\\\x1b[6;16;8t\x1b[?62;22c")
+                    self.assertTrue(s.until(lambda:b"\x1b_Ga=p," in s.received,5))
+                def copied(expected):
+                    start=len(s.received)
+                    s.send(b"\x03")
+                    needle=b"\x1b]52;c;"+base64.b64encode(expected.encode())+b"\x07"
+                    self.assertTrue(s.until(lambda:needle in s.received[start:],4),s.screen.text())
+                s.send(b"\x1b[<0;39;2M\x1b[<32;43;2M\x1b[<0;43;2m")
+                copied("Book")
+                s.send(b"\x01")
+                copied("Book\n"+"A"*80+"\nend\n\nLast")
+                s.pump(.05)
+                s.screen=Screen(13,61)
+                fcntl.ioctl(s.fd,termios.TIOCSWINSZ,struct.pack("HHHH",13,61,61*8,13*16))
+                s.pump(.35)
+                start=len(s.received)
+                s.send(b"\x03")
+                s.pump(.2)
+                self.assertNotIn(b"\x1b]52;c;",s.received[start:])
+                s.send(b"\x01")
+                copied("Book\n"+"A"*60+"\n"+"A"*20+"end\n\nLast")
+                s.send(b"\x13\x11")
+                self.assertTrue(s.wait_exit(5))
+                self.assertEqual(path.read_bytes(),original)
+
     def test_rtf_dirty_preview_recovery_and_save_as_use_the_markup(self):
         path=self.home/"source.rtf"
         original=(b"{\\rtf1\\ansi\r\nHello\\par\r\n"
