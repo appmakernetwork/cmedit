@@ -145,8 +145,26 @@ fn offsets(t: &mut Checks) {
     );
     g.pan_to(0);
     t.eq(3645, xy(g), (0, 0));
-    // pan_to takes an unsigned index. Negative raw inputs (#3646)
-    // cannot reach that API. Check all representable offsets in the trace.
+    // Rust clamps before pan_to, while translating the captured pointer.
+    // Start well into the track and drag 40 cells left of its origin.
+    let mut shifted = csv(SMALL);
+    shifted.resize(24, 64);
+    shifted.listed(
+        crate::browser::Target::Explorer,
+        "/tmp".into(),
+        vec![],
+        true,
+    );
+    shifted.explorer.width = 40;
+    grid(&mut shifted).user_widths.insert(1, 20);
+    grid(&mut shifted).pan_to(10);
+    let bar = hbar(&shifted).unwrap();
+    let x = bar.rect.x;
+    let y = bar.rect.y;
+    click(&mut shifted, x + bar.thumb().0, y, true, false);
+    let grabbed = captured(&shifted);
+    click(&mut shifted, x - 40, y, true, true);
+    t.eq(3646, (grabbed, xy(table(&shifted))), (true, (0, 0)));
     t.ok(
         3647,
         (0..=total + 3).all(|x| {

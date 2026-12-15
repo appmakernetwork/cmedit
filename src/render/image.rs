@@ -3,6 +3,10 @@
 use super::{Screen, Style};
 use crate::{editor::Layout, formats::image::Image};
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static CELL_DRAWS:std::cell::Cell<(usize,usize,usize)>=const{std::cell::Cell::new((0,0,0))};
+}
 fn index([r, g, b]: [u32; 3]) -> u8 {
     let gray = (r * 3 + g * 6 + b) / 10;
     if r.max(g).max(b) - r.min(g).min(b) < 10 {
@@ -108,6 +112,8 @@ fn draw_placed(
         h: img.height,
     });
     let (w, h) = (l.view.width, l.view.height);
+    #[cfg(test)]
+    CELL_DRAWS.set((CELL_DRAWS.get().0 + 1, w, h));
     let (ox, oy) = (
         l.left + w.saturating_sub(g.width) / 2,
         l.top + h.saturating_sub(g.height) / 2,

@@ -488,6 +488,23 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
     false
 }
 
+fn update_with_menu_stat(
+    e: &mut Editor,
+    key: Key,
+    stat: impl FnOnce(&Path) -> io::Result<Option<crate::document::Stamp>>,
+) -> Vec<Effect> {
+    let file_open = e.file_menu_open();
+    let effects = e.update(key);
+    if !file_open
+        && e.file_menu_open()
+        && let Some(path) = &e.doc().path
+        && let Ok(stamp) = stat(path)
+    {
+        e.menu_stamp(stamp);
+    }
+    effects
+}
+
 pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Result<()> {
     run_display(config, paths, stats, false)
 }
@@ -697,15 +714,7 @@ pub fn run_display(
                     display.refocus();
                     polling.focus();
                 }
-                let file_open = e.file_menu_open();
-                let effects = e.update(key);
-                if !file_open
-                    && e.file_menu_open()
-                    && let Some(path) = &e.doc().path
-                    && let Ok(stamp) = file::stamp(path)
-                {
-                    e.menu_stamp(stamp);
-                }
+                let effects = update_with_menu_stat(&mut e, key, file::stamp);
                 if apply(&mut e, effects, &mut jobs) {
                     clean = true;
                     break 'driver;

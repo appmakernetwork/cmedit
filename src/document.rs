@@ -212,10 +212,16 @@ impl Default for Document {
 
 const UNDO_LIMIT: usize = 1000;
 fn push(history: &mut VecDeque<Snapshot>, s: Snapshot) {
-    if history.len() >= UNDO_LIMIT {
+    push_with_limit(history, s, UNDO_LIMIT);
+}
+pub(crate) fn push_with_limit<T>(history: &mut VecDeque<T>, value: T, limit: usize) {
+    if limit == 0 {
+        return;
+    }
+    if history.len() >= limit {
         history.pop_front();
     }
-    history.push_back(s);
+    history.push_back(value);
 }
 
 impl Document {

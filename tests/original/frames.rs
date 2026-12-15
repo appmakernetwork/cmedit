@@ -206,6 +206,9 @@ pub(crate) fn run(t: &mut Checks) {
     ids(t);
     terminal_palette(t);
     sixel_damage(t);
+    status_prefix(t);
+    styles(t);
+    csv_reopen(t);
 }
 
 fn event(x: usize, y: usize, button: Button, ctrl: bool) -> Key {
@@ -787,5 +790,150 @@ fn sixel_damage(t: &mut Checks) {
                 w: 3,
                 h: 3,
             })) == same,
+    );
+}
+
+pub(crate) fn grid(t: &mut Checks, mut img: crate::formats::image::Image) {
+    use crate::formats::image::Mode;
+    let mut l = editor("").layout();
+    l.left = 0;
+    l.top = 0;
+    l.view.width = 10;
+    l.view.height = 4;
+    let mut s = Screen::default();
+    s.reset(4, 10);
+    img.mode = Mode::Ascii;
+    super::image::draw(&mut s, l, &img, None);
+    t.ok(
+        513,
+        (s.rows, s.cols) == (4, 10) && s.cells.len() == 40 && s.cells.iter().any(|c| c.ch != ' '),
+    );
+}
+pub(crate) fn cell_cache(t: &mut Checks, mut e: Editor) {
+    use super::image::CELL_DRAWS;
+    // Two frames with the same document and viewport. Observe raster
+    // work, since comparing cell contents alone would also pass a redraw.
+    e.caps = Default::default();
+    let v = e.layout().view;
+    CELL_DRAWS.set((0, 0, 0));
+    let mut r = Renderer::default();
+    r.frame(&e);
+    let first = CELL_DRAWS.get();
+    r.frame(&e);
+    let second = CELL_DRAWS.get();
+    t.eq(
+        3290,
+        (first, second.0 - first.0),
+        ((1, v.width, v.height), 0),
+    );
+}
+fn csv_reopen(t: &mut Checks) {
+    let mut e = doc("quoted.csv", "\"abc\",x");
+    let mut r = Renderer::default();
+    e.update(Key::Alt('t'));
+    r.frame(&e);
+    let initial = r.highlight.retains_buffer();
+    // Each view owns a frame in Rust. Table drawing is the invalidation
+    // boundary, and the next text frame must start without stale runs.
+    e.update(Key::Alt('t'));
+    r.frame(&e);
+    e.update(Key::Alt('t'));
+    t.eq(
+        189,
+        (
+            initial,
+            r.highlight.retains_buffer(),
+            e.doc().table.is_none(),
+        ),
+        (true, false, true),
+    );
+}
+fn styles(t: &mut Checks) {
+    use crate::{lint::Severity, vt::BOLD};
+    let base = Paint {
+        fg: 2,
+        bg: 5,
+        flags: BOLD,
+    };
+    let theme = Theme::default();
+    let show = |style| {
+        let mut bytes = String::new();
+        theme.emit(style, true, &mut bytes);
+        bytes
+    };
+    let mut raw = String::new();
+    base.sgr_with(&mut raw, true, 0);
+    t.eq(3827, show(Style::Terminal(base)), raw);
+    t.ok(3828, !show(Style::Terminal(base)).contains("58:"));
+    let green = Paint { fg: 3, ..base };
+    t.ok(3829, !show(Style::Terminal(green)).contains("58:"));
+    // Underline colour is stored as a severity on the Issue variant.
+    // Check the emitted colour itself across a foreground-only update.
+    let colour = |style| show(style).split_once(";58:").map(|(_, s)| s.to_owned());
+    let mut with = Style::Issue(Severity::Warning, base);
+    let old = colour(with);
+    if let Style::Issue(_, ref mut paint) = with {
+        paint.fg = 4;
+    }
+    t.ok(3830, old.is_some() && old == colour(with));
+}
+fn status_prefix(t: &mut Checks) {
+    const STATS: &str = "f 1.2/9ms 42MB j1";
+    let plain = || {
+        let mut e = doc("s.txt", "hello");
+        e.resize(24, 100);
+        e
+    };
+    let off = plain();
+    let mut on = plain();
+    let errors = on.config.apply("debug-stats = on");
+    // The application's free-form driver message is a separate part
+    // of the status bar. The requested stats must be on the right.
+    on.status = STATS.into();
+    t.ok(548, !off.status_right().contains("42MB"));
+    t.ok(549, on.status_right().contains(STATS));
+    // Test dispatch independently. Inject the same text via the actual
+    // right-side badge slot and click the editable regions by column.
+    let zones = |prefix: &str| {
+        let mut e = plain();
+        e.issues.badge = prefix.into();
+        let text = e.status_right();
+        let mut zones = vec![];
+        for x in 0..text.len() {
+            let mut e = plain();
+            e.issues.badge = prefix.into();
+            let before = e.doc().format;
+            let m = event(e.cols - text.len() + x, e.rows - 2, Button::Left, false);
+            e.update(m);
+            let k = if e.doc().overwrite {
+                1
+            } else if e.doc().format.bom != before.bom {
+                2
+            } else if e.doc().format.eol != before.eol {
+                3
+            } else {
+                0
+            };
+            if k != 0 {
+                zones.push((x, k));
+            }
+        }
+        (text.len(), zones)
+    };
+    let (n, a) = zones("");
+    let (m, b) = zones(STATS);
+    let kinds = |v: &[(usize, u8)]| v.iter().map(|x| x.1).collect::<Vec<_>>();
+    t.ok(
+        550,
+        [1, 2, 3].iter().all(|k| kinds(&a).contains(k)) && kinds(&a) == kinds(&b),
+    );
+    t.ok(
+        551,
+        m - n == STATS.len() && a.iter().map(|z| z.0 + m - n).eq(b.iter().map(|z| z.0)),
+    );
+    t.ok(552, errors.is_empty() && on.config != off.config);
+    t.ok(
+        553,
+        !off.status_bar().2.contains("ms ") && off.status.is_empty(),
     );
 }

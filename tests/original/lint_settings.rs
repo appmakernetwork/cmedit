@@ -62,4 +62,118 @@ pub(crate) fn run(t: &mut Checks) {
             && small.visible.len() == 8
             && matches!(small.visible.last(), Some(Line::Buttons)),
     );
+    choice_dialog(t);
+}
+
+// Spec's first fixture mixes one field, option, choice and two buttons.
+// Rust currently puts choices in Settings, separate from ordinary Dialog.
+// Observe where Tab and Enter land without inventing an extra focus slot.
+fn choice_dialog(t: &mut Checks) {
+    use crate::{
+        dialog::{Dialog, Kind, Result as DialogResult},
+        editor::Effect,
+        input::{Key, Mods, Nav},
+        original::editor::{editor, keys, lines},
+    };
+    let mixed = || {
+        Dialog::new(Kind::Message, "Settings", "", &["OK", "Cancel"])
+            .field("Name:", "")
+            .check("Wrap", false)
+    };
+    let mut d = mixed();
+    let mut count = 0;
+    for _ in 0..10 {
+        d.update(&Key::Tab);
+        count += 1;
+        if d.focus == 0 {
+            break;
+        }
+    }
+    t.eq(129, count, 5);
+    t.ok(130, d.focus < d.fields.len());
+    d.update(&Key::Tab);
+    t.ok(
+        131,
+        d.focus == d.fields.len() && d.focus < d.buttons_start(),
+    );
+    d.update(&Key::Tab);
+    t.ok(
+        132,
+        d.focus == 2 && d.focus < d.buttons_start() && d.update(&Key::Enter) == DialogResult::Stay,
+    );
+    let mut prev = mixed();
+    prev.update(&Key::Tab);
+    prev.update(&Key::Tab);
+    d.update(&Key::Tab);
+    t.eq(133, d.update(&Key::Enter), DialogResult::Submit(0));
+    prev.update(&Key::BackTab);
+    t.ok(
+        134,
+        prev.focus >= prev.fields.len() && prev.focus < prev.buttons_start(),
+    );
+
+    // Exercise the real choice row. The Rust theme list has more than the
+    // three original entries, so use its actual last index for wrap-around.
+    let theme = ROWS.iter().position(|r| r.key == "theme").unwrap();
+    let row = &ROWS[theme];
+    let last = row.choices.len() - 1;
+    let page = |index| {
+        let mut e = editor("");
+        let mut s = Settings::new(&e.config);
+        s.focus(index);
+        e.settings = Some(s);
+        e
+    };
+    let cycle = |start, next| {
+        let mut s = Settings::new(&Config::default());
+        s.focus(theme);
+        s.choose(start);
+        s.cycle(next);
+        row.current(&s.draft)
+    };
+    t.eq(135, cycle(0, true), 1);
+    t.eq(136, cycle(last, true), 0);
+    t.eq(137, cycle(0, false), last);
+    let right = Key::Nav(Nav::Right, Mods::default());
+    for (id, k, n) in [
+        (138, right.clone(), 1),
+        (139, Key::Nav(Nav::Left, Mods::default()), last),
+        (140, Key::Char(' '), 1),
+        (141, Key::Enter, 1),
+    ] {
+        let mut e = page(theme);
+        e.update(k);
+        t.eq(
+            id,
+            e.settings.as_ref().map(|s| row.current(&s.draft)),
+            Some(n),
+        );
+    }
+    let mut e = page(theme);
+    e.update(Key::Enter);
+    t.ok(142, e.settings.is_some());
+    // Start two choices before the buttons, as in the two-row fixture.
+    let mut e = page(ROWS.len() - 2);
+    keys(&mut e, [Key::Tab, Key::Tab]);
+    t.ok(143, e.settings.as_ref().is_some_and(|s| s.button.is_some()));
+    let save = e.update(Key::Enter);
+    if save == [Effect::SaveSettings] {
+        e.settings_saved(Ok(()));
+    }
+    t.ok(144, e.settings.is_none());
+    let mut e = page(theme);
+    let rows = lines(&e);
+    let has = |s: &str| rows.iter().any(|line| line.contains(s));
+    for (i, text) in ["Theme", "auto", "‹", "›"].into_iter().enumerate() {
+        t.ok(145 + i, has(text));
+    }
+    t.ok(
+        149,
+        rows.iter()
+            .any(|r| ["Theme", "auto", "‹", "›"].iter().all(|s| r.contains(s))),
+    );
+    t.ok(150, has("Editor colour theme"));
+    t.ok(151, has("Appearance"));
+    e.update(right);
+    t.ok(152, lines(&e).iter().any(|r| r.contains("dark")));
 }

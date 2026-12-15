@@ -46,6 +46,7 @@ fn overlay(e: &Editor) -> bool {
 }
 fn animation(t: &mut Checks) {
     let tmp = Scratch::new();
+    crate::render::original_frames::grid(t, bmp());
     let path = tmp.file("pic.bmp", BMP);
     let mut e = panel();
     crate::app::load(&mut e, &path);

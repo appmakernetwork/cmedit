@@ -213,6 +213,10 @@ pub(crate) fn run(t: &mut Checks) {
         Target::File(0),
     );
     t.ok(307, e.loading.is_some());
+    let mut frame = Instant::now();
+    let now = frame + Duration::from_millis(100);
+    let redraw = super::loader::spin(&mut e, &mut frame, now);
+    t.ok(310, redraw && e.loading.as_ref().is_some_and(|l| l.1 == 1));
     e.update(Key::Char('x'));
     t.ok(308, e.doc().cursor == Pos::ZERO && !e.doc().modified());
     let mut s = Screen::default();
@@ -220,4 +224,35 @@ pub(crate) fn run(t: &mut Checks) {
     t.ok(311, (0..s.rows).any(|i| s.line_text(i).contains("Loading")));
     loader.cancel(&mut e);
     t.ok(309, e.loading.is_none());
+    menu_stat(t);
+}
+
+fn menu_stat(t: &mut Checks) {
+    use crate::{
+        input::Mods,
+        original::editor::{editor, load},
+    };
+    let request = |named, key| {
+        let mut e = editor("");
+        if named {
+            load(&mut e, "a.txt", "aaa");
+        }
+        let mut observed = None;
+        super::update_with_menu_stat(&mut e, key, |p| {
+            observed = Some(p.to_owned());
+            Ok(None)
+        });
+        observed
+    };
+    let f10 = Key::Function(10, Mods::default());
+    t.eq(
+        171,
+        request(true, f10.clone()).as_deref(),
+        Some(Path::new("a.txt")),
+    );
+    t.eq(172, request(false, f10), None);
+    assert_eq!(
+        request(true, Key::Alt('f')).as_deref(),
+        Some(Path::new("a.txt"))
+    );
 }

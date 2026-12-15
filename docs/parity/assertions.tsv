@@ -127,30 +127,30 @@ id	source	rust	assertion
 126	test/Spec.hs	editor	replace-all moves cursor to the last replacement
 127	test/Spec.hs	editor	replace-all sets the friendly status
 128	test/Spec.hs	editor	replace-all applied to the buffer
-129	test/Spec.hs	-	choice focus order: 1 field + 1 option + 1 choice + 2 buttons
-130	test/Spec.hs	-	focus 0 is the field
-131	test/Spec.hs	-	focus 1 is the option
-132	test/Spec.hs	-	focus 2 is the choice
-133	test/Spec.hs	-	focus 3 is a button
-134	test/Spec.hs	-	focusPrev from the choice returns to the option
-135	test/Spec.hs	-	cycle forward advances the value index
-136	test/Spec.hs	-	cycle forward wraps at the end
-137	test/Spec.hs	-	cycle backward wraps at the start
-138	test/Spec.hs	-	Right arrow cycles the focused choice forward
-139	test/Spec.hs	-	Left arrow cycles the focused choice backward (wraps)
-140	test/Spec.hs	-	Space cycles the focused choice forward
-141	test/Spec.hs	-	Enter cycles the focused choice forward
-142	test/Spec.hs	-	Enter on a choice row does NOT close the dialog
-143	test/Spec.hs	-	Tab/Down moves focus off the choices to the button
-144	test/Spec.hs	-	Enter on the button closes the dialog
-145	test/Spec.hs	-	choice row shows the label
-146	test/Spec.hs	-	choice row shows the current value
-147	test/Spec.hs	-	choice row shows the left guillemet
-148	test/Spec.hs	-	choice row shows the right guillemet
-149	test/Spec.hs	-	label, value and guillemets share one row
-150	test/Spec.hs	-	focused choice's hint line is shown
-151	test/Spec.hs	-	section header is shown above the choice
-152	test/Spec.hs	-	cycling re-renders the new value
+129	test/Spec.hs	lint_settings	choice focus order: 1 field + 1 option + 1 choice + 2 buttons
+130	test/Spec.hs	lint_settings	focus 0 is the field
+131	test/Spec.hs	lint_settings	focus 1 is the option
+132	test/Spec.hs	lint_settings	focus 2 is the choice
+133	test/Spec.hs	lint_settings	focus 3 is a button
+134	test/Spec.hs	lint_settings	focusPrev from the choice returns to the option
+135	test/Spec.hs	lint_settings	cycle forward advances the value index
+136	test/Spec.hs	lint_settings	cycle forward wraps at the end
+137	test/Spec.hs	lint_settings	cycle backward wraps at the start
+138	test/Spec.hs	lint_settings	Right arrow cycles the focused choice forward
+139	test/Spec.hs	lint_settings	Left arrow cycles the focused choice backward (wraps)
+140	test/Spec.hs	lint_settings	Space cycles the focused choice forward
+141	test/Spec.hs	lint_settings	Enter cycles the focused choice forward
+142	test/Spec.hs	lint_settings	Enter on a choice row does NOT close the dialog
+143	test/Spec.hs	lint_settings	Tab/Down moves focus off the choices to the button
+144	test/Spec.hs	lint_settings	Enter on the button closes the dialog
+145	test/Spec.hs	lint_settings	choice row shows the label
+146	test/Spec.hs	lint_settings	choice row shows the current value
+147	test/Spec.hs	lint_settings	choice row shows the left guillemet
+148	test/Spec.hs	lint_settings	choice row shows the right guillemet
+149	test/Spec.hs	lint_settings	label, value and guillemets share one row
+150	test/Spec.hs	lint_settings	focused choice's hint line is shown
+151	test/Spec.hs	lint_settings	section header is shown above the choice
+152	test/Spec.hs	lint_settings	cycling re-renders the new value
 153	test/Spec.hs	editor	Find dialog still renders its title
 154	test/Spec.hs	editor	Go-to-line confirm still works (dialog closed, cursor moved)
 155	test/Spec.hs	editor	undo shrinks
@@ -169,8 +169,8 @@ id	source	rust	assertion
 168	test/Spec.hs	editor	noteDiskMtime: missing file is treated as unchanged
 169	test/Spec.hs	editor	onSaved clears disk-changed
 170	test/Spec.hs	editor	onSaved updates disk mtime
-171	test/Spec.hs	-	opening the menu requests a disk stat
-172	test/Spec.hs	-	no stat request for an untitled buffer
+171	test/Spec.hs	reload	opening the menu requests a disk stat
+172	test/Spec.hs	reload	no stat request for an untitled buffer
 173	test/Spec.hs	editor	two files open
 174	test/Spec.hs	editor	re-opening does not add a copy
 175	test/Spec.hs	editor	re-opening switches to the file
@@ -187,7 +187,7 @@ id	source	rust	assertion
 186	test/Spec.hs	csv	csv insert row
 187	test/Spec.hs	csv	csv delete col
 188	test/Spec.hs	csv	csv undo/redo
-189	test/Spec.hs	-	csv table-to-text clears a same-version highlight cache
+189	test/Spec.hs	frames	csv table-to-text clears a same-version highlight cache
 190	test/Spec.hs	csv	csv cell line count
 191	test/Spec.hs	csv	csv row height
 192	test/Spec.hs	csv	csv row height capped
@@ -246,9 +246,9 @@ id	source	rust	assertion
 245	test/Spec.hs	tree	explorer opens a loaded child
 246	test/Spec.hs	tree	Ctrl+B blurs the focused panel
 247	test/Spec.hs	tree	Ctrl+B refocuses a blurred panel
-248	test/Spec.hs	-	open active modified file is marked
-249	test/Spec.hs	-	active flag set on the open file
-250	test/Spec.hs	-	unopened file has no mark
+248	test/Spec.hs	tree	open active modified file is marked
+249	test/Spec.hs	tree	active flag set on the open file
+250	test/Spec.hs	tree	unopened file has no mark
 251	test/Spec.hs	tree	panel divider drawn
 252	test/Spec.hs	tree	directory marker drawn
 253	test/Spec.hs	tree	disk-changed file shows a diamond
@@ -300,15 +300,15 @@ id	source	rust	assertion
 299	test/Spec.hs	reload	no auto-reload mid cell edit
 300	test/Spec.hs	files	looksBinary on text
 301	test/Spec.hs	files	looksBinary on NUL bytes
-302	test/Spec.hs	-	shortSize bytes
-303	test/Spec.hs	-	shortSize KB
-304	test/Spec.hs	-	shortSize MB
+302	test/Spec.hs	tree	shortSize bytes
+303	test/Spec.hs	tree	shortSize KB
+304	test/Spec.hs	tree	shortSize MB
 305	test/Spec.hs	reload	humanSize MB has a decimal
-306	test/Spec.hs	-	oversize file shows a size label
+306	test/Spec.hs	tree	oversize file shows a size label
 307	test/Spec.hs	reload	beginLoading sets the flag
 308	test/Spec.hs	reload	keys are ignored while loading
 309	test/Spec.hs	reload	endLoading clears the flag
-310	test/Spec.hs	-	tickLoading advances the frame
+310	test/Spec.hs	reload	tickLoading advances the frame
 311	test/Spec.hs	reload	spinner overlay shows Loading
 312	test/Spec.hs	images	sniff BMP
 313	test/Spec.hs	images	sniff PNM
@@ -511,7 +511,7 @@ id	source	rust	assertion
 510	test/Spec.hs	images	gif frame cap truncates
 511	test/Spec.hs	images	gif truncated keeps whole frames
 512	test/Spec.hs	images	gif huge header refused
-513	test/Spec.hs	-	render grid bounds
+513	test/Spec.hs	frames	render grid bounds
 514	test/Spec.hs	image_view	image opened from the panel keeps panel focus
 515	test/Spec.hs	image_view	image opened elsewhere focuses the view
 516	test/Spec.hs	image_view	gfx overlay off without caps
@@ -546,12 +546,12 @@ id	source	rust	assertion
 545	test/Spec.hs	syntax	hs comment closes to normal
 546	test/Spec.hs	syntax	hs code after comment
 547	test/Spec.hs	syntax	hs pragma
-548	test/Spec.hs	-	no stats segment when the driver has not set one
-549	test/Spec.hs	-	stats segment appears when set
-550	test/Spec.hs	-	status click zones survive the stats segment
-551	test/Spec.hs	-	stats segment shifts the zones by its own width
-552	test/Spec.hs	-	debug-stats parses
-553	test/Spec.hs	-	debug-stats is off by default
+548	test/Spec.hs	frames	no stats segment when the driver has not set one
+549	test/Spec.hs	frames	stats segment appears when set
+550	test/Spec.hs	frames	status click zones survive the stats segment
+551	test/Spec.hs	frames	stats segment shifts the zones by its own width
+552	test/Spec.hs	frames	debug-stats parses
+553	test/Spec.hs	frames	debug-stats is off by default
 554	test/Spec.hs	jpeg	jpeg gray: dimensions
 555	test/Spec.hs	jpeg	jpeg gray: format
 556	test/Spec.hs	jpeg	jpeg gray: neutral pixel
@@ -2466,17 +2466,17 @@ id	source	rust	assertion
 2465	test/Spec.hs	input	empty paste
 2466	test/Spec.hs	input	truncated paste still inserts
 2467	test/Spec.hs	input	truncated paste says so
-2468	test/Spec.hs	-	undo stack is capped at maxUndo
-2469	test/Spec.hs	-	pushHist caps
-2470	test/Spec.hs	-	pushHist keeps newest first
-2471	test/Spec.hs	-	nav history is capped (0 stops)
-2472	test/Spec.hs	-	undo depth is the cap at 4k edits
-2473	test/Spec.hs	-	undo depth is the cap at 40k edits
-2474	test/Spec.hs	-	undo history does not grow with session length (live 1 MB at 4k edits, 1 MB at 40k)
-2475	test/Spec.hs	-	clipboard does not pin its source buffer (live 0 MB after copying one line out of 4 MB)
-2476	test/Spec.hs	-	lexer is not quadratic in line length (JS, ratio 1x for 4x input)
-2477	test/Spec.hs	-	lexer is not quadratic in line length (Python, ratio 1x for 4x input)
-2478	test/Spec.hs	-	lexer is not quadratic in line length (SQL, ratio 1x for 4x input)
+2468	test/Spec.hs	retention	undo stack is capped at maxUndo
+2469	test/Spec.hs	retention	pushHist caps
+2470	test/Spec.hs	retention	pushHist keeps newest first
+2471	test/Spec.hs	navigation	nav history is capped (0 stops)
+2472	test/Spec.hs	retention	undo depth is the cap at 4k edits
+2473	test/Spec.hs	retention	undo depth is the cap at 40k edits
+2474	test/Spec.hs	retention	undo history does not grow with session length (live 1 MB at 4k edits, 1 MB at 40k)
+2475	test/Spec.hs	retention	clipboard does not pin its source buffer (live 0 MB after copying one line out of 4 MB)
+2476	test/Spec.hs	retention	lexer is not quadratic in line length (JS, ratio 1x for 4x input)
+2477	test/Spec.hs	retention	lexer is not quadratic in line length (Python, ratio 1x for 4x input)
+2478	test/Spec.hs	retention	lexer is not quadratic in line length (SQL, ratio 1x for 4x input)
 2479	test/Spec.hs	syntax	lexLine emits one token per character
 2480	test/Spec.hs	syntax	lexLine emits one token per character
 2481	test/Spec.hs	syntax	lexLine emits one token per character
@@ -2631,8 +2631,8 @@ id	source	rust	assertion
 2630	test/Spec.hs	syntax	hlcache: block-comment state survives past the old 2000-line cap
 2631	test/Spec.hs	syntax	hlcache: deep states agree with brute force
 2632	test/Spec.hs	syntax	hlcache: refresh of unchanged buffer keeps coverage
-2633	test/Spec.hs	-	hlcache: re-convergence adopts the old tail
-2634	test/Spec.hs	-	hlcache: adopted states agree with brute force
+2633	test/Spec.hs	syntax	hlcache: re-convergence adopts the old tail
+2634	test/Spec.hs	syntax	hlcache: adopted states agree with brute force
 2635	test/Spec.hs	syntax	versioned hlcache bounds validation to the viewport
 2636	test/Spec.hs	syntax	versioned hlcache tokens agree with direct lexing
 2637	test/Spec.hs	syntax	hlcache: closing the comment reflows the states below
@@ -3288,7 +3288,7 @@ id	source	rust	assertion
 3287	test/Spec.hs	photo	a full-size decode samples its crop unchanged
 3288	test/Spec.hs	photo	a full-size decode is at scale 1
 3289	test/Spec.hs	photo	every install draws a fresh epoch
-3290	test/Spec.hs	-	the cell picture is cached at the text area's size
+3290	test/Spec.hs	frames	the cell picture is cached at the text area's size
 3291	test/Spec.hs	photo	the cell picture is the decode fitted in full-resolution geometry
 3292	test/Spec.hs	photo	the status bar names the file's size
 3293	test/Spec.hs	photo	at the fit no finer decode is wanted
@@ -3644,7 +3644,7 @@ id	source	rust	assertion
 3643	test/Spec.hs	scroll	csv click jumps rows
 3644	test/Spec.hs	scroll	csv hScrollTo matches an independent reference across every offset
 3645	test/Spec.hs	scroll	csv hScrollTo X=0 is the origin
-3646	test/Spec.hs	-	csv hScrollTo negative clamps to 0
+3646	test/Spec.hs	scroll	csv hScrollTo negative clamps to 0
 3647	test/Spec.hs	scroll	csv hScrollTo keeps the invariant 0 <= xoff <= effWidth(csvLeft)
 3648	test/Spec.hs	scroll	csv hScrollTo inverse relation: prefix-sum(widths+1)+xoff == X up to the last valid offset
 3649	test/Spec.hs	scroll	ensureVisible keeps a scrollbar sub-column offset when the cell is fully visible
@@ -3825,10 +3825,10 @@ id	source	rust	assertion
 3824	test/Spec.hs	lint	cross glyph width
 3825	test/Spec.hs	lint_settings	dialogScroll fits -> 0
 3826	test/Spec.hs	lint_settings	dialogScroll overflow scrolls to reach the buttons
-3827	test/Spec.hs	-	Style synonym == StyleU with default ul
-3828	test/Spec.hs	-	synonym-built styleUl defaults to Default
-3829	test/Spec.hs	-	record update preserves styleUl (default)
-3830	test/Spec.hs	-	record update preserves styleUl (set)
+3827	test/Spec.hs	frames	Style synonym == StyleU with default ul
+3828	test/Spec.hs	frames	synonym-built styleUl defaults to Default
+3829	test/Spec.hs	frames	record update preserves styleUl (default)
+3830	test/Spec.hs	frames	record update preserves styleUl (set)
 3831	test/Spec.hs	cards	undercurl caps on: emits 4:3
 3832	test/Spec.hs	cards	undercurl caps on: emits 58:
 3833	test/Spec.hs	cards	undercurl caps off: plain ;4

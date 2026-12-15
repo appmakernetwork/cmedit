@@ -1,7 +1,17 @@
 id	reason	observed
+129	An ordinary Dialog supports fields, checkboxes and buttons. The separate Settings choice list adds no mixed-dialog focus slot.	expected 5, saw 4
+132	The first button takes focus immediately after the checkbox because choices are separate.	expected true, saw false
+133	In an ordinary dialog index 3 selects the second button, with no choice row before it.	expected Submit(0), saw Submit(1)
+150	The Rust theme hint explains automatic background detection.	expected true, saw false
+151	Settings places Theme under Display instead of Appearance.	expected true, saw false
+171	F10 focuses the menu bar. The stat runs when File actually opens (including Alt+F).	expected Some("a.txt"), saw None
 236	Rust also offers Duplicate on a directory in the explorer context menu.	expected true, saw false
 253	The explorer marks snapshots but leaves the stale-on-disk column blank.	expected '◆', saw ' '
 266	The Rust poller checks the active document. An inactive file is checked only after switching to it.	expected true, saw false
+302	The Rust file size formatter adds a B suffix.	expected "512", saw "512 B"
+303	Rust shows KB and a decimal instead of compact K.	expected "3K", saw "3.0 KB"
+304	Rust shows MB and a decimal instead of compact M.	expected "52M", saw "52.0 MB"
+306	The explorer listing carries paths and kinds without a size column.	expected true, saw false
 329	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok((2, 2)), saw Err("Bad PNG checksum")
 330	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok([255, 0, 0, 255]), saw Err("Bad PNG checksum")
 331	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok([0, 255, 0, 255]), saw Err("Bad PNG checksum")
@@ -57,6 +67,8 @@ id	reason	observed
 514	Loading an image transfers focus away from the explorer.	expected true, saw false
 524	Kitty animation ignores an explicit zoom crop on the two-frame image.	expected true, saw false
 528	Static Kitty animation continues scheduling frames with an explicit zoom crop.	expected None, saw Some(500000)
+549	The Rust driver has no live statistics segment in the right-hand status line. An ordinary driver message goes in the middle.	expected true, saw false
+552	The config parser rejects debug-stats. The exit statistics flag is separate.	expected true, saw false
 692	Rust reads EXIF through the JPEG parser, which reports the short input instead of returning a default orientation.	expected Ok(1), saw Err("Truncated JPEG")
 693	The original blank baseline JPEG contains no entropy data. Rust rejects it before returning a reduced image.	expected Ok((3200, 3200)), saw Err("Invalid JPEG Huffman code")
 694	The original blank baseline JPEG contains no entropy data. Rust rejects it before returning a reduced image.	expected Ok([[128, 128, 128, 255], [128, 128, 128, 255]]), saw Err("Invalid JPEG Huffman code")
@@ -133,6 +145,7 @@ id	reason	observed
 1451	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [true, true], saw [false, true]
 1453	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [12, 12], saw [0, 12]
 2463	At terminal EOF the Rust driver ends the batch without flushing an unfinished bracketed paste.	expected [Paste("tail")], saw []
+2633	The versioned highlighter validates just the requested 11 visible lines and drops the old tail.	expected 2500, saw 11
 2738	Malformed OSC 4 payloads reach Caps as Reply. The palette rejects them there. Haskell tags the input itself as Unknown.	expected [true, true, true], saw [false, false, false]
 2763	The folder Kind classifier has no distinct markup, data or binary category. The file artwork is tested separately.	expected "markup", saw "plain"
 2764	The folder Kind classifier has no distinct markup, data or binary category. The file artwork is tested separately.	expected "markup", saw "code"
@@ -165,6 +178,7 @@ id	reason	observed
 3254	Repeated wheel-up leaves the normal raster crop width unchanged.	expected true, saw false
 3255	The ordinary raster wheel path never reports maximum zoom.	expected true, saw false
 3259	No wheel zoom to fill for native-size pictures.	expected true, saw false
+3290	A second identical cell frame redraws the image at viewport size. The terminal diff cache does not cache the cell raster.	expected ((1, 79, 21), 0), saw ((1, 79, 21), 1)
 3309	Rust includes the change warning inside the scale parentheses.	expected true, saw false
 3312	Rust accepts only the requested 1/2 decode; a finer unsolicited 1/1 result is discarded.	expected 1, saw 4
 3313	After dropping the unsolicited full-size result Rust still accepts the requested 1/2.	expected 1, saw 2

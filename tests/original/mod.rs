@@ -25,6 +25,7 @@ mod jpeg;
 mod lines;
 pub(crate) mod panel;
 mod quick_look;
+mod retention;
 mod search;
 mod sixel;
 mod syntax;
@@ -328,6 +329,7 @@ fn reference_assertions() {
     crate::formats::inflate::original::run(&mut t);
     csv::run(&mut t);
     syntax::run(&mut t);
+    retention::run(&mut t);
     vt_screen::run(&mut t);
     sixel::run(&mut t);
     icons::run(&mut t);

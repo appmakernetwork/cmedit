@@ -106,4 +106,38 @@ pub(crate) fn run(t: &mut Checks) {
     let mut e = grid();
     e.update(Key::Nav(Nav::Left, Mods { shift: true, ..alt }));
     t.ok(3524, e.doc().modified());
+    bounded(t);
+}
+
+fn trail(mods: Mods) -> usize {
+    let mut e = editor("");
+    load(&mut e, "/f.txt", &"x\n".repeat(500));
+    for i in 1..=2 * (100 + 50) {
+        e.update(Key::Nav(
+            if i % 2 == 0 { Nav::End } else { Nav::Home },
+            mods,
+        ));
+    }
+    e.navigation.back.len()
+}
+fn bounded(t: &mut Checks) {
+    // Mods False True False sets Alt in Types.hs, despite the comment
+    // mentioning Ctrl. Keep the reference keystrokes for its assertion.
+    t.ok(
+        2471,
+        trail(Mods {
+            alt: true,
+            ..Default::default()
+        }) <= 100,
+    );
+}
+#[test]
+fn ctrl_home_and_end_fill_the_native_navigation_bound() {
+    assert_eq!(
+        trail(Mods {
+            ctrl: true,
+            ..Default::default()
+        }),
+        200
+    );
 }

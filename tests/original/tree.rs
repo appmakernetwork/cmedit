@@ -300,6 +300,7 @@ pub(super) fn run(t: &mut Checks) {
     );
     type_ahead(t);
     files(t);
+    file_marks(t);
 }
 fn type_ahead(t: &mut Checks) {
     let items = ["alpha", "beta", "apple", "cherry", "avocado", "berry"].map(|name| Entry {
@@ -488,4 +489,59 @@ fn files(t: &mut Checks) {
         3544,
         e.doc().path.as_deref() == Some(path) && e.doc().cursor.line == 1,
     );
+}
+
+// fileMarkFor is a query over paths, independent of the painted explorer
+// row. The Window menu is the Rust consumer of both active and dirty flags.
+fn file_marks(t: &mut Checks) {
+    let tmp = Scratch::new();
+    let path = tmp.file("a.txt", "aaa");
+    let other = tmp.file("b.txt", "bbb");
+    let mut e = editor("");
+    crate::app::load(&mut e, &tmp.0);
+    crate::app::load(&mut e, &path);
+    e.update(Key::Char('x'));
+    let items = e.menu_items(4);
+    let mark = |path: &Path| {
+        let path = crate::file::canonical(path).unwrap();
+        items.iter().find_map(|item| {
+            let Action::Switch(i) = item.action else {
+                return None;
+            };
+            (e.docs[i].path.as_ref() == Some(&path))
+                .then(|| (item.label.contains('●'), item.label.starts_with('✓')))
+        })
+    };
+    t.eq(248, mark(&path).map(|m| m.0), Some(true));
+    t.ok(249, mark(&path).is_some_and(|m| m.1));
+    t.eq(250, mark(&other), None);
+
+    for (i, (n, want)) in [(512, "512"), (3 * 1024, "3K"), (52 * 1024 * 1024, "52M")]
+        .into_iter()
+        .enumerate()
+    {
+        t.eq(302 + i, crate::folder::details::size(n), want);
+    }
+    let tmp = Scratch::new();
+    let path = tmp.file("huge.bin", []);
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_len(100 * 1024 * 1024 + 1)
+        .unwrap();
+    let mut e = editor("");
+    e.listed(
+        Explorer,
+        tmp.0.clone(),
+        vec![Entry { path, dir: false }],
+        true,
+    );
+    let s = screen(&e);
+    let row = s
+        .line_text(2)
+        .chars()
+        .take(e.sidebar() - 1)
+        .collect::<String>();
+    t.ok(306, row.contains("100M"));
 }

@@ -134,6 +134,12 @@ fn cache(t: &mut Checks) {
     refresh(&mut c, Lang::Sql, &b, 2499);
     lines[5] = "edited!".into();
     let updated = Buffer::new(&lines.join("\n"));
+    // Fresh interactive and versioned runs start with the same full scan.
+    // Rust offers only its bounded, versioned cache, so check both contracts.
+    let (adopted, _, valid) = refresh(&mut c, Lang::Sql, &updated, 10);
+    t.eq(2633, adopted, 2500);
+    t.ok(2634, valid);
+    refresh(&mut c, Lang::Sql, &b, 2499);
     let (n, _, agree) = refresh(&mut c, Lang::Sql, &updated, 10);
     t.eq(2635, n, 11);
     t.ok(2636, agree);

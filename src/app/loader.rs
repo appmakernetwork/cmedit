@@ -89,6 +89,17 @@ fn arrived(e: &mut Editor, path: &Path, target: Target) {
     }
     e.ensure_visible()
 }
+pub(super) fn spin(e: &mut Editor, frame: &mut Instant, now: Instant) -> bool {
+    if let Some((_, n)) = &mut e.loading
+        && now.duration_since(*frame) >= Duration::from_millis(100)
+    {
+        *frame = now;
+        *n = (*n + 1) % 10;
+        return true;
+    }
+    false
+}
+
 impl Loader {
     pub fn paths(&mut self, e: &mut Editor, paths: &[(PathBuf, usize)]) {
         self.select_first = paths.len() > 1;
@@ -197,14 +208,7 @@ impl Loader {
                 e.error("File reader stopped".into());
                 return true;
             }
-            if let Some((_, n)) = &mut e.loading
-                && frame.elapsed() >= Duration::from_millis(100)
-            {
-                *frame = Instant::now();
-                *n = (*n + 1) % 10;
-                return true;
-            }
-            return false;
+            return spin(e, frame, Instant::now());
         };
         e.loading = None;
         match result {

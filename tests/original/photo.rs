@@ -165,6 +165,7 @@ fn refinements(t: &mut Checks) {
     let id = e.doc().id;
     e.image_reloaded(jpeg(FULL, 4), id);
     t.ok(3289, id != e.doc().id);
+    crate::render::original_frames::cell_cache(t, setup(FULL, 4));
     // Rust draws the cell fallback directly without a per-document grid
     // cache (#3290). Compare its viewport to a native-resolution rendering.
     {
