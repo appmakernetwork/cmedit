@@ -204,66 +204,66 @@ id	source	rust	assertion
 203	test/Spec.hs	csv	csv spread B2
 204	test/Spec.hs	csv	csv mismatch unchanged
 205	test/Spec.hs	csv	csv clearSelCells
-206	test/Spec.hs	-	explorer opens focused
-207	test/Spec.hs	-	explorer has a tree
-208	test/Spec.hs	-	sidebar width == content left
-209	test/Spec.hs	-	sidebar takes real width
-210	test/Spec.hs	-	text left == sidebar + gutter
-211	test/Spec.hs	-	collapsed strip is one column
-212	test/Spec.hs	-	no folder -> no sidebar
-213	test/Spec.hs	-	explorer down moves selection
-214	test/Spec.hs	-	explorer Enter opens the file
-215	test/Spec.hs	-	opening a file keeps panel focus until it loads
-216	test/Spec.hs	-	right-click opens a context menu
-217	test/Spec.hs	-	right-click opens nothing by itself
-218	test/Spec.hs	-	right-click selects the row
-219	test/Spec.hs	-	an unopened file offers no Reload
-220	test/Spec.hs	-	a file offers Duplicate
-221	test/Spec.hs	-	Esc closes the context menu
-222	test/Spec.hs	-	typing is swallowed by the context menu
-223	test/Spec.hs	-	context Open opens the file
-224	test/Spec.hs	-	context Down skips the separator
-225	test/Spec.hs	-	context Up wraps to the last row
-226	test/Spec.hs	-	context Duplicate asks the driver
-227	test/Spec.hs	-	context Copy Relative Path
-228	test/Spec.hs	-	context Copy Path
-229	test/Spec.hs	-	context Delete raises the confirmation
-230	test/Spec.hs	-	context Rename raises the prompt
-231	test/Spec.hs	-	clicking a context row runs it
-232	test/Spec.hs	-	clicking outside dismisses without acting
-233	test/Spec.hs	-	context menu flips up at the bottom
-234	test/Spec.hs	-	Shift+F10 opens the context menu
-235	test/Spec.hs	-	a directory's first row toggles it
-236	test/Spec.hs	-	a directory offers no Duplicate
-237	test/Spec.hs	-	context Expand lists the directory
-238	test/Spec.hs	-	an open file offers Reload
-239	test/Spec.hs	-	context Reload reverts the file
-240	test/Spec.hs	-	duplicateName keeps the extension
-241	test/Spec.hs	-	duplicateName numbers later copies
-242	test/Spec.hs	-	duplicateName on a dotfile
-243	test/Spec.hs	-	loading text from the panel blurs it
-244	test/Spec.hs	-	explorer expand lists the directory
-245	test/Spec.hs	-	explorer opens a loaded child
-246	test/Spec.hs	-	Ctrl+B blurs the focused panel
-247	test/Spec.hs	-	Ctrl+B refocuses a blurred panel
+206	test/Spec.hs	tree	explorer opens focused
+207	test/Spec.hs	tree	explorer has a tree
+208	test/Spec.hs	tree	sidebar width == content left
+209	test/Spec.hs	tree	sidebar takes real width
+210	test/Spec.hs	tree	text left == sidebar + gutter
+211	test/Spec.hs	tree	collapsed strip is one column
+212	test/Spec.hs	tree	no folder -> no sidebar
+213	test/Spec.hs	tree	explorer down moves selection
+214	test/Spec.hs	tree	explorer Enter opens the file
+215	test/Spec.hs	tree	opening a file keeps panel focus until it loads
+216	test/Spec.hs	tree	right-click opens a context menu
+217	test/Spec.hs	tree	right-click opens nothing by itself
+218	test/Spec.hs	tree	right-click selects the row
+219	test/Spec.hs	tree	an unopened file offers no Reload
+220	test/Spec.hs	tree	a file offers Duplicate
+221	test/Spec.hs	tree	Esc closes the context menu
+222	test/Spec.hs	tree	typing is swallowed by the context menu
+223	test/Spec.hs	tree	context Open opens the file
+224	test/Spec.hs	tree	context Down skips the separator
+225	test/Spec.hs	tree	context Up wraps to the last row
+226	test/Spec.hs	tree	context Duplicate asks the driver
+227	test/Spec.hs	tree	context Copy Relative Path
+228	test/Spec.hs	tree	context Copy Path
+229	test/Spec.hs	tree	context Delete raises the confirmation
+230	test/Spec.hs	tree	context Rename raises the prompt
+231	test/Spec.hs	tree	clicking a context row runs it
+232	test/Spec.hs	tree	clicking outside dismisses without acting
+233	test/Spec.hs	tree	context menu flips up at the bottom
+234	test/Spec.hs	tree	Shift+F10 opens the context menu
+235	test/Spec.hs	tree	a directory's first row toggles it
+236	test/Spec.hs	tree	a directory offers no Duplicate
+237	test/Spec.hs	tree	context Expand lists the directory
+238	test/Spec.hs	tree	an open file offers Reload
+239	test/Spec.hs	tree	context Reload reverts the file
+240	test/Spec.hs	tree	duplicateName keeps the extension
+241	test/Spec.hs	tree	duplicateName numbers later copies
+242	test/Spec.hs	tree	duplicateName on a dotfile
+243	test/Spec.hs	tree	loading text from the panel blurs it
+244	test/Spec.hs	tree	explorer expand lists the directory
+245	test/Spec.hs	tree	explorer opens a loaded child
+246	test/Spec.hs	tree	Ctrl+B blurs the focused panel
+247	test/Spec.hs	tree	Ctrl+B refocuses a blurred panel
 248	test/Spec.hs	-	open active modified file is marked
 249	test/Spec.hs	-	active flag set on the open file
 250	test/Spec.hs	-	unopened file has no mark
-251	test/Spec.hs	-	panel divider drawn
-252	test/Spec.hs	-	directory marker drawn
-253	test/Spec.hs	-	disk-changed file shows a diamond
-254	test/Spec.hs	-	expand emits a listing request
-255	test/Spec.hs	-	re-expand of an already-loaded dir re-lists it
-256	test/Spec.hs	-	merge keeps the subdir expanded with its children
-257	test/Spec.hs	-	merge picks up the new file
-258	test/Spec.hs	-	merge keeps the selection on the same path
-259	test/Spec.hs	-	expandedDirPaths lists root and expanded subdir
-260	test/Spec.hs	-	Ctrl+B expands a collapsed panel (editor focus)
-261	test/Spec.hs	-	Ctrl+B expands a collapsed panel (panel focus)
-262	test/Spec.hs	-	Ctrl+B works from CSV table view
-263	test/Spec.hs	-	focus-in parses
-264	test/Spec.hs	-	focus-out parses
-265	test/Spec.hs	-	focus events are inert in the model
+251	test/Spec.hs	tree	panel divider drawn
+252	test/Spec.hs	tree	directory marker drawn
+253	test/Spec.hs	tree	disk-changed file shows a diamond
+254	test/Spec.hs	tree	expand emits a listing request
+255	test/Spec.hs	tree	re-expand of an already-loaded dir re-lists it
+256	test/Spec.hs	tree	merge keeps the subdir expanded with its children
+257	test/Spec.hs	tree	merge picks up the new file
+258	test/Spec.hs	tree	merge keeps the selection on the same path
+259	test/Spec.hs	tree	expandedDirPaths lists root and expanded subdir
+260	test/Spec.hs	tree	Ctrl+B expands a collapsed panel (editor focus)
+261	test/Spec.hs	tree	Ctrl+B expands a collapsed panel (panel focus)
+262	test/Spec.hs	tree	Ctrl+B works from CSV table view
+263	test/Spec.hs	tree	focus-in parses
+264	test/Spec.hs	tree	focus-out parses
+265	test/Spec.hs	tree	focus events are inert in the model
 266	test/Spec.hs	-	background doc flagged when newer on disk
 267	test/Spec.hs	-	doc without a baseline stays unflagged
 268	test/Spec.hs	-	active doc flagged when newer on disk
@@ -2975,9 +2975,9 @@ id	source	rust	assertion
 2974	test/Spec.hs	csv	cellWidth ignores BOM
 2975	test/Spec.hs	csv	cellWidth keeps VS16
 2976	test/Spec.hs	csv	csv separator aligned across ZWSP row
-2977	test/Spec.hs	-	typeAhead matches the reference
-2978	test/Spec.hs	-	typeAhead wraps past the end
-2979	test/Spec.hs	-	typeAhead miss keeps the selection
+2977	test/Spec.hs	tree	typeAhead matches the reference
+2978	test/Spec.hs	tree	typeAhead wraps past the end
+2979	test/Spec.hs	tree	typeAhead miss keeps the selection
 2980	test/Spec.hs	-	word hops match the reference
 2981	test/Spec.hs	-	wordRight across a 300k token
 2982	test/Spec.hs	-	wordLeft across a 300k token

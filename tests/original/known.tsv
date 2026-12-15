@@ -1,4 +1,6 @@
 id	reason	observed
+236	Rust also offers Duplicate on a directory in the explorer context menu.	expected true, saw false
+253	The explorer marks snapshots but leaves the stale-on-disk column blank.	expected '◆', saw ' '
 329	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok((2, 2)), saw Err("Bad PNG checksum")
 330	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok([255, 0, 0, 255]), saw Err("Bad PNG checksum")
 331	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok([0, 255, 0, 255]), saw Err("Bad PNG checksum")

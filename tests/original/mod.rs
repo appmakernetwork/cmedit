@@ -16,6 +16,7 @@ mod jpeg;
 mod search;
 mod sixel;
 mod syntax;
+mod tree;
 mod vt_keys;
 mod vt_screen;
 
@@ -219,6 +220,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    tree::run(&mut t);
     editor::run(&mut t);
     jpeg::run(&mut t);
     images::run(&mut t);
