@@ -771,7 +771,6 @@ pub fn run_display(
             repaint = true
         }
         if let Some(result) = reader.cancellable(&mut jobs.picture) {
-            e.picture_busy = false;
             let effects = picture::finish(&mut e, result);
             if apply(&mut e, effects, &mut jobs) {
                 clean = true;

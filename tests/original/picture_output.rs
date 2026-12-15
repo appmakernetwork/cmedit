@@ -34,7 +34,6 @@ fn finish(e: &mut Editor, jobs: &mut Jobs, rx: mpsc::Receiver<()>) -> Vec<Effect
     rx.recv_timeout(Duration::from_secs(10))
         .expect("picture worker timeout");
     let result = jobs.picture.receive().expect("expected picture result");
-    e.picture_busy = false;
     driver::finish(e, result)
 }
 fn replace(e: &Editor) -> bool {
@@ -247,4 +246,75 @@ pub(crate) fn run(t: &mut Checks) {
     export(t);
     cancel(t);
     quit(t);
+    tokens(t);
+}
+
+// A fresh result channel and cancellation flag identify each output in
+// Rust. Retain the sender for A across B and the copy, so the test can
+// actually attempt to publish old replies. No clipboard helper is run.
+fn capture(
+    e: &mut Editor,
+    jobs: &mut Jobs,
+    fx: Vec<Effect>,
+) -> (crate::jobs::Cancellation, mpsc::SyncSender<driver::Result>) {
+    assert!(matches!(fx.as_slice(), [Effect::PictureOut(_)]));
+    let (tx, rx) = mpsc::channel();
+    e.picture_busy = true;
+    jobs.picture
+        .start(move |stop, answer| tx.send((stop, answer)).unwrap());
+    rx.recv_timeout(Duration::from_secs(10)).unwrap()
+}
+fn tokens(t: &mut Checks) {
+    let dir = Scratch::new();
+    let mut e = annotated();
+    let mut jobs = Jobs::default();
+    let reader = super::display::Reader::default();
+    let first = save_as(&mut e, &dir.0.join("a.png"));
+    let (a, old) = capture(&mut e, &mut jobs, first);
+    let esc = e.update(Key::Esc);
+    let pending = !a.stopped() && e.picture_busy;
+    apply(&mut e, esc, &mut jobs);
+    t.ok(5732, pending && a.stopped() && !e.picture_busy);
+    let second = save_as(&mut e, &dir.0.join("b.png"));
+    let (b, current) = capture(&mut e, &mut jobs, second);
+    t.ok(5736, a.stopped() && !b.stopped());
+    let cancelled = old.send(Err(io::ErrorKind::Interrupted.into()));
+    t.ok(
+        5733,
+        cancelled.is_err()
+            && reader.cancellable(&mut jobs.picture).is_none()
+            && e.picture_busy
+            && !b.stopped(),
+    );
+    let late = old.send(Err(io::Error::other("boom")));
+    if let Some(result) = reader.cancellable(&mut jobs.picture) {
+        driver::finish(&mut e, result);
+    }
+    t.ok(
+        5739,
+        late.is_err() && e.dialog.is_none() && e.picture_busy && !e.status.contains("boom"),
+    );
+    drop(current);
+    apply(&mut e, vec![Effect::CancelPicture], &mut jobs);
+    let copy = e.update(Key::Ctrl('c'));
+    let (_, own) = capture(&mut e, &mut jobs, copy);
+    let stale = old.send(Ok(None));
+    t.ok(
+        5741,
+        stale.is_err() && reader.cancellable(&mut jobs.picture).is_none() && e.picture_busy,
+    );
+    own.send(Ok(None)).unwrap();
+    driver::finish(&mut e, reader.cancellable(&mut jobs.picture).unwrap());
+    t.ok(5742, !e.picture_busy && e.status.contains("copied"));
+    // A fully encoded file is the last point at which the Rust loop
+    // can receive Esc before synchronous publication.
+    let mut e = annotated();
+    let path = dir.0.join("late.png");
+    let done = wake(&mut jobs);
+    let fx = save_as(&mut e, &path);
+    started(&mut e, fx, &mut jobs);
+    done.recv_timeout(Duration::from_secs(10)).unwrap();
+    let esc = e.update(Key::Esc);
+    apply(&mut e, esc, &mut jobs);
+    t.ok(5734, e.picture_busy && e.status.contains("too late"));
 }

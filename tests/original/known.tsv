@@ -415,18 +415,28 @@ id	reason	observed
 5501	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
 5546	Rust caps the drawing at 1,024 layers; the reference accepts 2,000.	expected 2000, saw 1024
 5548	Placing a numbered layer directly does not advance the automatic badge counter.	expected 5, saw 1
+5549	A Shift-drag on the arrow keeps the original y delta instead of snapping horizontally.	expected true, saw false
+5550	The Shift modifier does not snap a line to a diagonal.	expected true, saw false
+5551	The rectangle tool keeps both unconstrained side lengths when Shift is held.	expected Point { x: 10.0, y: 10.0 }, saw Point { x: 10.0, y: 4.0 }
+5552	A negative horizontal drag keeps its original width instead of making a circle.	expected Point { x: -8.0, y: 8.0 }, saw Point { x: -3.0, y: 8.0 }
+5553	Rust commits the one-pixel line instead of dropping it as a click.	expected true, saw false
 5556	Freehand paths keep distinct points even under half a display pixel apart.	expected 1, saw 2
 5557	The subpixel sample remains in the path after the next move.	expected 2, saw 3
+5558	Rust keeps a separate 22-pixel text size and derives number bounds from it. The reference scales both from the three-pixel drawing size.	expected [3.0, 3.0, 18.0, 12.0], saw [3.0, 3.0, 22.0, 13.639999]
 5565	C opens the colour dialog instead of cycling swatches.	expected [251, 140, 0, 255], saw [230, 40, 47, 255]
+5566	Uppercase C opens a colour field in Rust instead of cycling backwards to white.	expected [255, 255, 255, 255], saw [230, 40, 47, 255]
 5577	The text toolbar overflows small widths.	expected true, saw false
 5579	Done is first in Rust's text toolbar.	expected true, saw false
 5582	The text toolbar exceeds its allocation at the largest size.	expected true, saw false
+5653	Entering image mode does not request an annotation face. Rust uses built-in faces on demand.	expected (false, true), saw (false, false)
 5656	Digit keys do not select annotation colours.	expected [253, 216, 53, 255], saw [230, 40, 47, 255]
+5677	Rust can start text without any discovered face because the annotation font is bundled.	expected true, saw false
 5684	The reduced text toolbar has no direct blue swatch.	expected [30, 136, 229, 255], saw [230, 40, 47, 255]
 5687	The colour well opens the dialog instead of recalling a custom swatch.	expected true, saw false
 5692	Middle press does not start a pan while editing a zoomed picture.	expected true, saw false
 5703	Rust shows the write error in the status bar, not a message dialog. The picture remains dirty.	expected true, saw false
 5716	The generic clipboard failure message does not name xclip.	expected true, saw false
+5734	A prepared output remains cancellable until publication. Rust never reports a too-late stage between those two steps.	expected true, saw false
 5763	A fresh press after a lost release continues the old drag.	expected true, saw false
 5764	The stale drag consumes the next menu-bar press.	expected true, saw false
 5766	Rust waits for the full JPEG before accepting the first annotation.	expected true, saw false
@@ -436,6 +446,8 @@ id	reason	observed
 5770	Closing the half-size JPEG has no unsaved annotation to prompt for.	expected true, saw false
 5784	Inactive pictures retain a text draft rather than committing the message.	expected true, saw false
 5785	An in-progress drag remains in the inactive picture.	expected true, saw false
+5786	The bundled font lets Rust place a number even with no external font available.	expected true, saw false
+5787	There is no pending-font state for the badge tool. Its built-in face is immediately available.	expected true, saw false
 5793	The text toolbar background does not extend above the explorer.	expected true, saw false
 5795	The edit refusal only mentions pixel support, without naming missing cell size.	expected true, saw false
 5797	Invalid colour is reported in the dialog note with different wording.	expected true, saw false

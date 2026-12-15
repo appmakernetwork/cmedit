@@ -133,6 +133,7 @@ fn prepare(
     }))
 }
 pub(super) fn finish(e: &mut Editor, result: Result) -> Vec<Effect> {
+    e.picture_busy = false;
     match result {
         Err(err) => e.error(format!("Picture: {err}")),
         Ok(None) => e.status = "Picture copied to the clipboard".into(),

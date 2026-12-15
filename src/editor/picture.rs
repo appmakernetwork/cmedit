@@ -82,6 +82,12 @@ impl Editor {
         items
     }
 
+    pub(super) fn picture_bar_hit(&self, col: usize) -> Option<Action> {
+        self.picture_bar()
+            .into_iter()
+            .find_map(|(x, label, a)| (x..x + width::cells(&label)).contains(&col).then_some(a))
+    }
+
     pub(super) fn picture_key(&mut self, key: &Key) -> Option<Vec<Effect>> {
         use Action::*;
         let edit = self.editing_picture();
@@ -499,10 +505,7 @@ impl Editor {
                 if m.pressed
                     && !m.drag
                     && m.button == Button::Left
-                    && let Some((_, _, a)) = self
-                        .picture_bar()
-                        .into_iter()
-                        .find(|(x, label, _)| (*x..*x + width::cells(label)).contains(&m.x))
+                    && let Some(a) = self.picture_bar_hit(m.x)
                 {
                     return Some(self.picture_action(a));
                 }

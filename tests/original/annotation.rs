@@ -144,6 +144,22 @@ fn flatten(t: &mut Checks) {
     paint.view(Point::new(0.5, 0.5), Point::default());
     paint.shape(&s, None);
     t.ok(5634, half.pixels[110] == red && half.pixels[42] == [255; 4]);
+    // A nonzero first byte occupies an extra partial RGBA slot when
+    // preserving the reference array's absolute byte coordinates.
+    let mut offset = solid(2, 2, [255; 4]);
+    offset.pixels.push([255, 0, 0, 0]);
+    t.ok(
+        5636,
+        [&mut Picture::default(), &mut p].into_iter().all(|pic| {
+            pic.plan(
+                0,
+                offset.clone().into(),
+                super::Work::Rotate(super::Turn::Right),
+            )
+            .run(|| false)
+            .is_err()
+        }),
+    );
     // The raster worker checks the source before flattening its layers.
     let mut short = solid(2, 2, [255; 4]);
     short.pixels.pop();

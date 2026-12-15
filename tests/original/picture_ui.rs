@@ -88,6 +88,7 @@ pub(crate) fn run(t: &mut Checks) {
     drafts(t);
     chrome(t);
     pending(t);
+    geometry::run(t);
 }
 
 use crate::{
@@ -851,3 +852,6 @@ fn annotation_paste_preserves_the_existing_suffix_at_the_limit() {
     assert_eq!(text.chars().count(), 2000);
     assert!(text.starts_with("aé") && text.ends_with("é終"));
 }
+
+#[path = "picture_geometry.rs"]
+mod geometry;

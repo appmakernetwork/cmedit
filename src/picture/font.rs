@@ -132,6 +132,8 @@ impl Font {
     }
 
     pub fn face(mono: bool, sans: bool) -> Self {
+        #[cfg(test)]
+        FACE_REQUESTS.set(FACE_REQUESTS.get() + 1);
         let family = if sans {
             "sans-serif"
         } else if mono {
@@ -355,4 +357,9 @@ mod tests {
             assert_ne!(f.id('A'), f.id('B'));
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static FACE_REQUESTS:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};
 }

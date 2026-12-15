@@ -5547,24 +5547,24 @@ id	source	rust	assertion
 5546	test/ImageEditSpec.hs	annotation	anno: a picture holds at most maxAnnotations
 5547	test/ImageEditSpec.hs	annotation	anno: one more is refused
 5548	test/ImageEditSpec.hs	annotation	anno: the next number is one past the highest
-5549	test/ImageEditSpec.hs	-	anno: Shift keeps an arrow to 45 degrees (horizontal)
-5550	test/ImageEditSpec.hs	-	anno: ... and diagonal
-5551	test/ImageEditSpec.hs	-	anno: Shift makes a square
-5552	test/ImageEditSpec.hs	-	anno: and keeps the drag's direction
-5553	test/ImageEditSpec.hs	-	anno: a click with the line tool draws nothing
-5554	test/ImageEditSpec.hs	-	anno: a real drag is a line
+5549	test/ImageEditSpec.hs	picture_geometry	anno: Shift keeps an arrow to 45 degrees (horizontal)
+5550	test/ImageEditSpec.hs	picture_geometry	anno: ... and diagonal
+5551	test/ImageEditSpec.hs	picture_geometry	anno: Shift makes a square
+5552	test/ImageEditSpec.hs	picture_geometry	anno: and keeps the drag's direction
+5553	test/ImageEditSpec.hs	picture_geometry	anno: a click with the line tool draws nothing
+5554	test/ImageEditSpec.hs	picture_geometry	anno: a real drag is a line
 5555	test/ImageEditSpec.hs	annotation	anno: blank text is not placed
 5556	test/ImageEditSpec.hs	annotation	anno: a pen ignores a sub-pixel wiggle
 5557	test/ImageEditSpec.hs	annotation	anno: and keeps a real move
-5558	test/ImageEditSpec.hs	-	anno: sizes are in full-resolution picture pixels
+5558	test/ImageEditSpec.hs	picture_geometry	anno: sizes are in full-resolution picture pixels
 5559	test/ImageEditSpec.hs	picture_ui	anno: #rgb parses
 5560	test/ImageEditSpec.hs	picture_ui	anno: #rrggbb parses, any case
 5561	test/ImageEditSpec.hs	picture_ui	anno: junk is not a colour
 5562	test/ImageEditSpec.hs	picture_ui	anno: hex round-trips
-5563	test/ImageEditSpec.hs	-	anno: contrast on yellow is black
-5564	test/ImageEditSpec.hs	-	anno: contrast on blue is white
+5563	test/ImageEditSpec.hs	picture_geometry	anno: contrast on yellow is black
+5564	test/ImageEditSpec.hs	picture_geometry	anno: contrast on blue is white
 5565	test/ImageEditSpec.hs	picture_ui	anno: c moves to the next swatch
-5566	test/ImageEditSpec.hs	-	anno: and wraps backwards
+5566	test/ImageEditSpec.hs	picture_geometry	anno: and wraps backwards
 5567	test/ImageEditSpec.hs	picture_ui	anno: a custom colour becomes a swatch
 5568	test/ImageEditSpec.hs	picture_ui	anno: the size is clamped
 5569	test/ImageEditSpec.hs	annotation	anno: .png saves PNG
@@ -5582,8 +5582,8 @@ id	source	rust	assertion
 5581	test/ImageEditSpec.hs	picture_ui	anno: ... with a custom colour too
 5582	test/ImageEditSpec.hs	picture_ui	anno: toolbar fits 119 cells (spelt out) and 79 cells even at the largest size
 5583	test/ImageEditSpec.hs	picture_ui	anno: a narrow bar keeps the original toolbar tools
-5584	test/ImageEditSpec.hs	-	anno: the hit test agrees with the layout
-5585	test/ImageEditSpec.hs	-	anno: separators are not buttons
+5584	test/ImageEditSpec.hs	picture_geometry	anno: the hit test agrees with the layout
+5585	test/ImageEditSpec.hs	picture_geometry	anno: separators are not buttons
 5586	test/ImageEditSpec.hs	-	text card: first click selects, second expands, third collapses
 5587	test/ImageEditSpec.hs	-	text card: toggles, X and formatting preserve live text including the letter t
 5588	test/ImageEditSpec.hs	-	text card: style is captured on commit and restored by undo/redo
@@ -5634,7 +5634,7 @@ id	source	rust	assertion
 5633	test/ImageEditSpec.hs	annotation	anno: the size is kept
 5634	test/ImageEditSpec.hs	annotation	anno: at half scale the box lands at half the place
 5635	test/ImageEditSpec.hs	annotation	anno: nothing to flatten is the picture itself
-5636	test/ImageEditSpec.hs	-	anno: a base not indexed from 0 is refused
+5636	test/ImageEditSpec.hs	annotation	anno: a base not indexed from 0 is refused
 5637	test/ImageEditSpec.hs	annotation	anno: ... as is a base of the wrong size
 5638	test/ImageEditSpec.hs	annotation	anno: ... or a size that would overflow
 5639	test/ImageEditSpec.hs	picture_ui	anno: without pixel graphics E does not edit the picture
@@ -5651,7 +5651,7 @@ id	source	rust	assertion
 5650	test/ImageEditSpec.hs	picture_ui	anno: the menu entry toggles it
 5651	test/ImageEditSpec.hs	picture_ui	anno: E leaves
 5652	test/ImageEditSpec.hs	picture_ui	anno: Esc leaves
-5653	test/ImageEditSpec.hs	-	anno: the font is wanted once the mode shows
+5653	test/ImageEditSpec.hs	picture_geometry	anno: the font is wanted once the mode shows
 5654	test/ImageEditSpec.hs	picture_ui	anno: a picture is not shown read-only where it can be edited
 5655	test/ImageEditSpec.hs	picture_ui	anno: R picks the box
 5656	test/ImageEditSpec.hs	picture_ui	anno: 3 picks the third colour
@@ -5675,7 +5675,7 @@ id	source	rust	assertion
 5674	test/ImageEditSpec.hs	picture_ui	anno: a cell report lands on the cell's centre
 5675	test/ImageEditSpec.hs	picture_ui	anno: a press beside the picture draws nothing
 5676	test/ImageEditSpec.hs	picture_ui	anno: numbers count up click by click
-5677	test/ImageEditSpec.hs	-	anno: no font, no text tool
+5677	test/ImageEditSpec.hs	picture_geometry	anno: no font, no text tool
 5678	test/ImageEditSpec.hs	picture_ui	anno: typing builds the message
 5679	test/ImageEditSpec.hs	picture_ui	anno: letters type rather than pick tools
 5680	test/ImageEditSpec.hs	picture_ui	anno: Enter places it
@@ -5730,17 +5730,17 @@ id	source	rust	assertion
 5729	test/ImageEditSpec.hs	input	anno: another mode's reply changes nothing
 5730	test/ImageEditSpec.hs	input	anno: Esc just before a terminal reply stays Esc, and the reply a reply
 5731	test/ImageEditSpec.hs	input	anno: a mouse report carries no pixels until the driver adds them
-5732	test/ImageEditSpec.hs	-	token: Esc names the write it stops
-5733	test/ImageEditSpec.hs	-	token: a cancel for another request changes nothing
-5734	test/ImageEditSpec.hs	-	token: too late to cancel: the write goes on, and says so
+5732	test/ImageEditSpec.hs	picture_output	token: Esc names the write it stops
+5733	test/ImageEditSpec.hs	picture_output	token: a cancel for another request changes nothing
+5734	test/ImageEditSpec.hs	picture_output	token: too late to cancel: the write goes on, and says so
 5735	test/ImageEditSpec.hs	picture_output	token: a stopped write frees input and says so
-5736	test/ImageEditSpec.hs	-	token: each write has its own number
+5736	test/ImageEditSpec.hs	picture_output	token: each write has its own number
 5737	test/ImageEditSpec.hs	picture_output	token: the cancelled write's result is dropped: B still waits
 5738	test/ImageEditSpec.hs	picture_output	token: ... it neither retargets nor marks the picture saved
-5739	test/ImageEditSpec.hs	-	token: nor does its failure raise an error
+5739	test/ImageEditSpec.hs	picture_output	token: nor does its failure raise an error
 5740	test/ImageEditSpec.hs	picture_output	token: B's own result lands
-5741	test/ImageEditSpec.hs	-	token: a copy's stale result is dropped too
-5742	test/ImageEditSpec.hs	-	token: ... its own lands
+5741	test/ImageEditSpec.hs	picture_output	token: a copy's stale result is dropped too
+5742	test/ImageEditSpec.hs	picture_output	token: ... its own lands
 5743	test/ImageEditSpec.hs	picture_ui	pix: nothing asked: reports are cells
 5744	test/ImageEditSpec.hs	picture_ui	pix: switch on pending: an in-grid report is still cells
 5745	test/ImageEditSpec.hs	picture_ui	pix: ... one off the grid cannot be cells: pixels
@@ -5784,9 +5784,9 @@ id	source	rust	assertion
 5783	test/ImageEditSpec.hs	picture_ui	draft: Undo drops it instead
 5784	test/ImageEditSpec.hs	picture_ui	draft: a picture put aside keeps its message, as an unsaved change
 5785	test/ImageEditSpec.hs	picture_ui	draft: a drag put aside is dropped
-5786	test/ImageEditSpec.hs	-	draft: no font, no number badge
-5787	test/ImageEditSpec.hs	-	draft: font still loading, no badge yet
-5788	test/ImageEditSpec.hs	-	draft: a badge is drawn with the face
+5786	test/ImageEditSpec.hs	picture_geometry	draft: no font, no number badge
+5787	test/ImageEditSpec.hs	picture_geometry	draft: font still loading, no badge yet
+5788	test/ImageEditSpec.hs	picture_geometry	draft: a badge is drawn with the face
 5789	test/ImageEditSpec.hs	picture_ui	draft: a paste keeps text and line breaks, drops control characters
 5790	test/ImageEditSpec.hs	picture_ui	draft: a typed control character is not part of the message
 5791	test/ImageEditSpec.hs	picture_ui	draft: a huge paste is cut to the message's room
