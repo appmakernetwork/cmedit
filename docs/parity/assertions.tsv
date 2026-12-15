@@ -7124,204 +7124,204 @@ id	source	rust	assertion
 7123	test/SixelSpec.hs	sixel	sixel: fuzz never throws, Rights are well formed
 7124	test/SixelSpec.hs	sixel	sixel: magick round trip size
 7125	test/SixelSpec.hs	sixel	sixel: magick round trip pixels exact
-7126	test/VtSpec.hs	-	vt: print
-7127	test/VtSpec.hs	-	vt: autowrap onto the next row
-7128	test/VtSpec.hs	-	vt: autowrap sets the soft-wrap flag
-7129	test/VtSpec.hs	-	vt: pending wrap keeps the cursor in the last column
-7130	test/VtSpec.hs	-	vt: CR LF after a full row makes no blank row
-7131	test/VtSpec.hs	-	vt: the next glyph wraps
-7132	test/VtSpec.hs	-	vt: CUP cancels the pending wrap
-7133	test/VtSpec.hs	-	vt: DECAWM off overwrites the last column
-7134	test/VtSpec.hs	-	vt: wide glyphs take a head and a continuation cell
-7135	test/VtSpec.hs	-	vt: a wide glyph at the last column wraps whole
-7136	test/VtSpec.hs	-	vt: overwriting a wide head blanks its continuation
-7137	test/VtSpec.hs	-	vt: overwriting a continuation blanks the head
-7138	test/VtSpec.hs	-	vt: a combining mark rides on the glyph before it
-7139	test/VtSpec.hs	-	vt: a combining mark on a wide glyph goes to its head
-7140	test/VtSpec.hs	-	vt: a combining mark at the pending-wrap column
-7141	test/VtSpec.hs	-	vt: at most 8 combining marks per cell
-7142	test/VtSpec.hs	-	vt: invisible format controls are dropped
-7143	test/VtSpec.hs	-	vt: malformed UTF-8 becomes U+FFFD (invalid byte)
-7144	test/VtSpec.hs	-	vt: malformed UTF-8 (overlong, truncated, surrogate)
-7145	test/VtSpec.hs	-	vt: four-byte UTF-8 (emoji is wide)
-7146	test/VtSpec.hs	-	vt: a C1 CSI in UTF-8 form
-7147	test/VtSpec.hs	-	vt: the emulator's width fast paths agree with Width.charWidth
-7148	test/VtSpec.hs	-	vt: DEL and NUL print nothing
-7149	test/VtSpec.hs	-	vt: BS
-7150	test/VtSpec.hs	-	vt: BS from the pending-wrap state
-7151	test/VtSpec.hs	-	vt: HT to the default stops
-7152	test/VtSpec.hs	-	vt: HT stops at the last column
-7153	test/VtSpec.hs	-	vt: LF keeps the column
-7154	test/VtSpec.hs	-	vt: LNM makes LF a newline
-7155	test/VtSpec.hs	-	vt: VT and FF act as LF
-7156	test/VtSpec.hs	-	vt: TBC 3, HTS, HT
-7157	test/VtSpec.hs	-	vt: TBC 3 leaves no stops
-7158	test/VtSpec.hs	-	vt: TBC 0 clears the stop at the cursor
-7159	test/VtSpec.hs	-	vt: CHT
-7160	test/VtSpec.hs	-	vt: CBT
-7161	test/VtSpec.hs	-	vt: CAN aborts a sequence
-7162	test/VtSpec.hs	-	vt: a C0 inside CSI is executed
-7163	test/VtSpec.hs	-	vt: CUP
-7164	test/VtSpec.hs	-	vt: CUP clamps
-7165	test/VtSpec.hs	-	vt: CUP defaults
-7166	test/VtSpec.hs	-	vt: CUU / CUD / CUF / CUB
-7167	test/VtSpec.hs	-	vt: CNL / CPL
-7168	test/VtSpec.hs	-	vt: CHA / HPA / HPR
-7169	test/VtSpec.hs	-	vt: VPA / VPR
-7170	test/VtSpec.hs	-	vt: HVP
-7171	test/VtSpec.hs	-	vt: CUU stops at the top margin from inside the region
-7172	test/VtSpec.hs	-	vt: CUU above the region goes to row 0
-7173	test/VtSpec.hs	-	vt: CUD stops at the bottom margin
-7174	test/VtSpec.hs	-	vt: ED 0
-7175	test/VtSpec.hs	-	vt: ED 1
-7176	test/VtSpec.hs	-	vt: ED 2 keeps the cursor
-7177	test/VtSpec.hs	-	vt: EL 0 / 1 / 2
-7178	test/VtSpec.hs	-	vt: ECH
-7179	test/VtSpec.hs	-	vt: erase uses the background colour only (BCE)
-7180	test/VtSpec.hs	-	vt: EL with a pending wrap erases the last column and cancels the wrap
-7181	test/VtSpec.hs	-	vt: ICH
-7182	test/VtSpec.hs	-	vt: ICH keeps a combining mark left of the cursor
-7183	test/VtSpec.hs	-	vt: DCH
-7184	test/VtSpec.hs	-	vt: ICH splitting a wide glyph blanks both halves
-7185	test/VtSpec.hs	-	vt: DCH at a continuation blanks the head
-7186	test/VtSpec.hs	-	vt: IL
-7187	test/VtSpec.hs	-	vt: DL
-7188	test/VtSpec.hs	-	vt: IL inside a region
-7189	test/VtSpec.hs	-	vt: IL outside the region is ignored
-7190	test/VtSpec.hs	-	vt: SU / SD
-7191	test/VtSpec.hs	-	vt: SU pushes into the scrollback, SD does not
-7192	test/VtSpec.hs	-	vt: REP
-7193	test/VtSpec.hs	-	vt: REP of a wide glyph
-7194	test/VtSpec.hs	-	vt: REP wraps
-7195	test/VtSpec.hs	-	vt: REP acts only right after a glyph
-7196	test/VtSpec.hs	-	vt: SD with an explicit 0 or two params is mouse tracking
-7197	test/VtSpec.hs	-	vt: VPR passes the bottom margin, except in origin mode
-7198	test/VtSpec.hs	-	vt: DECAWM off keeps the pending-wrap flag
-7199	test/VtSpec.hs	-	vt: DECAWM off drops a wide glyph that does not fit
-7200	test/VtSpec.hs	-	vt: CBT keeps a pending wrap
-7201	test/VtSpec.hs	-	vt: EL with a bad param keeps a pending wrap
-7202	test/VtSpec.hs	-	vt: DECSTR keeps the pending wrap in the saved cursor
-7203	test/VtSpec.hs	-	vt: DECALN
-7204	test/VtSpec.hs	-	vt: DECSTBM homes the cursor
-7205	test/VtSpec.hs	-	vt: LF at the bottom margin scrolls the region only
-7206	test/VtSpec.hs	-	vt: RI at the top margin scrolls the region down
-7207	test/VtSpec.hs	-	vt: RI at the top of the screen scrolls down
-7208	test/VtSpec.hs	-	vt: a partial region scrolls nothing into the scrollback
-7209	test/VtSpec.hs	-	vt: LF below the region at the last row does not scroll
-7210	test/VtSpec.hs	-	vt: an invalid DECSTBM is ignored
-7211	test/VtSpec.hs	-	vt: origin mode CUP counts from the top margin
-7212	test/VtSpec.hs	-	vt: origin mode clamps CUP to the region
-7213	test/VtSpec.hs	-	vt: DSR 6 is origin-relative
-7214	test/VtSpec.hs	-	vt: origin mode set homes to the margin
-7215	test/VtSpec.hs	-	vt: DECSC / DECRC restore position and pen
-7216	test/VtSpec.hs	-	vt: CSI s / CSI u
-7217	test/VtSpec.hs	-	vt: CSI s / CSI u with params do nothing
-7218	test/VtSpec.hs	-	vt: DECRC in origin mode clamps to the region
-7219	test/VtSpec.hs	-	vt: DECRC with nothing saved homes
-7220	test/VtSpec.hs	-	vt: DECSC keeps the charset
-7221	test/VtSpec.hs	-	vt: IRM inserts
-7222	test/VtSpec.hs	-	vt: IRM pushes cells off the end
-7223	test/VtSpec.hs	-	vt: DEC special graphics in G0
-7224	test/VtSpec.hs	-	vt: G1 with SO / SI
-7225	test/VtSpec.hs	-	vt: 1049 enters a blank alternate screen
-7226	test/VtSpec.hs	-	vt: 1049 set on the alternate screen saves into the alternate slot
-7227	test/VtSpec.hs	-	vt: 1049 reset off the alternate screen still restores
-7228	test/VtSpec.hs	-	vt: 1049 set cancels a pending wrap
-7229	test/VtSpec.hs	-	vt: 1049 leaves with the primary screen and cursor restored
-7230	test/VtSpec.hs	-	vt: 1049 clears the alternate screen on entry
-7231	test/VtSpec.hs	-	vt: the alternate screen never feeds the scrollback
-7232	test/VtSpec.hs	-	vt: the view offset is ignored on the alternate screen
-7233	test/VtSpec.hs	-	vt: the primary screen is readable while the alternate is up
-7234	test/VtSpec.hs	-	vt: 47 keeps the alternate contents
-7235	test/VtSpec.hs	-	vt: 1047 clears the alternate screen on leaving
-7236	test/VtSpec.hs	-	vt: 1048 saves and restores the cursor
-7237	test/VtSpec.hs	-	vt: mouse tracking modes
-7238	test/VtSpec.hs	-	vt: mouse encodings
-7239	test/VtSpec.hs	-	vt: focus, bracketed paste, DECCKM, keypad
-7240	test/VtSpec.hs	-	vt: synchronized output
-7241	test/VtSpec.hs	-	vt: DECTCEM hides the cursor
-7242	test/VtSpec.hs	-	vt: DECSCUSR
-7243	test/VtSpec.hs	-	vt: kitty keyboard push / pop
-7244	test/VtSpec.hs	-	vt: kitty keyboard set modes
-7245	test/VtSpec.hs	-	vt: kitty keyboard query
-7246	test/VtSpec.hs	-	vt: kitty keyboard flag 2 is masked
-7247	test/VtSpec.hs	-	vt: kitty keyboard stacks are per screen
-7248	test/VtSpec.hs	-	vt: DECSTR resets modes and keeps the screen
-7249	test/VtSpec.hs	-	vt: RIS resets everything but the title
-7250	test/VtSpec.hs	-	vt: SGR attributes
-7251	test/VtSpec.hs	-	vt: SGR named colours
-7252	test/VtSpec.hs	-	vt: SGR 256 and true colour, semicolon form
-7253	test/VtSpec.hs	-	vt: SGR colon forms
-7254	test/VtSpec.hs	-	vt: curly underline and underline colour
-7255	test/VtSpec.hs	-	vt: SGR resets
-7256	test/VtSpec.hs	-	vt: a malformed extended colour is dropped
-7257	test/VtSpec.hs	-	vt: invisible text draws as blank
-7258	test/VtSpec.hs	-	vt: SGR is ignored with intermediates or a private marker
-7259	test/VtSpec.hs	-	vt: DA1
-7260	test/VtSpec.hs	-	vt: DA2
-7261	test/VtSpec.hs	-	vt: DA3 and unknown requests get no reply
-7262	test/VtSpec.hs	-	vt: DSR 5
-7263	test/VtSpec.hs	-	vt: DSR 6 (CPR)
-7264	test/VtSpec.hs	-	vt: DECXCPR
-7265	test/VtSpec.hs	-	vt: CPR in the pending-wrap state
-7266	test/VtSpec.hs	-	vt: DECRQM private
-7267	test/VtSpec.hs	-	vt: DECRQM ANSI
-7268	test/VtSpec.hs	-	vt: XTVERSION
-7269	test/VtSpec.hs	-	vt: OSC 10 / 11 / 12 queries
-7270	test/VtSpec.hs	-	vt: vtSetColors feeds the OSC 10 / 11 answers
-7271	test/VtSpec.hs	-	vt: XTWINOPS 18 and nothing for 14 / 16
-7272	test/VtSpec.hs	-	vt: replies come in stream order
-7273	test/VtSpec.hs	-	vt: BEL (consecutive bells coalesce)
-7274	test/VtSpec.hs	-	vt: OSC 0 / 2 titles
-7275	test/VtSpec.hs	-	vt: OSC 1 (icon name) is dropped
-7276	test/VtSpec.hs	-	vt: titles are capped at 4 KiB
-7277	test/VtSpec.hs	-	vt: titles lose control characters
-7278	test/VtSpec.hs	-	vt: title stack (XTWINOPS 22 / 23)
-7279	test/VtSpec.hs	-	vt: OSC 7 cwd, percent-decoded
-7280	test/VtSpec.hs	-	vt: OSC 133 marks at the cursor's absolute line
-7281	test/VtSpec.hs	-	vt: OSC 633 E gives the next C its command line
-7282	test/VtSpec.hs	-	vt: a 633;E with the terminal's nonce is authenticated, the nonce stripped
-7283	test/VtSpec.hs	-	vt: a 633;E without the nonce, or with another, is not
-7284	test/VtSpec.hs	-	vt: no nonce set authenticates nothing, not even an empty one
-7285	test/VtSpec.hs	-	vt: a reset (RIS) keeps the nonce
-7286	test/VtSpec.hs	-	vt: 133;B gives the column typing starts at
-7287	test/VtSpec.hs	-	vt: OSC 9 and OSC 777 notifications
+7126	test/VtSpec.hs	vt_screen	vt: print
+7127	test/VtSpec.hs	vt_screen	vt: autowrap onto the next row
+7128	test/VtSpec.hs	vt_screen	vt: autowrap sets the soft-wrap flag
+7129	test/VtSpec.hs	vt_screen	vt: pending wrap keeps the cursor in the last column
+7130	test/VtSpec.hs	vt_screen	vt: CR LF after a full row makes no blank row
+7131	test/VtSpec.hs	vt_screen	vt: the next glyph wraps
+7132	test/VtSpec.hs	vt_screen	vt: CUP cancels the pending wrap
+7133	test/VtSpec.hs	vt_screen	vt: DECAWM off overwrites the last column
+7134	test/VtSpec.hs	vt_screen	vt: wide glyphs take a head and a continuation cell
+7135	test/VtSpec.hs	vt_screen	vt: a wide glyph at the last column wraps whole
+7136	test/VtSpec.hs	vt_screen	vt: overwriting a wide head blanks its continuation
+7137	test/VtSpec.hs	vt_screen	vt: overwriting a continuation blanks the head
+7138	test/VtSpec.hs	vt_screen	vt: a combining mark rides on the glyph before it
+7139	test/VtSpec.hs	vt_screen	vt: a combining mark on a wide glyph goes to its head
+7140	test/VtSpec.hs	vt_screen	vt: a combining mark at the pending-wrap column
+7141	test/VtSpec.hs	vt_screen	vt: at most 8 combining marks per cell
+7142	test/VtSpec.hs	vt_screen	vt: invisible format controls are dropped
+7143	test/VtSpec.hs	vt_screen	vt: malformed UTF-8 becomes U+FFFD (invalid byte)
+7144	test/VtSpec.hs	vt_screen	vt: malformed UTF-8 (overlong, truncated, surrogate)
+7145	test/VtSpec.hs	vt_screen	vt: four-byte UTF-8 (emoji is wide)
+7146	test/VtSpec.hs	vt_screen	vt: a C1 CSI in UTF-8 form
+7147	test/VtSpec.hs	vt_screen	vt: the emulator's width fast paths agree with Width.charWidth
+7148	test/VtSpec.hs	vt_screen	vt: DEL and NUL print nothing
+7149	test/VtSpec.hs	vt_screen	vt: BS
+7150	test/VtSpec.hs	vt_screen	vt: BS from the pending-wrap state
+7151	test/VtSpec.hs	vt_screen	vt: HT to the default stops
+7152	test/VtSpec.hs	vt_screen	vt: HT stops at the last column
+7153	test/VtSpec.hs	vt_screen	vt: LF keeps the column
+7154	test/VtSpec.hs	vt_screen	vt: LNM makes LF a newline
+7155	test/VtSpec.hs	vt_screen	vt: VT and FF act as LF
+7156	test/VtSpec.hs	vt_screen	vt: TBC 3, HTS, HT
+7157	test/VtSpec.hs	vt_screen	vt: TBC 3 leaves no stops
+7158	test/VtSpec.hs	vt_screen	vt: TBC 0 clears the stop at the cursor
+7159	test/VtSpec.hs	vt_screen	vt: CHT
+7160	test/VtSpec.hs	vt_screen	vt: CBT
+7161	test/VtSpec.hs	vt_screen	vt: CAN aborts a sequence
+7162	test/VtSpec.hs	vt_screen	vt: a C0 inside CSI is executed
+7163	test/VtSpec.hs	vt_screen	vt: CUP
+7164	test/VtSpec.hs	vt_screen	vt: CUP clamps
+7165	test/VtSpec.hs	vt_screen	vt: CUP defaults
+7166	test/VtSpec.hs	vt_screen	vt: CUU / CUD / CUF / CUB
+7167	test/VtSpec.hs	vt_screen	vt: CNL / CPL
+7168	test/VtSpec.hs	vt_screen	vt: CHA / HPA / HPR
+7169	test/VtSpec.hs	vt_screen	vt: VPA / VPR
+7170	test/VtSpec.hs	vt_screen	vt: HVP
+7171	test/VtSpec.hs	vt_screen	vt: CUU stops at the top margin from inside the region
+7172	test/VtSpec.hs	vt_screen	vt: CUU above the region goes to row 0
+7173	test/VtSpec.hs	vt_screen	vt: CUD stops at the bottom margin
+7174	test/VtSpec.hs	vt_screen	vt: ED 0
+7175	test/VtSpec.hs	vt_screen	vt: ED 1
+7176	test/VtSpec.hs	vt_screen	vt: ED 2 keeps the cursor
+7177	test/VtSpec.hs	vt_screen	vt: EL 0 / 1 / 2
+7178	test/VtSpec.hs	vt_screen	vt: ECH
+7179	test/VtSpec.hs	vt_screen	vt: erase uses the background colour only (BCE)
+7180	test/VtSpec.hs	vt_screen	vt: EL with a pending wrap erases the last column and cancels the wrap
+7181	test/VtSpec.hs	vt_screen	vt: ICH
+7182	test/VtSpec.hs	vt_screen	vt: ICH keeps a combining mark left of the cursor
+7183	test/VtSpec.hs	vt_screen	vt: DCH
+7184	test/VtSpec.hs	vt_screen	vt: ICH splitting a wide glyph blanks both halves
+7185	test/VtSpec.hs	vt_screen	vt: DCH at a continuation blanks the head
+7186	test/VtSpec.hs	vt_screen	vt: IL
+7187	test/VtSpec.hs	vt_screen	vt: DL
+7188	test/VtSpec.hs	vt_screen	vt: IL inside a region
+7189	test/VtSpec.hs	vt_screen	vt: IL outside the region is ignored
+7190	test/VtSpec.hs	vt_screen	vt: SU / SD
+7191	test/VtSpec.hs	vt_screen	vt: SU pushes into the scrollback, SD does not
+7192	test/VtSpec.hs	vt_screen	vt: REP
+7193	test/VtSpec.hs	vt_screen	vt: REP of a wide glyph
+7194	test/VtSpec.hs	vt_screen	vt: REP wraps
+7195	test/VtSpec.hs	vt_screen	vt: REP acts only right after a glyph
+7196	test/VtSpec.hs	vt_screen	vt: SD with an explicit 0 or two params is mouse tracking
+7197	test/VtSpec.hs	vt_screen	vt: VPR passes the bottom margin, except in origin mode
+7198	test/VtSpec.hs	vt_screen	vt: DECAWM off keeps the pending-wrap flag
+7199	test/VtSpec.hs	vt_screen	vt: DECAWM off drops a wide glyph that does not fit
+7200	test/VtSpec.hs	vt_screen	vt: CBT keeps a pending wrap
+7201	test/VtSpec.hs	vt_screen	vt: EL with a bad param keeps a pending wrap
+7202	test/VtSpec.hs	vt_screen	vt: DECSTR keeps the pending wrap in the saved cursor
+7203	test/VtSpec.hs	vt_screen	vt: DECALN
+7204	test/VtSpec.hs	vt_screen	vt: DECSTBM homes the cursor
+7205	test/VtSpec.hs	vt_screen	vt: LF at the bottom margin scrolls the region only
+7206	test/VtSpec.hs	vt_screen	vt: RI at the top margin scrolls the region down
+7207	test/VtSpec.hs	vt_screen	vt: RI at the top of the screen scrolls down
+7208	test/VtSpec.hs	vt_screen	vt: a partial region scrolls nothing into the scrollback
+7209	test/VtSpec.hs	vt_screen	vt: LF below the region at the last row does not scroll
+7210	test/VtSpec.hs	vt_screen	vt: an invalid DECSTBM is ignored
+7211	test/VtSpec.hs	vt_screen	vt: origin mode CUP counts from the top margin
+7212	test/VtSpec.hs	vt_screen	vt: origin mode clamps CUP to the region
+7213	test/VtSpec.hs	vt_screen	vt: DSR 6 is origin-relative
+7214	test/VtSpec.hs	vt_screen	vt: origin mode set homes to the margin
+7215	test/VtSpec.hs	vt_screen	vt: DECSC / DECRC restore position and pen
+7216	test/VtSpec.hs	vt_screen	vt: CSI s / CSI u
+7217	test/VtSpec.hs	vt_screen	vt: CSI s / CSI u with params do nothing
+7218	test/VtSpec.hs	vt_screen	vt: DECRC in origin mode clamps to the region
+7219	test/VtSpec.hs	vt_screen	vt: DECRC with nothing saved homes
+7220	test/VtSpec.hs	vt_screen	vt: DECSC keeps the charset
+7221	test/VtSpec.hs	vt_screen	vt: IRM inserts
+7222	test/VtSpec.hs	vt_screen	vt: IRM pushes cells off the end
+7223	test/VtSpec.hs	vt_screen	vt: DEC special graphics in G0
+7224	test/VtSpec.hs	vt_screen	vt: G1 with SO / SI
+7225	test/VtSpec.hs	vt_screen	vt: 1049 enters a blank alternate screen
+7226	test/VtSpec.hs	vt_screen	vt: 1049 set on the alternate screen saves into the alternate slot
+7227	test/VtSpec.hs	vt_screen	vt: 1049 reset off the alternate screen still restores
+7228	test/VtSpec.hs	vt_screen	vt: 1049 set cancels a pending wrap
+7229	test/VtSpec.hs	vt_screen	vt: 1049 leaves with the primary screen and cursor restored
+7230	test/VtSpec.hs	vt_screen	vt: 1049 clears the alternate screen on entry
+7231	test/VtSpec.hs	vt_screen	vt: the alternate screen never feeds the scrollback
+7232	test/VtSpec.hs	vt_screen	vt: the view offset is ignored on the alternate screen
+7233	test/VtSpec.hs	vt_screen	vt: the primary screen is readable while the alternate is up
+7234	test/VtSpec.hs	vt_screen	vt: 47 keeps the alternate contents
+7235	test/VtSpec.hs	vt_screen	vt: 1047 clears the alternate screen on leaving
+7236	test/VtSpec.hs	vt_screen	vt: 1048 saves and restores the cursor
+7237	test/VtSpec.hs	vt_screen	vt: mouse tracking modes
+7238	test/VtSpec.hs	vt_screen	vt: mouse encodings
+7239	test/VtSpec.hs	vt_screen	vt: focus, bracketed paste, DECCKM, keypad
+7240	test/VtSpec.hs	vt_screen	vt: synchronized output
+7241	test/VtSpec.hs	vt_screen	vt: DECTCEM hides the cursor
+7242	test/VtSpec.hs	vt_screen	vt: DECSCUSR
+7243	test/VtSpec.hs	vt_screen	vt: kitty keyboard push / pop
+7244	test/VtSpec.hs	vt_screen	vt: kitty keyboard set modes
+7245	test/VtSpec.hs	vt_screen	vt: kitty keyboard query
+7246	test/VtSpec.hs	vt_screen	vt: kitty keyboard flag 2 is masked
+7247	test/VtSpec.hs	vt_screen	vt: kitty keyboard stacks are per screen
+7248	test/VtSpec.hs	vt_screen	vt: DECSTR resets modes and keeps the screen
+7249	test/VtSpec.hs	vt_screen	vt: RIS resets everything but the title
+7250	test/VtSpec.hs	vt_screen	vt: SGR attributes
+7251	test/VtSpec.hs	vt_screen	vt: SGR named colours
+7252	test/VtSpec.hs	vt_screen	vt: SGR 256 and true colour, semicolon form
+7253	test/VtSpec.hs	vt_screen	vt: SGR colon forms
+7254	test/VtSpec.hs	vt_screen	vt: curly underline and underline colour
+7255	test/VtSpec.hs	vt_screen	vt: SGR resets
+7256	test/VtSpec.hs	vt_screen	vt: a malformed extended colour is dropped
+7257	test/VtSpec.hs	vt_screen	vt: invisible text draws as blank
+7258	test/VtSpec.hs	vt_screen	vt: SGR is ignored with intermediates or a private marker
+7259	test/VtSpec.hs	vt_screen	vt: DA1
+7260	test/VtSpec.hs	vt_screen	vt: DA2
+7261	test/VtSpec.hs	vt_screen	vt: DA3 and unknown requests get no reply
+7262	test/VtSpec.hs	vt_screen	vt: DSR 5
+7263	test/VtSpec.hs	vt_screen	vt: DSR 6 (CPR)
+7264	test/VtSpec.hs	vt_screen	vt: DECXCPR
+7265	test/VtSpec.hs	vt_screen	vt: CPR in the pending-wrap state
+7266	test/VtSpec.hs	vt_screen	vt: DECRQM private
+7267	test/VtSpec.hs	vt_screen	vt: DECRQM ANSI
+7268	test/VtSpec.hs	vt_screen	vt: XTVERSION
+7269	test/VtSpec.hs	vt_screen	vt: OSC 10 / 11 / 12 queries
+7270	test/VtSpec.hs	vt_screen	vt: vtSetColors feeds the OSC 10 / 11 answers
+7271	test/VtSpec.hs	vt_screen	vt: XTWINOPS 18 and nothing for 14 / 16
+7272	test/VtSpec.hs	vt_screen	vt: replies come in stream order
+7273	test/VtSpec.hs	vt_screen	vt: BEL (consecutive bells coalesce)
+7274	test/VtSpec.hs	vt_screen	vt: OSC 0 / 2 titles
+7275	test/VtSpec.hs	vt_screen	vt: OSC 1 (icon name) is dropped
+7276	test/VtSpec.hs	vt_screen	vt: titles are capped at 4 KiB
+7277	test/VtSpec.hs	vt_screen	vt: titles lose control characters
+7278	test/VtSpec.hs	vt_screen	vt: title stack (XTWINOPS 22 / 23)
+7279	test/VtSpec.hs	vt_screen	vt: OSC 7 cwd, percent-decoded
+7280	test/VtSpec.hs	vt_screen	vt: OSC 133 marks at the cursor's absolute line
+7281	test/VtSpec.hs	vt_screen	vt: OSC 633 E gives the next C its command line
+7282	test/VtSpec.hs	vt_screen	vt: a 633;E with the terminal's nonce is authenticated, the nonce stripped
+7283	test/VtSpec.hs	vt_screen	vt: a 633;E without the nonce, or with another, is not
+7284	test/VtSpec.hs	vt_screen	vt: no nonce set authenticates nothing, not even an empty one
+7285	test/VtSpec.hs	vt_screen	vt: a reset (RIS) keeps the nonce
+7286	test/VtSpec.hs	vt_screen	vt: 133;B gives the column typing starts at
+7287	test/VtSpec.hs	vt_screen	vt: OSC 9 and OSC 777 notifications
 7288	test/VtSpec.hs	-	vt: OSC 52 clipboard write
-7289	test/VtSpec.hs	-	vt: OSC 52 may be long, other OSC strings are capped
-7290	test/VtSpec.hs	-	vt: OSC 8 links go on the cells
-7291	test/VtSpec.hs	-	vt: OSC 8 refuses other schemes
-7292	test/VtSpec.hs	-	vt: OSC 8 on a wide glyph covers both cells
-7293	test/VtSpec.hs	-	vt: OSC 8 caps the URI
-7294	test/VtSpec.hs	-	vt: unknown OSC is dropped
-7295	test/VtSpec.hs	-	vt: DCS / APC / PM / SOS are swallowed
-7296	test/VtSpec.hs	-	vt: scrollback is capped
-7297	test/VtSpec.hs	-	vt: absolute line numbers survive trimming
-7298	test/VtSpec.hs	-	vt: the view scrolls back
-7299	test/VtSpec.hs	-	vt: ED 3 clears the scrollback only
-7300	test/VtSpec.hs	-	vt: scrollback cap 0 keeps numbering
-7301	test/VtSpec.hs	-	vt: soft wraps are kept in the scrollback
-7302	test/VtSpec.hs	-	vt: scrollback keeps styles
-7303	test/VtSpec.hs	-	vt: scrollback keeps links and combining marks
-7304	test/VtSpec.hs	-	vt: scrollback keeps adjacent links apart
-7305	test/VtSpec.hs	-	vt: text range joins soft wraps
-7306	test/VtSpec.hs	-	vt: text range breaks hard lines
-7307	test/VtSpec.hs	-	vt: text range within a line
-7308	test/VtSpec.hs	-	vt: text range reversed
-7309	test/VtSpec.hs	-	vt: text range across scrollback and screen
-7310	test/VtSpec.hs	-	vt: all text
-7311	test/VtSpec.hs	-	vt: a mark's line is the absolute line
-7312	test/VtSpec.hs	-	vt: shrinking pushes lines off the top to keep the cursor
-7313	test/VtSpec.hs	-	vt: growing brings them back
-7314	test/VtSpec.hs	-	vt: shrinking drops rows below the cursor
-7315	test/VtSpec.hs	-	vt: narrowing truncates rows and clamps the cursor
-7316	test/VtSpec.hs	-	vt: widening pads rows
-7317	test/VtSpec.hs	-	vt: a wide glyph cut by narrowing is blanked
-7318	test/VtSpec.hs	-	vt: tab stops reset on resize
-7319	test/VtSpec.hs	-	vt: margins reset on resize
-7320	test/VtSpec.hs	-	vt: sizes are clamped
-7321	test/VtSpec.hs	-	vt: resizing on the alternate screen
-7322	test/VtSpec.hs	-	vt: the primary screen resized under the alternate one
-7323	test/VtSpec.hs	-	vt: scrollback rows wider than the screen are cut in the view
+7289	test/VtSpec.hs	vt_screen	vt: OSC 52 may be long, other OSC strings are capped
+7290	test/VtSpec.hs	vt_screen	vt: OSC 8 links go on the cells
+7291	test/VtSpec.hs	vt_screen	vt: OSC 8 refuses other schemes
+7292	test/VtSpec.hs	vt_screen	vt: OSC 8 on a wide glyph covers both cells
+7293	test/VtSpec.hs	vt_screen	vt: OSC 8 caps the URI
+7294	test/VtSpec.hs	vt_screen	vt: unknown OSC is dropped
+7295	test/VtSpec.hs	vt_screen	vt: DCS / APC / PM / SOS are swallowed
+7296	test/VtSpec.hs	vt_screen	vt: scrollback is capped
+7297	test/VtSpec.hs	vt_screen	vt: absolute line numbers survive trimming
+7298	test/VtSpec.hs	vt_screen	vt: the view scrolls back
+7299	test/VtSpec.hs	vt_screen	vt: ED 3 clears the scrollback only
+7300	test/VtSpec.hs	vt_screen	vt: scrollback cap 0 keeps numbering
+7301	test/VtSpec.hs	vt_screen	vt: soft wraps are kept in the scrollback
+7302	test/VtSpec.hs	vt_screen	vt: scrollback keeps styles
+7303	test/VtSpec.hs	vt_screen	vt: scrollback keeps links and combining marks
+7304	test/VtSpec.hs	vt_screen	vt: scrollback keeps adjacent links apart
+7305	test/VtSpec.hs	vt_screen	vt: text range joins soft wraps
+7306	test/VtSpec.hs	vt_screen	vt: text range breaks hard lines
+7307	test/VtSpec.hs	vt_screen	vt: text range within a line
+7308	test/VtSpec.hs	vt_screen	vt: text range reversed
+7309	test/VtSpec.hs	vt_screen	vt: text range across scrollback and screen
+7310	test/VtSpec.hs	vt_screen	vt: all text
+7311	test/VtSpec.hs	vt_screen	vt: a mark's line is the absolute line
+7312	test/VtSpec.hs	vt_screen	vt: shrinking pushes lines off the top to keep the cursor
+7313	test/VtSpec.hs	vt_screen	vt: growing brings them back
+7314	test/VtSpec.hs	vt_screen	vt: shrinking drops rows below the cursor
+7315	test/VtSpec.hs	vt_screen	vt: narrowing truncates rows and clamps the cursor
+7316	test/VtSpec.hs	vt_screen	vt: widening pads rows
+7317	test/VtSpec.hs	vt_screen	vt: a wide glyph cut by narrowing is blanked
+7318	test/VtSpec.hs	vt_screen	vt: tab stops reset on resize
+7319	test/VtSpec.hs	vt_screen	vt: margins reset on resize
+7320	test/VtSpec.hs	vt_screen	vt: sizes are clamped
+7321	test/VtSpec.hs	vt_screen	vt: resizing on the alternate screen
+7322	test/VtSpec.hs	vt_screen	vt: the primary screen resized under the alternate one
+7323	test/VtSpec.hs	vt_screen	vt: scrollback rows wider than the screen are cut in the view
 7324	test/VtSpec.hs	-	vt: feeding in two chunks at every split point gives the same screen
 7325	test/VtSpec.hs	-	vt: feeding byte by byte gives the same screen
 7326	test/VtSpec.hs	-	vt: the corpus produced replies and marks

@@ -349,12 +349,23 @@ impl Vt {
                 }
             }
             "8" => {
-                if let Some((_, link)) = body.split_once(';') {
-                    let value = clean(link);
-                    self.link =
-                        (!value.is_empty() && value.len() <= 4096).then(|| Arc::from(value));
-                }
+                // Reject malformed links rather than stripping controls and
+                // turning the result into a different clickable address.
+                self.link = body.split_once(';').and_then(|(_, uri)| {
+                    let (scheme, _) = uri.split_once(':')?;
+                    (uri.len() <= 2048
+                        && !uri.contains(char::is_control)
+                        && ["http", "https", "file", "mailto"]
+                            .iter()
+                            .any(|s| scheme.eq_ignore_ascii_case(s)))
+                    .then(|| Arc::from(uri))
+                });
             }
+            // ConEmu uses a numeric first field for progress reports.
+            "9" if body
+                .bytes()
+                .take_while(|&b| b != b';')
+                .all(|b| b.is_ascii_digit()) => {}
             "9" | "777" => {
                 let body = body.strip_prefix("notify;").unwrap_or(body);
                 self.event(Event::Notify(clean(body)))
