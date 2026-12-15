@@ -52,6 +52,10 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
                 .unwrap_or(false),
             ..Model::default()
         },
+        gutter_top: settings
+            .as_ref()
+            .and_then(|e| e.flag("gutterAtTop"))
+            .unwrap_or(false),
         line: 0,
         spent: 0,
         stop,
@@ -177,6 +181,7 @@ struct Parser<'a> {
     sheet: Sheet<'a>,
     list: Numbers<'a>,
     model: Model,
+    gutter_top: bool,
     line: usize,
     spent: usize,
     stop: &'a dyn Fn() -> bool,
@@ -300,18 +305,27 @@ impl Parser<'_> {
         }
         if let Some(e) = e {
             if let Some(page) = e.child("pgSz") {
-                s.w = page.pt("w").filter(|&v| v > 0.).unwrap_or(s.w);
-                s.h = page.pt("h").filter(|&v| v > 0.).unwrap_or(s.h);
+                s.w = page.pt("w").unwrap_or(s.w);
+                s.h = page.pt("h").unwrap_or(s.h);
             }
             if let Some(m) = e.child("pgMar") {
                 for (i, k) in ["top", "right", "bottom", "left"].iter().enumerate() {
                     s.margins[i] = m.pt(k).unwrap_or(s.margins[i]);
                 }
+                let side = if self.gutter_top {
+                    0
+                } else if e.flag("rtlGutter").unwrap_or(false) {
+                    1
+                } else {
+                    3
+                };
+                s.margins[side] =
+                    s.margins[side].abs() + m.pt("gutter").unwrap_or(0.).clamp(0., 1584.);
                 s.head = m.pt("header").unwrap_or(36.);
                 s.foot = m.pt("footer").unwrap_or(36.);
             }
             if let Some(n) = e.child("pgNumType") {
-                s.number = n.int("start").map(|n| n.max(0) as usize);
+                s.number = n.int("start").map(|n| n.clamp(0, 32767) as usize);
                 s.format = n.attr("fmt").chars().take(64).collect();
             }
             s.start = match e.get("type").as_ref() {
@@ -346,11 +360,10 @@ impl Parser<'_> {
                 }
             }
         }
-        geometry(
-            &mut s,
-            e.is_some_and(|n| n.child("pgMar").is_some()),
-            e.and_then(|n| n.child("cols")),
-        );
+        let columns = e.and_then(|n| n.child("cols"));
+        let equal =
+            columns.is_none_or(|n| !matches!(n.attr("equalWidth").as_ref(), "0" | "false" | "off"));
+        geometry(&mut s, equal, columns);
         self.section_start = s.end;
         self.model.sections.push(s)
     }
@@ -867,40 +880,75 @@ impl Parser<'_> {
 }
 /// Apply the same dimension limits to supplied and inherited defaults,
 /// then size columns relative to the remaining body width.
-pub(super) fn geometry(s: &mut Section, explicit_margins: bool, columns: Option<&E<'_>>) {
-    s.w = s.w.clamp(36., 3168.);
-    s.h = s.h.clamp(36., 3168.);
-    s.pitch = s.pitch.clamp(0., 256.);
-    if explicit_margins {
-        s.head = s.head.clamp(0., s.h * 0.48);
-        s.foot = s.foot.clamp(0., s.h * 0.48);
+pub(super) fn geometry(s: &mut Section, equal: bool, columns: Option<&E<'_>>) {
+    use lines::{grid, pt};
+    // Reserve half an inch of body wherever possible. Fit both margins
+    // together on the layout grid, preserving their ratio and the total.
+    fn fit(total: f32, a: f32, b: f32) -> (f32, f32) {
+        let a = grid(a.abs().min(total));
+        let b = grid(b.abs().min(total));
+        let room = (grid(total) - grid(36.)).max(0);
+        if a + b <= room {
+            return (pt(a), pt(b));
+        }
+        let first = units::scale(a, room, a + b).clamp(0, room);
+        (pt(first), pt(room - first))
     }
-    for (i, m) in s.margins.iter_mut().enumerate() {
-        *m = m.abs().min(if i % 2 == 0 { s.h } else { s.w } * 0.48)
-    }
-    let width = (s.w - s.margins[1] - s.margins[3]).max(1.);
-    s.cols = vec![(width, 0.)];
-    if let Some(cols) = columns {
-        let count = cols.int("num").unwrap_or(1).clamp(1, 16) as usize;
-        let space = cols
-            .pt("space")
-            .unwrap_or(36.)
-            .clamp(0., width / count as f32);
-        s.separator = matches!(cols.attr("sep").as_ref(), "true" | "1");
-        s.cols = vec![
-            (
-                ((width - space * (count - 1) as f32) / count as f32).max(1.),
-                space
-            );
-            count
-        ];
-        for (i, col) in cols.all("col").take(count).enumerate() {
+    s.w = s.w.clamp(7.2, 1584.);
+    s.h = s.h.clamp(7.2, 1584.);
+    s.pitch = s.pitch.clamp(0., s.h);
+    s.head = s.head.clamp(0., s.h);
+    s.foot = s.foot.clamp(0., s.h);
+    let [t, r, b, l] = s.margins;
+    let (l, r) = fit(s.w, l, r);
+    let (t, b) = fit(s.h, t, b);
+    s.margins = [t, r, b, l];
+    let width = grid(s.w) - grid(l) - grid(r);
+    s.cols = vec![(pt(width), 0.)];
+    let Some(cols) = columns else { return };
+    const LIMIT: usize = 45;
+    s.separator = matches!(cols.attr("sep").as_ref(), "true" | "1" | "on");
+    let mut sizes = Vec::new();
+    if !equal {
+        for col in cols.all("col").take(LIMIT) {
             if let Some(w) = col.pt("w") {
-                s.cols[i].0 = w.clamp(1., width)
+                sizes.push((grid(w), grid(col.pt("space").unwrap_or(0.).max(0.))));
             }
-            s.cols[i].1 = col.pt("space").unwrap_or(space).clamp(0., width);
         }
     }
+    if sizes.is_empty() {
+        let count = cols.int("num").unwrap_or(1).clamp(1, LIMIT as i32) as i64;
+        let gap = grid(cols.pt("space").unwrap_or(36.).max(0.)).min(width);
+        let w = (width - (count - 1) * gap) / count;
+        sizes.resize(count as usize, (w, gap));
+    }
+    sizes.last_mut().unwrap().1 = 0;
+    let mut remaining = width;
+    for &(w, gap) in &sizes {
+        if w <= 0 || w > remaining || gap > remaining - w {
+            return;
+        }
+        remaining -= w + gap;
+    }
+    s.cols = sizes.into_iter().map(|(w, gap)| (pt(w), pt(gap))).collect();
+}
+
+#[test]
+fn section_fits_asymmetric_margins_and_rejects_overfull_columns() {
+    let mut s = Section {
+        w: 108.,
+        h: 24.,
+        margins: [-120., 48., 20., -96.],
+        ..Default::default()
+    };
+    let cols = node::tree("<w:cols w:num='3' w:space='600'/>");
+    geometry(&mut s, true, cols.as_ref());
+    assert_eq!(s.margins, [0., 24., 0., 48.]);
+    assert_eq!(s.cols, [(36., 0.)]);
+    assert_eq!((s.head, s.foot), (24., 24.));
+    let twice = s.clone();
+    geometry(&mut s, true, cols.as_ref());
+    assert!(s == twice);
 }
 fn margins(e: Option<&E<'_>>, mut padding: [f32; 4]) -> [f32; 4] {
     if let Some(m) = e {
