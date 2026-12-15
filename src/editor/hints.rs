@@ -80,6 +80,39 @@ fn nav(k: &'static str, label: &'static str, n: Nav) -> Hint {
 
 fn items(e: &Editor) -> Vec<Hint> {
     use Key::{Alt, Char, Ctrl, CtrlShift, Enter, Esc, Tab};
+    if let Some(st) = &e.settings {
+        if st.popup.is_some() {
+            return vec![
+                key("Enter", "Choose", Enter),
+                key("Esc", "Close list", Esc),
+                inert("↑↓", "Select"),
+                key("Home", "First", Key::Nav(Nav::Home, Mods::default())),
+                key("End", "Last", Key::Nav(Nav::End, Mods::default())),
+            ];
+        }
+        let mut items = vec![save(), key("Esc", "Cancel", Esc), key("Tab", "Next", Tab)];
+        if st.button.is_none() {
+            items.push(key("Enter", "Change", Enter));
+            if !crate::settings::ROWS[st.selected].toggle()
+                && st.layout(e.rows, e.cols).dropdown(st, 0).is_some()
+            {
+                items.push(key(
+                    "A+↓",
+                    "List",
+                    Key::Nav(
+                        Nav::Down,
+                        Mods {
+                            alt: true,
+                            ..Mods::default()
+                        },
+                    ),
+                ));
+            }
+            items.push(inert("←→", "Change"));
+        }
+        items.push(inert("↑↓", "Select"));
+        return items;
+    }
     let doc = e.doc();
     let p = &e.terminal;
     if p.focused && p.visible {
@@ -533,13 +566,15 @@ pub fn hint_positions(e: &Editor) -> impl Iterator<Item = (usize, Text, Text)> +
 
 impl Editor {
     pub(super) fn hints_active(&self) -> bool {
+        if self.settings.is_some() {
+            return self.rows >= 3;
+        }
         let d = self.doc();
         self.loading.is_none()
             && !self.picture_busy
             && self.menu.is_none()
             && self.dialog.is_none()
             && self.picker.is_none()
-            && self.settings.is_none()
             && self.explorer.modal.is_none()
             && self.completion.is_none()
             && !self.explorer.dragging

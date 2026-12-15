@@ -3,10 +3,13 @@
 //! change to recovery never unlinks an active journal.
 use crate::{
     config::{Config, TerminalKey},
-    dialog::Rect,
     input::{Button, Key, Nav},
 };
 use std::borrow::Cow;
+
+mod layout;
+pub use layout::Geometry;
+pub(crate) use layout::Line;
 
 pub struct Row {
     pub key: &'static str,
@@ -18,6 +21,41 @@ pub struct Row {
 impl Row {
     pub fn current(&self, cfg: &Config) -> usize {
         (self.index)(cfg).min(self.choices.len() - 1)
+    }
+    pub fn section(&self) -> Option<&'static str> {
+        Some(match self.key {
+            "tab-width" => "Editing",
+            "theme" => "Display",
+            "trim-trailing-whitespace" => "Files",
+            "lint" => "Linting",
+            "paged-view" => "Advanced",
+            "terminal-shell" => "Terminal",
+            _ => return None,
+        })
+    }
+    pub fn toggle(&self) -> bool {
+        self.choices == BOOL
+    }
+    /// User-facing labels are independent of config-file spellings.
+    pub fn display(&self, index: usize) -> &'static str {
+        match (self.key, self.choices[index]) {
+            ("pdf-view" | "docx-view", "page") => "pages",
+            ("pdf-fit", "page") => "fit page",
+            ("pdf-fit", "width") => "fit width",
+            ("pdf-drag", "select") => "selects text",
+            ("pdf-drag", "zoom") => "zooms",
+            ("folder-font", "fine") => "CMeDit Fine",
+            ("folder-sort", "date") => "date modified",
+            ("text-font", "builtin") => "CMeDit Mono",
+            (_, value) => value,
+        }
+    }
+    pub fn shown<'a>(&self, cfg: &'a Config) -> &'a str {
+        if self.key == "text-font" && !self.choices.contains(&cfg.text_font.as_str()) {
+            &cfg.text_font
+        } else {
+            self.display(self.current(cfg))
+        }
     }
     /// Labels can show a nearby preset or "custom". Saving another row
     /// must leave the exact configured value intact.
@@ -57,15 +95,7 @@ fn nearest(values: &[usize], target: usize) -> usize {
 }
 
 const BOOL: &[&str] = &["off", "on"];
-pub const THEMES: &[&str] = &[
-    "auto",
-    "dark-terminal",
-    "light-terminal",
-    "midnight",
-    "graphite",
-    "flashbang",
-    "cherry-blossom",
-];
+pub const THEMES: &[&str] = &crate::dialog::THEME_CHOICES;
 const TABS: &[&str] = &[
     "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
 ];
@@ -179,27 +209,109 @@ pub const ROWS: &[Row] = &[
         "Reopen the previous session when started with no files.",
         restore
     ),
+    Row {
+        key: "svg-view",
+        label: "Open SVG files as",
+        help: "Open SVG files as pictures or source code. Alt+T switches views.",
+        choices: &["source", "picture"],
+        index: |c| usize::from(c.svg_picture),
+    },
+    Row {
+        key: "pdf-view",
+        label: "Open PDF files as",
+        help: "Auto opens pages on a pixel terminal and reading view elsewhere.",
+        choices: &["auto", "page", "reflow"],
+        index: |c| c.pdf_view.index(),
+    },
+    Row {
+        key: "pdf-fit",
+        label: "Page view layout",
+        help: "Fit a whole page or scroll a column of pages. W switches.",
+        choices: &["page", "width"],
+        index: |c| usize::from(c.page_width),
+    },
+    Row {
+        key: "pdf-drag",
+        label: "Dragging over a page",
+        help: "Drag to zoom or select page text. S switches tools.",
+        choices: &["zoom", "select"],
+        index: |c| usize::from(c.page_select),
+    },
+    Row {
+        key: "docx-view",
+        label: "Open DOCX files as",
+        help: "Choose page layout or reflowed text for Word documents.",
+        choices: &["auto", "page", "reflow"],
+        index: |c| c.docx_view.index(),
+    },
     toggle!(
         "auto-reload",
-        "Auto-reload",
+        "Reload files changed on disk",
         "Reload clean text buffers after a change on disk.",
         auto_reload
     ),
     toggle!(
-        "paged-view",
-        "Large-file paging",
-        "Use a read-only window for files over 100 MiB.",
-        paged
-    ),
-    toggle!(
         "folder-view",
-        "Folder View",
+        "Folder view",
         "Show a file grid on terminals that support pixel images.",
         folder_view
     ),
+    Row {
+        key: "folder-font",
+        label: "Folder view font",
+        help: "Draw labels and menus in CMeDit Fine or terminal cells.",
+        choices: &["terminal", "fine"],
+        index: |c| usize::from(c.folder_font),
+    },
+    toggle!(
+        "folder-follow-terminal",
+        "Folder view follows terminal",
+        "Follow directory changes from the active local terminal (OSC 7).",
+        folder_follow
+    ),
+    toggle!(
+        "folder-git",
+        "Folder view git status",
+        "U untracked, M modified, A staged, ! conflict. Hover for details.",
+        folder_git
+    ),
+    Row {
+        key: "folder-layout",
+        label: "Folder view layout",
+        help: "Default layout of newly opened folders.",
+        choices: &["grid", "details"],
+        index: |c| usize::from(c.folder_details),
+    },
+    Row {
+        key: "folder-sort",
+        label: "Folder view sort",
+        help: "Initial order of newly opened folders.",
+        choices: &["name", "date", "size", "type"],
+        index: |c| {
+            use crate::folder::Order::*;
+            match c.folder_order {
+                Name => 0,
+                Date => 1,
+                Size => 2,
+                Type => 3,
+            }
+        },
+    },
+    toggle!(
+        "folder-sort-descending",
+        "Folder view sort descending",
+        "Z to A, newest or largest first.",
+        folder_descending
+    ),
+    toggle!(
+        "folder-folders-first",
+        "Folder view folders first",
+        "Keep folders ahead of files.",
+        folder_dirs_first
+    ),
     toggle!(
         "lint",
-        "Check for problems",
+        "Linting",
         "Run installed linters after editing and immediately on save.",
         lint
     ),
@@ -230,6 +342,12 @@ pub const ROWS: &[Row] = &[
         Shellcheck
     ),
     toggle!(
+        "paged-view",
+        "Large-file paging",
+        "Use a read-only window for files over 100 MiB.",
+        paged
+    ),
+    toggle!(
         "lint-local",
         "Workspace linters",
         "Allow running node_modules/.bin tools in trusted workspaces.",
@@ -242,51 +360,6 @@ pub const ROWS: &[Row] = &[
         choices: &["terminal", "kitty"],
         index: |c| usize::from(c.graphics),
     },
-    Row {
-        key: "folder-layout",
-        label: "Folder layout",
-        help: "Default layout of newly opened folders.",
-        choices: &["grid", "details"],
-        index: |c| usize::from(c.folder_details),
-    },
-    Row {
-        key: "folder-font",
-        label: "Folder font",
-        help: "Draw labels and menus in CMeDit Fine or terminal cells.",
-        choices: &["terminal", "fine"],
-        index: |c| usize::from(c.folder_font),
-    },
-    toggle!(
-        "folder-follow-terminal",
-        "Folder view follows terminal",
-        "Follow directory changes from the active local terminal (OSC 7).",
-        folder_follow
-    ),
-    toggle!(
-        "folder-git",
-        "Folder Git badges",
-        "U untracked, M modified, A staged, ! conflict. Hover for details.",
-        folder_git
-    ),
-    Row {
-        key: "folder-sort",
-        label: "Folder sort",
-        help: "Initial order of newly opened folders.",
-        choices: &["name", "size", "date", "type"],
-        index: |c| c.folder_order as usize,
-    },
-    toggle!(
-        "folder-folders-first",
-        "Folders first",
-        "Keep folders ahead of files.",
-        folder_dirs_first
-    ),
-    toggle!(
-        "folder-sort-descending",
-        "Descending folder sort",
-        "Z to A, newest or largest first.",
-        folder_descending
-    ),
     Row {
         key: "text-font",
         label: "Text font",
@@ -306,41 +379,6 @@ pub const ROWS: &[Row] = &[
         "Hide Markdown syntax away from the cursor line in Prose View.",
         prose_preview
     ),
-    Row {
-        key: "svg-view",
-        label: "SVG view",
-        help: "Open SVG files as pictures or source code. Alt+T switches views.",
-        choices: &["source", "picture"],
-        index: |c| usize::from(c.svg_picture),
-    },
-    Row {
-        key: "pdf-view",
-        label: "PDF view",
-        help: "Auto opens pages on a pixel terminal and reading view elsewhere.",
-        choices: &["auto", "page", "reflow"],
-        index: |c| c.pdf_view.index(),
-    },
-    Row {
-        key: "docx-view",
-        label: "Word view",
-        help: "Choose page layout or reflowed text for Word documents.",
-        choices: &["auto", "page", "reflow"],
-        index: |c| c.docx_view.index(),
-    },
-    Row {
-        key: "pdf-fit",
-        label: "Page fit",
-        help: "Fit a whole page or scroll a column of pages. W switches.",
-        choices: &["page", "width"],
-        index: |c| usize::from(c.page_width),
-    },
-    Row {
-        key: "pdf-drag",
-        label: "Page drag",
-        help: "Drag to zoom or select page text. S switches tools.",
-        choices: &["zoom", "select"],
-        index: |c| usize::from(c.page_select),
-    },
     Row {
         key: "terminal-shell",
         label: "Shell",
@@ -452,16 +490,10 @@ pub struct Settings {
     pub error: String,
 }
 pub enum Decision {
+    Stay,
     Preview,
     Save,
     Cancel,
-}
-pub struct Geometry {
-    pub area: Rect,
-    pub first: usize,
-    pub count: usize,
-    pub value_x: usize,
-    pub buttons: usize,
 }
 impl Settings {
     pub fn new(cfg: &Config) -> Self {
@@ -474,30 +506,6 @@ impl Settings {
             popup: None,
             error: String::new(),
         }
-    }
-    pub fn layout(&self, rows: usize, cols: usize) -> Geometry {
-        let area = Rect::centered(rows, cols, ROWS.len() + 6, 68);
-        let count = area.h.saturating_sub(6).clamp(1, ROWS.len());
-        let first = self
-            .selected
-            .saturating_sub(count / 2)
-            .min(ROWS.len() - count);
-        Geometry {
-            area,
-            first,
-            count,
-            value_x: area.x + area.w.saturating_sub(23).max(area.w / 2),
-            buttons: area.x + area.w.saturating_sub(20) / 2,
-        }
-    }
-    pub fn popup_rect(&self, rows: usize, cols: usize) -> (Rect, usize) {
-        let h = ROWS[self.selected].choices.len();
-        let area = Rect::centered(rows, cols, h + 2, 24);
-        let n = area.h.saturating_sub(2).clamp(1, h);
-        (
-            area,
-            self.popup.unwrap_or(0).saturating_sub(n / 2).min(h - n),
-        )
     }
     fn choose(&mut self, i: usize) {
         let r = &ROWS[self.selected];
@@ -528,109 +536,133 @@ impl Settings {
         }
         self.error.clear()
     }
+    fn focus(&mut self, index: usize) {
+        self.button = index.checked_sub(ROWS.len());
+        if self.button.is_none() {
+            self.selected = index;
+        }
+    }
+    fn step(&mut self, forward: bool) {
+        let n = ROWS.len() + 2;
+        let index = self.button.map_or(self.selected, |i| ROWS.len() + i);
+        self.focus((index + if forward { 1 } else { n - 1 }) % n);
+    }
+    fn apply(&mut self, i: usize) -> Decision {
+        self.popup = None;
+        self.choose(i);
+        Decision::Preview
+    }
+    fn cycle(&mut self, next: bool) -> Decision {
+        let row = &ROWS[self.selected];
+        let n = row.choices.len();
+        self.apply((row.current(&self.draft) + if next { 1 } else { n - 1 }) % n)
+    }
+    fn open_list(&mut self, rows: usize, cols: usize) -> bool {
+        let i = ROWS[self.selected].current(&self.draft);
+        self.popup = self.layout(rows, cols).dropdown(self, i).map(|_| i);
+        self.popup.is_some()
+    }
     pub fn update(&mut self, key: Key, rows: usize, cols: usize) -> Decision {
         use Decision::*;
-        let r = &ROWS[self.selected];
-        let n = r.choices.len();
-        let current = r.current(&self.draft);
         if let Some(i) = self.popup {
-            match key {
-                Key::Esc => self.popup = None,
-                Key::Enter | Key::Char(' ') => {
-                    self.choose(i);
+            let n = ROWS[self.selected].choices.len();
+            let Some((a, first)) = self.layout(rows, cols).dropdown(self, i) else {
+                self.popup = None;
+                return if key == Key::Esc {
+                    Stay
+                } else {
+                    self.update(key, rows, cols)
+                };
+            };
+            self.popup = match key {
+                Key::Esc => None,
+                Key::Enter | Key::Char(' ') => return self.apply(i),
+                Key::Nav(Nav::Up, _) => Some((i + n - 1) % n),
+                Key::Nav(Nav::Down, _) => Some((i + 1) % n),
+                Key::Nav(Nav::Home, _) => Some(0),
+                Key::Nav(Nav::End, _) => Some(n - 1),
+                Key::Mouse(m) if m.pressed && !m.drag => match m.button {
+                    Button::WheelUp => Some((i + n - 1) % n),
+                    Button::WheelDown => Some((i + 1) % n),
+                    Button::Left if a.contains(m.x, m.y) => return self.apply(first + m.y - a.y),
+                    Button::Left => None,
+                    _ => Some(i),
+                },
+                Key::Mouse(_) | Key::Focus(_) | Key::Reply(_) | Key::Unknown => Some(i),
+                _ => {
                     self.popup = None;
+                    return self.update(key, rows, cols);
                 }
-                Key::Nav(Nav::Up | Nav::Left, _) => self.popup = Some((i + n - 1) % n),
-                Key::Nav(Nav::Down | Nav::Right, _) => self.popup = Some((i + 1) % n),
-                Key::Nav(Nav::Home, _) => self.popup = Some(0),
-                Key::Nav(Nav::End, _) => self.popup = Some(n - 1),
-                Key::Mouse(m) if m.pressed && m.button == Button::Left => {
-                    let (a, first) = self.popup_rect(rows, cols);
-                    if a.contains(m.x, m.y) && m.y > a.y && m.y + 1 < a.y + a.h {
-                        self.choose(first + m.y - a.y - 1);
-                    }
-                    self.popup = None;
-                }
-                _ => {}
-            }
-            return Preview;
+            };
+            return Stay;
         }
-        let g = self.layout(rows, cols);
-        let a = g.area;
         match key {
             Key::Ctrl('s') | Key::Alt('s') => return Save,
             Key::Esc | Key::Alt('c') => return Cancel,
-            Key::Enter if self.button == Some(1) => return Cancel,
-            Key::Enter => return Save,
-            Key::Tab | Key::BackTab => {
-                let i =
-                    (self.button.map_or(0, |i| i + 1) + if key == Key::Tab { 1 } else { 2 }) % 3;
-                self.button = i.checked_sub(1)
+            Key::Enter | Key::Char(' ') => {
+                return match self.button {
+                    Some(0) => Save,
+                    Some(_) => Cancel,
+                    None => self.cycle(true),
+                };
             }
-            Key::Nav(Nav::Down, m) if m.alt => {
-                self.button = None;
-                self.popup = Some(current)
+            Key::Nav(Nav::Down, m) if m.alt && self.open_list(rows, cols) => {}
+            Key::Tab | Key::Nav(Nav::Down, _) => self.step(true),
+            Key::BackTab | Key::Nav(Nav::Up, _) => self.step(false),
+            Key::Nav(nav @ (Nav::PageDown | Nav::PageUp), _) => {
+                let i = self
+                    .layout(rows, cols)
+                    .page(self.selected, nav == Nav::PageDown);
+                self.focus(i);
             }
-            Key::Nav(Nav::Down, _) => {
-                self.button = None;
-                self.selected = (self.selected + 1) % ROWS.len()
+            Key::Nav(Nav::Home, _) => self.focus(0),
+            Key::Nav(Nav::End, _) => self.focus(ROWS.len() - 1),
+            Key::Nav(nav @ (Nav::Left | Nav::Right), _) => {
+                if self.button.is_some() {
+                    self.step(nav == Nav::Right);
+                } else {
+                    return self.cycle(nav == Nav::Right);
+                }
             }
-            Key::Nav(Nav::Up, _) => {
-                self.button = None;
-                self.selected = (self.selected + ROWS.len() - 1) % ROWS.len()
-            }
-            Key::Nav(Nav::PageDown, _) => {
-                self.button = None;
-                self.selected = (self.selected + g.count).min(ROWS.len() - 1)
-            }
-            Key::Nav(Nav::PageUp, _) => {
-                self.button = None;
-                self.selected = self.selected.saturating_sub(g.count)
-            }
-            Key::Nav(Nav::Home, _) => {
-                self.button = None;
-                self.selected = 0
-            }
-            Key::Nav(Nav::End, _) => {
-                self.button = None;
-                self.selected = ROWS.len() - 1
-            }
-            Key::Nav(Nav::Left | Nav::Right, _) if self.button.is_some() => {
-                self.button = self.button.map(|v| 1 - v)
-            }
-            Key::Nav(Nav::Left, _) => self.choose((current + n - 1) % n),
-            Key::Nav(Nav::Right, _) | Key::Char(' ') => self.choose((current + 1) % n),
-            Key::Mouse(m) if m.pressed && !m.drag && a.contains(m.x, m.y) => {
-                self.button = None;
+            Key::Mouse(m) if m.pressed && !m.drag => {
+                let g = self.layout(rows, cols);
+                if !g.area.contains(m.x, m.y) {
+                    return Stay;
+                }
                 match m.button {
-                    Button::WheelUp => self.selected = self.selected.saturating_sub(1),
-                    Button::WheelDown => self.selected = (self.selected + 1).min(ROWS.len() - 1),
-                    Button::Left if m.y + 2 == a.y + a.h => {
-                        if (g.buttons..g.buttons + 8).contains(&m.x) {
-                            return Save;
-                        }
-                        if (g.buttons + 10..g.buttons + 20).contains(&m.x) {
-                            return Cancel;
-                        }
+                    Button::WheelUp if self.button.is_some() || self.selected > 0 => {
+                        self.step(false)
                     }
-                    Button::Left if (a.y + 2..a.y + 2 + g.count).contains(&m.y) => {
-                        self.selected = g.first + m.y - a.y - 2;
-                        let r = &ROWS[self.selected];
-                        let i = r.current(&self.draft);
-                        if m.x >= g.value_x {
-                            if r.choices.len() == 2 {
-                                self.choose(1 - i)
-                            } else {
-                                self.popup = Some(i)
+                    Button::WheelDown if self.button != Some(1) => self.step(true),
+                    Button::Left => match g.hit(m.x, m.y) {
+                        Some(Line::Buttons) => {
+                            if g.buttons[0].contains(m.x, m.y) {
+                                return Save;
+                            }
+                            if g.buttons[1].contains(m.x, m.y) {
+                                return Cancel;
                             }
                         }
-                    }
+                        Some(Line::Choice(i)) => {
+                            self.focus(i);
+                            if let Some(control) = g.control(self, i)
+                                && control.contains(m.x, m.y)
+                            {
+                                let x = m.x - control.x;
+                                if x >= 2 && x + 1 < control.w && self.open_list(rows, cols) {
+                                    return Stay;
+                                }
+                                return self.cycle(x >= 2);
+                            }
+                        }
+                        _ => {}
+                    },
                     _ => {}
                 }
             }
             _ => {}
         }
-        Preview
+        Stay
     }
 }
 

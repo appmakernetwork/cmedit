@@ -189,7 +189,8 @@ else:
         self.assertTrue(s.until(lambda: not s.screen.has("Settings") and not s.screen.has("  1 Hello"),2))
         self.assertIn("line-numbers = off",cfg.read_text())
         self.send(settings+DOWN*3+b"\x1b[1;3B","cherry-blossom")
-        self.send(DOWN*3+ENTER, "midnight")
+        # Settings and View > Theme share the original seven-entry order.
+        self.send(DOWN*5+ENTER, "midnight")
         self.assertTrue(s.until(lambda: b"48;2;13;16;33m" in s.received,2))
         self.send(DOWN*2+right+SAVE,"Settings saved")
         self.expect("  1 Hello")
@@ -200,6 +201,41 @@ else:
         self.start(self.file)
         self.expect("  1 Hello")
         self.assertIn(b"48;2;13;16;33m",self.s.received)
+        self.exit()
+
+    def test_settings_text_controls_in_a_short_window(self):
+        self.file.write_text("example\n")
+        cfg = self.home / ".config/cmedit-rs/config"
+        self.s = s = Session(str(self.home), [str(self.file)], rows=14, cols=61)
+        self.addCleanup(s.close)
+        self.expect("example")
+        self.send(b"\x1bft", "Tab width")
+
+        def control(label, value):
+            def found():
+                for y, row in enumerate(s.screen.grid):
+                    line = "".join(row)
+                    if label in line and value in line:
+                        return line.index(value), y
+            self.assertTrue(s.until(found, 2), s.screen.text())
+            return found()
+
+        self.send(ENTER)
+        x, y = control("Tab width", "‹ 5 ›")
+        self.assertFalse(cfg.exists())
+        self.send(click(x, y))
+        control("Tab width", "‹ 4 ›")
+        x, y = control("Theme", "‹ auto ›")
+        self.send(click(x + 2, y), "cherry-blossom")
+        self.send(END + ENTER)
+        control("Theme", "‹ graphite ›")
+        self.send(DOWN + ENTER)
+        control("Word wrap", "‹ on ›")
+        self.send(ESC)
+        self.assertTrue(s.until(lambda: not s.screen.has("Settings"), 2))
+        self.assertFalse(cfg.exists())
+        self.send(b"\x1bft" + END + DOWN + ENTER, "Settings saved")
+        self.assertTrue(cfg.exists())
         self.exit()
 
     def test_configured_panel_key_survives_settings_and_drives_a_real_shell(self):

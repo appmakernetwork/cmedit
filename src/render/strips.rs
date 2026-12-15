@@ -267,6 +267,14 @@ impl Strips {
             if c.ch == '\0' || c.ch == super::CLEAR {
                 continue;
             }
+            if let Style::Switch { focus, on } = c.style {
+                let cells = if on { 6 } else { 7 };
+                if x + cells <= row.len() && row[x + cells - 1].ch == '›' {
+                    chrome::switch(&mut img, key, x, cells, focus, on);
+                    covered = x + cells;
+                    continue;
+                }
+            }
             // Native rows can contain both the explorer and the document.
             // The divider ends Fine labels before the editor's Mono cells.
             if matches!(c.style, Style::Scroll | Style::Border) {

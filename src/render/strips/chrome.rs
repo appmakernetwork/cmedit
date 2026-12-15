@@ -15,6 +15,51 @@ fn opaque([r, g, b]: [u8; 3]) -> Pixel {
     [r, g, b, 255]
 }
 
+/// The control ends at the right chevron for both states. The text layer
+/// underneath remains usable if the host declines a graphics request.
+pub(super) fn switch(img: &mut Image, key: Key, col: usize, cells: usize, focus: bool, on: bool) {
+    let (fg, bg) = key
+        .theme
+        .rgb(if focus { Style::Focus } else { Style::Panel });
+    let (bright, accent) = key.theme.rgb(Style::Focus);
+    let left = col * key.w;
+    let right = left + cells * key.w;
+    for row in img.pixels.chunks_exact_mut(img.width) {
+        row[left..right].fill(opaque(bg));
+    }
+    let height = (key.h * 3 / 4).max(1).min((right - left) / 2);
+    let width = (height * 2).min(4 * key.w);
+    let track = Rect {
+        x: right - width,
+        y: (key.h - height) / 2,
+        w: width,
+        h: height,
+    };
+    let (color, dot) = if on {
+        if focus { (fg, bg) } else { (accent, bright) }
+    } else {
+        (
+            std::array::from_fn(|i| ((bg[i] as u16 * 55 + fg[i] as u16 * 45) / 100) as u8),
+            bg,
+        )
+    };
+    rounded(img, track, height / 2, opaque(color));
+    let pad = (height / 7).max(1).min(height.saturating_sub(1) / 2);
+    let d = height - 2 * pad;
+    let x = if on { right - d - pad } else { track.x + pad };
+    rounded(
+        img,
+        Rect {
+            x,
+            y: track.y + pad,
+            w: d,
+            h: d,
+        },
+        d / 2,
+        opaque(dot),
+    );
+}
+
 /// Paint the whole track together so just the two ends of the thumb
 /// are rounded. Its bounds match the cell renderer and mouse hit area.
 pub(super) fn scrollbar(key: Key, axis: Axis, start: usize, len: usize) -> Image {

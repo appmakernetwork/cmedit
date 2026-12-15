@@ -316,6 +316,57 @@ def grid(name, output, folder):
         document(name, s, data, wire)
 
 
+def settings_sheet(name, output, path):
+    with terminal(name, output, path, graphics=True) as (s, data, wire):
+        # Ghostty reserves Ctrl+, for the host. File > Settings works on both.
+        ch, cw = map(int, until('cell geometry', lambda: re.findall(
+            rb'\x1b\[6;(\d+);(\d+)t', data.read_bytes()))[-1])
+        surface = re.compile(rb'\x1b\[(\d+);(\d+)H\x1b_Ga=p,[^;\x1b]*'
+                             rb'i=239\d+,p=200000,x=0,y=0,w=%d,h=(\d+),' % (85*cw))
+
+        def show(mark, label):
+            match = until(label, lambda: surface.search(wire.read_bytes()[mark:]))
+            row, col, height = map(int, match.groups())
+            assert height >= 18*ch
+            return (col-1)*cw, (row-1)*ch
+
+        pointer_ready(s, data, 40*cw, 6*ch, cw)
+        mark = wire.stat().st_size
+        s.key('alt+f', 't')
+        x, y = show(mark, 'graphical Settings')
+        panel, accent = host_color(data, 7), host_color(data, 4)
+        until('Settings body', lambda: count(s, panel) > 57*26*cw*ch)
+        image = s.capture('settings')
+        # The auto-indent switch is on, wrap is off. Inactive values have
+        # the panel background and only the focused row gets a selection.
+        def pixels(row, start, end, color):
+            a = image.crop((x+cw*start, y+ch*row, x+cw*end, y+ch*(row+1)))
+            return {rgb: n for n, rgb in a.getcolors(65536)}.get(color, 0)
+
+        assert pixels(4, 48, 54, accent) > cw*ch//2
+        assert pixels(8, 48, 54, accent) == 0
+        assert pixels(7, 42, 54, panel) > 7*cw*ch
+        assert pixels(2, 4, 33, accent) > 19*cw*ch
+        pointer_ready(s, data, x+51*cw, y+8*ch+ch//2, cw)
+        mark = wire.stat().st_size
+        s.click(x+51*cw, y+8*ch+ch//2)
+        show(mark, 'wrap switch')
+        mark = wire.stat().st_size
+        s.click(x+48*cw, y+7*ch+ch//2)
+        show(mark, 'theme list')
+        time.sleep(.15)
+        s.capture('settings-list')
+        mark = wire.stat().st_size
+        s.click(x+10*cw, y+13*ch+ch//2)
+        show(mark, 'click Midnight')
+        until('Midnight preview', lambda: count(s, (13, 16, 33)) > 30*cw*ch)
+        s.key('ctrl+s')
+        cfg = Path(s.env['XDG_CONFIG_HOME']) / 'cmedit-rs/config'
+        until('saved choices', lambda: cfg.exists() and 'theme = midnight' in cfg.read_text())
+        assert 'word-wrap = on' in cfg.read_text()
+        print(name, 'Settings switches, dropdown, preview and save passed', flush=True)
+
+
 def document(name, s, data, wire):
     measure = re.compile(rb'\x1b\[6;(\d+);(\d+)t')
     height, width = map(int, measure.findall(data.read_bytes())[-1])
@@ -495,6 +546,7 @@ def main():
                                     for i in range(1, 281)))
         for name in ([args.only] if args.only else ['kitty', 'ghostty']):
             grid(name, args.output, folder)
+            settings_sheet(name, args.output, folder / 'notes.md')
             for path in tracks:
                 document_tracks(name, args.output, path)
             for graphics in (False, True):

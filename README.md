@@ -434,9 +434,12 @@ text mode on Kitty. Very long lines fall back to ordinary text rendering.
 
 ## Preferences and recovery
 
-File → Settings previews display changes. Up/Down chooses an option,
-Left/Right cycles its values and Alt+Down opens the list. Enter saves.
-Escape closes a list or cancels the page. The writer preserves comments and
+File → Settings previews display changes. Use Up/Down or Tab and Shift+Tab
+to move through the sections and the Save and Cancel buttons. Left/Right
+cycles values. Enter or Space changes the focused setting. Click a value
+or press Alt+Down to open its list, then press Enter to choose. Click a
+switch to toggle it. Ctrl+S saves the page. Escape closes an open list or
+discards the preview. The writer preserves comments and
 unrecognised lines. A minimal config might look like this.
 
 ```ini
@@ -452,8 +455,8 @@ terminal-integration = on
 terminal-notify-after = 10
 ```
 
-The available themes are `auto`, `dark-terminal`, `light-terminal`, `midnight`,
-`graphite`, `flashbang` and `cherry-blossom`. The [settings table](src/settings.rs)
+The available themes are `auto`, `dark-terminal`, `light-terminal`,
+`cherry-blossom`, `flashbang`, `midnight` and `graphite`. The [settings table](src/settings.rs)
 defines all exposed options. Command-line flags override startup preferences.
 
 In Auto and the two terminal themes, graphical text, menus, the status bar

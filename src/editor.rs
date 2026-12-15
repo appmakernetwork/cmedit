@@ -459,6 +459,16 @@ impl Editor {
             return vec![];
         }
         if self.settings.is_some() {
+            if let Key::Mouse(m) = key
+                && m.y + 1 == self.rows
+                && self.hints_active()
+                && m.pressed
+                && !m.drag
+                && m.button == crate::input::Button::Left
+                && let Some(press) = self.hint_at(m.x)
+            {
+                return self.settings_key(press);
+            }
             return self.settings_key(key);
         }
         if self.picker.is_some() {

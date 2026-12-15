@@ -125,6 +125,10 @@ main = do
     ["syntax-styles"] -> mapM_ putStrLn tokenStyles
     ["ui-styles"] -> mapM_ putStrLn uiStyles
     ["menus"] -> mapM_ putStrLn menus
+    ["settings"] -> mapM_ putStrLn
+      [ intercalate "\t" ([maybe "" T.unpack section, T.unpack label,
+                          show (current defaultConfig)] ++ map T.unpack choices)
+      | (section, label, choices, current, _) <- settingsSpec ]
     ["syntax"] -> void (foldM syntaxStep S.initialState (lines input))
     ["formula",sheet,lookupSheet] -> formula sheet lookupSheet
     ["retouch"] -> mapM_ (putStrLn . retouch) (lines input)

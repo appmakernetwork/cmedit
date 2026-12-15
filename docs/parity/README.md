@@ -370,7 +370,7 @@ the reference-dependent commands. Linux is the tested host.
 | `make pty-jpeg jpeg-parity` | Six original large-photo scenarios, three additional PTY tests, 705 pixel checks from the upstream generator and 68 additional checks covering independent strips and turns. Run these targets serially as they share a photo fixture. |
 | `make jxl-parity jxl-large image-fuzz` | [JPEG XL fixtures and mutation tests](images.md) with an independent decoder and the reference editor. |
 | `make parity` | Builds [the Haskell driver](../../tools/Oracle.hs) against the reference sources, then replays identical raw key sessions through the two input decoders and pure editors. |
-| `make parity-menu` | Compares 60 menu snapshots for labels, shortcuts, mnemonics, separators and geometry across ten editor states. See [menu coverage](#menu-coverage) for intentionally hidden CSV actions. |
+| `make parity-menu` | Compares 60 menu snapshots for labels, shortcuts, mnemonics, separators and geometry across ten editor states, plus 41 Settings rows. See [menu coverage](#menu-coverage) for intentionally hidden CSV actions. |
 | `python3 -B tools/input_parity.py` | 9,959 physical input events, including modified keys, extended keypads, every SGR button byte, focus, paste and terminal replies. Rust also decodes each packet one byte at a time. The check compares the event type for terminal replies, leaving the payload to the capability tests. |
 | `python3 tools/parity.py 5000` | 800,143 state comparisons across 5,008 sessions, using seed `0xc0ed17`. Checks buffer text, cursor, selection, modified and overwrite flags, both history depths, internal clipboard and preferred display column. |
 | `python3 tools/parity.py 1000 --clipboard` | 160,183 state comparisons in 1,012 sessions with extra whole-line and selection cut, copy, undo and redo cases. IO effects are excluded. The PTY tests exercise the system helpers. |
@@ -480,6 +480,17 @@ the height accordingly.
 Other tests check narrow menus, scrolling, file clipboard actions, the
 optional Terminal menu, closed-file and session entries, and looking
 up bookmark and completion commands through Ctrl+P followed by `>`.
+
+The [Settings tests](../../tests/settings.rs) compare all 41 original
+section and row labels, values, defaults and their order with
+`Cmedit.EditorEdit.settingsSpec`. Rust also provides six Advanced controls
+for large files, local linters, graphical text and prose. Enter cycles a
+choice, Alt+Down opens a list, and Ctrl+S saves. The list and switches use
+the same [geometry](../../src/settings/layout.rs) for drawing and clicks.
+Cell mode keeps the value visible between chevrons. Graphical surfaces
+show switches for on/off choices. Linter notes report availability without
+running a program to query its version. Changes to recovery, automatic
+reload, terminal following and local linter execution wait for Save.
 
 ## Wrapped text, scrolling and selection
 

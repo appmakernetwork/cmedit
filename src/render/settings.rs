@@ -1,99 +1,105 @@
 use super::{Screen, Style};
-use crate::settings::{ROWS, Settings};
+use crate::{
+    settings::{Line, ROWS, Settings},
+    width,
+};
 
 pub fn draw(s: &mut Screen, st: &Settings, tools: [Option<bool>; 6]) {
     let g = st.layout(s.rows, s.cols);
     let r = g.area;
     s.cursor = None;
-    if r.w < 26 || r.h < 7 {
-        s.clip(1, 0, r.w, "Settings   Esc to close", Style::Focus);
+    if !g.usable() {
+        s.clip(1, 0, s.cols, "Settings   Esc to close", Style::Focus);
         return;
     }
     s.panel(r, "Settings");
-    let (x, y, w) = (r.x + 2, r.y + 1, r.w - 4);
-    let key = ROWS[st.selected].key;
-    let group = match st.selected {
-        _ if key.starts_with("lint") => "Linting",
-        _ if key.starts_with("terminal-") => "Terminal",
-        0..=2 => "Editing",
-        3..=8 => "Display",
-        _ => "Files",
-    };
-    s.clip(
-        y,
-        x,
-        w,
-        &format!(
-            "{group}   {}/{}    ↑↓ Select    ←→ Change    Alt+↓ List",
-            st.selected + 1,
-            ROWS.len()
-        ),
-        Style::Border,
-    );
-    for (i, row) in ROWS.iter().enumerate().skip(g.first).take(g.count) {
-        let yy = y + 1 + i - g.first;
-        let active = i == st.selected && st.button.is_none();
-        let style = if active { Style::Focus } else { Style::Panel };
-        s.fill(yy, x - 1, w + 2, ' ', style);
-        let description = if let Some(t) = crate::lint::TOOLS.iter().find(|t| t.name() == row.label)
-        {
-            format!(
-                "{} ({})",
-                row.label,
-                match tools[*t as usize] {
-                    Some(true) => "installed",
-                    Some(false) => "unavailable",
-                    None => "checking",
+    let (x, w) = (r.x + 2, r.w - 4);
+    if g.above {
+        s.put(r.y, r.x + r.w - 2, '▲', Style::Dim);
+    }
+    if g.below {
+        s.put(r.y + r.h - 1, r.x + r.w - 2, '▼', Style::Dim);
+    }
+    for (j, line) in g.visible.iter().enumerate() {
+        let y = r.y + 1 + j;
+        match *line {
+            Line::Header(title) => s.clip(y, x, w, title, Style::Title),
+            Line::Gap => (),
+            Line::Choice(i) => {
+                let Some(control) = g.control(st, i) else {
+                    continue;
+                };
+                let row = &ROWS[i];
+                let focus = i == st.selected && st.button.is_none();
+                let style = if focus { Style::Focus } else { Style::Panel };
+                s.fill(y, x, w, ' ', style);
+                s.clip(y, x + 2, control.x - x - 3, row.label, style);
+                let start = if row.toggle() {
+                    Style::Switch {
+                        focus,
+                        on: row.current(&st.draft) != 0,
+                    }
+                } else {
+                    style
+                };
+                s.put(y, control.x, '‹', start);
+                s.clip(y, control.x + 2, control.w - 4, row.shown(&st.draft), style);
+                s.put(y, control.x + control.w - 1, '›', style);
+            }
+            Line::Note(i, tool) => {
+                let note = match tools[tool as usize] {
+                    None => "Checking availability…".into(),
+                    Some(true) => "✓ installed".into(),
+                    Some(false) => format!("✗ not installed — {}", ROWS[i].help),
+                };
+                s.clip(y, x + 4, w - 4, &note, Style::Dim);
+            }
+            Line::Buttons => {
+                for (i, (rect, label)) in g.buttons.iter().zip(["Save", "Cancel"]).enumerate() {
+                    let style = if st.button == Some(i) {
+                        Style::Focus
+                    } else {
+                        Style::Button
+                    };
+                    s.fill(y, rect.x, rect.w, ' ', style);
+                    let pad = rect.w.saturating_sub(width::cells(label)) / 2;
+                    s.clip(y, rect.x + pad, rect.w - pad, label, style);
                 }
-            )
-        } else {
-            row.label.to_owned()
-        };
-        s.clip(yy, x, g.value_x - x - 1, &description, style);
-        let v = row.value(&st.draft);
-        let label = if row.choices == ["off", "on"] {
-            format!("[{}]  {v}", if v == "on" { '✓' } else { ' ' })
-        } else {
-            format!("‹ {v} ›")
-        };
-        s.clip(
-            yy,
-            g.value_x,
-            r.x + r.w - g.value_x - 1,
-            &label,
-            if active { style } else { Style::Hot },
-        );
+            }
+        }
     }
-    if st.error.is_empty() {
-        s.clip(r.y + r.h - 4, x, w, ROWS[st.selected].help, Style::Dim);
-    } else {
-        s.clip(r.y + r.h - 4, x, w, &st.error, Style::Error);
+    if let Some(y) = g.help {
+        if !st.error.is_empty() {
+            s.clip(y, x, w, &st.error, Style::Error);
+        } else if st.button.is_none() {
+            s.clip(y, x, w, ROWS[st.selected].help, Style::Dim);
+        }
+    } else if !st.error.is_empty() {
+        s.clip(r.y + r.h - 1, x, w, &st.error, Style::Error);
     }
-    let by = r.y + r.h - 2;
-    for (i, label) in ["[ Save ]", "[ Cancel ]"].iter().enumerate() {
-        s.string(
-            by,
-            g.buttons + i * 10,
-            label,
-            if st.button.unwrap_or(0) == i {
-                Style::Focus
-            } else {
-                Style::Border
-            },
-        )
-    }
-    if let Some(selected) = st.popup {
-        let (a, first) = st.popup_rect(s.rows, s.cols);
+    if let Some(selected) = st.popup
+        && let Some((a, first)) = g.dropdown(st, selected)
+    {
         let row = &ROWS[st.selected];
-        s.panel(a, row.label);
-        for (i, value) in row.choices.iter().enumerate().skip(first).take(a.h - 2) {
+        let current = row.current(&st.draft);
+        for j in 0..a.h {
+            let i = first + j;
+            let y = a.y + j;
             let style = if i == selected {
                 Style::Focus
             } else {
-                Style::Panel
+                Style::Field
             };
-            s.fill(a.y + 1 + i - first, a.x + 1, a.w - 2, ' ', style);
-            s.clip(a.y + 1 + i - first, a.x + 2, a.w - 3, value, style);
+            s.fill(y, a.x, a.w, ' ', style);
+            if i == current {
+                s.put(y, a.x + 1, '•', style);
+            }
+            s.clip(y, a.x + 3, a.w - 5, row.display(i), style);
+            if j == 0 && first > 0 {
+                s.put(y, a.x + a.w - 2, '▲', style);
+            } else if j + 1 == a.h && i + 1 < row.choices.len() {
+                s.put(y, a.x + a.w - 2, '▼', style);
+            }
         }
     }
 }

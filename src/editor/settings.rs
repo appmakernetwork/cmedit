@@ -21,6 +21,7 @@ impl Editor {
             return vec![];
         };
         match settings.update(key, self.rows, self.cols) {
+            Decision::Stay => self.settings = Some(settings),
             Decision::Save => {
                 self.settings = Some(settings);
                 return vec![Effect::SaveSettings];
@@ -32,8 +33,13 @@ impl Editor {
             }
             Decision::Preview => {
                 let mut live = settings.draft.clone();
+                // Preview display changes. Don't start workspace programs,
+                // follow a shell into a different folder, or discard a
+                // session override before a successful save.
                 live.journal = settings.original.journal;
                 live.auto_reload = settings.original.auto_reload;
+                live.folder_follow = settings.original.folder_follow;
+                live.lint_local = settings.original.lint_local;
                 self.apply_view(live);
                 self.settings = Some(settings);
             }

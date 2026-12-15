@@ -68,7 +68,7 @@ oracle:
 		tools/Oracle.hs $(REFERENCE)/cbits/cmedit_term.c $(REFERENCE)/cbits/cmedit_gui.c -lrt
 
 parity-menu: oracle
-	$(CARGO) test --release --test menus -- --ignored
+	$(CARGO) test --release --test menus --test settings -- --ignored
 
 parity: oracle parity-menu
 	$(CARGO) build --release --example trace

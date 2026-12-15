@@ -58,7 +58,9 @@ and old mouse-report bytes appearing after leaving picture editing.
 The native X11 and Wayland tests use the same PDF and DOCX fixtures.
 For the two terminal themes, the compositor reads the host's palette and
 background. The test checks actual pixels against those replies in the
-text area, menu bar, dropdown, Git tooltips and scrollbars. These checks
+text area, menu bar, dropdown, Settings switches, Git tooltips and scrollbars.
+It clicks Word wrap and a named theme in Settings and verifies both
+values in an isolated configuration file. These checks
 cover selected interactions and sizes. Font fallback and antialiasing
 can still vary by host.
 

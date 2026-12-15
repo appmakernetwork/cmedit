@@ -20,6 +20,12 @@ pub enum Style {
     MenuStrong,
     Hot,
     Focus,
+    /// Opening chevron of a Settings switch. Plain terminals keep the
+    /// readable ‹ on › / ‹ off › control in the underlying cells.
+    Switch {
+        focus: bool,
+        on: bool,
+    },
     Gutter,
     GutterIssue(crate::lint::Severity),
     ActiveNumber,
