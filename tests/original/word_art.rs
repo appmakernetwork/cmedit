@@ -91,3 +91,29 @@ pub(super) fn finite(nodes: &[Node]) -> bool {
             }
     })
 }
+
+pub(super) fn drawing(raw: &str, w: f32, h: f32) -> (super::model::Object, Vec<String>) {
+    use super::{
+        draw,
+        model::{Graphic, Model, Object},
+        node,
+        style::Theme,
+    };
+    let root = node::tree(raw).expect("original drawing XML");
+    let mut o = Object {
+        w,
+        h,
+        descent: 0.,
+        float: None,
+        rotate: 0.,
+        graphic: Graphic::Placeholder,
+        boxes: vec![],
+    };
+    let mut m = Model::default();
+    draw::drawing(&root, &mut o, &Theme::default(), &mut |s| m.warn(s));
+    (o, m.warnings)
+}
+pub(super) fn unknown_notes(name: &str) -> Vec<String> {
+    let s = format!("<wps:wsp><wps:spPr><a:prstGeom prst='{name}'/></wps:spPr></wps:wsp>");
+    drawing(&s, 100., 50.).1
+}

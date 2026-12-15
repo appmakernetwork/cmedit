@@ -10127,17 +10127,17 @@ id	source	rust	assertion
 10126	test/DocLayoutSpec.hs	word_layout	docpaint: the missing glyph takes at least half an em
 10127	test/DocLayoutSpec.hs	word_layout	doclayout: random models paginate, every checkpoint advancing
 10128	test/DocLayoutSpec.hs	word_layout	doclayout: hostile models (tiny exact lines, huge words, empty cells) terminate
-10129	test/DocxDrawSpec.hs	-	preset: all requested presets are defined
-10130	test/DocxDrawSpec.hs	-	preset: every preset evaluates to finite non-empty paths at defaults
-10131	test/DocxDrawSpec.hs	-	preset: every preset stays finite at extreme adjust values
-10132	test/DocxDrawSpec.hs	-	preset: unknown preset falls back to rect with grKnown=False and note
-10133	test/DocxDrawSpec.hs	-	preset: all 17 guide formula ops evaluate accurately
-10134	test/DocxDrawSpec.hs	-	preset: custGeom evaluates guides, bezier/arc/close, fill/stroke flags
-10135	test/DocxDrawSpec.hs	-	geom: rect bounding box equals its extent
-10136	test/DocxDrawSpec.hs	-	geom: ellipse sample points lie on the ellipse equation
-10137	test/DocxDrawSpec.hs	-	geom: 90-degree rotation maps corners correctly
-10138	test/DocxDrawSpec.hs	-	geom: flipH mirrors x coordinates about box centre
-10139	test/DocxDrawSpec.hs	-	geom: flipV mirrors y coordinates about box centre
+10129	test/DocxDrawSpec.hs	word_presets	preset: all requested presets are defined
+10130	test/DocxDrawSpec.hs	word_presets	preset: every preset evaluates to finite non-empty paths at defaults
+10131	test/DocxDrawSpec.hs	word_presets	preset: every preset stays finite at extreme adjust values
+10132	test/DocxDrawSpec.hs	word_presets	preset: unknown preset falls back to rect with grKnown=False and note
+10133	test/DocxDrawSpec.hs	word_presets	preset: all 17 guide formula ops evaluate accurately
+10134	test/DocxDrawSpec.hs	word_presets	preset: custGeom evaluates guides, bezier/arc/close, fill/stroke flags
+10135	test/DocxDrawSpec.hs	word_presets	geom: rect bounding box equals its extent
+10136	test/DocxDrawSpec.hs	word_presets	geom: ellipse sample points lie on the ellipse equation
+10137	test/DocxDrawSpec.hs	word_presets	geom: 90-degree rotation maps corners correctly
+10138	test/DocxDrawSpec.hs	word_presets	geom: flipH mirrors x coordinates about box centre
+10139	test/DocxDrawSpec.hs	word_presets	geom: flipV mirrors y coordinates about box centre
 10140	test/DocxDrawSpec.hs	-	dml: parses wps:wsp fill, line dash/cap/join, and arrowheads
 10141	test/DocxDrawSpec.hs	-	dml: parses custom a:custDash
 10142	test/DocxDrawSpec.hs	-	dml: parses linear and radial gradients and pattern fill note
@@ -10158,28 +10158,28 @@ id	source	rust	assertion
 10157	test/DocxDrawSpec.hs	-	vml: multiple shapes in w:pict returns first showable with note
 10158	test/DocxDrawSpec.hs	-	hostile: chExt of zero in group produces finite empty result without throwing
 10159	test/DocxDrawSpec.hs	-	hostile: deep group nesting bounded by maxShapeNestDepth in parser and renderer
-10160	test/DocxDrawSpec.hs	-	hostile: NaN/Inf/div0/sqrt-neg/cyclic guide formulas stay finite
+10160	test/DocxDrawSpec.hs	word_presets	hostile: NaN/Inf/div0/sqrt-neg/cyclic guide formulas stay finite
 10161	test/DocxDrawSpec.hs	-	hostile: huge path command count and huge shape count are bounded
 10162	test/DocxDrawSpec.hs	-	hostile: negative and zero extents clamp cleanly to non-negative box
 10163	test/DocxDrawSpec.hs	-	model: forceDocModel, Eq and Show work on rich Drawing
-10164	test/DocxDrawSpec.hs	-	raster: every preset (130 presets) lands ink inside its extent
-10165	test/DocxDrawSpec.hs	-	audit: pieWedge has corner at bottom-right (w,h) and arc from (0,h) to (w,0)
-10166	test/DocxDrawSpec.hs	-	audit: brackets and braces emit separate fill (no-stroke) and stroke (no-fill) paths
-10167	test/DocxDrawSpec.hs	-	audit: curvedConnector2..5 use cubic Beziers matching ECMA-376 control points
-10168	test/DocxDrawSpec.hs	-	audit: star5/star6/star7/star10 and heptagon/decagon/dodecagon touch full extent box
-10169	test/DocxDrawSpec.hs	-	audit: mathPlus/mathMinus/mathEqual use ECMA-376 73490/100000 span
-10170	test/DocxDrawSpec.hs	-	audit: noSmoking uses single path with outer ellipse and two D-shaped holes
-10171	test/DocxDrawSpec.hs	-	audit: sun uses ECMA-376 pin 46875 and 8 rays + center circle in one path
-10172	test/DocxDrawSpec.hs	-	audit: curvedRightArrow/Left/Up/Down emit 3 paths (norm, darkenLess, stroke) with arcs
-10173	test/DocxDrawSpec.hs	-	audit: bentArrow, bentUpArrow, and uturnArrow match ECMA-376 head and tip coordinates
-10174	test/DocxDrawSpec.hs	-	audit: quadArrow, halfFrame, and notchedRightArrow honor adjusted handle formulas
-10175	test/DocxDrawSpec.hs	-	audit: moon uses ECMA-376 eccentric inner arc passing through (w,0), (x1,vc), (w,h)
-10176	test/DocxDrawSpec.hs	-	audit: cloud and cloudCallout use 43200-space arc lobes and crease path
-10177	test/DocxDrawSpec.hs	-	audit: heart, lightningBolt, flowChartDocument, and flowChartMultidocument match ECMA-376 coords
-10178	test/DocxDrawSpec.hs	-	audit: wave and doubleWave use cubic amplitude 10/3*dy and adj2 shear
-10179	test/DocxDrawSpec.hs	-	audit: ribbon and ribbon2 emit 3 paths (norm, darkenLess folds, stroke)
-10180	test/DocxDrawSpec.hs	-	audit: wedgeRectCallout, wedgeRoundRectCallout, and teardrop match adjusted ECMA-376 geometry
-10181	test/DocxDrawSpec.hs	-	audit: arcTo near 2*pi avoids full-turn wraparound
+10164	test/DocxDrawSpec.hs	word_presets	raster: every preset (130 presets) lands ink inside its extent
+10165	test/DocxDrawSpec.hs	word_presets	audit: pieWedge has corner at bottom-right (w,h) and arc from (0,h) to (w,0)
+10166	test/DocxDrawSpec.hs	word_presets	audit: brackets and braces emit separate fill (no-stroke) and stroke (no-fill) paths
+10167	test/DocxDrawSpec.hs	word_presets	audit: curvedConnector2..5 use cubic Beziers matching ECMA-376 control points
+10168	test/DocxDrawSpec.hs	word_presets	audit: star5/star6/star7/star10 and heptagon/decagon/dodecagon touch full extent box
+10169	test/DocxDrawSpec.hs	word_presets	audit: mathPlus/mathMinus/mathEqual use ECMA-376 73490/100000 span
+10170	test/DocxDrawSpec.hs	word_presets	audit: noSmoking uses single path with outer ellipse and two D-shaped holes
+10171	test/DocxDrawSpec.hs	word_presets	audit: sun uses ECMA-376 pin 46875 and 8 rays + center circle in one path
+10172	test/DocxDrawSpec.hs	word_presets	audit: curvedRightArrow/Left/Up/Down emit 3 paths (norm, darkenLess, stroke) with arcs
+10173	test/DocxDrawSpec.hs	word_presets	audit: bentArrow, bentUpArrow, and uturnArrow match ECMA-376 head and tip coordinates
+10174	test/DocxDrawSpec.hs	word_presets	audit: quadArrow, halfFrame, and notchedRightArrow honor adjusted handle formulas
+10175	test/DocxDrawSpec.hs	word_presets	audit: moon uses ECMA-376 eccentric inner arc passing through (w,0), (x1,vc), (w,h)
+10176	test/DocxDrawSpec.hs	word_presets	audit: cloud and cloudCallout use 43200-space arc lobes and crease path
+10177	test/DocxDrawSpec.hs	word_presets	audit: heart, lightningBolt, flowChartDocument, and flowChartMultidocument match ECMA-376 coords
+10178	test/DocxDrawSpec.hs	word_presets	audit: wave and doubleWave use cubic amplitude 10/3*dy and adj2 shear
+10179	test/DocxDrawSpec.hs	word_presets	audit: ribbon and ribbon2 emit 3 paths (norm, darkenLess folds, stroke)
+10180	test/DocxDrawSpec.hs	word_presets	audit: wedgeRectCallout, wedgeRoundRectCallout, and teardrop match adjusted ECMA-376 geometry
+10181	test/DocxDrawSpec.hs	word_presets	audit: arcTo near 2*pi avoids full-turn wraparound
 10182	test/DocxDrawSpec.hs	-	r3 S5: missing, zero, negative, or garbage VML coordsize defaults to 1000,1000
 10183	test/DocxDrawSpec.hs	-	r3 S5: extreme VML and custom path coordinates are clamped to +/-64x shape box
 10184	test/DocxDrawSpec.hs	-	r3 S4: unknown preset note is constant, deduplicated via Set, and notes capped per object

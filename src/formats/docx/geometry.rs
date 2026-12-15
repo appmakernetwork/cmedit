@@ -24,6 +24,9 @@ fn table() -> &'static HashMap<&'static str, Entry> {
             .collect()
     })
 }
+pub(super) fn known(name: &str) -> bool {
+    table().contains_key(name)
+}
 pub struct Layer {
     pub path: Path,
     pub fill: Option<f32>,
@@ -207,6 +210,13 @@ impl Guides {
                     current = start
                 }
                 _ => break,
+            }
+            // Each arc may expand into multiple cubics. Never return
+            // part of a command if the whole arc does not fit.
+            if out.0.len() - n > *left {
+                out.0.truncate(n);
+                *left = 0;
+                break;
             }
             *left = left.saturating_sub((out.0.len() - n).max(1));
         }
@@ -400,3 +410,7 @@ mod tests {
         assert_eq!(path.0.len(), 4)
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/original/word_presets.rs"]
+pub(crate) mod original_word_presets;

@@ -185,7 +185,7 @@ fn stroke(out: &mut Vec<Node>, e: &E<'_>, theme: &Theme, path: Arc<Path>, m: Mat
         return;
     }
     let width = if e.int("w").is_some() {
-        emu(e, "w")
+        emu(e, "w").min(1584.)
     } else {
         0.75
     };
@@ -225,11 +225,17 @@ struct Drawing<'a, 'b> {
     layers: Vec<Node>,
     frames: Vec<Frame<'a>>,
     theme: &'b Theme,
+    warn: &'b mut dyn FnMut(&'static str),
     remaining: usize,
 }
 impl<'a> Drawing<'a, '_> {
     fn shape(&mut self, e: &'a E<'a>, r: Rect, parent: Matrix, depth: u8) {
-        if depth > SHAPE_DEPTH || self.remaining == 0 || self.layers.len() >= 8192 {
+        if depth > SHAPE_DEPTH {
+            (self.warn)("drawing group depth capped");
+            return;
+        }
+        if self.remaining == 0 || self.layers.len() >= 8192 {
+            (self.warn)("drawing shapes capped");
             return;
         }
         self.remaining -= 1;
@@ -271,17 +277,27 @@ impl<'a> Drawing<'a, '_> {
             if !child.valid() {
                 return;
             }
-            for shape in e
+            for (i, shape) in e
                 .children
                 .iter()
                 .filter(|c| matches!(c.name, "sp" | "wsp" | "grpSp" | "wgp" | "cxnSp" | "pic"))
-                .take(1024)
+                .enumerate()
             {
+                if i == 1024 {
+                    (self.warn)("drawing shapes capped");
+                    break;
+                }
                 self.shape(shape, local, child, depth + 1);
             }
             return;
         }
         let Some(pr) = pr else { return };
+        if let Some(preset) = pr.child("prstGeom")
+            && !geometry::known(&preset.attr("prst"))
+        {
+            // Never copy an untrusted shape name into the status line.
+            (self.warn)("unknown preset shape drawn as a rectangle");
+        }
         let (layers, mut text) = geometry::paths(pr, w, h);
         for part in layers {
             if part.path.0.len() > self.remaining {
@@ -323,17 +339,26 @@ impl<'a> Drawing<'a, '_> {
         }
     }
 }
-pub fn drawing<'a>(e: &'a E<'a>, obj: &mut model::Object, theme: &Theme) -> Vec<Frame<'a>> {
+pub fn drawing<'a>(
+    e: &'a E<'a>,
+    obj: &mut model::Object,
+    theme: &Theme,
+    warn: &mut dyn FnMut(&'static str),
+) -> Vec<Frame<'a>> {
     let root = e
         .find("wgp")
         .or_else(|| e.find("grpSp"))
         .or_else(|| e.find("wsp"))
         .or_else(|| e.find("sp"));
-    let Some(root) = root else { return vec![] };
+    let Some(root) = root else {
+        warn("unsupported drawing element");
+        return vec![];
+    };
     let mut d = Drawing {
         layers: vec![],
         theme,
         frames: vec![],
+        warn,
         remaining: 65536,
     };
     d.shape(root, Rect::new(0., 0., obj.w, obj.h), Matrix::ID, 0);

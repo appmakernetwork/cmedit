@@ -5,6 +5,8 @@ mod chart;
 pub(crate) use chart::original_word_chart;
 mod draw;
 mod geometry;
+#[cfg(test)]
+pub(crate) use geometry::original_word_presets;
 mod layout;
 #[cfg(test)]
 #[path = "../../../tests/original/word_art.rs"]

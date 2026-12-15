@@ -626,7 +626,9 @@ impl Parser<'_> {
                     && !matches!(obj.graphic, Graphic::Image { .. })
                 {
                     self.box_depth += 1;
-                    for frame in draw::drawing(e, &mut obj, &self.sheet.theme) {
+                    for frame in draw::drawing(e, &mut obj, &self.sheet.theme, &mut |note| {
+                        self.model.warn(note)
+                    }) {
                         let mut story = vec![];
                         let save = (self.line, std::mem::take(&mut self.field));
                         self.children(frame.body, &mut story, 0)?;

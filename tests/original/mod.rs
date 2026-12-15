@@ -253,6 +253,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    crate::formats::docx::original_word_presets::run(&mut t);
     crate::formats::docx::original_word_chart::run(&mut t);
     crate::formats::docx::original_word_math::run(&mut t);
     crate::formats::docx::original_word_parse::run(&mut t);
