@@ -656,7 +656,7 @@ pub fn run_display(
                 }
                 if key == Key::Focus(true) {
                     if !native {
-                        output.write_all(b"\x1b]11;?\x1b\\\x1b[16t")?;
+                        output.write_all(b"\x1b]11;?\x1b\\\x1b[16t\x1b[14t")?;
                     }
                     display.refocus();
                     polling.focus();
@@ -892,8 +892,8 @@ pub fn run_display(
             // Terminal font zoom can change both the grid and the cell
             // metrics. Some PTYs only propagate rows and columns. Ask for
             // a fresh measurement without blocking the fallback frame.
-            if !native && e.caps.pixels().is_some() {
-                output.write_all(b"\x1b[16t")?;
+            if !native && e.caps.has_graphics() {
+                output.write_all(b"\x1b[16t\x1b[14t")?;
                 display.invalidate();
             }
             repaint = true;

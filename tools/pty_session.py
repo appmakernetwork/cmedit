@@ -243,7 +243,7 @@ class Screen:
 # One editor process under a PTY, with a throwaway HOME.
 
 class Session:
-    def __init__(self, home, args=(), rows=ROWS, cols=COLS, extra_env=None):
+    def __init__(self, home, args=(), rows=ROWS, cols=COLS, extra_env=None, cell=(8, 16)):
         env = dict(os.environ)
         env["HOME"] = home
         env["XDG_CACHE_HOME"] = os.path.join(home, ".cache")
@@ -270,7 +270,7 @@ class Session:
             os._exit(127)
         self.pid, self.fd = pid, fd
         fcntl.ioctl(fd, termios.TIOCSWINSZ,
-                    struct.pack("HHHH", rows, cols, cols * 8, rows * 16))
+                    struct.pack("HHHH", rows, cols, cols * cell[0], rows * cell[1]))
 
     # The editor writes a frame per batch; if nobody drains the PTY it blocks,
     # so every wait in this file goes through pump().

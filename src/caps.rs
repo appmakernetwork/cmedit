@@ -24,6 +24,7 @@ pub struct Caps {
     sixel: bool,
     cell: Option<(usize, usize)>,
     fallback_cell: Option<(usize, usize)>,
+    area_cell: Option<(usize, usize)>,
 }
 impl Caps {
     /// Native pixels are consumed by the local compositor. No capability
@@ -40,6 +41,21 @@ impl Caps {
     }
     pub fn windowed(self) -> bool {
         self.window
+    }
+    /// Some hosts answer XTWINOPS 14 (text area in pixels) but ignore
+    /// XTWINOPS 16 (cell size). The area is the least precise source and
+    /// cannot itself establish graphics support.
+    pub(crate) fn screen_reply(&mut self, reply: &str, rows: usize, cols: usize) {
+        if let Some((width, height)) = dimensions(reply, "[4;") {
+            if rows > 0
+                && cols > 0
+                && let Some(size) = valid_cell((width / cols, height / rows))
+            {
+                self.area_cell = Some(size);
+            }
+        } else {
+            self.receive(reply);
+        }
     }
     pub fn receive(&mut self, reply: &str) {
         let s = reply.trim_end_matches(['\x1b', '\\', '\x07']);
@@ -85,15 +101,8 @@ impl Caps {
             );
             self.sixel |= args.split(';').skip(1).any(|a| a == "4")
         }
-        if let Some((h, w)) = s
-            .strip_prefix("[6;")
-            .and_then(|s| s.strip_suffix('t'))
-            .and_then(|s| s.split_once(';'))
-            && let (Ok(w), Ok(h)) = (w.parse::<usize>(), h.parse::<usize>())
-            && (1..=128).contains(&w)
-            && (1..=256).contains(&h)
-        {
-            self.cell = Some((w, h))
+        if let Some(size) = dimensions(s, "[6;").and_then(valid_cell) {
+            self.cell = Some(size)
         }
     }
     /// A positive graphics probe alone also matches terminals that implement
@@ -111,7 +120,7 @@ impl Caps {
         self.transfer && cfg!(unix)
     }
     pub(crate) fn set_fallback_cell(&mut self, (w, h): (usize, usize)) {
-        let next = ((1..=128).contains(&w) && (1..=256).contains(&h)).then_some((w, h));
+        let next = valid_cell((w, h));
         // A font or DPI change can leave the grid dimensions untouched.
         // A previous CSI 16t answer is stale once the ioctl metrics move.
         // Ignore zero sizes reported by multiplexers and transient resizes.
@@ -121,7 +130,10 @@ impl Caps {
         }
     }
     pub fn cell_size(self) -> Option<(usize, usize)> {
-        self.cell.or(self.fallback_cell)
+        self.cell.or(self.fallback_cell).or(self.area_cell)
+    }
+    pub(crate) fn has_graphics(self) -> bool {
+        self.kitty || self.sixel
     }
     pub fn pixels(self) -> Option<(Protocol, usize, usize)> {
         let (w, h) = self.cell_size()?;
@@ -135,6 +147,16 @@ impl Caps {
         Some((p, w, h))
     }
 }
+
+fn dimensions(s: &str, prefix: &str) -> Option<(usize, usize)> {
+    let (h, w) = s.strip_prefix(prefix)?.strip_suffix('t')?.split_once(';')?;
+    Some((w.parse().ok()?, h.parse().ok()?))
+}
+
+fn valid_cell((w, h): (usize, usize)) -> Option<(usize, usize)> {
+    ((1..=128).contains(&w) && (1..=256).contains(&h)).then_some((w, h))
+}
+
 /// i= may share an APC with placement and image numbers. The terminal
 /// driver handles local replies only when it actually owns a pending probe.
 pub(crate) fn kitty_reply(s: &str) -> Option<(u8, bool)> {
@@ -178,6 +200,30 @@ pub(crate) fn osc_color(spec: &str) -> Option<[u8; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_text_area_reply_is_bounded_and_last_in_priority() {
+        let mut c = Caps::default();
+        for malformed in ["[4;1;89t", "[4;10000;99999999t", "[4;450;800;1t"] {
+            c.screen_reply(malformed, 25, 80);
+        }
+        c.screen_reply("[4;450;800t", 0, 0);
+        assert_eq!(c.cell_size(), None);
+        c.screen_reply("[4;451;801t", 25, 80);
+        assert_eq!(c.cell_size(), Some((10, 18)));
+        assert!(c.pixels().is_none());
+        c.receive("_Gi=31;OK");
+        assert_eq!(c.pixels(), Some((Protocol::Kitty, 10, 18)));
+        c.screen_reply("[4;400;720t", 25, 80);
+        assert_eq!(c.cell_size(), Some((9, 16)));
+        c.set_fallback_cell((7, 14));
+        c.screen_reply("[4;450;800t", 25, 80);
+        assert_eq!(c.cell_size(), Some((7, 14)));
+        c.screen_reply("[6;20;12t", 25, 80);
+        c.screen_reply("[4;450;800t", 25, 80);
+        assert_eq!(c.cell_size(), Some((12, 20)));
+        c.set_fallback_cell((6, 12));
+        assert_eq!(c.cell_size(), Some((6, 12)));
+    }
     #[test]
     fn palette_reply_scales_channels_without_accepting_partial_colours() {
         let mut caps = Caps::default();

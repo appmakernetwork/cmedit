@@ -392,6 +392,9 @@ the track until release. In fit-width page view the thumb follows the
 position within a page. Search results have their own track below the
 search fields, and scrolling a formatted reader keeps its selection.
 If the terminal itself handles zoom, CMeDit checks the new cell size.
+When the host supplies only the size of the text area in pixels, CMeDit
+derives a cell size from the grid. It still requires an explicit graphics
+reply before sending pictures.
 Set `text-render = kitty` for future sessions or use `--text-render=kitty`
 for one launch. Unavailable graphics and unsupported glyph rows fall back
 to cells. Bundled CMeDit Mono and Fine faces work offline. Use

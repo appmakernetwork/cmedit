@@ -33,8 +33,8 @@ class EditorTest(unittest.TestCase):
         self.home = Path(tmp.name)
         self.file = self.home / "note.txt"
 
-    def start(self, *args, rows=24, cols=100):
-        self.s = s = Session(str(self.home), [str(p) for p in args], rows, cols)
+    def start(self, *args, rows=24, cols=100, cell=(8, 16)):
+        self.s = s = Session(str(self.home), [str(p) for p in args], rows, cols, cell=cell)
         self.addCleanup(s.close)
         self.expect("Editor" if any(Path(a).is_dir() for a in args) else "Quit")
         return s
@@ -1043,6 +1043,31 @@ else:
         self.send(b'\x1b[M $"\x1b[M#$"!' + SAVE)
         self.exit()
         self.assertEqual(self.file.read_bytes(), b"abc!de")
+
+    def test_text_area_size_without_cell_or_ioctl_reply(self):
+        s = self.start("--text-render=kitty", rows=24, cols=80, cell=(0, 0))
+        self.assertIn(b"\x1b[14t", s.received)
+        self.send(b"\x1b[4;481;724t")
+        s.pump(.06)
+        self.assertNotIn(b"\x1b_Ga=t", s.received)
+        self.send(b"\x1b_Gi=31;OK\x1b\\")
+
+        def painted(w, h, mark=0):
+            pattern = rb'\x1b_Ga=t,f=32,q=2,i=235\d+,s=%d,v=%d,' % (w, h)
+            self.assertTrue(s.until(lambda: re.search(pattern, s.received[mark:]), 4))
+
+        painted(720, 20)
+        mark = len(s.received)
+        s.screen = Screen(29, 100)
+        fcntl.ioctl(s.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 29, 100, 0, 0))
+        self.assertTrue(s.until(lambda: b"\x1b[14t" in s.received[mark:], 4))
+        self.send(b"\x1b[4;638;1000t")
+        painted(1000, 22, mark)
+        # A direct cell measurement wins even if a stale area reply
+        # arrives later in the very same input batch.
+        self.send(b"\x1b[6;21;11t\x1b[4;638;1000t")
+        painted(1100, 21, mark)
+        self.exit()
 
     def test_pixel_geometry_after_terminal_font_zoom(self):
         """Font zoom can change the cell, the grid, or both, with no focus-in."""

@@ -381,7 +381,7 @@ impl Editor {
         }
         if let Key::Reply(reply) = &key {
             let old = self.caps.pixels();
-            self.caps.receive(reply);
+            self.caps.screen_reply(reply, self.rows, self.cols);
             self.auto_pages();
             if self.terminal.visible || old != self.caps.pixels() {
                 self.layout_terminal()
