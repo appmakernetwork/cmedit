@@ -209,3 +209,23 @@ pub(crate) fn dimensions(e: &crate::editor::Editor) -> Option<((usize, usize), (
     let rect = p.native_rect();
     Some(((rect.w, rect.h), p.raster_size()))
 }
+
+/// Same sprite selection and clipping as the native compositor.
+pub(crate) fn marks(e: &crate::editor::Editor) -> Vec<(&'static str, usize, crate::dialog::Rect)> {
+    use super::{Icon, Sprites};
+    let (Some(p), Some(img), Some(edit)) = (
+        Placement::active(e),
+        e.overlay_image(),
+        e.doc().picture.as_deref(),
+    ) else {
+        return vec![];
+    };
+    Sprites::native(e, p, img, edit)
+        .into_iter()
+        .map(|(icon, rect, _, _)| match icon {
+            Icon::Ring(d) => ("ring", d, rect),
+            Icon::Cross => ("cross", 0, rect),
+            Icon::Caret(h, _) => ("caret", h, rect),
+        })
+        .collect()
+}

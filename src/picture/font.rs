@@ -134,6 +134,10 @@ impl Font {
     pub fn face(mono: bool, sans: bool) -> Self {
         #[cfg(test)]
         FACE_REQUESTS.set(FACE_REQUESTS.get() + 1);
+        #[cfg(test)]
+        if let Some(f) = original_label::face() {
+            return Self::new(f);
+        }
         let family = if sans {
             "sans-serif"
         } else if mono {
@@ -246,6 +250,8 @@ impl Font {
         italic: bool,
         color: [u8; 4],
     ) {
+        #[cfg(test)]
+        original_label::capture(c, at, color);
         if c.is_whitespace() {
             return;
         }
@@ -363,3 +369,7 @@ mod tests {
 thread_local! {
     pub(crate) static FACE_REQUESTS:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/label.rs"]
+pub(crate) mod original_label;

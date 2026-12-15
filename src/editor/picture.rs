@@ -380,7 +380,10 @@ impl Editor {
                     Spacing(n) => {
                         p.style.spacing = (p.style.spacing + 2 * n as i16).clamp(-16, 200)
                     }
-                    Stroke(n) => p.style.stroke = (p.style.stroke + 2 * n).clamp(1, 30),
+                    Stroke(n) => {
+                        p.style.stroke =
+                            (i16::from(p.style.stroke) + 2 * i16::from(n)).clamp(1, 30) as i8
+                    }
                     TextSize(n) => p.style.size = (p.style.size + n as f32 * 2.).clamp(5., 512.),
                     ResetText => {
                         p.style = crate::picture::Style {

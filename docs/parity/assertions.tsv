@@ -5584,51 +5584,51 @@ id	source	rust	assertion
 5583	test/ImageEditSpec.hs	picture_ui	anno: a narrow bar keeps the original toolbar tools
 5584	test/ImageEditSpec.hs	picture_geometry	anno: the hit test agrees with the layout
 5585	test/ImageEditSpec.hs	picture_geometry	anno: separators are not buttons
-5586	test/ImageEditSpec.hs	-	text card: first click selects, second expands, third collapses
-5587	test/ImageEditSpec.hs	-	text card: toggles, X and formatting preserve live text including the letter t
-5588	test/ImageEditSpec.hs	-	text card: style is captured on commit and restored by undo/redo
-5589	test/ImageEditSpec.hs	-	text card: colour picker replaces text card, another tool closes it
-5590	test/ImageEditSpec.hs	-	text card: controls fit the compact and tall variants
-5591	test/ImageEditSpec.hs	-	text card: outline can be removed independently of fill
-5592	test/ImageEditSpec.hs	-	text card: centre and right are anchored at the click
-5593	test/ImageEditSpec.hs	-	text card: pair kerning changes AB by one pixel at 20 px, leaving BA alone
-5594	test/ImageEditSpec.hs	-	text card: 10% letter spacing adds 2px at 20px, not before the first letter
-5595	test/ImageEditSpec.hs	-	text card: justification expands word spaces except on the last line
-5596	test/ImageEditSpec.hs	-	text card: spacing and stroke widths clamp
-5597	test/ImageEditSpec.hs	-	image caret: starts visible even before the first letter
-5598	test/ImageEditSpec.hs	-	image caret: blink changes only the transient layer, leaving the message visible
-5599	test/ImageEditSpec.hs	-	image caret: typing and focus restore it, stale ticks do nothing
-5600	test/ImageEditSpec.hs	-	image caret: no timer behind a dialog, after cancel or on placed text
-5601	test/ImageEditSpec.hs	-	image caret: GUI blink restores pixels exactly, cancellation leaves no draft
-5602	test/ImageEditSpec.hs	-	label: insert, paste, backspace and delete operate at the caret
-5603	test/ImageEditSpec.hs	-	label: vertical movement preserves preferred x through short lines
-5604	test/ImageEditSpec.hs	-	label: line boundaries, splitting and joining
-5605	test/ImageEditSpec.hs	-	label: Ctrl-click restores style, selects nearest stop and hides only the original
-5606	test/ImageEditSpec.hs	-	label: miss, reposition, cancel and unchanged Enter preserve history
-5607	test/ImageEditSpec.hs	-	label: single undoable replacement keeps identity, colour and stacking order
-5608	test/ImageEditSpec.hs	-	palette: default replaces the text row and gives its space to the canvas
-5609	test/ImageEditSpec.hs	-	palette: fit includes the reclaimed row, with fallback for crop and small or unsafe cells
-5610	test/ImageEditSpec.hs	-	palette: secondary colour, keyboard swap and button swap
-5611	test/ImageEditSpec.hs	-	palette: colour drag previews, cancels or commits one recent colour
-5612	test/ImageEditSpec.hs	-	palette: separate picker closes independently and field changes the chosen colour
-5613	test/ImageEditSpec.hs	-	palette: picker fits the available width and keeps both headers
-5614	test/ImageEditSpec.hs	-	palette: numeric colour keys edit the active slot without painting
-5615	test/ImageEditSpec.hs	-	palette: eyedropper steps aside and updates just the secondary slot
-5616	test/ImageEditSpec.hs	-	palette: shares tools, swatches and fill without drawing
-5617	test/ImageEditSpec.hs	-	palette: drag preserves grab offset, Esc restores origin
-5618	test/ImageEditSpec.hs	-	palette: release outside clamps to canvas and ends capture
-5619	test/ImageEditSpec.hs	-	palette: close, reopen and temporarily hide on crop or resize
-5620	test/ImageEditSpec.hs	-	palette: GUI repaints the panel and restores the covered picture on close
-5621	test/ImageEditSpec.hs	-	select: interior edit invalidates cache, leaves the other drawing on top
-5622	test/ImageEditSpec.hs	-	select: changes can be undone, redone, duplicated, recoloured and deleted
-5623	test/ImageEditSpec.hs	-	eraser: delete one annotation and restore its original order
-5624	test/ImageEditSpec.hs	-	region: clipped edit and exact patch undo/redo b
-5625	test/ImageEditSpec.hs	-	region: operates on presented ink and restores it b
-5626	test/ImageEditSpec.hs	-	region: clipped edit and exact patch undo/redo i
-5627	test/ImageEditSpec.hs	-	region: operates on presented ink and restores it i
-5628	test/ImageEditSpec.hs	-	filters: reversed clipped rectangle averages without transparent red fringes
-5629	test/ImageEditSpec.hs	-	pixelate: blocks restart at the selection origin
-5630	test/ImageEditSpec.hs	-	palette: every tool is reachable, with no overlapping hit targets
+5586	test/ImageEditSpec.hs	picture_labels	text card: first click selects, second expands, third collapses
+5587	test/ImageEditSpec.hs	picture_labels	text card: toggles, X and formatting preserve live text including the letter t
+5588	test/ImageEditSpec.hs	picture_labels	text card: style is captured on commit and restored by undo/redo
+5589	test/ImageEditSpec.hs	picture_labels	text card: colour picker replaces text card, another tool closes it
+5590	test/ImageEditSpec.hs	picture_labels	text card: controls fit the compact and tall variants
+5591	test/ImageEditSpec.hs	picture_labels	text card: outline can be removed independently of fill
+5592	test/ImageEditSpec.hs	picture_labels	text card: centre and right are anchored at the click
+5593	test/ImageEditSpec.hs	picture_labels	text card: pair kerning changes AB by one pixel at 20 px, leaving BA alone
+5594	test/ImageEditSpec.hs	picture_labels	text card: 10% letter spacing adds 2px at 20px, not before the first letter
+5595	test/ImageEditSpec.hs	picture_labels	text card: justification expands word spaces except on the last line
+5596	test/ImageEditSpec.hs	picture_labels	text card: spacing and stroke widths clamp
+5597	test/ImageEditSpec.hs	picture_labels	image caret: starts visible even before the first letter
+5598	test/ImageEditSpec.hs	picture_labels	image caret: blink changes only the transient layer, leaving the message visible
+5599	test/ImageEditSpec.hs	picture_labels	image caret: typing and focus restore it, stale ticks do nothing
+5600	test/ImageEditSpec.hs	picture_labels	image caret: no timer behind a dialog, after cancel or on placed text
+5601	test/ImageEditSpec.hs	picture_labels	image caret: GUI blink restores pixels exactly, cancellation leaves no draft
+5602	test/ImageEditSpec.hs	picture_labels	label: insert, paste, backspace and delete operate at the caret
+5603	test/ImageEditSpec.hs	picture_labels	label: vertical movement preserves preferred x through short lines
+5604	test/ImageEditSpec.hs	picture_labels	label: line boundaries, splitting and joining
+5605	test/ImageEditSpec.hs	picture_labels	label: Ctrl-click restores style, selects nearest stop and hides only the original
+5606	test/ImageEditSpec.hs	picture_labels	label: miss, reposition, cancel and unchanged Enter preserve history
+5607	test/ImageEditSpec.hs	picture_labels	label: single undoable replacement keeps identity, colour and stacking order
+5608	test/ImageEditSpec.hs	picture_palette	palette: default replaces the text row and gives its space to the canvas
+5609	test/ImageEditSpec.hs	picture_palette	palette: fit includes the reclaimed row, with fallback for crop and small or unsafe cells
+5610	test/ImageEditSpec.hs	picture_palette	palette: secondary colour, keyboard swap and button swap
+5611	test/ImageEditSpec.hs	picture_palette	palette: colour drag previews, cancels or commits one recent colour
+5612	test/ImageEditSpec.hs	picture_palette	palette: separate picker closes independently and field changes the chosen colour
+5613	test/ImageEditSpec.hs	picture_palette	palette: picker fits the available width and keeps both headers
+5614	test/ImageEditSpec.hs	picture_palette	palette: numeric colour keys edit the active slot without painting
+5615	test/ImageEditSpec.hs	picture_palette	palette: eyedropper steps aside and updates just the secondary slot
+5616	test/ImageEditSpec.hs	picture_palette	palette: shares tools, swatches and fill without drawing
+5617	test/ImageEditSpec.hs	picture_palette	palette: drag preserves grab offset, Esc restores origin
+5618	test/ImageEditSpec.hs	picture_palette	palette: release outside clamps to canvas and ends capture
+5619	test/ImageEditSpec.hs	picture_palette	palette: close, reopen and temporarily hide on crop or resize
+5620	test/ImageEditSpec.hs	picture_palette	palette: GUI repaints the panel and restores the covered picture on close
+5621	test/ImageEditSpec.hs	picture_palette	select: interior edit invalidates cache, leaves the other drawing on top
+5622	test/ImageEditSpec.hs	picture_palette	select: changes can be undone, redone, duplicated, recoloured and deleted
+5623	test/ImageEditSpec.hs	picture_palette	eraser: delete one annotation and restore its original order
+5624	test/ImageEditSpec.hs	picture_palette	region: clipped edit and exact patch undo/redo b
+5625	test/ImageEditSpec.hs	picture_palette	region: operates on presented ink and restores it b
+5626	test/ImageEditSpec.hs	picture_palette	region: clipped edit and exact patch undo/redo i
+5627	test/ImageEditSpec.hs	picture_palette	region: operates on presented ink and restores it i
+5628	test/ImageEditSpec.hs	picture_palette	filters: reversed clipped rectangle averages without transparent red fringes
+5629	test/ImageEditSpec.hs	picture_palette	pixelate: blocks restart at the selection origin
+5630	test/ImageEditSpec.hs	picture_palette	palette: every tool is reachable, with no overlapping hit targets
 5631	test/ImageEditSpec.hs	annotation	anno: a filled box is painted
 5632	test/ImageEditSpec.hs	annotation	anno: outside it the picture is untouched
 5633	test/ImageEditSpec.hs	annotation	anno: the size is kept

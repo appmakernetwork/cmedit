@@ -428,6 +428,24 @@ id	reason	observed
 5577	The text toolbar overflows small widths.	expected true, saw false
 5579	Done is first in Rust's text toolbar.	expected true, saw false
 5582	The text toolbar exceeds its allocation at the largest size.	expected true, saw false
+5588	The captured style survives reset and history. Rust starts with bold off and a 5% stroke, yielding bold on and 7% here.	expected ((true, false, true, 2, 3, 12, false, 2), true, true, true), saw ((true, true, true, 2, 3, 7, false, 2), true, true, true)
+5589	Switching to Pen leaves the text properties card open.	expected true, saw false
+5595	Image labels offer left, centre and right alignment. The fourth control does not justify word spaces.	expected true, saw false
+5596	Rust clamps tracking at 200% and stroke at 1%, versus 50% and 2% respectively.	expected (50, 2), saw (200, 1)
+5598	The blink leaves the draft intact but Rust treats non-empty uncommitted text as a modified picture.	expected (true, true, true, true), saw (true, true, false, true)
+5603	Vertical label movement uses the last line's clamped column, losing the preferred horizontal position.	expected (Some(("AAA\nA\nAAA", 5)), Some(("AAA\nA\nAAA", 2)), Some(("AAA\nA\nAAA", 8))), saw (Some(("AAA\nA\nAAA", 5)), Some(("AAA\nA\nAAA", 1)), Some(("AAA\nA\nAAA", 7)))
+5606	A second Ctrl-click places the changed text before hit testing. Confirming an unchanged label also records a history entry.	expected (true, true, true, true), saw (false, true, false, false)
+5607	Replacing a label and travelling through undo and redo works. Committing a blank replacement cancels it rather than deleting the original.	expected (true, true, true, true, true), saw (true, true, true, false, false)
+5609	The floating palette requires 16 rows in Rust and stays enabled even with very large terminal cells.	expected (true, true, true, true, true), saw (false, true, true, false, true)
+5610	Swapping works, but the default red and orange swatches have different RGB values.	expected ([251, 140, 0, 255], [251, 140, 0, 255], [229, 57, 53, 255], true), saw ([241, 138, 50, 255], [241, 138, 50, 255], [230, 40, 47, 255], true)
+5611	Escape leaves colour scrubbing without restoring the prior colour. Release commits the preview to recent colours.	expected (true, true, true, 1, true), saw (false, true, true, 1, true)
+5614	Numeric slot shortcuts are absent. Pressing 5 leaves the secondary colour at the selected orange.	expected ([229, 57, 53, 255], [30, 136, 229, 255], true, false), saw ([230, 40, 47, 255], [241, 138, 50, 255], true, false)
+5615	The picker has no eyedropper at the reference position, so the panel does not move aside for sampling.	expected (true, [255, 255, 255, 255], true, false), saw (false, [255, 255, 255, 255], true, false)
+5616	The tool and fill switches work but the orange preset is #f18a32 instead of #fb8c00.	expected (Pen, [251, 140, 0, 255], true, true), saw (Pen, [241, 138, 50, 255], true, true)
+5617	The picker stays open at 38 cells after choosing a swatch. Drag preserves the grab offset, but Esc exits editing instead of restoring the palette.	expected (Some(Rect { y: 5, x: 6, h: 12, w: 10 }), Some(Rect { y: 2, x: 1, h: 12, w: 10 })), saw (Some(Rect { y: 5, x: 6, h: 12, w: 38 }), None)
+5618	Release clamps the still-expanded 38-cell picker to the canvas instead of the collapsed 10-cell palette.	expected true, saw false
+5619	Close, crop and a small terminal hide the panel. Reopening brings back the expanded colour picker.	expected (true, true, true, true), saw (true, false, true, true)
+5622	Undo, redo, size and delete work. Duplication uses Ctrl+D, and 2 does not recolour a selected annotation.	expected (true, true, true, 3, [251, 140, 0, 255], true), saw (true, true, true, 2, [230, 40, 47, 255], true)
 5653	Entering image mode does not request an annotation face. Rust uses built-in faces on demand.	expected (false, true), saw (false, false)
 5656	Digit keys do not select annotation colours.	expected [253, 216, 53, 255], saw [230, 40, 47, 255]
 5677	Rust can start text without any discovered face because the annotation font is bundled.	expected true, saw false

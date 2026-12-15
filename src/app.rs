@@ -900,21 +900,7 @@ pub fn run_display(
         if e.loading.is_none() {
             repaint |= jobs.lint.tick(&mut e);
         }
-        let caret = e
-            .doc()
-            .picture
-            .as_ref()
-            .filter(|p| p.text.is_some() && e.focused && e.dialog.is_none() && e.menu.is_none())
-            .map(|p| (e.doc().id, p.overlay));
-        if caret != typing {
-            typing = caret;
-            blink = std::time::Instant::now();
-            e.caret_visible = e.focused
-        } else if typing.is_some() && blink.elapsed() >= std::time::Duration::from_millis(520) {
-            e.caret_visible = !e.caret_visible;
-            blink = std::time::Instant::now();
-            repaint = true
-        }
+        repaint |= tick_picture_caret(&mut e, &mut typing, &mut blink, std::time::Instant::now);
         if display.resize(&mut e) {
             // Terminal font zoom can change both the grid and the cell
             // metrics. Some PTYs only propagate rows and columns. Ask for
@@ -960,3 +946,34 @@ pub(crate) mod original_picture_output;
 #[cfg(test)]
 #[path = "../tests/original/couple_io.rs"]
 pub(crate) mod original_couple_io;
+
+/// A changed draft or focus transition supersedes an outstanding blink.
+pub(crate) fn tick_picture_caret(
+    e: &mut Editor,
+    typing: &mut Option<(u64, u64)>,
+    blink: &mut std::time::Instant,
+    clock: impl FnOnce() -> std::time::Instant,
+) -> bool {
+    let caret = e
+        .doc()
+        .picture
+        .as_ref()
+        .filter(|p| p.text.is_some() && e.focused && e.dialog.is_none() && e.menu.is_none())
+        .map(|p| (e.doc().id, p.overlay));
+    if caret.is_none() && typing.is_none() {
+        return false;
+    }
+    let now = clock();
+    if caret != *typing {
+        *typing = caret;
+        *blink = now;
+        e.caret_visible = e.focused
+    } else if typing.is_some()
+        && now.duration_since(*blink) >= std::time::Duration::from_millis(520)
+    {
+        e.caret_visible = !e.caret_visible;
+        *blink = now;
+        return true;
+    }
+    false
+}

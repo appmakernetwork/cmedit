@@ -180,3 +180,7 @@ pub(crate) fn run(t: &mut Checks) {
     geometry(t);
     flatten(t);
 }
+
+pub(crate) fn saved_id(p: &Picture) -> u64 {
+    p.saved
+}

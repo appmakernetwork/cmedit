@@ -89,6 +89,8 @@ pub(crate) fn run(t: &mut Checks) {
     chrome(t);
     pending(t);
     geometry::run(t);
+    labels::run(t);
+    palette::run(t);
 }
 
 use crate::{
@@ -855,3 +857,39 @@ fn annotation_paste_preserves_the_existing_suffix_at_the_limit() {
 
 #[path = "picture_geometry.rs"]
 mod geometry;
+
+#[path = "picture_labels.rs"]
+mod labels;
+
+#[path = "picture_palette.rs"]
+mod palette;
+
+// The editor issues one raster effect, whose worker result re-enters
+// the editor. Run it synchronously in the test to control exactly which
+// snapshot commands observe.
+fn land(e: &mut Editor) -> Vec<crate::editor::Effect> {
+    let Some(work) = e.raster else { return vec![] };
+    let result = e.raster_plan(work).unwrap().run(|| false);
+    e.raster_done(result)
+}
+fn image(e: &Editor) -> &crate::formats::image::Image {
+    e.doc().image.as_deref().unwrap()
+}
+fn pixel(e: &Editor, x: usize, y: usize) -> [u8; 4] {
+    let i = image(e);
+    i.pixels[y * i.width + x]
+}
+fn gradient(w: usize, h: usize) -> crate::formats::image::Image {
+    let mut img = crate::original::encode::make(w, h, |x, y| {
+        [(x * 2 + 10) as u8, (y * 3 + 5) as u8, (x + y) as u8, 255]
+    });
+    img.kind = "PNG";
+    img
+}
+fn kitty_edit(i: crate::formats::image::Image) -> Editor {
+    let mut e = picture("/tmp/retouch.png", "PNG", i.width, i.height, true);
+    e.resize(24, 120);
+    e.doc_mut().image = Some(i.into());
+    e.update(Key::Char('e'));
+    e
+}
