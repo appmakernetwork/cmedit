@@ -1,6 +1,6 @@
 use super::{Checks, Scratch};
 use crate::{
-    buffer::Buffer,
+    buffer::{Buffer, Pos},
     document::{Document, Eol, Format},
     editor::Editor,
     file,
@@ -67,6 +67,25 @@ fn save_matrix(t: &mut Checks, tmp: &Scratch) {
 }
 
 fn pager(t: &mut Checks, tmp: &Scratch) {
+    let p = tmp.file("read.log", "first\nsecond\nthird");
+    let mut d = Pager::open(&p).unwrap();
+    let window = d.pager.as_mut().unwrap();
+    window.fill(&p, 0, 3).unwrap();
+    t.eq(2968, window.selected(Pos::start(5), Pos::ZERO), None);
+    let mut view = Editor::new(24, 80, Default::default());
+    view.loaded(d);
+    view.update(Key::Nav(
+        Nav::Down,
+        Mods {
+            shift: true,
+            ..Default::default()
+        },
+    ));
+    view.update(Key::Ctrl('c'));
+    t.eq(2967, view.clipboard.as_str(), "first\nsecond");
+    view.update(Key::Esc);
+    t.eq(2969, view.doc().anchor, None);
+
     for (i, text) in [
         "a\nb\nc\n",
         "a\nb\nc",

@@ -2783,198 +2783,198 @@ id	source	rust	assertion
 2782	test/Spec.hs	-	gfxFit: no-upscale pins a small image at native, centred
 2783	test/Spec.hs	-	scaleRGBA: exact payload size
 2784	test/Spec.hs	-	kitty: delete-all, then a display transmit
-2785	test/Spec.hs	-	csvParse matches the reference ("a,b,c")
-2786	test/Spec.hs	-	csvParse matches the reference ("a,b,c\n1,2,3")
-2787	test/Spec.hs	-	csvParse matches the reference ("")
-2788	test/Spec.hs	-	csvParse matches the reference ("\n")
-2789	test/Spec.hs	-	csvParse matches the reference ("a")
-2790	test/Spec.hs	-	csvParse matches the reference ("a,")
-2791	test/Spec.hs	-	csvParse matches the reference (",a")
-2792	test/Spec.hs	-	csvParse matches the reference (",,")
-2793	test/Spec.hs	-	csvParse matches the reference ("\"quoted\",b")
-2794	test/Spec.hs	-	csvParse matches the reference ("\"with,delim\",b")
-2795	test/Spec.hs	-	csvParse matches the reference ("\"with\nnewline\",b")
-2796	test/Spec.hs	-	csvParse matches the reference ("\"doubled\"\"quote\",b")
-2797	test/Spec.hs	-	csvParse matches the reference ("\"unterminated")
-2798	test/Spec.hs	-	csvParse matches the reference ("\"\",x")
-2799	test/Spec.hs	-	csvParse matches the reference ("a\r\nb")
-2800	test/Spec.hs	-	csvParse matches the reference ("a\rb")
-2801	test/Spec.hs	-	csvParse matches the reference ("a\n\nb")
-2802	test/Spec.hs	-	csvParse matches the reference ("x,y\n")
-2803	test/Spec.hs	-	csvParse matches the reference ("x,y\n\n")
-2804	test/Spec.hs	-	csvParse matches the reference ("\"a\"\"\",\"b\"")
-2805	test/Spec.hs	-	csvParse matches the reference ("ragged,row\nshort")
-2806	test/Spec.hs	-	csvParse matches the reference ("one\ntwo,three,four")
-2807	test/Spec.hs	-	csvParse matches the reference ("\27979,\35797\n\128512,x")
-2808	test/Spec.hs	-	csvParse matches the reference ("  spaced  ,  cells  ")
-2809	test/Spec.hs	-	csvParse matches the reference ("\"multi\nline\ncell\",z")
-2810	test/Spec.hs	-	csvParse matches the reference ("tab\tinside,b")
-2811	test/Spec.hs	-	csvParse matches the reference (delim ';')
-2812	test/Spec.hs	-	csvParse matches the reference (delim '\t')
-2813	test/Spec.hs	-	csvParse matches the reference (delim '|')
-2814	test/Spec.hs	-	stray text after a closing quote is appended, not reversed
-2815	test/Spec.hs	-	escaped quote at the end of a field
-2816	test/Spec.hs	-	packed CSV save still canonicalises redundant and missing quotes
-2817	test/Spec.hs	-	packed CSV save reuses but does not alter canonical quoting
-2818	test/Spec.hs	-	packed CSV save canonicalises tolerated post-quote text
-2819	test/Spec.hs	-	delimiter-heavy quoted rows take the bounded fallback
-2820	test/Spec.hs	-	csv text is stable after one normalisation ("a,b,c")
-2821	test/Spec.hs	-	csv text is stable after one normalisation ("a,b,c\n1,2,3")
-2822	test/Spec.hs	-	csv text is stable after one normalisation ("")
-2823	test/Spec.hs	-	csv text is stable after one normalisation ("\n")
-2824	test/Spec.hs	-	csv text is stable after one normalisation ("a")
-2825	test/Spec.hs	-	csv text is stable after one normalisation ("a,")
-2826	test/Spec.hs	-	csv text is stable after one normalisation (",a")
-2827	test/Spec.hs	-	csv text is stable after one normalisation (",,")
-2828	test/Spec.hs	-	csv text is stable after one normalisation ("\"quoted\",b")
-2829	test/Spec.hs	-	csv text is stable after one normalisation ("\"with,delim\",b")
-2830	test/Spec.hs	-	csv text is stable after one normalisation ("\"with\nnewline\",b")
-2831	test/Spec.hs	-	csv text is stable after one normalisation ("\"doubled\"\"quote\",b")
-2832	test/Spec.hs	-	csv text is stable after one normalisation ("\"unterminated")
-2833	test/Spec.hs	-	csv text is stable after one normalisation ("\"\",x")
-2834	test/Spec.hs	-	csv text is stable after one normalisation ("a\r\nb")
-2835	test/Spec.hs	-	csv text is stable after one normalisation ("a\rb")
-2836	test/Spec.hs	-	csv text is stable after one normalisation ("a\n\nb")
-2837	test/Spec.hs	-	csv text is stable after one normalisation ("x,y\n")
-2838	test/Spec.hs	-	csv text is stable after one normalisation ("x,y\n\n")
-2839	test/Spec.hs	-	csv text is stable after one normalisation ("\"a\"\"\",\"b\"")
-2840	test/Spec.hs	-	csv text is stable after one normalisation ("ragged,row\nshort")
-2841	test/Spec.hs	-	csv text is stable after one normalisation ("one\ntwo,three,four")
-2842	test/Spec.hs	-	csv text is stable after one normalisation ("\27979,\35797\n\128512,x")
-2843	test/Spec.hs	-	csv text is stable after one normalisation ("  spaced  ,  cells  ")
-2844	test/Spec.hs	-	csv text is stable after one normalisation ("\"multi\nline\ncell\",z")
-2845	test/Spec.hs	-	csv text is stable after one normalisation ("tab\tinside,b")
-2846	test/Spec.hs	-	csvParseLines agrees with csvParse over 400 random inputs
-2847	test/Spec.hs	-	csvParse agrees with the pre-0026 parser, 4 delimiters x 400 inputs
-2848	test/Spec.hs	-	mkCsvLines agrees with mkCsvView (grid and widths)
-2849	test/Spec.hs	-	csvParseLines: an empty buffer is an empty grid
-2850	test/Spec.hs	-	csvParseLines: two empty lines are one empty record
-2851	test/Spec.hs	-	csvParseLines: a trailing empty line is not a record
-2852	test/Spec.hs	-	csvParseLines: a quoted cell spanning three lines
-2853	test/Spec.hs	-	csvParseLines: an unterminated quote swallows the rest of the file
-2854	test/Spec.hs	-	csvParseLines: doubled quotes inside a spanning cell
-2855	test/Spec.hs	-	csvParseLines: ragged rows keep their own lengths
-2856	test/Spec.hs	-	csvParseLines: stray text after a closing quote is appended
-2857	test/Spec.hs	-	csvParseLines: a lone CR ends the record mid-line
-2858	test/Spec.hs	-	csvParseLines: a CR at the end of a line eats the line break
-2859	test/Spec.hs	-	cellWidth agrees with the splitOn/unpack reference
-2860	test/Spec.hs	-	cellWidth of a multi-line cell is its widest line
-2861	test/Spec.hs	-	cellWidth counts a wide glyph as two cells
-2862	test/Spec.hs	-	cellWidth ignores an invisible format character
-2863	test/Spec.hs	-	csv width cache correct at load
+2785	test/Spec.hs	csv	csvParse matches the reference ("a,b,c")
+2786	test/Spec.hs	csv	csvParse matches the reference ("a,b,c\n1,2,3")
+2787	test/Spec.hs	csv	csvParse matches the reference ("")
+2788	test/Spec.hs	csv	csvParse matches the reference ("\n")
+2789	test/Spec.hs	csv	csvParse matches the reference ("a")
+2790	test/Spec.hs	csv	csvParse matches the reference ("a,")
+2791	test/Spec.hs	csv	csvParse matches the reference (",a")
+2792	test/Spec.hs	csv	csvParse matches the reference (",,")
+2793	test/Spec.hs	csv	csvParse matches the reference ("\"quoted\",b")
+2794	test/Spec.hs	csv	csvParse matches the reference ("\"with,delim\",b")
+2795	test/Spec.hs	csv	csvParse matches the reference ("\"with\nnewline\",b")
+2796	test/Spec.hs	csv	csvParse matches the reference ("\"doubled\"\"quote\",b")
+2797	test/Spec.hs	csv	csvParse matches the reference ("\"unterminated")
+2798	test/Spec.hs	csv	csvParse matches the reference ("\"\",x")
+2799	test/Spec.hs	csv	csvParse matches the reference ("a\r\nb")
+2800	test/Spec.hs	csv	csvParse matches the reference ("a\rb")
+2801	test/Spec.hs	csv	csvParse matches the reference ("a\n\nb")
+2802	test/Spec.hs	csv	csvParse matches the reference ("x,y\n")
+2803	test/Spec.hs	csv	csvParse matches the reference ("x,y\n\n")
+2804	test/Spec.hs	csv	csvParse matches the reference ("\"a\"\"\",\"b\"")
+2805	test/Spec.hs	csv	csvParse matches the reference ("ragged,row\nshort")
+2806	test/Spec.hs	csv	csvParse matches the reference ("one\ntwo,three,four")
+2807	test/Spec.hs	csv	csvParse matches the reference ("\27979,\35797\n\128512,x")
+2808	test/Spec.hs	csv	csvParse matches the reference ("  spaced  ,  cells  ")
+2809	test/Spec.hs	csv	csvParse matches the reference ("\"multi\nline\ncell\",z")
+2810	test/Spec.hs	csv	csvParse matches the reference ("tab\tinside,b")
+2811	test/Spec.hs	csv	csvParse matches the reference (delim ';')
+2812	test/Spec.hs	csv	csvParse matches the reference (delim '\t')
+2813	test/Spec.hs	csv	csvParse matches the reference (delim '|')
+2814	test/Spec.hs	csv	stray text after a closing quote is appended, not reversed
+2815	test/Spec.hs	csv	escaped quote at the end of a field
+2816	test/Spec.hs	csv	packed CSV save still canonicalises redundant and missing quotes
+2817	test/Spec.hs	csv	packed CSV save reuses but does not alter canonical quoting
+2818	test/Spec.hs	csv	packed CSV save canonicalises tolerated post-quote text
+2819	test/Spec.hs	csv	delimiter-heavy quoted rows take the bounded fallback
+2820	test/Spec.hs	csv	csv text is stable after one normalisation ("a,b,c")
+2821	test/Spec.hs	csv	csv text is stable after one normalisation ("a,b,c\n1,2,3")
+2822	test/Spec.hs	csv	csv text is stable after one normalisation ("")
+2823	test/Spec.hs	csv	csv text is stable after one normalisation ("\n")
+2824	test/Spec.hs	csv	csv text is stable after one normalisation ("a")
+2825	test/Spec.hs	csv	csv text is stable after one normalisation ("a,")
+2826	test/Spec.hs	csv	csv text is stable after one normalisation (",a")
+2827	test/Spec.hs	csv	csv text is stable after one normalisation (",,")
+2828	test/Spec.hs	csv	csv text is stable after one normalisation ("\"quoted\",b")
+2829	test/Spec.hs	csv	csv text is stable after one normalisation ("\"with,delim\",b")
+2830	test/Spec.hs	csv	csv text is stable after one normalisation ("\"with\nnewline\",b")
+2831	test/Spec.hs	csv	csv text is stable after one normalisation ("\"doubled\"\"quote\",b")
+2832	test/Spec.hs	csv	csv text is stable after one normalisation ("\"unterminated")
+2833	test/Spec.hs	csv	csv text is stable after one normalisation ("\"\",x")
+2834	test/Spec.hs	csv	csv text is stable after one normalisation ("a\r\nb")
+2835	test/Spec.hs	csv	csv text is stable after one normalisation ("a\rb")
+2836	test/Spec.hs	csv	csv text is stable after one normalisation ("a\n\nb")
+2837	test/Spec.hs	csv	csv text is stable after one normalisation ("x,y\n")
+2838	test/Spec.hs	csv	csv text is stable after one normalisation ("x,y\n\n")
+2839	test/Spec.hs	csv	csv text is stable after one normalisation ("\"a\"\"\",\"b\"")
+2840	test/Spec.hs	csv	csv text is stable after one normalisation ("ragged,row\nshort")
+2841	test/Spec.hs	csv	csv text is stable after one normalisation ("one\ntwo,three,four")
+2842	test/Spec.hs	csv	csv text is stable after one normalisation ("\27979,\35797\n\128512,x")
+2843	test/Spec.hs	csv	csv text is stable after one normalisation ("  spaced  ,  cells  ")
+2844	test/Spec.hs	csv	csv text is stable after one normalisation ("\"multi\nline\ncell\",z")
+2845	test/Spec.hs	csv	csv text is stable after one normalisation ("tab\tinside,b")
+2846	test/Spec.hs	csv	csvParseLines agrees with csvParse over 400 random inputs
+2847	test/Spec.hs	csv	csvParse agrees with the pre-0026 parser, 4 delimiters x 400 inputs
+2848	test/Spec.hs	csv	mkCsvLines agrees with mkCsvView (grid and widths)
+2849	test/Spec.hs	csv	csvParseLines: an empty buffer is an empty grid
+2850	test/Spec.hs	csv	csvParseLines: two empty lines are one empty record
+2851	test/Spec.hs	csv	csvParseLines: a trailing empty line is not a record
+2852	test/Spec.hs	csv	csvParseLines: a quoted cell spanning three lines
+2853	test/Spec.hs	csv	csvParseLines: an unterminated quote swallows the rest of the file
+2854	test/Spec.hs	csv	csvParseLines: doubled quotes inside a spanning cell
+2855	test/Spec.hs	csv	csvParseLines: ragged rows keep their own lengths
+2856	test/Spec.hs	csv	csvParseLines: stray text after a closing quote is appended
+2857	test/Spec.hs	csv	csvParseLines: a lone CR ends the record mid-line
+2858	test/Spec.hs	csv	csvParseLines: a CR at the end of a line eats the line break
+2859	test/Spec.hs	csv	cellWidth agrees with the splitOn/unpack reference
+2860	test/Spec.hs	csv	cellWidth of a multi-line cell is its widest line
+2861	test/Spec.hs	csv	cellWidth counts a wide glyph as two cells
+2862	test/Spec.hs	csv	cellWidth ignores an invisible format character
+2863	test/Spec.hs	csv	csv width cache correct at load
 2864	test/Spec.hs	-	csv width cache survives 600 random ops
 2865	test/Spec.hs	-	csv dirty state survives 600 random ops on a wider table
 2866	test/Spec.hs	-	csv width/dirty caches survive 600 ops on a multi-line table
 2867	test/Spec.hs	-	0029: csv newline map and text mappings survive 600 random ops
 2868	test/Spec.hs	-	0029: ...and 600 more on a wider table
 2869	test/Spec.hs	-	0029: ...and 600 more on a table full of multi-line cells
-2870	test/Spec.hs	-	csv dirty state at load
-2871	test/Spec.hs	-	0028: a loaded table is clean
-2872	test/Spec.hs	-	0028: a loaded table is not modified
-2873	test/Spec.hs	-	0028: one changed cell is one dirty cell
-2874	test/Spec.hs	-	0028: one changed cell is modified
-2875	test/Spec.hs	-	0028: editing a cell back to its saved value is clean again
-2876	test/Spec.hs	-	0028: editing a cell back to its saved value clears the flag
-2877	test/Spec.hs	-	0028: two changed cells
-2878	test/Spec.hs	-	0028: one of two put back
-2879	test/Spec.hs	-	0028: still modified with one cell outstanding
-2880	test/Spec.hs	-	0028: uncommitted typing is one dirty cell
-2881	test/Spec.hs	-	0028: cancelling that edit is clean again
-2882	test/Spec.hs	-	0028: an inserted row is a shape change
-2883	test/Spec.hs	-	0028: an inserted row is modified
-2884	test/Spec.hs	-	0028: deleting it again restores the shape and the count
-2885	test/Spec.hs	-	0028: shape change then revert is not modified
-2886	test/Spec.hs	-	0028: an inserted column is a shape change
-2887	test/Spec.hs	-	0028: deleting it again restores the shape and the count
-2888	test/Spec.hs	-	0028: shape reverted over an outstanding cell edit
-2889	test/Spec.hs	-	0028: still modified after the shape reverts
-2890	test/Spec.hs	-	0028: undo to the saved grid is clean
-2891	test/Spec.hs	-	0028: undo to the saved grid is not modified
-2892	test/Spec.hs	-	0028: redo is modified again
-2893	test/Spec.hs	-	0028: undo of a row delete is clean
-2894	test/Spec.hs	-	0028: redo of a row delete is a shape change
-2895	test/Spec.hs	-	0028: markSaved is clean
-2896	test/Spec.hs	-	0028: an edit after saving counts from the new baseline
-2897	test/Spec.hs	-	0028: undoing past a save is dirty again
-2898	test/Spec.hs	-	0028: replace-all dirties every non-empty cell
-2899	test/Spec.hs	-	0028: undoing replace-all is clean
-2900	test/Spec.hs	-	0028: a descending sort of 3 distinct rows moves 6 cells
-2901	test/Spec.hs	-	0028: sorting back is clean
-2902	test/Spec.hs	-	0028: a 2x2 paste over a 2x2 selection dirties four cells
-2903	test/Spec.hs	-	0028: a paste that grows the grid is a shape change
-2904	test/Spec.hs	-	0028: a rebased view is modified against the old saved point
-2905	test/Spec.hs	-	0028: a rebased view's count is exact
-2906	test/Spec.hs	-	0028: a rebased view with no text edit is clean
-2907	test/Spec.hs	-	0029: a table with no embedded newline has an empty map
-2908	test/Spec.hs	-	0029: rows with embedded newlines, and only those, are in the map
-2909	test/Spec.hs	-	0029: the map at load equals a from-scratch recompute
-2910	test/Spec.hs	-	0029: rowNl counts a row's newlines
-2911	test/Spec.hs	-	0029: linesBefore is the running total, and 0 above row 0
-2912	test/Spec.hs	-	0029: cellTextPos skips the lines an earlier cell added
-2913	test/Spec.hs	-	0029: cellTextPos of a later field is offset by the earlier ones
-2914	test/Spec.hs	-	0029: a field after a multi-line cell lands on that cell's last line
-2915	test/Spec.hs	-	0029: cellTextPos agrees with the pre-cache definition everywhere
-2916	test/Spec.hs	-	0029: textPosCell agrees with the scan it replaced, on and off the ends
-2917	test/Spec.hs	-	0029: typing a newline into a cell adds its row
-2918	test/Spec.hs	-	0029: and the row below moves down a line
-2919	test/Spec.hs	-	0029: removing it again empties the map (sparse, not zero-valued)
-2920	test/Spec.hs	-	0029: two newlines in one cell count twice
-2921	test/Spec.hs	-	0029: inserting a row above shifts the entries
-2922	test/Spec.hs	-	0029: deleting a row above shifts them back
-2923	test/Spec.hs	-	0029: deleting the multi-line row itself drops its entry
-2924	test/Spec.hs	-	0029: deleting a column drops what that column contributed
-2925	test/Spec.hs	-	0029: undo restores the map
-2926	test/Spec.hs	-	0029: redo restores it again
-2927	test/Spec.hs	-	0029: a sort moves the entries with their rows
-2928	test/Spec.hs	-	0029: a paste that grows the grid recomputes
-2929	test/Spec.hs	-	0029: mkCsvGrid builds the map for a grid it was handed
-2930	test/Spec.hs	-	0029: the map is delimiter-independent for ordinary delimiters
-2931	test/Spec.hs	-	csv scrollLeft matches the reference
-2932	test/Spec.hs	-	csv setColWidth overrides one column
-2933	test/Spec.hs	-	csv setColWidth survives a content edit
-2934	test/Spec.hs	-	csv setColWidth clamps narrow and wide
-2935	test/Spec.hs	-	csv setColWidth ignores an out-of-range column
-2936	test/Spec.hs	-	csv resetColWidth restores the content width
-2937	test/Spec.hs	-	csv width override follows the column past an insert
-2938	test/Spec.hs	-	csv width override follows the column past a delete
-2939	test/Spec.hs	-	csv deleting the sized column drops its override
-2940	test/Spec.hs	-	csv csvBorderColAt finds each header border
-2941	test/Spec.hs	-	csv csvBorderColAt misses cell interiors
-2942	test/Spec.hs	-	csv csvColStartX honours the horizontal scroll
-2943	test/Spec.hs	-	csv row height starts capped
-2944	test/Spec.hs	-	csv setRowHeight expands one row
-2945	test/Spec.hs	-	csv setRowHeight clamps to the row's lines
-2946	test/Spec.hs	-	csv setRowHeight never shrinks below auto
-2947	test/Spec.hs	-	csv setRowHeight cannot grow a short row
-2948	test/Spec.hs	-	csv resetRowHeight restores the capped height
-2949	test/Spec.hs	-	csv row height override follows its row past an insert
-2950	test/Spec.hs	-	csv row height override follows its row past a delete
-2951	test/Spec.hs	-	csv deleting the sized row drops its override
-2952	test/Spec.hs	-	csv row height override follows its row through a sort
-2953	test/Spec.hs	-	csv undo drops a row override past the last row
-2954	test/Spec.hs	-	csv tall row draws its '+' on the marker cell
-2955	test/Spec.hs	-	csv marker sits on the tall row's last line
-2956	test/Spec.hs	-	pointer: a tall row's handle offers row-resize
-2957	test/Spec.hs	-	csv handle press starts a row drag
-2958	test/Spec.hs	-	csv dragging the handle grows the row
-2959	test/Spec.hs	-	csv release ends the row drag
-2960	test/Spec.hs	-	csv the dragged height sticks
-2961	test/Spec.hs	-	csv the expanded row shows a '-' handle once fully open
-2962	test/Spec.hs	-	csv double-clicking an expanded handle restores auto
-2963	test/Spec.hs	-	csv dragging back to auto drops the override
-2964	test/Spec.hs	-	csv huge-table navigation is cheap
-2965	test/Spec.hs	-	huge csv: typing at the end sets modified
-2966	test/Spec.hs	-	huge csv: undo clears modified exactly
-2967	test/Spec.hs	-	Shift+Down selects and copies two loaded log lines
-2968	test/Spec.hs	-	pager selection never copies an incomplete window
-2969	test/Spec.hs	-	Esc clears pager selection
-2970	test/Spec.hs	-	csv wide-glyph row has a column separator
-2971	test/Spec.hs	-	csv separator column matches non-wide row
-2972	test/Spec.hs	-	wide glyph followed by contChar
-2973	test/Spec.hs	-	cellWidth ignores ZWSP
-2974	test/Spec.hs	-	cellWidth ignores BOM
-2975	test/Spec.hs	-	cellWidth keeps VS16
-2976	test/Spec.hs	-	csv separator aligned across ZWSP row
+2870	test/Spec.hs	csv	csv dirty state at load
+2871	test/Spec.hs	csv	0028: a loaded table is clean
+2872	test/Spec.hs	csv	0028: a loaded table is not modified
+2873	test/Spec.hs	csv	0028: one changed cell is one dirty cell
+2874	test/Spec.hs	csv	0028: one changed cell is modified
+2875	test/Spec.hs	csv	0028: editing a cell back to its saved value is clean again
+2876	test/Spec.hs	csv	0028: editing a cell back to its saved value clears the flag
+2877	test/Spec.hs	csv	0028: two changed cells
+2878	test/Spec.hs	csv	0028: one of two put back
+2879	test/Spec.hs	csv	0028: still modified with one cell outstanding
+2880	test/Spec.hs	csv	0028: uncommitted typing is one dirty cell
+2881	test/Spec.hs	csv	0028: cancelling that edit is clean again
+2882	test/Spec.hs	csv	0028: an inserted row is a shape change
+2883	test/Spec.hs	csv	0028: an inserted row is modified
+2884	test/Spec.hs	csv	0028: deleting it again restores the shape and the count
+2885	test/Spec.hs	csv	0028: shape change then revert is not modified
+2886	test/Spec.hs	csv	0028: an inserted column is a shape change
+2887	test/Spec.hs	csv	0028: deleting it again restores the shape and the count
+2888	test/Spec.hs	csv	0028: shape reverted over an outstanding cell edit
+2889	test/Spec.hs	csv	0028: still modified after the shape reverts
+2890	test/Spec.hs	csv	0028: undo to the saved grid is clean
+2891	test/Spec.hs	csv	0028: undo to the saved grid is not modified
+2892	test/Spec.hs	csv	0028: redo is modified again
+2893	test/Spec.hs	csv	0028: undo of a row delete is clean
+2894	test/Spec.hs	csv	0028: redo of a row delete is a shape change
+2895	test/Spec.hs	csv	0028: markSaved is clean
+2896	test/Spec.hs	csv	0028: an edit after saving counts from the new baseline
+2897	test/Spec.hs	csv	0028: undoing past a save is dirty again
+2898	test/Spec.hs	csv	0028: replace-all dirties every non-empty cell
+2899	test/Spec.hs	csv	0028: undoing replace-all is clean
+2900	test/Spec.hs	csv	0028: a descending sort of 3 distinct rows moves 6 cells
+2901	test/Spec.hs	csv	0028: sorting back is clean
+2902	test/Spec.hs	csv	0028: a 2x2 paste over a 2x2 selection dirties four cells
+2903	test/Spec.hs	csv	0028: a paste that grows the grid is a shape change
+2904	test/Spec.hs	csv	0028: a rebased view is modified against the old saved point
+2905	test/Spec.hs	csv	0028: a rebased view's count is exact
+2906	test/Spec.hs	csv	0028: a rebased view with no text edit is clean
+2907	test/Spec.hs	csv	0029: a table with no embedded newline has an empty map
+2908	test/Spec.hs	csv	0029: rows with embedded newlines, and only those, are in the map
+2909	test/Spec.hs	csv	0029: the map at load equals a from-scratch recompute
+2910	test/Spec.hs	csv	0029: rowNl counts a row's newlines
+2911	test/Spec.hs	csv	0029: linesBefore is the running total, and 0 above row 0
+2912	test/Spec.hs	csv	0029: cellTextPos skips the lines an earlier cell added
+2913	test/Spec.hs	csv	0029: cellTextPos of a later field is offset by the earlier ones
+2914	test/Spec.hs	csv	0029: a field after a multi-line cell lands on that cell's last line
+2915	test/Spec.hs	csv	0029: cellTextPos agrees with the pre-cache definition everywhere
+2916	test/Spec.hs	csv	0029: textPosCell agrees with the scan it replaced, on and off the ends
+2917	test/Spec.hs	csv	0029: typing a newline into a cell adds its row
+2918	test/Spec.hs	csv	0029: and the row below moves down a line
+2919	test/Spec.hs	csv	0029: removing it again empties the map (sparse, not zero-valued)
+2920	test/Spec.hs	csv	0029: two newlines in one cell count twice
+2921	test/Spec.hs	csv	0029: inserting a row above shifts the entries
+2922	test/Spec.hs	csv	0029: deleting a row above shifts them back
+2923	test/Spec.hs	csv	0029: deleting the multi-line row itself drops its entry
+2924	test/Spec.hs	csv	0029: deleting a column drops what that column contributed
+2925	test/Spec.hs	csv	0029: undo restores the map
+2926	test/Spec.hs	csv	0029: redo restores it again
+2927	test/Spec.hs	csv	0029: a sort moves the entries with their rows
+2928	test/Spec.hs	csv	0029: a paste that grows the grid recomputes
+2929	test/Spec.hs	csv	0029: mkCsvGrid builds the map for a grid it was handed
+2930	test/Spec.hs	csv	0029: the map is delimiter-independent for ordinary delimiters
+2931	test/Spec.hs	csv	csv scrollLeft matches the reference
+2932	test/Spec.hs	csv	csv setColWidth overrides one column
+2933	test/Spec.hs	csv	csv setColWidth survives a content edit
+2934	test/Spec.hs	csv	csv setColWidth clamps narrow and wide
+2935	test/Spec.hs	csv	csv setColWidth ignores an out-of-range column
+2936	test/Spec.hs	csv	csv resetColWidth restores the content width
+2937	test/Spec.hs	csv	csv width override follows the column past an insert
+2938	test/Spec.hs	csv	csv width override follows the column past a delete
+2939	test/Spec.hs	csv	csv deleting the sized column drops its override
+2940	test/Spec.hs	csv	csv csvBorderColAt finds each header border
+2941	test/Spec.hs	csv	csv csvBorderColAt misses cell interiors
+2942	test/Spec.hs	csv	csv csvColStartX honours the horizontal scroll
+2943	test/Spec.hs	csv	csv row height starts capped
+2944	test/Spec.hs	csv	csv setRowHeight expands one row
+2945	test/Spec.hs	csv	csv setRowHeight clamps to the row's lines
+2946	test/Spec.hs	csv	csv setRowHeight never shrinks below auto
+2947	test/Spec.hs	csv	csv setRowHeight cannot grow a short row
+2948	test/Spec.hs	csv	csv resetRowHeight restores the capped height
+2949	test/Spec.hs	csv	csv row height override follows its row past an insert
+2950	test/Spec.hs	csv	csv row height override follows its row past a delete
+2951	test/Spec.hs	csv	csv deleting the sized row drops its override
+2952	test/Spec.hs	csv	csv row height override follows its row through a sort
+2953	test/Spec.hs	csv	csv undo drops a row override past the last row
+2954	test/Spec.hs	csv	csv tall row draws its '+' on the marker cell
+2955	test/Spec.hs	csv	csv marker sits on the tall row's last line
+2956	test/Spec.hs	csv	pointer: a tall row's handle offers row-resize
+2957	test/Spec.hs	csv	csv handle press starts a row drag
+2958	test/Spec.hs	csv	csv dragging the handle grows the row
+2959	test/Spec.hs	csv	csv release ends the row drag
+2960	test/Spec.hs	csv	csv the dragged height sticks
+2961	test/Spec.hs	csv	csv the expanded row shows a '-' handle once fully open
+2962	test/Spec.hs	csv	csv double-clicking an expanded handle restores auto
+2963	test/Spec.hs	csv	csv dragging back to auto drops the override
+2964	test/Spec.hs	csv	csv huge-table navigation is cheap
+2965	test/Spec.hs	csv	huge csv: typing at the end sets modified
+2966	test/Spec.hs	csv	huge csv: undo clears modified exactly
+2967	test/Spec.hs	files	Shift+Down selects and copies two loaded log lines
+2968	test/Spec.hs	files	pager selection never copies an incomplete window
+2969	test/Spec.hs	files	Esc clears pager selection
+2970	test/Spec.hs	csv	csv wide-glyph row has a column separator
+2971	test/Spec.hs	csv	csv separator column matches non-wide row
+2972	test/Spec.hs	csv	wide glyph followed by contChar
+2973	test/Spec.hs	csv	cellWidth ignores ZWSP
+2974	test/Spec.hs	csv	cellWidth ignores BOM
+2975	test/Spec.hs	csv	cellWidth keeps VS16
+2976	test/Spec.hs	csv	csv separator aligned across ZWSP row
 2977	test/Spec.hs	-	typeAhead matches the reference
 2978	test/Spec.hs	-	typeAhead wraps past the end
 2979	test/Spec.hs	-	typeAhead miss keeps the selection

@@ -6,6 +6,7 @@ use std::{
 };
 
 mod buffer;
+mod csv;
 mod files;
 mod icons;
 mod input;
@@ -215,6 +216,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    csv::run(&mut t);
     syntax::run(&mut t);
     vt_screen::run(&mut t);
     sixel::run(&mut t);

@@ -150,7 +150,7 @@ impl Pager {
     }
     pub fn selected(&self, a: Pos, b: Pos) -> Option<String> {
         let (start, end) = (a.line.min(b.line), a.line.max(b.line));
-        if end - start >= 128 || !self.contains(start, end - start + 1) {
+        if end >= self.total || end - start >= 128 || !self.contains(start, end - start + 1) {
             return None;
         }
         Some(self.lines[start - self.start..=end - self.start].join("\n"))

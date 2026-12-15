@@ -1,5 +1,12 @@
 id	reason	observed
 2463	At terminal EOF the Rust driver ends the batch without flushing an unfinished bracketed paste.	expected [Paste("tail")], saw []
+2787	Table::build supplies one editable empty cell. The Haskell parser returns zero records before making a view.	expected [], saw [[""]]
+2816	Rust preserves the original record spelling on save, including unnecessary or missing quotes.	expected "abc,\"a\"\"b\",", saw "\"abc\",a\"b,\"\""
+2818	Rust preserves the original quoting around a tolerated field suffix.	expected "straytail,b", saw "\"stray\"tail,b"
+2846	The first counterexample is a file containing only CRLF. Its empty buffer becomes one editable cell.	expected [], saw [("\r\n", [[""]], [])]
+2849	The empty Rust buffer indexes one blank record. Haskell creates the placeholder only when building a view.	expected [], saw [[""]]
+2915	Beyond the last field Rust uses the actual end of the record. Haskell adds a delimiter to the column offset.	expected true, saw false
+2916	Rust maps physical columns after a quoted newline using the byte offset within the record. Haskell scans serialized field widths from column zero.	expected true, saw false
 7233	Vt::line reads the active alternate grid instead of the retained primary grid.	expected Some("prompt$"), saw Some("line")
 7254	SGR 58 is consumed without retaining the child terminal's underline colour.	expected ["\u{1b}[0;4:3;58:2::9:8:7m", "\u{1b}[0;58:5:4m", "\u{1b}[0;4m", "\u{1b}[0m", "\u{1b}[0;4m", "\u{1b}[0;4m"], saw ["\u{1b}[0;4:3m", "\u{1b}[0m", "\u{1b}[0;4m", "\u{1b}[0m", "\u{1b}[0;4m", "\u{1b}[0;4m"]
 7257	The emulator retains hidden glyphs in cell and line text with SGR 8.	expected true, saw false

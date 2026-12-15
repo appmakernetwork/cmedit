@@ -283,6 +283,10 @@ impl Document {
             |s| s.to_string_lossy().into_owned(),
         )
     }
+    #[cfg(test)]
+    pub(crate) fn saved_buffer(&self) -> &Buffer {
+        &self.saved
+    }
     pub fn modified(&self) -> bool {
         if self.is_rtf_preview() {
             return self.source_document().modified();
