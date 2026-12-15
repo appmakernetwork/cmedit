@@ -5139,71 +5139,71 @@ id	source	rust	assertion
 5138	test/DocxViewSpec.hs	-	'laying out the pages' goes once the count is final
 5139	test/DocxViewSpec.hs	-	reflow from page 4 puts the caret on the page's paragraph (Find starts there)
 5140	test/DocxViewSpec.hs	-	a pagination stopped at the page cap says so
-5141	test/PdfSelectSpec.hs	-	pdfselect: one glyph per character, spaces included
-5142	test/PdfSelectSpec.hs	-	pdfselect: glyph texts in content order
-5143	test/PdfSelectSpec.hs	-	pdfselect: pgSeq counts content order
-5144	test/PdfSelectSpec.hs	-	pdfselect: whole page text keeps the line break
-5145	test/PdfSelectSpec.hs	-	pdfselect: boxes are ordered and abut along a word
-5146	test/PdfSelectSpec.hs	-	pdfselect: Helvetica advance and baseline
-5147	test/PdfSelectSpec.hs	-	pdfselect: empty set gives empty text and no rects
-5148	test/PdfSelectSpec.hs	-	pdfselect: a page with no text has no glyphs
-5149	test/PdfSelectSpec.hs	-	pdfselect: the reflow extraction of the same page is unchanged
-5150	test/PdfSelectSpec.hs	-	pdfselect: rotate 0: one glyph per renderer glyph
-5151	test/PdfSelectSpec.hs	-	pdfselect: rotate 0: renderer pen positions sit on the glyph boxes
-5152	test/PdfSelectSpec.hs	-	pdfselect: rotate 0: exact pen origin
-5153	test/PdfSelectSpec.hs	-	pdfselect: crop box offset: one glyph per renderer glyph
-5154	test/PdfSelectSpec.hs	-	pdfselect: crop box offset: renderer pen positions sit on the glyph boxes
-5155	test/PdfSelectSpec.hs	-	pdfselect: crop box offset: exact pen origin
-5156	test/PdfSelectSpec.hs	-	pdfselect: rotate 90: one glyph per renderer glyph
-5157	test/PdfSelectSpec.hs	-	pdfselect: rotate 90: renderer pen positions sit on the glyph boxes
-5158	test/PdfSelectSpec.hs	-	pdfselect: rotate 90: exact pen origin
-5159	test/PdfSelectSpec.hs	-	pdfselect: rotate 90 with crop box: one glyph per renderer glyph
-5160	test/PdfSelectSpec.hs	-	pdfselect: rotate 90 with crop box: renderer pen positions sit on the glyph boxes
-5161	test/PdfSelectSpec.hs	-	pdfselect: rotate 90 with crop box: exact pen origin
-5162	test/PdfSelectSpec.hs	-	pdfselect: rotate 180: one glyph per renderer glyph
-5163	test/PdfSelectSpec.hs	-	pdfselect: rotate 180: renderer pen positions sit on the glyph boxes
-5164	test/PdfSelectSpec.hs	-	pdfselect: rotate 180: exact pen origin
-5165	test/PdfSelectSpec.hs	-	pdfselect: rotate 270 with crop box: one glyph per renderer glyph
-5166	test/PdfSelectSpec.hs	-	pdfselect: rotate 270 with crop box: renderer pen positions sit on the glyph boxes
-5167	test/PdfSelectSpec.hs	-	pdfselect: rotate 270 with crop box: exact pen origin
-5168	test/PdfSelectSpec.hs	-	pdfselect: crop box origin
-5169	test/PdfSelectSpec.hs	-	pdfselect: rotate 90 advances downward
-5170	test/PdfSelectSpec.hs	-	pdfselect: rotated pages read the same
-5171	test/PdfSelectSpec.hs	-	pdfselect: direction is recorded
-5172	test/PdfSelectSpec.hs	-	pdfselect: sideways text is a block of its own
-5173	test/PdfSelectSpec.hs	-	pdfselect: sideways highlight is tall and narrow
-5174	test/PdfSelectSpec.hs	-	pdfselect: rise lifts the box
-5175	test/PdfSelectSpec.hs	-	pdfselect: a rectangle over one word takes the word
-5176	test/PdfSelectSpec.hs	-	pdfselect: either corner first
-5177	test/PdfSelectSpec.hs	-	pdfselect: half a word takes the half
-5178	test/PdfSelectSpec.hs	-	pdfselect: two lines
-5179	test/PdfSelectSpec.hs	-	pdfselect: part of each of two lines
-5180	test/PdfSelectSpec.hs	-	pdfselect: an empty rectangle takes nothing
-5181	test/PdfSelectSpec.hs	-	pdfselect: a rectangle off the text takes nothing
-5182	test/PdfSelectSpec.hs	-	pdfselect: one highlight rectangle per line
-5183	test/PdfSelectSpec.hs	-	pdfselect: highlight is the union of the line's boxes
-5184	test/PdfSelectSpec.hs	-	pdfselect: a selected leading space does not widen the highlight
-5185	test/PdfSelectSpec.hs	-	pdfselect: a gap between two Tj runs is a space
-5186	test/PdfSelectSpec.hs	-	pdfselect: a kerning adjustment in TJ is not a space
-5187	test/PdfSelectSpec.hs	-	pdfselect: a word-sized TJ adjustment is a space
-5188	test/PdfSelectSpec.hs	-	pdfselect: an all-space string still separates words
-5189	test/PdfSelectSpec.hs	-	pdfselect: a superscript stays on its line
-5190	test/PdfSelectSpec.hs	-	pdfselect: the same glyph drawn twice a hair apart is copied once
-5191	test/PdfSelectSpec.hs	-	pdfselect: lines come out top to bottom whatever the content order
-5192	test/PdfSelectSpec.hs	-	pdfselect: two columns come out column by column
-5193	test/PdfSelectSpec.hs	-	pdfselect: a highlight per line per column
-5194	test/PdfSelectSpec.hs	-	pdfselect: one column selected
-5195	test/PdfSelectSpec.hs	-	pdfselect: a ligature is spelled out, one glyph per letter
-5196	test/PdfSelectSpec.hs	-	pdfselect: a ligature's advance is split evenly
-5197	test/PdfSelectSpec.hs	-	pdfselect: a third of a ligature
-5198	test/PdfSelectSpec.hs	-	pdfselect: an unmapped code has no glyph
-5199	test/PdfSelectSpec.hs	-	pdfselect: a self-drawing form terminates
-5200	test/PdfSelectSpec.hs	-	pdfselect: glyph count is capped
-5201	test/PdfSelectSpec.hs	-	pdfselect: a malformed content stream terminates
-5202	test/PdfSelectSpec.hs	-	pdfselect: degenerate matrices terminate
-5203	test/PdfSelectSpec.hs	-	pdfselect: coordinates are finite
-5204	test/PdfSelectSpec.hs	-	pdfselect: a long line is cheap
-5205	test/PdfSelectSpec.hs	-	pdfselect: text does not depend on the order glyphs are given
+5141	test/PdfSelectSpec.hs	pdf_select	pdfselect: one glyph per character, spaces included
+5142	test/PdfSelectSpec.hs	pdf_select	pdfselect: glyph texts in content order
+5143	test/PdfSelectSpec.hs	pdf_select	pdfselect: pgSeq counts content order
+5144	test/PdfSelectSpec.hs	pdf_select	pdfselect: whole page text keeps the line break
+5145	test/PdfSelectSpec.hs	pdf_select	pdfselect: boxes are ordered and abut along a word
+5146	test/PdfSelectSpec.hs	pdf_select	pdfselect: Helvetica advance and baseline
+5147	test/PdfSelectSpec.hs	pdf_select	pdfselect: empty set gives empty text and no rects
+5148	test/PdfSelectSpec.hs	pdf_select	pdfselect: a page with no text has no glyphs
+5149	test/PdfSelectSpec.hs	pdf_select	pdfselect: the reflow extraction of the same page is unchanged
+5150	test/PdfSelectSpec.hs	pdf_select	pdfselect: rotate 0: one glyph per renderer glyph
+5151	test/PdfSelectSpec.hs	pdf_select	pdfselect: rotate 0: renderer pen positions sit on the glyph boxes
+5152	test/PdfSelectSpec.hs	pdf_select	pdfselect: rotate 0: exact pen origin
+5153	test/PdfSelectSpec.hs	pdf_select	pdfselect: crop box offset: one glyph per renderer glyph
+5154	test/PdfSelectSpec.hs	pdf_select	pdfselect: crop box offset: renderer pen positions sit on the glyph boxes
+5155	test/PdfSelectSpec.hs	pdf_select	pdfselect: crop box offset: exact pen origin
+5156	test/PdfSelectSpec.hs	pdf_select	pdfselect: rotate 90: one glyph per renderer glyph
+5157	test/PdfSelectSpec.hs	pdf_select	pdfselect: rotate 90: renderer pen positions sit on the glyph boxes
+5158	test/PdfSelectSpec.hs	pdf_select	pdfselect: rotate 90: exact pen origin
+5159	test/PdfSelectSpec.hs	pdf_select	pdfselect: rotate 90 with crop box: one glyph per renderer glyph
+5160	test/PdfSelectSpec.hs	pdf_select	pdfselect: rotate 90 with crop box: renderer pen positions sit on the glyph boxes
+5161	test/PdfSelectSpec.hs	pdf_select	pdfselect: rotate 90 with crop box: exact pen origin
+5162	test/PdfSelectSpec.hs	pdf_select	pdfselect: rotate 180: one glyph per renderer glyph
+5163	test/PdfSelectSpec.hs	pdf_select	pdfselect: rotate 180: renderer pen positions sit on the glyph boxes
+5164	test/PdfSelectSpec.hs	pdf_select	pdfselect: rotate 180: exact pen origin
+5165	test/PdfSelectSpec.hs	pdf_select	pdfselect: rotate 270 with crop box: one glyph per renderer glyph
+5166	test/PdfSelectSpec.hs	pdf_select	pdfselect: rotate 270 with crop box: renderer pen positions sit on the glyph boxes
+5167	test/PdfSelectSpec.hs	pdf_select	pdfselect: rotate 270 with crop box: exact pen origin
+5168	test/PdfSelectSpec.hs	pdf_select	pdfselect: crop box origin
+5169	test/PdfSelectSpec.hs	pdf_select	pdfselect: rotate 90 advances downward
+5170	test/PdfSelectSpec.hs	pdf_select	pdfselect: rotated pages read the same
+5171	test/PdfSelectSpec.hs	pdf_select	pdfselect: direction is recorded
+5172	test/PdfSelectSpec.hs	pdf_select	pdfselect: sideways text is a block of its own
+5173	test/PdfSelectSpec.hs	pdf_select	pdfselect: sideways highlight is tall and narrow
+5174	test/PdfSelectSpec.hs	pdf_select	pdfselect: rise lifts the box
+5175	test/PdfSelectSpec.hs	pdf_select	pdfselect: a rectangle over one word takes the word
+5176	test/PdfSelectSpec.hs	pdf_select	pdfselect: either corner first
+5177	test/PdfSelectSpec.hs	pdf_select	pdfselect: half a word takes the half
+5178	test/PdfSelectSpec.hs	pdf_select	pdfselect: two lines
+5179	test/PdfSelectSpec.hs	pdf_select	pdfselect: part of each of two lines
+5180	test/PdfSelectSpec.hs	pdf_select	pdfselect: an empty rectangle takes nothing
+5181	test/PdfSelectSpec.hs	pdf_select	pdfselect: a rectangle off the text takes nothing
+5182	test/PdfSelectSpec.hs	pdf_select	pdfselect: one highlight rectangle per line
+5183	test/PdfSelectSpec.hs	pdf_select	pdfselect: highlight is the union of the line's boxes
+5184	test/PdfSelectSpec.hs	pdf_select	pdfselect: a selected leading space does not widen the highlight
+5185	test/PdfSelectSpec.hs	pdf_select	pdfselect: a gap between two Tj runs is a space
+5186	test/PdfSelectSpec.hs	pdf_select	pdfselect: a kerning adjustment in TJ is not a space
+5187	test/PdfSelectSpec.hs	pdf_select	pdfselect: a word-sized TJ adjustment is a space
+5188	test/PdfSelectSpec.hs	pdf_select	pdfselect: an all-space string still separates words
+5189	test/PdfSelectSpec.hs	pdf_select	pdfselect: a superscript stays on its line
+5190	test/PdfSelectSpec.hs	pdf_select	pdfselect: the same glyph drawn twice a hair apart is copied once
+5191	test/PdfSelectSpec.hs	pdf_select	pdfselect: lines come out top to bottom whatever the content order
+5192	test/PdfSelectSpec.hs	pdf_select	pdfselect: two columns come out column by column
+5193	test/PdfSelectSpec.hs	pdf_select	pdfselect: a highlight per line per column
+5194	test/PdfSelectSpec.hs	pdf_select	pdfselect: one column selected
+5195	test/PdfSelectSpec.hs	pdf_select	pdfselect: a ligature is spelled out, one glyph per letter
+5196	test/PdfSelectSpec.hs	pdf_select	pdfselect: a ligature's advance is split evenly
+5197	test/PdfSelectSpec.hs	pdf_select	pdfselect: a third of a ligature
+5198	test/PdfSelectSpec.hs	pdf_select	pdfselect: an unmapped code has no glyph
+5199	test/PdfSelectSpec.hs	pdf_select	pdfselect: a self-drawing form terminates
+5200	test/PdfSelectSpec.hs	pdf_select	pdfselect: glyph count is capped
+5201	test/PdfSelectSpec.hs	pdf_select	pdfselect: a malformed content stream terminates
+5202	test/PdfSelectSpec.hs	pdf_select	pdfselect: degenerate matrices terminate
+5203	test/PdfSelectSpec.hs	pdf_select	pdfselect: coordinates are finite
+5204	test/PdfSelectSpec.hs	pdf_select	pdfselect: a long line is cheap
+5205	test/PdfSelectSpec.hs	pdf_select	pdfselect: text does not depend on the order glyphs are given
 5206	test/PageStripSpec.hs	-	strip: the column is the view's width
 5207	test/PageStripSpec.hs	-	strip: a letter page at 800 px is 1035 tall
 5208	test/PageStripSpec.hs	-	strip: at the top, one page shows

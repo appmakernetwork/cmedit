@@ -271,3 +271,7 @@ pub(crate) mod original_pdf;
 #[cfg(test)]
 #[path = "../../tests/original/pdf_objects.rs"]
 pub(crate) mod original_pdf_objects;
+
+#[cfg(test)]
+#[path = "../../tests/original/pdf_select.rs"]
+pub(crate) mod original_pdf_select;
