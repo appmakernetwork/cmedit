@@ -37,6 +37,7 @@ mod preview;
 mod problems;
 mod prose;
 mod reader;
+pub(crate) mod scroll;
 pub use problems::{Issues, covering};
 mod settings;
 mod table;
@@ -317,7 +318,10 @@ impl Editor {
     }
     pub fn resize(&mut self, rows: usize, cols: usize) {
         self.folder_hover = None;
-        if matches!(self.drag, mouse::Drag::Folder { .. }) {
+        if matches!(
+            self.drag,
+            mouse::Drag::Folder { .. } | mouse::Drag::Scroll(_)
+        ) {
             self.drag = mouse::Drag::None;
         }
         self.rows = rows;
@@ -332,8 +336,10 @@ impl Editor {
     }
 
     fn dispatch(&mut self, mut key: Key, shortcuts: bool) -> Vec<Effect> {
-        if matches!(self.drag, mouse::Drag::Folder { .. })
-            && !matches!(key, Key::Mouse(_) | Key::Reply(_))
+        if matches!(
+            self.drag,
+            mouse::Drag::Folder { .. } | mouse::Drag::Scroll(_)
+        ) && !matches!(key, Key::Mouse(_) | Key::Reply(_))
         {
             self.drag = mouse::Drag::None;
             if key == Key::Esc {
@@ -473,7 +479,7 @@ impl Editor {
         }
         if let Key::Mouse(m) = key
             && self.explorer.modal.is_none()
-            && self.folder_bar_mouse(m)
+            && (self.folder_bar_mouse(m) || self.scrollbar_mouse(m))
         {
             return vec![];
         }

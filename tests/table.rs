@@ -701,6 +701,135 @@ fn size_mouse(x: usize, y: usize, pressed: bool, drag: bool, clicks: u8) -> Key 
 }
 
 #[test]
+fn horizontal_panning_uses_display_widths_and_keeps_an_unclipped_cursor() {
+    let b = Buffer::new("a,bb,ccc\ndddd,e,f");
+    let mut t = Table::build(&b, ',').unwrap();
+    t.user_widths.insert(1, 20);
+    for x in 0..34 {
+        t.pan_to(x);
+        let expected = match x {
+            0..5 => (0, x),
+            5..26 => (1, x - 5),
+            26..30 => (2, x - 26),
+            _ => (2, 0),
+        };
+        assert_eq!((t.left, t.x_off), expected, "horizontal offset {x}");
+        assert_eq!(t.horizontal_extent(), (30, if x < 30 { x } else { 26 }));
+        let c = t.columns(18)[0];
+        assert_eq!((c.col, c.skip, c.x), (expected.0, expected.1, t.gutter()));
+    }
+    t.user_widths.clear();
+    t.current = Cell::new(1, 2);
+    t.pan_to(8);
+    t.ensure_visible(t.gutter() + 6, 5, false);
+    assert_eq!((t.left, t.x_off), (1, 3));
+    t.pan_to(5);
+    t.ensure_visible(t.gutter() + 6, 5, false);
+    assert_eq!((t.left, t.x_off), (2, 0));
+}
+
+#[test]
+fn table_scrollbar_drags_capture_the_mouse_and_do_not_move_the_horizontal_cursor() {
+    use cmedit_rs::render::{Screen, draw};
+    let mut e = editor("wide.csv", "name,description,end\nx,y,z");
+    e.resize(12, 40);
+    let t = e.doc_mut().table.as_mut().unwrap();
+    t.user_widths.insert(1, 120);
+    let start = t.gutter();
+    let l = e.layout();
+    let y = l.top + l.view.height;
+    let right = l.cols - 2;
+    let mut s = Screen::default();
+    draw(&e, &mut s);
+    assert_eq!(s.cells[y * s.cols + start].ch, '█');
+    assert_eq!(s.cells[y * s.cols + right].ch, '─');
+    e.update(size_mouse(start + 2, y, true, false, 1));
+    e.update(size_mouse(22, 0, true, true, 1));
+    let t = e.doc().table.as_ref().unwrap();
+    assert!(t.left == 1 && t.x_off > 0);
+    assert_eq!(t.current, Cell::default());
+    assert!(e.menu.is_none());
+    e.update(size_mouse(right, 11, true, true, 1));
+    e.update(size_mouse(right, 11, false, false, 1));
+    let t = e.doc().table.as_ref().unwrap();
+    let (total, off) = t.horizontal_extent();
+    assert_eq!(off, total - (l.view.width - start));
+    assert_eq!(t.current, Cell::default());
+    draw(&e, &mut s);
+    assert_eq!(s.cells[y * s.cols + right].ch, '█');
+    assert!(s.cursor.is_none());
+    e.update(size_mouse(start, y, true, true, 1));
+    assert_eq!(e.doc().table.as_ref().unwrap().horizontal_extent().1, off);
+    keys(&mut e, "\x1b[H");
+    assert_eq!(e.doc().table.as_ref().unwrap().horizontal_extent().1, 0);
+    assert!(!e.doc().modified());
+}
+
+#[test]
+fn left_clipping_preserves_gutter_wide_heads_marks_separators_and_resize_handles() {
+    use cmedit_rs::render::{Screen, draw};
+    let mut e = editor("clip.csv", "界abc,second,third\n界\u{301}XY,x,y");
+    let t = e.doc_mut().table.as_mut().unwrap();
+    t.user_widths.insert(0, 5);
+    t.pan_to(1);
+    let g = t.gutter();
+    let mut s = Screen::default();
+    draw(&e, &mut s);
+    let row = &s.cells[3 * s.cols..4 * s.cols];
+    assert_eq!(row[g - 2].ch, '2');
+    assert_eq!(row[g].ch, ' ');
+    assert_eq!(
+        row[g],
+        row[g + 3],
+        "a clipped mark must not attach to the next cell"
+    );
+    assert_eq!(row[g + 1].ch, 'X');
+    assert_eq!(row[g + 2].ch, 'Y');
+    assert_eq!(row[g + 4].ch, '│');
+    e.update(size_mouse(g + 4, 1, true, false, 1));
+    e.update(size_mouse(g + 10, 1, true, true, 1));
+    assert_eq!(e.doc().table.as_ref().unwrap().width(0), 11);
+    e.update(size_mouse(g + 10, 1, false, false, 1));
+    let t = e.doc_mut().table.as_mut().unwrap();
+    t.pan_to(11);
+    draw(&e, &mut s);
+    assert_eq!(s.cells[3 * s.cols + g].ch, '│');
+    assert_eq!(s.cells[3 * s.cols + g + 1].ch, 'x');
+    e.update(size_mouse(g + 1, 3, true, false, 1));
+    assert_eq!(e.doc().table.as_ref().unwrap().current, Cell::new(1, 1));
+}
+
+#[test]
+fn vertical_table_scrollbar_reaches_the_last_tall_row_and_keeps_the_header() {
+    use cmedit_rs::render::{Screen, draw};
+    let mut e = editor(
+        "tall.csv",
+        "frozen\n\"1\n2\n3\"\n\"4\n5\n6\"\n\"7\n8\n9\"\n\"10\n11\n12\"",
+    );
+    e.resize(12, 48);
+    e.config.freeze = true;
+    let l = e.layout();
+    let mut s = Screen::default();
+    draw(&e, &mut s);
+    let x = l.cols - 1;
+    let bottom = l.top + l.view.height - 1;
+    assert_eq!(s.cells[l.top * s.cols + x].ch, '█');
+    assert_eq!(s.cells[bottom * s.cols + x].ch, '│');
+    e.update(size_mouse(x, bottom, true, false, 1));
+    let t = e.doc().table.as_ref().unwrap();
+    assert_eq!(t.top, 3);
+    assert_eq!(t.current, Cell::new(3, 0));
+    let rows = t.visible(l.view.height, true);
+    assert_eq!(rows[0].row, 0);
+    assert_eq!(rows.last().unwrap().row, 4);
+    e.update(size_mouse(1, 0, true, true, 1));
+    e.update(size_mouse(1, 0, false, false, 1));
+    assert_eq!(e.doc().table.as_ref().unwrap().top, 1);
+    assert!(e.menu.is_none());
+    assert!(!e.doc().modified());
+}
+
+#[test]
 fn tall_row_drag_double_click_and_clamping_share_screen_geometry() {
     use cmedit_rs::render::{Renderer, Screen, draw};
     let mut e = editor("tall.csv", "a,b\nx,\"1\n2\n3\n4\n5\n6\n7\n8\n9\n10\"\ny,z");

@@ -124,12 +124,13 @@ impl Table {
         table.current = cell;
         table.top = self.top;
         table.left = self.left;
+        table.x_off = self.x_off;
+        table.user_widths = std::mem::take(&mut self.user_widths);
         table.clamp();
         table.anchor = self
             .anchor
             .filter(|a| a.row < table.rows() && a.col < table.cols());
         table.user_heights = std::mem::take(&mut self.user_heights);
-        table.user_widths = std::mem::take(&mut self.user_widths);
         table.spelling = self.spelling.take();
         *self = table;
         *buf = new;

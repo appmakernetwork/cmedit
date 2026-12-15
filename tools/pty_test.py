@@ -796,6 +796,21 @@ else:
         self.exit()
         self.assertEqual(path.read_bytes(), original)
 
+    def test_csv_pan_and_drag_both_scrollbars_across_other_regions(self):
+        def row(key):
+            return ",".join([key] + ["column-%02d" % i for i in range(20)] + ["far-edge"])
+        original = ("\n".join([row("first")] + [row(f"r{i:03d}") for i in range(1, 100)]) + "\n").encode()
+        path = self.start_table(original)
+        self.assertFalse(self.s.screen.has("far-edge"))
+        self.send(mouse(7,21) + mouse(108,0,32) + mouse(108,0,0,False), "far-edge")
+        self.expect("Cell A1")
+        self.send(HOME, "first")
+        self.send(mouse(109,1) + mouse(0,23,32) + mouse(0,23,0,False), "r099")
+        self.expect("first")  # frozen header
+        self.send(mouse(109,20) + mouse(0,0,32) + mouse(0,0,0,False), "r001")
+        self.exit()
+        self.assertEqual(path.read_bytes(), original)
+
     def test_csv_cell_find_typed_sort_and_resize(self):
         path = self.start_table(b'price,description\n$100,"one\ntwo\nthree\nfour\nfive\nsix"\n$9,Paris\n$50,Paris Paris\n')
         s = self.s

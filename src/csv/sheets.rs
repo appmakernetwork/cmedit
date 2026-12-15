@@ -10,6 +10,7 @@ struct Place {
     anchor: Option<Cell>,
     top: usize,
     left: usize,
+    x_off: usize,
     widths: BTreeMap<usize, usize>,
     heights: BTreeMap<usize, usize>,
 }
@@ -46,6 +47,7 @@ impl Sheets {
                     anchor: t.anchor,
                     top: t.top,
                     left: t.left,
+                    x_off: t.x_off,
                     widths: std::mem::take(&mut t.user_widths),
                     heights: std::mem::take(&mut t.user_heights),
                 },
@@ -61,6 +63,7 @@ impl Sheets {
             table.anchor = place.anchor;
             table.top = place.top;
             table.left = place.left;
+            table.x_off = place.x_off;
             table.user_widths = place.widths;
             table.user_heights = place.heights;
         }

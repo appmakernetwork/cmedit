@@ -14,6 +14,7 @@ pub(super) enum Drag {
     Text(Pos),
     Vertical(usize),
     Horizontal(usize, usize),
+    Scroll(super::scroll::Capture),
     Folder {
         doc: u64,
         grab: usize,
@@ -205,7 +206,7 @@ impl Editor {
                     );
                     return vec![];
                 }
-                Drag::None | Drag::Folder { .. } => return vec![],
+                Drag::None | Drag::Folder { .. } | Drag::Scroll(_) => return vec![],
                 Drag::Text(_) => {}
             }
         }

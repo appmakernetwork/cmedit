@@ -1,9 +1,27 @@
 use super::{Screen, Style};
 use crate::{
     csv::{Cell, Table, column_name},
-    editor::{Editor, Layout, thumb},
+    editor::{Editor, Layout, scroll::Axis},
     width,
 };
+
+// Skip whole glyphs at a panned left edge. If the edge bisects a
+// double-width glyph, leave its other half blank. Combining marks stay
+// attached to their original head, even when that head is off screen.
+fn skip_cells(text: &str, skip: usize) -> (usize, &str) {
+    if skip == 0 {
+        return (0, text);
+    }
+    let mut pos = 0;
+    for (i, c) in text.char_indices() {
+        let n = width::ui_width(pos, c);
+        if pos >= skip && n != 0 {
+            return (pos - skip, &text[i..]);
+        }
+        pos += n;
+    }
+    (0, "")
+}
 
 pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, t: &Table) {
     let d = e.doc();
@@ -21,13 +39,10 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, t: &Table) {
         };
         let name = column_name(c.col);
         s.fill(header, x, c.width, ' ', style);
-        s.clip(
-            header,
-            x + c.width.saturating_sub(name.len()) / 2,
-            c.width,
-            &name,
-            style,
-        );
+        let pad = t.width(c.col).saturating_sub(name.len()) / 2;
+        let label = name.get(c.skip.saturating_sub(pad)..).unwrap_or("");
+        let dx = pad.saturating_sub(c.skip);
+        s.clip(header, x + dx, c.width.saturating_sub(dx), label, style);
         if c.x + c.width < v.width {
             s.put(header, x + c.width, '│', Style::Border)
         }
@@ -63,7 +78,7 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, t: &Table) {
             let val = if let Some(edit) = edit {
                 std::borrow::Cow::Borrowed(edit.field.text.as_str())
             } else {
-                text.text(c.col, c.width, r.height)
+                text.text(c.col, t.width(c.col), r.height)
             };
             let style = if current {
                 Style::Focus
@@ -83,25 +98,41 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, t: &Table) {
                 let row = y + k;
                 let field = lines.next().unwrap_or("");
                 s.fill(row, x, c.width, ' ', style);
-                let mut pos = 0;
-                if edit.is_some() && k + first == line {
-                    let (off, cx) = width::input_window(field, col, c.width);
-                    pos = crate::buffer::byte_at(field, off);
-                    s.cursor = Some((row, x + cx));
+                let size = t.width(c.col);
+                let mut clipped;
+                let field = if edit.is_some() && k + first == line {
+                    let (off, cx) = width::input_window(field, col, c.width + c.skip);
+                    if (c.skip..c.skip + c.width).contains(&cx) {
+                        s.cursor = Some((row, x + cx - c.skip));
+                    }
+                    &field[crate::buffer::byte_at(field, off)..]
+                } else if width::take_cells(field, size).len() < field.len() {
+                    clipped = width::take_cells(field, size.saturating_sub(1)).to_owned();
+                    clipped.push('…');
+                    &clipped
+                } else {
+                    field
+                };
+                let (gap, visible) = skip_cells(field, c.skip);
+                let w = c.width.saturating_sub(gap);
+                let visible = width::take_cells(visible, w);
+                if visible.contains('\t') {
+                    s.clip(row, x + gap, w, &visible.replace('\t', " "), style);
+                } else {
+                    s.clip(row, x + gap, w, visible, style);
                 }
-                s.clip(row, x, c.width, &field[pos..], style);
                 if c.x + c.width < v.width {
                     s.put(row, x + c.width, '│', Style::Gutter)
                 }
             }
         }
     }
-    if l.vbar && t.rows() > v.height.saturating_sub(1) {
-        let (pos, len) = thumb(v.height, t.rows() + 1, t.top);
-        for j in 0..v.height {
+    if let Some(bar) = e.table_bar(l, Axis::Vertical) {
+        let (pos, len) = bar.thumb();
+        for j in 0..bar.rect.h {
             s.put(
-                l.top + j,
-                l.cols - 1,
+                bar.rect.y + j,
+                bar.rect.x,
                 if (pos..pos + len).contains(&j) {
                     '█'
                 } else {
@@ -114,12 +145,9 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, t: &Table) {
     if l.hbar {
         let y = l.top + v.height;
         let x = l.left + gutter;
-        s.fill(y, x, l.cols.saturating_sub(x), '─', Style::Scroll);
-        let track = v.width.saturating_sub(gutter);
-        let total = (0..t.cols()).map(|i| t.width(i) + 1).sum::<usize>();
-        if total > track && track > 0 {
-            let offset = (0..t.left).map(|i| t.width(i) + 1).sum::<usize>();
-            let (pos, len) = thumb(track, total, offset);
+        s.fill(y, x, v.width.saturating_sub(gutter), '─', Style::Scroll);
+        if let Some(bar) = e.table_bar(l, Axis::Horizontal) {
+            let (pos, len) = bar.thumb();
             s.fill(y, x + pos, len, '█', Style::Scroll);
         }
     }

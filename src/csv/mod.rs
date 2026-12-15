@@ -322,6 +322,8 @@ pub struct Table {
     pub edit: Option<Editing>,
     pub top: usize,
     pub left: usize,
+    /// Number of display cells hidden at the start of the left column.
+    pub x_off: usize,
     pub widths: Vec<usize>,
     pub user_widths: BTreeMap<usize, usize>,
     pub user_heights: BTreeMap<usize, usize>,
@@ -349,6 +351,7 @@ impl Table {
             edit: None,
             top: 0,
             left: 0,
+            x_off: 0,
             widths: vec![],
             user_widths: BTreeMap::new(),
             user_heights: BTreeMap::new(),

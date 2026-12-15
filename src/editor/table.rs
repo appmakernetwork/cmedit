@@ -277,6 +277,11 @@ fn edit_key(t: &mut Table, d: &mut Document, key: &Key) -> Result<bool, &'static
 fn mouse(t: &mut Table, d: &mut Document, m: Mouse, l: Layout, freeze: bool) -> bool {
     let x = m.x.saturating_sub(l.left);
     let y = m.y.saturating_sub(l.top);
+    if m.button == Button::Left && (x >= l.view.width || y >= l.view.height) {
+        // Reserved track without overflow, or a selection dragged out of
+        // the grid. An inactive track cannot commit a live cell edit.
+        return false;
+    }
     commit(t, d);
     match m.button {
         Button::WheelUp | Button::WheelDown if m.mods.shift => {
@@ -319,16 +324,6 @@ fn mouse(t: &mut Table, d: &mut Document, m: Mouse, l: Layout, freeze: bool) -> 
     }
     let w = l.view.width;
     let h = l.view.height;
-    if l.vbar && x == w && t.rows() > h {
-        t.current.row = (y * t.rows() / h).min(t.rows() - 1);
-        t.top = t.current.row;
-        return true;
-    }
-    if l.hbar && y == h {
-        t.current.col = (x * t.cols() / w).min(t.cols() - 1);
-        t.left = t.current.col;
-        return true;
-    }
     let cols = t.columns(w);
     let row = t
         .visible(h, freeze)
@@ -440,7 +435,7 @@ impl Editor {
                     .into_iter()
                     .find(|c| c.col == col)
                     .map(|c| {
-                        let width = m.x.saturating_sub(l.left + c.x).clamp(2, 200);
+                        let width = (m.x + c.skip).saturating_sub(l.left + c.x).clamp(2, 200);
                         t.user_widths.insert(col, width);
                         format!("Column {} width: {width}", column_name(col))
                     }),

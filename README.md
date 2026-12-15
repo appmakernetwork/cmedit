@@ -208,7 +208,9 @@ clipboard limits. A rejected cut preserves the file and clipboard. Close
 an unterminated final quote in source view before moving the field away
 from the end or appending to that row.
 Drag the header borders to change column widths and the gutter `+` to
-expand a multiline row. Double-click to reset. Live Find highlights
+expand a multiline row. Double-click to reset. The bottom scrollbar pans
+through wide columns without moving the active cell. The right scrollbar
+accounts for multiline rows and the frozen header. Live Find highlights
 individual cells and counts each once in tables up to 20,000 grid
 positions and 4 Mi characters. F3 can search larger tables as well.
 Large fields are clipped for display one physical line at a time.
