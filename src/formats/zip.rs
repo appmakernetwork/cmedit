@@ -247,6 +247,7 @@ impl<R: Read + Seek> Archive<R> {
         let decoded = match entry.method {
             0 => raw,
             8 => inflate::raw(&raw, size)?,
+            14 => return Err("Unsupported ZIP compression (LZMA)"),
             _ => return Err("Unsupported ZIP compression"),
         };
         if decoded.len() != size || inflate::crc32(&decoded) != entry.crc {
@@ -395,3 +396,7 @@ mod text_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/archive.rs"]
+pub(crate) mod original_archive;

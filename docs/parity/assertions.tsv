@@ -970,75 +970,75 @@ id	source	rust	assertion
 969	test/Spec.hs	-	pdf a re-wrap drops the selection
 970	test/Spec.hs	-	pdf scrollbar measures laid-out rows
 971	test/Spec.hs	-	pdf scrollbar click scrolls the view
-972	test/Spec.hs	-	zip magic recognises a local header
-973	test/Spec.hs	-	zip magic rejects text
-974	test/Spec.hs	-	zip magic rejects a short file
-975	test/Spec.hs	-	zip entry count
-976	test/Spec.hs	-	zip comment
-977	test/Spec.hs	-	zip member names
-978	test/Spec.hs	-	zip member size
-979	test/Spec.hs	-	zip trailing slash is a directory
-980	test/Spec.hs	-	zip a file is not a directory
-981	test/Spec.hs	-	zip general-purpose bit 0 is encryption
-982	test/Spec.hs	-	zip an unflagged member is not encrypted
-983	test/Spec.hs	-	zip listing names the archive
-984	test/Spec.hs	-	zip listing counts files and folders
-985	test/Spec.hs	-	zip listing reports the comment
-986	test/Spec.hs	-	zip listing flags encrypted members
-987	test/Spec.hs	-	zip listing draws a tree
-988	test/Spec.hs	-	zip listing marks directories with a slash
-989	test/Spec.hs	-	zip listing synthesises an implied directory
-990	test/Spec.hs	-	zip listing shows every member
-991	test/Spec.hs	-	zip listing is not the archive
-992	test/Spec.hs	-	zip reads past a self-extracting stub
-993	test/Spec.hs	-	zip empty archive has no members
-994	test/Spec.hs	-	zip empty archive says so
-995	test/Spec.hs	-	zip decodes a CP437 name
-996	test/Spec.hs	-	zip survives truncated
-997	test/Spec.hs	-	zip survives headless
-998	test/Spec.hs	-	zip survives empty
-999	test/Spec.hs	-	zip survives tiny
-1000	test/Spec.hs	-	zip survives no end record
-1001	test/Spec.hs	-	xml elements and text
-1002	test/Spec.hs	-	xml self-closing emits both halves
-1003	test/Spec.hs	-	xml matches on the local name
-1004	test/Spec.hs	-	xml attribute names are local too
-1005	test/Spec.hs	-	xml single-quoted attributes
-1006	test/Spec.hs	-	xml unquoted attribute
-1007	test/Spec.hs	-	xml valueless attribute
-1008	test/Spec.hs	-	xml resolves the five built-in entities
-1009	test/Spec.hs	-	xml resolves numeric entities
-1010	test/Spec.hs	-	xml resolves the html entities xhtml uses without a dtd
-1011	test/Spec.hs	-	xml leaves an unknown entity alone
-1012	test/Spec.hs	-	xml text with no ampersand is untouched
-1013	test/Spec.hs	-	xml keeps CDATA verbatim
-1014	test/Spec.hs	-	xml skips comments
-1015	test/Spec.hs	-	xml skips processing instructions
-1016	test/Spec.hs	-	xml skips a doctype with an internal subset
-1017	test/Spec.hs	-	xml survives an unclosed element
-1018	test/Spec.hs	-	xml survives a stray close
-1019	test/Spec.hs	-	xml renders a bare less-than as itself
-1020	test/Spec.hs	-	xml survives a truncated tag
-1021	test/Spec.hs	-	xml survives an unterminated comment
-1022	test/Spec.hs	-	xml bounds nesting depth
+972	test/Spec.hs	archive	zip magic recognises a local header
+973	test/Spec.hs	archive	zip magic rejects text
+974	test/Spec.hs	archive	zip magic rejects a short file
+975	test/Spec.hs	archive	zip entry count
+976	test/Spec.hs	archive	zip comment
+977	test/Spec.hs	archive	zip member names
+978	test/Spec.hs	archive	zip member size
+979	test/Spec.hs	archive	zip trailing slash is a directory
+980	test/Spec.hs	archive	zip a file is not a directory
+981	test/Spec.hs	archive	zip general-purpose bit 0 is encryption
+982	test/Spec.hs	archive	zip an unflagged member is not encrypted
+983	test/Spec.hs	archive	zip listing names the archive
+984	test/Spec.hs	archive	zip listing counts files and folders
+985	test/Spec.hs	archive	zip listing reports the comment
+986	test/Spec.hs	archive	zip listing flags encrypted members
+987	test/Spec.hs	archive	zip listing draws a tree
+988	test/Spec.hs	archive	zip listing marks directories with a slash
+989	test/Spec.hs	archive	zip listing synthesises an implied directory
+990	test/Spec.hs	archive	zip listing shows every member
+991	test/Spec.hs	archive	zip listing is not the archive
+992	test/Spec.hs	archive	zip reads past a self-extracting stub
+993	test/Spec.hs	archive	zip empty archive has no members
+994	test/Spec.hs	archive	zip empty archive says so
+995	test/Spec.hs	archive	zip decodes a CP437 name
+996	test/Spec.hs	archive	zip survives truncated
+997	test/Spec.hs	archive	zip survives headless
+998	test/Spec.hs	archive	zip survives empty
+999	test/Spec.hs	archive	zip survives tiny
+1000	test/Spec.hs	archive	zip survives no end record
+1001	test/Spec.hs	archive	xml elements and text
+1002	test/Spec.hs	archive	xml self-closing emits both halves
+1003	test/Spec.hs	archive	xml matches on the local name
+1004	test/Spec.hs	archive	xml attribute names are local too
+1005	test/Spec.hs	archive	xml single-quoted attributes
+1006	test/Spec.hs	archive	xml unquoted attribute
+1007	test/Spec.hs	archive	xml valueless attribute
+1008	test/Spec.hs	archive	xml resolves the five built-in entities
+1009	test/Spec.hs	archive	xml resolves numeric entities
+1010	test/Spec.hs	archive	xml resolves the html entities xhtml uses without a dtd
+1011	test/Spec.hs	archive	xml leaves an unknown entity alone
+1012	test/Spec.hs	archive	xml text with no ampersand is untouched
+1013	test/Spec.hs	archive	xml keeps CDATA verbatim
+1014	test/Spec.hs	archive	xml skips comments
+1015	test/Spec.hs	archive	xml skips processing instructions
+1016	test/Spec.hs	archive	xml skips a doctype with an internal subset
+1017	test/Spec.hs	archive	xml survives an unclosed element
+1018	test/Spec.hs	archive	xml survives a stray close
+1019	test/Spec.hs	archive	xml renders a bare less-than as itself
+1020	test/Spec.hs	archive	xml survives a truncated tag
+1021	test/Spec.hs	archive	xml survives an unterminated comment
+1022	test/Spec.hs	archive	xml bounds nesting depth
 1023	test/Spec.hs	-	xml elemText gathers a subtree's text
 1024	test/Spec.hs	-	xml elemText stops at the matching close
-1025	test/Spec.hs	-	xml decodes a utf-8 BOM
-1026	test/Spec.hs	-	xml decodes utf-16 by its BOM
-1027	test/Spec.hs	-	xml reads an integer attribute
-1028	test/Spec.hs	-	xml reads a negative integer attribute
-1029	test/Spec.hs	-	xml rejects a non-numeric attribute
-1030	test/Spec.hs	-	zip records each member's local header offset
-1031	test/Spec.hs	-	zip member offsets are ascending
-1032	test/Spec.hs	-	zip extracts a stored member
-1033	test/Spec.hs	-	zip extracts a deflated member past a longer local extra field
-1034	test/Spec.hs	-	zip refuses an encrypted member
-1035	test/Spec.hs	-	zip refuses an unsupported compression method
-1036	test/Spec.hs	-	zip finds a member by name
-1037	test/Spec.hs	-	zip reports a missing member
-1038	test/Spec.hs	-	zip corrects member offsets past a self-extracting stub
-1039	test/Spec.hs	-	zip local header rejects a foreign signature
-1040	test/Spec.hs	-	zip local header rejects a truncated read
+1025	test/Spec.hs	archive	xml decodes a utf-8 BOM
+1026	test/Spec.hs	archive	xml decodes utf-16 by its BOM
+1027	test/Spec.hs	archive	xml reads an integer attribute
+1028	test/Spec.hs	archive	xml reads a negative integer attribute
+1029	test/Spec.hs	archive	xml rejects a non-numeric attribute
+1030	test/Spec.hs	archive	zip records each member's local header offset
+1031	test/Spec.hs	archive	zip member offsets are ascending
+1032	test/Spec.hs	archive	zip extracts a stored member
+1033	test/Spec.hs	archive	zip extracts a deflated member past a longer local extra field
+1034	test/Spec.hs	archive	zip refuses an encrypted member
+1035	test/Spec.hs	archive	zip refuses an unsupported compression method
+1036	test/Spec.hs	archive	zip finds a member by name
+1037	test/Spec.hs	archive	zip reports a missing member
+1038	test/Spec.hs	archive	zip corrects member offsets past a self-extracting stub
+1039	test/Spec.hs	archive	zip local header rejects a foreign signature
+1040	test/Spec.hs	archive	zip local header rejects a truncated read
 1041	test/Spec.hs	-	docx reads a paragraph
 1042	test/Spec.hs	-	docx joins a paragraph's runs
 1043	test/Spec.hs	-	docx drops empty paragraphs

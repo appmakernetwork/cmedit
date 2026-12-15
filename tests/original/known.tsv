@@ -66,6 +66,13 @@ id	reason	observed
 704	The synthetic scan has no entropy data. Rust rejects it before the scan count or work limit is reached.	expected Ok(()), saw Err("Invalid JPEG Huffman code")
 705	The synthetic scan has no entropy data. Rust rejects it before the scan count or work limit is reached.	expected Some("work limit"), saw Some("Invalid JPEG Huffman code")
 709	The Rust loader runs every recognized JPEG on a worker, even below 64 KiB.	expected true, saw false
+1006	The XML parser requires quoted attribute values.	expected ["+a b=x", "-a"], saw ["+a", "-a"]
+1007	The XML parser ignores attributes with no value.	expected ["+a hidden=", "-a"], saw ["+a", "-a"]
+1016	Closing characters of the internal DOCTYPE subset leak into the text.	expected "hi", saw "]>hi"
+1019	The malformed '< 4' sequence is consumed as a tag.	expected "3 < 4", saw "3 "
+1032	Rust rejects the reference's zero ZIP checksum for stored content.	expected Ok([102, 105, 114, 115, 116, 32, 109, 101, 109, 98, 101, 114]), saw Err("ZIP member checksum mismatch")
+1033	Rust rejects the reference's zero ZIP checksum after DEFLATE.	expected Ok([104, 101, 108, 108, 111, 32, 100, 101, 102, 108, 97, 116, 101, 32, 119, 111, 114, 108, 100, 44, 32, 104, 101, 108, 108, 111, 32, 100, 101, 102, 108, 97, 116, 101, 32, 119, 111, 114, 108, 100, 44, …, saw Err("ZIP member checksum mismatch")
+1038	After stub adjustment Rust still rejects the zero checksum.	expected Ok([102, 105, 114, 115, 116, 32, 109, 101, 109, 98, 101, 114]), saw Err("ZIP member checksum mismatch")
 1352	Synthetic pending entry for a populated cell. Rust inserts the answer after 999. The production reader excludes cached cells, as checked by 1348.	expected "10,20,30,30", saw "10,20,99930,30"
 2463	At terminal EOF the Rust driver ends the batch without flushing an unfinished bracketed paste.	expected [Paste("tail")], saw []
 2787	Table::build supplies one editable empty cell. The Haskell parser returns zero records before making a view.	expected [], saw [[""]]

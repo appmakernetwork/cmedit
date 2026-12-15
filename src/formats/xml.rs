@@ -17,7 +17,13 @@ pub fn entities(s: &str) -> Cow<'_, str> {
                 "gt" => '>',
                 "quot" => '"',
                 "apos" => '\'',
-                "nbsp" => ' ',
+                "nbsp" => '\u{a0}',
+                "mdash" => '—',
+                "ndash" => '–',
+                "lsquo" => '‘',
+                "rsquo" => '’',
+                "ldquo" => '“',
+                "rdquo" => '”',
                 _ if name.starts_with("#x") => {
                     char::from_u32(u32::from_str_radix(&name[2..], 16).ok()?)?
                 }
