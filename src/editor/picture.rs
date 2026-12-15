@@ -738,7 +738,12 @@ impl Editor {
             return vec![];
         }
         if !p.modified() {
-            self.status = "Nothing to save".into();
+            self.status = if p.written {
+                "No unsaved changes"
+            } else {
+                "Nothing to save"
+            }
+            .into();
             return self.resume();
         }
         let stamp = d.stamp;

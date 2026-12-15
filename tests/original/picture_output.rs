@@ -104,6 +104,10 @@ fn write(t: &mut Checks) {
     t.ok(5699, !e.doc().modified() && !e.picture_busy);
     t.ok(5700, pic(&e).written);
     t.ok(5701, e.status.contains("Saved anno.png"));
+    // The original PTY replace scenario distinguishes saving twice from
+    // saving a picture which has never been edited (assertion 5706).
+    assert!(e.update(Key::Ctrl('s')).is_empty());
+    assert_eq!(e.status, "No unsaved changes");
     drag(&mut e, (100, 20), (150, 60));
     let fx = e.update(Key::Ctrl('s'));
     t.ok(5702, out(&fx, &path) && e.dialog.is_none());

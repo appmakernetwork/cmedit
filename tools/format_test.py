@@ -431,7 +431,12 @@ class Formats(unittest.TestCase):
         chunks=re.findall(rb"\x1b_G(?:a=T,[^;]*)?m=\d;([A-Za-z0-9+/=]+)\x1b\\",s.received)
         self.assertEqual(base64.b64decode(b"".join(chunks)),src.tobytes())
         self.assertTrue(all(len(c)<=4096 for c in chunks))
-        s.send(b"\x1b[<0;2;16M\x1b[<0;2;16m")
+        # The image reader puts Edit first when a pixel protocol is active.
+        # Hit the visible view switch just as the interactive footer does.
+        footer = "".join(s.screen.grid[15])
+        self.assertIn("a ASCII", footer)
+        x = footer.index("a ASCII") + 1
+        s.send(f"\x1b[<0;{x};16M\x1b[<0;{x};16m".encode())
         self.assertTrue(s.wait_screen("IMAGE/ASCII",2))
         s.send(b"\x11")
         self.assertTrue(s.wait_exit(2))
