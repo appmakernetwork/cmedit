@@ -66,6 +66,15 @@ id	reason	observed
 704	The synthetic scan has no entropy data. Rust rejects it before the scan count or work limit is reached.	expected Ok(()), saw Err("Invalid JPEG Huffman code")
 705	The synthetic scan has no entropy data. Rust rejects it before the scan count or work limit is reached.	expected Some("work limit"), saw Some("Invalid JPEG Huffman code")
 709	The Rust loader runs every recognized JPEG on a worker, even below 64 KiB.	expected true, saw false
+856	The reference Flate stream ends with a dummy Adler checksum. The corrected copy decodes.	expected ["Compressed", "Compressed"], saw ["[No extractable text on this page]", "Compressed"]
+871	The text reader retains all PDF page slots after its decoded-byte budget runs out.	expected true, saw false
+872	The reader uses per-page placeholders and provides no document-level decoding warning.	expected true, saw false
+874	No document-level decoding warning on a repeated Contents array.	expected true, saw false
+876	The text reader retains page slots past the token limit instead of truncating the page list.	expected true, saw false
+887	Rust requires a correct Adler checksum inside ASCII85. The corrected copy decodes.	expected ["Filtered text, and par(en)s AB\\ <ok>", "Filtered text, and par(en)s AB\\ <ok>"], saw ["[No extractable text on this page]", "Filtered text, and par(en)s AB\\ <ok>"]
+889	The checksum-corrected PNG predictor fixture still ends in a short row that Rust rejects.	expected ["Filtered text, and par(en)s AB\\ <ok>", "Filtered text, and par(en)s AB\\ <ok>"], saw ["[No extractable text on this page]", "[No extractable text on this page]"]
+890	The predictor requests 100000 columns. Rust caps this field at 65536 even after correcting the checksum.	expected ["Filtered text, and par(en)s AB\\ <ok>", "Filtered text, and par(en)s AB\\ <ok>"], saw ["[No extractable text on this page]", "[No extractable text on this page]"]
+891	The checksum-corrected TIFF predictor fixture still ends in a short row that Rust rejects.	expected ["Filtered text, and par(en)s AB\\ <ok>", "Filtered text, and par(en)s AB\\ <ok>"], saw ["[No extractable text on this page]", "[No extractable text on this page]"]
 1006	The XML parser requires quoted attribute values.	expected ["+a b=x", "-a"], saw ["+a", "-a"]
 1007	The XML parser ignores attributes with no value.	expected ["+a hidden=", "-a"], saw ["+a", "-a"]
 1016	Closing characters of the internal DOCTYPE subset leak into the text.	expected "hi", saw "]>hi"

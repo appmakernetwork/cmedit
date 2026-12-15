@@ -1,7 +1,7 @@
 //! Objects are scanned in physical order. Later definitions win even when
 //! a previous version lives inside an object stream. Stream bytes always
 //! stay out of the tokeniser, and cross-reference offsets are not trusted.
-use super::{Lexer, MAX_FILE, MAX_PAGES, Result, find, number, objects, string_bytes};
+use super::{Lexer, MAX_FILE, MAX_PAGES, Result, number, objects, string_bytes};
 use crate::vector::{Matrix, Rect};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -262,7 +262,7 @@ impl Pdf {
         Self::open_checked(data, &|| false)
     }
     pub fn open_checked(data: Vec<u8>, stop: &dyn Fn() -> bool) -> Result<Self> {
-        if data.len() > MAX_FILE || find(&data[..data.len().min(1024)], b"%PDF-").is_none() {
+        if data.len() > MAX_FILE || !super::sniff(&data) {
             return Err("Not a supported PDF");
         }
         let raw = objects(&data, stop)?;

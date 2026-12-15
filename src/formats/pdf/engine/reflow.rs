@@ -8,9 +8,18 @@ use std::collections::BTreeMap;
 
 impl Pdf {
     pub(in crate::formats::pdf) fn reading(&self, stop: &dyn Fn() -> bool) -> Result<Vec<Section>> {
+        self.reading_within(stop, 128 * 1024 * 1024, usize::MAX)
+    }
+    pub(in crate::formats::pdf) fn reading_within(
+        &self,
+        stop: &dyn Fn() -> bool,
+        bytes: usize,
+        tokens: usize,
+    ) -> Result<Vec<Section>> {
         let mut e = Engine::new(self, &|_, _, _| None, stop);
         e.extracting = true;
-        e.streams = 128 * 1024 * 1024;
+        e.streams = bytes.min(128 * 1024 * 1024);
+        e.tokens = e.tokens.min(tokens);
         let mut left = 16 * 1024 * 1024usize;
         let mut work = 8_000_000usize;
         let mut parts = Vec::with_capacity(self.len());

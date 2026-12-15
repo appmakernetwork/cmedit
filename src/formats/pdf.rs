@@ -119,7 +119,7 @@ fn objects<'a>(bytes: &'a [u8], stop: &dyn Fn() -> bool) -> Result<BTreeMap<usiz
             return Err("PDF object limit");
         }
         if word == b"/Encrypt" {
-            return Err("Encrypted PDF is unsupported");
+            return Err("Cannot read an encrypted PDF");
         }
         if word != b"obj" || previous[0].is_none() || previous[1].is_none() {
             previous = [previous[1], number::<usize>(word)];
@@ -141,7 +141,7 @@ fn objects<'a>(bytes: &'a [u8], stop: &dyn Fn() -> bool) -> Result<BTreeMap<usiz
                 return Err("PDF object limit");
             }
             if tok == b"/Encrypt" {
-                return Err("Encrypted PDF is unsupported");
+                return Err("Cannot read an encrypted PDF");
             }
             if tok == b"stream" {
                 obj.dict = &bytes[start..lex.at - tok.len()];
@@ -238,6 +238,10 @@ fn string_bytes(token: &[u8]) -> Vec<u8> {
     out
 }
 
+pub(crate) fn sniff(bytes: &[u8]) -> bool {
+    find(&bytes[..bytes.len().min(1024)], b"%PDF-").is_some()
+}
+
 pub fn read(bytes: &[u8]) -> Result<Reader> {
     if bytes.len() > MAX_FILE {
         return Err("PDF exceeds 128 MiB");
@@ -251,3 +255,7 @@ pub fn read_owned(bytes: Vec<u8>, stop: &dyn Fn() -> bool) -> Result<Reader> {
     reader.pages = Some(file);
     Ok(reader)
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/pdf.rs"]
+pub(crate) mod original_pdf;

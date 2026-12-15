@@ -844,57 +844,57 @@ id	source	rust	assertion
 843	test/Spec.hs	rtf	rtf text release ends the selection drag
 844	test/Spec.hs	rtf	rtf scroll clamps at the top
 845	test/Spec.hs	rtf	rtf scroll clamps at the bottom
-846	test/Spec.hs	-	pdf sniffs its header
-847	test/Spec.hs	-	pdf sniffs a header after junk
-848	test/Spec.hs	-	pdf does not sniff plain text
-849	test/Spec.hs	-	pdf does not sniff a late header
-850	test/Spec.hs	-	pdf page count
-851	test/Spec.hs	-	pdf infers a space from the gap
-852	test/Spec.hs	-	pdf kerning does not become a space
-853	test/Spec.hs	-	pdf decodes WinAnsi
-854	test/Spec.hs	-	pdf reads bold and italic off the font name
-855	test/Spec.hs	-	pdf expands the fi ligature
-856	test/Spec.hs	-	pdf inflates a content stream
-857	test/Spec.hs	-	pdf decodes an ASCIIHex stream
-858	test/Spec.hs	-	pdf finds a catalog inside an object stream
-859	test/Spec.hs	-	pdf runs a form xobject
-860	test/Spec.hs	-	pdf reads a rotated page in order
-861	test/Spec.hs	-	pdf keeps a rotated page's lines apart
-862	test/Spec.hs	-	pdf reports an encrypted file
-863	test/Spec.hs	-	pdf survives "%PDF-1.4"
-864	test/Spec.hs	-	pdf survives "%PDF-1.4\n1 0 obj\n<< /Type"
-865	test/Spec.hs	-	pdf survives "%PDF-1.4\n1 0 obj\nstream\n"
-866	test/Spec.hs	-	pdf survives "%PDF-1.4\n<< >>\ntrailer"
-867	test/Spec.hs	-	pdf survives "%PDF-1.4\n0 0 obj\n("
-868	test/Spec.hs	-	pdf survives "%PDF-1.4\n1 0 obj\n[[[["
-869	test/Spec.hs	-	pdf pages sharing a stream all read under the real budget
-870	test/Spec.hs	-	and carry no note
-871	test/Spec.hs	-	pdf decoding is budgeted across the document, not per stream
-872	test/Spec.hs	-	and the note says the document was cut short
-873	test/Spec.hs	-	what was read before the budget ran out is unchanged
-874	test/Spec.hs	-	pdf a /Contents array of one stream is charged per entry
-875	test/Spec.hs	-	pdf an operator-heavy document reads whole under the real budget
-876	test/Spec.hs	-	pdf operators are budgeted across the document
-877	test/Spec.hs	-	pdf survives a flood of operands, and reads on
-878	test/Spec.hs	-	pdf a text-free form is charged once, however often it is drawn
-879	test/Spec.hs	-	pdf a form that does draw text draws it on every page
-880	test/Spec.hs	-	and under the real budget the document is the same
-881	test/Spec.hs	-	pdf a font's ToUnicode map is read once for the document
-882	test/Spec.hs	-	pdf an inline font shares it by the stream's number
-883	test/Spec.hs	-	pdf decodes an unfiltered stream with string escapes
-884	test/Spec.hs	-	pdf decodes an ASCII85 stream
-885	test/Spec.hs	-	pdf decodes a RunLength stream
-886	test/Spec.hs	-	pdf decodes an LZW stream
-887	test/Spec.hs	-	pdf decodes ASCII85 over Flate
-888	test/Spec.hs	-	pdf decodes RunLength over LZW
-889	test/Spec.hs	-	pdf decodes a PNG-predicted stream
-890	test/Spec.hs	-	pdf decodes a PNG-predicted stream wider than its data
-891	test/Spec.hs	-	pdf decodes a TIFF-predicted stream
-892	test/Spec.hs	-	pdf pads an odd hex string
-893	test/Spec.hs	-	pdf survives 200 000 nested arrays
-894	test/Spec.hs	-	pdf survives 200 000 nested dictionaries
-895	test/Spec.hs	-	pdf survives a megabyte string and no font
-896	test/Spec.hs	-	pdf survives a megabyte hex string
+846	test/Spec.hs	pdf	pdf sniffs its header
+847	test/Spec.hs	pdf	pdf sniffs a header after junk
+848	test/Spec.hs	pdf	pdf does not sniff plain text
+849	test/Spec.hs	pdf	pdf does not sniff a late header
+850	test/Spec.hs	pdf	pdf page count
+851	test/Spec.hs	pdf	pdf infers a space from the gap
+852	test/Spec.hs	pdf	pdf kerning does not become a space
+853	test/Spec.hs	pdf	pdf decodes WinAnsi
+854	test/Spec.hs	pdf	pdf reads bold and italic off the font name
+855	test/Spec.hs	pdf	pdf expands the fi ligature
+856	test/Spec.hs	pdf	pdf inflates a content stream
+857	test/Spec.hs	pdf	pdf decodes an ASCIIHex stream
+858	test/Spec.hs	pdf	pdf finds a catalog inside an object stream
+859	test/Spec.hs	pdf	pdf runs a form xobject
+860	test/Spec.hs	pdf	pdf reads a rotated page in order
+861	test/Spec.hs	pdf	pdf keeps a rotated page's lines apart
+862	test/Spec.hs	pdf	pdf reports an encrypted file
+863	test/Spec.hs	pdf	pdf survives "%PDF-1.4"
+864	test/Spec.hs	pdf	pdf survives "%PDF-1.4\n1 0 obj\n<< /Type"
+865	test/Spec.hs	pdf	pdf survives "%PDF-1.4\n1 0 obj\nstream\n"
+866	test/Spec.hs	pdf	pdf survives "%PDF-1.4\n<< >>\ntrailer"
+867	test/Spec.hs	pdf	pdf survives "%PDF-1.4\n0 0 obj\n("
+868	test/Spec.hs	pdf	pdf survives "%PDF-1.4\n1 0 obj\n[[[["
+869	test/Spec.hs	pdf	pdf pages sharing a stream all read under the real budget
+870	test/Spec.hs	pdf	and carry no note
+871	test/Spec.hs	pdf	pdf decoding is budgeted across the document, not per stream
+872	test/Spec.hs	pdf	and the note says the document was cut short
+873	test/Spec.hs	pdf	what was read before the budget ran out is unchanged
+874	test/Spec.hs	pdf	pdf a /Contents array of one stream is charged per entry
+875	test/Spec.hs	pdf	pdf an operator-heavy document reads whole under the real budget
+876	test/Spec.hs	pdf	pdf operators are budgeted across the document
+877	test/Spec.hs	pdf	pdf survives a flood of operands, and reads on
+878	test/Spec.hs	pdf	pdf a text-free form is charged once, however often it is drawn
+879	test/Spec.hs	pdf	pdf a form that does draw text draws it on every page
+880	test/Spec.hs	pdf	and under the real budget the document is the same
+881	test/Spec.hs	pdf	pdf a font's ToUnicode map is read once for the document
+882	test/Spec.hs	pdf	pdf an inline font shares it by the stream's number
+883	test/Spec.hs	pdf	pdf decodes an unfiltered stream with string escapes
+884	test/Spec.hs	pdf	pdf decodes an ASCII85 stream
+885	test/Spec.hs	pdf	pdf decodes a RunLength stream
+886	test/Spec.hs	pdf	pdf decodes an LZW stream
+887	test/Spec.hs	pdf	pdf decodes ASCII85 over Flate
+888	test/Spec.hs	pdf	pdf decodes RunLength over LZW
+889	test/Spec.hs	pdf	pdf decodes a PNG-predicted stream
+890	test/Spec.hs	pdf	pdf decodes a PNG-predicted stream wider than its data
+891	test/Spec.hs	pdf	pdf decodes a TIFF-predicted stream
+892	test/Spec.hs	pdf	pdf pads an odd hex string
+893	test/Spec.hs	pdf	pdf survives 200 000 nested arrays
+894	test/Spec.hs	pdf	pdf survives 200 000 nested dictionaries
+895	test/Spec.hs	pdf	pdf survives a megabyte string and no font
+896	test/Spec.hs	pdf	pdf survives a megabyte hex string
 897	test/Spec.hs	-	pdf counts every page
 898	test/Spec.hs	-	pdf layout fits width 20
 899	test/Spec.hs	-	pdf layout spans in range 20

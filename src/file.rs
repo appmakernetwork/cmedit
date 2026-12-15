@@ -475,7 +475,7 @@ fn container_reader(
             })
             .map_err(io::Error::other)?,
         )
-    } else if signature.windows(5).any(|s| s == b"%PDF-") {
+    } else if crate::formats::pdf::sniff(signature) {
         let mut bytes = vec![];
         if size > crate::formats::pdf::MAX_FILE as u64 {
             return Err(io::Error::other("PDF exceeds 128 MiB"));
