@@ -758,7 +758,6 @@ id	reason	observed
 8375	The raw event stream also yields text before and after the document element.	expected true, saw false
 8376	Truncated character prefixes are safe to parse but the raw stream does not balance unfinished elements.	expected 0, saw 261
 8377	No byte prefix throws. Partial UTF-8 is rejected by the member decoder and incomplete elements remain open in the event stream.	expected 0, saw 261
-8393	The page model advances one source line per row, not per cell paragraph.	expected 5, saw 3
 8400	Unknown drawings and VML are represented by silent placeholders without individual warnings.	expected ((true, true), (true, true)), saw ((true, false), (true, false))
 8651	The JPEG reader extracts EXIF orientation only. The decoder receives the entire file.	expected true, saw false
 8652	At the embedded size Rust decodes the main image instead of the camera preview.	expected ((40, 30), (160, 120), true), saw ((40, 30), (160, 120), false)
@@ -1056,28 +1055,22 @@ id	reason	observed
 10350	The table style contributes margins and borders but the conditional first-row bold and fill are missing.	expected ([true], [false], true, true, 2.5, 5.4), saw ([false], [false], false, true, 2.5, 5.4)
 10353	Nesting stops at eight tables. The text inside the discarded subtree is missing.	expected (8, true), saw (8, false)
 10355	Empty section-ending paragraphs are omitted and a trailing body section has no synthetic paragraph.	expected [(0, 2), (2, 2), (4, 1)], saw [(0, 2), (2, 1), (3, 0)]
-10362	Headers and footers inherit the parser's body line counter instead of a non-body sentinel.	expected true, saw false
 10363	An empty trailing section remains length zero. It has no paragraph repeating the last ordinal.	expected ([(0, 1), (1, 1)], [0, 0]), saw ([(0, 1), (1, 0)], [0])
 10364	The page parser refuses an empty body instead of returning one empty section.	expected Ok(([(0, 0)], [])), saw Err("No visible DOCX paragraphs")
 10373	The note reader includes the referenced separator (id 0) and omits the unreferenced note (id 2).	expected ([1, 2], [5, 6, 7]), saw ([0, 1], [5, 6, 7])
 10374	Dangling id 99 and separator id 0 are retained as body references.	expected [1], saw [1, 99, 0]
 10376	Endnote numbers are assigned per document. The custom mark consumes a number and the section restart at four is lost.	expected ([(6, 1, None), (7, 0, Some("*")), (5, 2, None), (5, 2, None), (6, 4, None)], [[(6, 1), (7, 0), (5, 2)], [(6, 4)]]), saw ([(6, 1, None), (7, 2, None), (5, 3, None), (5, 3, None), (6, 1, None)], [[(6, 1), (7, 2), (5, 3)], [(6, 1)]])
-10377	Footnote paragraphs retain a body line number, without the reference's non-body sentinel.	expected true, saw false
 10380	The object retains the correct anchor position, extent and distances. Tight wrapping becomes square and the model has no relative Z index.	expected (1, Some((true, "tight", true, 72.0, true, Center, 9.0, 144.0))), saw (1, Some((true, "square", true, 72.0, true, Center, 9.0, 144.0)))
 10383	The nested boxes exceed the XML reader's depth limit before the text-box depth cap can apply.	expected Ok([0]), saw Err("DOCX XML nesting or node limit")
 10384	The XML depth guard rejects the nested package before any text-box paragraphs are emitted.	expected Ok(true), saw Err("DOCX XML nesting or node limit")
 10387	The per-series point cap truncates point arrays. All 120 charts are placed, without a cumulative million-point cutoff or a note.	expected Ok(((49, 71), true)), saw Ok(((120, 0), false))
 10389	The diagram data relationship does not produce a SmartArt drawing. All 30 placements fall back to placeholders.	expected 30, saw 0
 10390	No SmartArt drawing is available to share across these placements.	expected true, saw false
-10391	The fallback text agrees, but Rust increments the body line number for each fallback paragraph instead of repeating the unselected choice's last ordinal.	expected (["a", "fb1", "fb2", "fb3", "b"], [0, 2, 2, 2, 3], 4), saw (["a", "fb1", "fb2", "fb3", "b"], [0, 1, 2, 3, 4], 5)
-10394	Reflow counts table rows instead of individual source paragraphs. The paragraph after the table maps to three instead of five.	expected ([0, 2, 5], 3, true), saw ([0, 2, 3], 3, true)
 10395	The tab stop and even headers agree. A final page break ends the paragraph on the same page despite splitPgBreakAndParaMark.	expected (18.0, true, true, Some(true), Some(14), true, false), saw (18.0, true, false, Some(true), Some(14), true, false)
 10396	The Chicago numbering format is read, but note numbering continues over a page break despite eachPage.	expected (["*", "*"], "chicago", "eachPage", "sectEnd"), saw (["*", "†"], "chicago", "eachPage", "sectEnd")
 10397	The page painter still fills the whole page white with a yellow document background enabled.	expected Some([255, 255, 0, 255]), saw Some([255, 255, 255, 255])
 10401	An empty package returns Invalid DOCX body instead of an empty model and a warning.	expected Ok((true, true, 1)), saw Err("Invalid DOCX body")
 10402	Malformed XML produces a parser error instead of a model with one empty section.	expected Ok(1), saw Err("Incomplete DOCX XML")
-10405	Four documents assign source lines to non-body text. The numbering-format document has an empty run. CMEDIT_ORIGINAL_VERBOSE=1 lists each fixture.	expected (0, 0, None), saw (5, 781101855, Some("prose_25p_mixed.docx {\"story ordinal\"}"))
-10406	Six table-bearing documents number rows instead of all cell paragraphs. The Rust reflow map is internally consistent but differs from the original index.	expected (0, 0, None), saw (6, 2867298565, Some("prose_12p_sans.docx count 90/130, reference subset false, reflow subset true"))
-10409	Eight hostile cases fail the reference model contract, including inferred grids, non-body lines and explicit rejection of excessive or malformed XML.	expected (0, 0, None), saw (8, 2533920277, Some("h_autofit_small_many.docx {\"table\"}"))
-10411	102 of 222 file mutations differ. Most are explicit body or XML errors. Others violate reference invariants for note/header links, non-body lines or runs.	expected (0, 0, None), saw (102, 4111350993, Some("fuzz_diag_ligatures__word_document_xml__bitflip.docx DOCX body could not be decoded"))
-10412	172 of 420 part mutations differ, mainly non-body line numbers in the footnotes document, missing note bodies and XML errors.	expected (0, 0, None), saw (172, 3417187599, Some("t1_numbering_multilevel.docx word/document.xml truncate 476 Incomplete DOCX XML"))
+10409	Six hostile cases remain. Two lack valid table grids, one has incomplete sections and three hit bounded XML or decoding errors.	expected (0, 0, None), saw (6, 2397981249, Some("h_autofit_small_many.docx {\"table\"}"))
+10411	94 of 222 file mutations differ. Rust rejects 90 malformed or unreadable files and retains four missing header or note links.	expected (0, 0, None), saw (94, 1567340928, Some("fuzz_diag_ligatures__word_document_xml__bitflip.docx DOCX body could not be decoded"))
+10412	47 of 420 part mutations differ. Rust rejects 24 incomplete or malformed XML parts and retains 23 missing note links.	expected (0, 0, None), saw (47, 1418808496, Some("t1_numbering_multilevel.docx word/document.xml truncate 476 Incomplete DOCX XML"))

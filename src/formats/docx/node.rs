@@ -126,6 +126,9 @@ pub struct Element<'a> {
     pub children: Vec<Self>,
     tag: Tag<'a>,
     supported: bool,
+    /// Body paragraph ordinal at entry, or MAX for a separate story.
+    pub origin: usize,
+    source: bool,
 }
 impl<'a> Element<'a> {
     pub fn attr(&self, k: &str) -> Cow<'a, str> {
@@ -187,6 +190,22 @@ impl<'a> Element<'a> {
             }
         }
     }
+    /// A row in the reading view corresponds to the first paragraph
+    /// that isn't covered by a vertical merge from an earlier row.
+    pub fn row_origin(&self) -> usize {
+        self.all("tc")
+            .filter(|cell| {
+                cell.child("tcPr")
+                    .and_then(|p| p.child("vMerge"))
+                    .is_none_or(|v| v.val() == "restart")
+            })
+            .find_map(|cell| {
+                cell.find("p")
+                    .map(|p| p.origin)
+                    .filter(|&n| n != usize::MAX)
+            })
+            .unwrap_or(self.origin)
+    }
     pub fn words(&self) -> String {
         let mut s = String::new();
         self.visit(&mut |e| {
@@ -200,23 +219,16 @@ impl<'a> Element<'a> {
 }
 
 pub fn tree(s: &str) -> Option<Element<'_>> {
-    parse(s, &|| false, None).ok()
+    parse_with(s, &|| false, None, 160_000, supports).ok()
 }
 pub fn body<'a>(
     s: &'a str,
     stop: &dyn Fn() -> bool,
     mut block: impl FnMut(Element<'a>) -> Result<()>,
-) -> Result<()> {
-    parse(s, stop, Some(&mut block)).map(|_| ())
+) -> Result<usize> {
+    scoped(s, stop, Some(&mut block), 160_000, supports, false).map(|(_, count)| count)
 }
 type Sink<'a, 's> = &'s mut dyn FnMut(Element<'a>) -> Result<()>;
-fn parse<'a>(
-    s: &'a str,
-    stop: &dyn Fn() -> bool,
-    block: Option<Sink<'a, '_>>,
-) -> Result<Element<'a>> {
-    parse_with(s, stop, block, 160_000, supports)
-}
 pub(super) fn reflow_body<'a>(
     s: &'a str,
     stop: &dyn Fn() -> bool,
@@ -231,7 +243,7 @@ fn parse_with<'a>(
     max_nodes: usize,
     accept: impl Fn(Ns) -> bool,
 ) -> Result<Element<'a>> {
-    scoped(s, stop, block, max_nodes, accept, false)
+    scoped(s, stop, block, max_nodes, accept, false).map(|(root, _)| root)
 }
 fn scoped<'a>(
     s: &'a str,
@@ -240,7 +252,8 @@ fn scoped<'a>(
     max_nodes: usize,
     accept: impl Fn(Ns) -> bool,
     reflow: bool,
-) -> Result<Element<'a>> {
+) -> Result<(Element<'a>, usize)> {
+    let mut paragraphs = 0usize;
     let mut stack: Vec<(Element<'a>, usize, bool)> = vec![];
     let mut scopes = vec![];
     let mut has_body = false;
@@ -300,8 +313,46 @@ fn scoped<'a>(
                                 "sdt" | "sdtContent" | "customXml" | "ins" | "moveTo"
                             ));
                 has_body |= ns == Ns::Word && name == "body";
+                // Number the source stream *before* choosing a markup branch.
+                // All choices consume ordinals. A selected fallback repeats
+                // the preceding ordinal. Auxiliary stories have no body origin.
+                let parent = stack.last().map(|(e, _, _)| e);
+                let separate = ns == Ns::Word
+                    && matches!(
+                        name,
+                        "drawing"
+                            | "pict"
+                            | "object"
+                            | "txbxContent"
+                            | "del"
+                            | "moveFrom"
+                            | "sectPr"
+                            | "background"
+                            | "sdtPr"
+                            | "sdtEndPr"
+                            | "rPrChange"
+                            | "pPrChange"
+                            | "framePr"
+                    );
+                let source = (block.is_some() && ns == Ns::Word && name == "body"
+                    || parent.is_some_and(|p| p.source))
+                    && !separate
+                    && !(ns == Ns::Markup && name == "Fallback");
+                let origin = if source {
+                    let n = paragraphs;
+                    if ns == Ns::Word && name == "p" {
+                        paragraphs += 1;
+                    }
+                    n
+                } else if !separate && parent.is_some_and(|p| p.origin != usize::MAX) {
+                    paragraphs.saturating_sub(1)
+                } else {
+                    usize::MAX
+                };
                 stack.push((
                     Element {
+                        source,
+                        origin,
                         ns,
                         name,
                         text: Cow::Borrowed(""),
@@ -350,7 +401,7 @@ fn scoped<'a>(
                 } else if block.is_some() && !has_body {
                     return Err("DOCX has no document body");
                 } else {
-                    return Ok(e);
+                    return Ok((e, paragraphs));
                 }
             }
             Event::Text(s) => {

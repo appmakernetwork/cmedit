@@ -13,7 +13,6 @@ struct Word {
     par: Paragraph,
     bullet: bool,
     heading: bool,
-    line: usize,
     start: usize,
 }
 
@@ -23,7 +22,6 @@ impl Word {
         self.par = Paragraph::default();
         self.heading = false;
         self.bullet = false;
-        self.start = self.line;
     }
     fn page(&mut self, table: bool) {
         self.close();
@@ -89,6 +87,7 @@ impl Word {
                 "p" => {
                     if !table {
                         self.close();
+                        self.start = e.origin;
                         self.par.space_after = true;
                     }
                     if let Some(p) = e.child("pPr") {
@@ -102,6 +101,7 @@ impl Word {
                 }
                 "tr" => {
                     self.close();
+                    self.start = e.row_origin();
                     let mut cells = 0;
                     for child in &e.children {
                         if child.ns == Ns::Word && child.name == "tc" {
@@ -113,8 +113,6 @@ impl Word {
                         self.walk(child, true, run);
                     }
                     self.close();
-                    self.line += 1;
-                    self.start = self.line;
                     return;
                 }
                 "r" => {
@@ -145,9 +143,6 @@ impl Word {
                 "br" if e.attr("type") == "page" => self.page(table),
                 "br" | "cr" => {
                     self.put("\n", run);
-                    if e.attr("type") != "column" {
-                        self.line += 1;
-                    }
                 }
                 "noBreakHyphen" => self.put("‑", run),
                 "sym" => self.put("•", run),
@@ -162,8 +157,6 @@ impl Word {
         }
         if e.ns == Ns::Word && e.name == "p" && !table {
             self.close();
-            self.line += 1;
-            self.start = self.line;
         }
     }
 }
@@ -180,6 +173,19 @@ pub(in crate::formats) fn read(text: &str, stop: &dyn Fn() -> bool) -> Result<Se
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn breaks_share_an_origin_and_merged_cells_still_consume_ordinals() {
+        let doc = "<w:document><w:body><w:p><w:r><w:t>a</w:t><w:br/><w:t>b</w:t></w:r></w:p>
+                   <w:tbl><w:tr><w:tc><w:tcPr><w:vMerge w:val='restart'/></w:tcPr><w:p><w:r><w:t>first</w:t></w:r></w:p></w:tc></w:tr>
+                   <w:tr><w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc>
+                   <w:tc><w:p><w:r><w:t>other</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+                   <w:p><w:r><w:t>end</w:t></w:r></w:p></w:body></w:document>";
+        let layout = read(doc, &|| false).unwrap().formatted.unwrap();
+        let lines: Vec<_> = (0..layout.paragraphs().len())
+            .map(|i| layout.origin(i))
+            .collect();
+        assert_eq!(lines, [0, 0, 1, 3, 4]);
+    }
     #[test]
     fn shorthand_applies_to_reflow_only_and_honours_inner_namespaces() {
         let doc = "<w:document xmlns:w='office'><w:body><w:p><w:r><w:t>read</w:t>\

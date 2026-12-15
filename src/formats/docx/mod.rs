@@ -212,6 +212,14 @@ impl Book {
                 return Err("Cancelled");
             }
             let (mut page, done) = flow.page(pages.len())?;
+            // An endnote-only page has no body paragraph of its own.
+            // Keep published anchors monotonic for page_for's binary search.
+            let previous = pages.last().map_or(0, |p| p.line);
+            page.line = if page.line == usize::MAX {
+                previous
+            } else {
+                page.line.max(previous)
+            };
             page.finish();
             work.remaining = work
                 .remaining

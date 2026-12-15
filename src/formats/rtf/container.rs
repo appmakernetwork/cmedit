@@ -70,7 +70,8 @@ impl Content {
                 ..p
             });
             if let Some(n) = origin {
-                self.origins.push((n + i) as u32);
+                // Manual line breaks do not introduce new source paragraphs.
+                self.origins.push(n as u32);
             }
         }
         self.out.push('\n', Emphasis::default());

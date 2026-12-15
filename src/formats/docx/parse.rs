@@ -56,7 +56,6 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
             .as_ref()
             .and_then(|e| e.flag("gutterAtTop"))
             .unwrap_or(false),
-        line: 0,
         spent: 0,
         stop,
         field: vec![],
@@ -95,10 +94,10 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
     }
     let default_font = cx.sheet.font(cx.sheet.base.run.clone());
     cx.model.note_separator = default_font.metrics().into_iter().sum();
-    node::body(body, stop, |e| cx.body(&e))?;
+    let _body_lines = node::body(body, stop, |e| cx.body(&e))?;
     #[cfg(test)]
     {
-        cx.model.trace.body_lines = cx.line;
+        cx.model.trace.body_lines = _body_lines;
     }
     if cx.model.sections.is_empty() || cx.section_start < cx.model.blocks.len() {
         cx.section(None)
@@ -182,7 +181,6 @@ struct Parser<'a> {
     list: Numbers<'a>,
     model: Model,
     gutter_top: bool,
-    line: usize,
     spent: usize,
     stop: &'a dyn Fn() -> bool,
     field: Vec<FieldState>,
@@ -257,7 +255,6 @@ impl Parser<'_> {
                 {
                     self.model.blocks.push(Block::Para(Box::new(p)));
                 }
-                self.line += 1;
                 if let Some(s) = section {
                     self.section(Some(s))
                 }
@@ -382,10 +379,12 @@ impl Parser<'_> {
             }
             self.charge(label.len() + 192)?;
             let font = self.sheet.font(font);
-            runs.push(Run {
-                font: font.clone(),
-                content: Inline::Text(label.into()),
-            });
+            if !label.is_empty() {
+                runs.push(Run {
+                    font: font.clone(),
+                    content: Inline::Text(label.into()),
+                });
+            }
             if suffix == Some('\t') {
                 runs.push(Run {
                     font,
@@ -400,7 +399,7 @@ impl Parser<'_> {
             style,
             mark,
             runs,
-            line: self.line,
+            line: e.origin,
         };
         for c in &e.children {
             self.inline(c, &mut p, None, 0)?
@@ -550,9 +549,6 @@ impl Parser<'_> {
                     _ => Break::Line,
                 };
                 push(p, Inline::Break(kind), &font);
-                if kind == Break::Line {
-                    self.line += 1
-                }
             }
             (Ns::Word, "softHyphen" | "noBreakHyphen") => push(
                 p,
@@ -644,7 +640,7 @@ impl Parser<'_> {
                         self.model.warn(note)
                     }) {
                         let mut story = vec![];
-                        let save = (self.line, std::mem::take(&mut self.field));
+                        let save = std::mem::take(&mut self.field);
                         self.children(frame.body, &mut story, 0)?;
                         #[cfg(test)]
                         self.model
@@ -662,7 +658,7 @@ impl Parser<'_> {
                                 Block::Para(p) => Some(p.mark.fmt.color),
                                 _ => None,
                             }));
-                        (self.line, self.field) = save;
+                        self.field = save;
                         let area = lines::Area {
                             width: frame.rect.w,
                             rules: self.model.rules,
@@ -791,7 +787,7 @@ impl Parser<'_> {
                 cant_split: pr.and_then(|p| p.flag("cantSplit")).unwrap_or(false),
                 height: h.and_then(|x| x.pt("val")).unwrap_or(0.).max(0.),
                 exact: h.is_some_and(|v| v.attr("hRule") == "exact"),
-                line: self.line,
+                line: tr.row_origin(),
             };
             let mut col = pr
                 .and_then(|p| p.num("gridBefore"))
@@ -873,7 +869,6 @@ impl Parser<'_> {
                 col += span;
             }
             table.rows.push(row);
-            self.line += 1
         }
         Ok(table)
     }
