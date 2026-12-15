@@ -483,12 +483,12 @@ id	source	rust	assertion
 482	test/Spec.hs	inflate_windows	inflateIntoSegsW: every window size decodes as the contiguous stream
 483	test/Spec.hs	inflate_windows	resumable windowed inflateStep matches inflateInto across step sizes, splits, truncations and corruptions
 484	test/Spec.hs	inflate_windows	fixed 60k literals decode through 4 KB windows
-485	test/Spec.hs	-	streamPng matches the whole-file decode: rgb
-486	test/Spec.hs	-	streamPng matches the whole-file decode: palette, IDATs split, tEXt between
-487	test/Spec.hs	-	streamPng matches the whole-file decode: truncated mid-IDAT
-488	test/Spec.hs	-	streamPng falls back when PLTE follows the image data
-489	test/Spec.hs	-	the whole-file read decodes a late PLTE (the case the fallback keeps)
-490	test/Spec.hs	-	streamPng falls back when no IHDR precedes the image data
+485	test/Spec.hs	stream_png	streamPng matches the whole-file decode: rgb
+486	test/Spec.hs	stream_png	streamPng matches the whole-file decode: palette, IDATs split, tEXt between
+487	test/Spec.hs	stream_png	streamPng matches the whole-file decode: truncated mid-IDAT
+488	test/Spec.hs	stream_png	streamPng falls back when PLTE follows the image data
+489	test/Spec.hs	stream_png	the whole-file read decodes a late PLTE (the case the fallback keeps)
+490	test/Spec.hs	stream_png	streamPng falls back when no IHDR precedes the image data
 491	test/Spec.hs	discovery	font discovery: the first providerFiles runs the walk
 492	test/Spec.hs	discovery	font discovery: killing the claimer does not stop the walk
 493	test/Spec.hs	discovery	font discovery: the delayed thread runs the walk when nobody asks

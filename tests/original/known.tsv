@@ -64,6 +64,9 @@ id	reason	observed
 473	Rust returns only the decoded bytes. Haskell zero-pads its fixed-size buffer.	expected Ok((13507, None)), saw Ok((13500, None))
 475	Rust rejects output over the limit. Haskell stops at the requested length.	expected Ok((0, None)), saw Err("DEFLATE output limit exceeded")
 479	Rust returns an error on a truncated stream. The reference accepts the partial or padded result.	expected Ok((64, None)), saw Err("Truncated stored block")
+488	Rust commits to the streaming reader and rejects a missing palette. The original unchecked PNG also has an invalid CRC.	expected [None, None], saw [Some(Err("Bad PNG checksum")), Some(Err("PNG palette image without PLTE"))]
+489	Whole-file PNG validation requires valid checksums and PLTE before image data.	expected true, saw false
+490	The PNG reader reports a missing first header directly. It does not retry with the whole file.	expected [None, None], saw [Some(Err("Missing PNG header")), Some(Err("Missing PNG header"))]
 493	Font discovery is lazy. The idle editor with its built-in font starts no delayed directory scan.	expected true, saw false
 514	Loading an image transfers focus away from the explorer.	expected true, saw false
 524	Kitty animation ignores an explicit zoom crop on the two-frame image.	expected true, saw false

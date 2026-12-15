@@ -388,9 +388,14 @@ fn open_for(
             return Err(io::Error::other("Image exceeds encoded size limit"));
         }
         let cancelled = || stop.is_some_and(crate::jobs::Cancellation::stopped);
-        if signature.starts_with(image::png::MAGIC) && m.len() >= 8 * 1024 * 1024 {
-            let raster = png::read(Checked(&mut input, stop).take(limit), &cancelled)
-                .map_err(io::Error::other)?;
+        if let Some(raster) = png::try_stream(
+            signature,
+            m.len(),
+            8 * 1024 * 1024,
+            Checked(&mut input, stop).take(limit),
+            &cancelled,
+        ) {
+            let raster = raster.map_err(io::Error::other)?;
             let mut d = Document::default();
             d.load_frames(vec![(raster, 0)]);
             d.readonly = true;
@@ -620,3 +625,7 @@ mod tests {
         fs::remove_dir_all(path).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/original/stream_png.rs"]
+pub(crate) mod original_stream_png;

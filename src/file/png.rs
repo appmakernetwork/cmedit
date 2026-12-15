@@ -80,7 +80,17 @@ impl<R: Read> Input<'_, R> {
         }
     }
 }
-pub(super) fn read<R: Read + Send>(source: R, stop: &(dyn Fn() -> bool + Sync)) -> Result<Image> {
+/// None leaves the file untouched for the ordinary in-memory loader.
+pub(super) fn try_stream<R: Read + Send>(
+    signature: &[u8],
+    size: u64,
+    min_size: u64,
+    source: R,
+    stop: &(dyn Fn() -> bool + Sync),
+) -> Option<Result<Image>> {
+    (signature.starts_with(png::MAGIC) && size >= min_size).then(|| read(source, stop))
+}
+fn read<R: Read + Send>(source: R, stop: &(dyn Fn() -> bool + Sync)) -> Result<Image> {
     let mut stream = Input {
         file: BufReader::new(source),
         stop,
