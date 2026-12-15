@@ -3322,7 +3322,7 @@ id	source	rust	assertion
 3321	test/Spec.hs	photo	opening another file parks the picture in the zipper
 3322	test/Spec.hs	photo	and showing it again asks for the finer decode again
 3323	test/Spec.hs	photo	an unreduced picture parks unchanged
-3324	test/Spec.hs	-	recovering a journal parks the refined picture it makes inactive
+3324	test/Spec.hs	journal	recovering a journal parks the refined picture it makes inactive
 3325	test/Spec.hs	photo	a 6000x4753 picture decoded at 1/1 survives parking unchanged
 3326	test/Spec.hs	photo	a refinement want names the opening mtime
 3327	test/Spec.hs	photo	a picture from a stream never wants a finer decode, however zoomed
@@ -3887,122 +3887,122 @@ id	source	rust	assertion
 3886	test/Spec.hs	doc_search	landing clears the pending jump
 3887	test/Spec.hs	doc_search	landing selects the term in that paragraph
 3888	test/Spec.hs	doc_search	landing selects the match in the named unit
-3889	test/Spec.hs	-	journal round-trip: plain
-3890	test/Spec.hs	-	journal round-trip: crlf + BOM + no final newline
-3891	test/Spec.hs	-	journal round-trip: untitled buffer
-3892	test/Spec.hs	-	journal round-trip: read-only document
-3893	test/Spec.hs	-	journal round-trip: named file that does not exist yet
-3894	test/Spec.hs	-	journal round-trip: empty buffer
-3895	test/Spec.hs	-	journal round-trip: buffer ending in a blank line
-3896	test/Spec.hs	-	journal round-trip: buffer of only blank lines
-3897	test/Spec.hs	-	journal round-trip: CR embedded in a line
-3898	test/Spec.hs	-	journal round-trip: very long line
-3899	test/Spec.hs	-	journal round-trip: non-ASCII text
-3900	test/Spec.hs	-	journal round-trip: path containing a newline and quotes
-3901	test/Spec.hs	-	journal starts with its version line
-3902	test/Spec.hs	-	journal mtime survives exactly
-3903	test/Spec.hs	-	picosecond timestamp round-trips
-3904	test/Spec.hs	-	a journal with a NUL in the body is rejected
-3905	test/Spec.hs	-	an unknown journal version is rejected
-3906	test/Spec.hs	-	a file that is not a journal is rejected
-3907	test/Spec.hs	-	a journal with no separator is rejected
-3908	test/Spec.hs	-	unknown header keys are ignored
-3909	test/Spec.hs	-	known keys still read
-3910	test/Spec.hs	-	absent keys default
-3911	test/Spec.hs	-	absent path means untitled
-3912	test/Spec.hs	-	malformed UTF-8 in the body becomes replacement chars
-3913	test/Spec.hs	-	journal buffer round-trip ""
-3914	test/Spec.hs	-	journal buffer round-trip "a"
-3915	test/Spec.hs	-	journal buffer round-trip "a\n"
-3916	test/Spec.hs	-	journal buffer round-trip "a\n\n"
-3917	test/Spec.hs	-	journal buffer round-trip "a\nb"
-3918	test/Spec.hs	-	journal buffer round-trip "\n"
-3919	test/Spec.hs	-	journal name for the same path is stable
-3920	test/Spec.hs	-	journal names differ per path
-3921	test/Spec.hs	-	journal name ends in the journal extension
-3922	test/Spec.hs	-	journal name keeps a readable basename
-3923	test/Spec.hs	-	journal name sanitises the basename
-3924	test/Spec.hs	-	untitled journals are numbered
-3925	test/Spec.hs	-	an unrelated cache file is not a journal
-3926	test/Spec.hs	-	classifyJournal: untitled buffer
-3927	test/Spec.hs	-	classifyJournal: untitled, nothing on disk
-3928	test/Spec.hs	-	classifyJournal: baseline matches
-3929	test/Spec.hs	-	classifyJournal: file changed on disk
-3930	test/Spec.hs	-	classifyJournal: file is gone
-3931	test/Spec.hs	-	classifyJournal: never created, still absent
-3932	test/Spec.hs	-	classifyJournal: never created, appeared since
-3933	test/Spec.hs	-	recovery may write back a writable named file
-3934	test/Spec.hs	-	recovery must not write back a read-only file
-3935	test/Spec.hs	-	recovery must not write back an untitled buffer
-3936	test/Spec.hs	-	a clean recovery carries no caveat
-3937	test/Spec.hs	-	a changed or missing file is flagged
+3889	test/Spec.hs	journal	journal round-trip: plain
+3890	test/Spec.hs	journal	journal round-trip: crlf + BOM + no final newline
+3891	test/Spec.hs	journal	journal round-trip: untitled buffer
+3892	test/Spec.hs	journal	journal round-trip: read-only document
+3893	test/Spec.hs	journal	journal round-trip: named file that does not exist yet
+3894	test/Spec.hs	journal	journal round-trip: empty buffer
+3895	test/Spec.hs	journal	journal round-trip: buffer ending in a blank line
+3896	test/Spec.hs	journal	journal round-trip: buffer of only blank lines
+3897	test/Spec.hs	journal	journal round-trip: CR embedded in a line
+3898	test/Spec.hs	journal	journal round-trip: very long line
+3899	test/Spec.hs	journal	journal round-trip: non-ASCII text
+3900	test/Spec.hs	journal	journal round-trip: path containing a newline and quotes
+3901	test/Spec.hs	journal	journal starts with its version line
+3902	test/Spec.hs	journal	journal mtime survives exactly
+3903	test/Spec.hs	journal	picosecond timestamp round-trips
+3904	test/Spec.hs	journal	a journal with a NUL in the body is rejected
+3905	test/Spec.hs	journal	an unknown journal version is rejected
+3906	test/Spec.hs	journal	a file that is not a journal is rejected
+3907	test/Spec.hs	journal	a journal with no separator is rejected
+3908	test/Spec.hs	journal	unknown header keys are ignored
+3909	test/Spec.hs	journal	known keys still read
+3910	test/Spec.hs	journal	absent keys default
+3911	test/Spec.hs	journal	absent path means untitled
+3912	test/Spec.hs	journal	malformed UTF-8 in the body becomes replacement chars
+3913	test/Spec.hs	journal	journal buffer round-trip ""
+3914	test/Spec.hs	journal	journal buffer round-trip "a"
+3915	test/Spec.hs	journal	journal buffer round-trip "a\n"
+3916	test/Spec.hs	journal	journal buffer round-trip "a\n\n"
+3917	test/Spec.hs	journal	journal buffer round-trip "a\nb"
+3918	test/Spec.hs	journal	journal buffer round-trip "\n"
+3919	test/Spec.hs	journal	journal name for the same path is stable
+3920	test/Spec.hs	journal	journal names differ per path
+3921	test/Spec.hs	journal	journal name ends in the journal extension
+3922	test/Spec.hs	journal	journal name keeps a readable basename
+3923	test/Spec.hs	journal	journal name sanitises the basename
+3924	test/Spec.hs	journal	untitled journals are numbered
+3925	test/Spec.hs	journal	an unrelated cache file is not a journal
+3926	test/Spec.hs	journal	classifyJournal: untitled buffer
+3927	test/Spec.hs	journal	classifyJournal: untitled, nothing on disk
+3928	test/Spec.hs	journal	classifyJournal: baseline matches
+3929	test/Spec.hs	journal	classifyJournal: file changed on disk
+3930	test/Spec.hs	journal	classifyJournal: file is gone
+3931	test/Spec.hs	journal	classifyJournal: never created, still absent
+3932	test/Spec.hs	journal	classifyJournal: never created, appeared since
+3933	test/Spec.hs	journal	recovery may write back a writable named file
+3934	test/Spec.hs	journal	recovery must not write back a read-only file
+3935	test/Spec.hs	journal	recovery must not write back an untitled buffer
+3936	test/Spec.hs	journal	a clean recovery carries no caveat
+3937	test/Spec.hs	journal	a changed or missing file is flagged
 3938	test/Spec.hs	-	untitled journal names round-trip their index
 3939	test/Spec.hs	-	a titled journal name has no untitled index
 3940	test/Spec.hs	-	a non-journal name has no untitled index
-3941	test/Spec.hs	-	an unmodified document is not journalled
-3942	test/Spec.hs	-	an edited document is journalled
-3943	test/Spec.hs	-	journalling off writes nothing
-3944	test/Spec.hs	-	journalling off drops the existing journals
-3945	test/Spec.hs	-	a written journal is not written again
-3946	test/Spec.hs	-	a further edit makes it stale again
-3947	test/Spec.hs	-	editing one file does not restale another's journal
-3948	test/Spec.hs	-	a CSV table edit is journalled
-3949	test/Spec.hs	-	a journalled CSV holds the table, not the stale line buffer
-3950	test/Spec.hs	-	an image document is never journalled
-3951	test/Spec.hs	-	the manual is never journalled
-3952	test/Spec.hs	-	a read-only ZIP listing is not journalled
-3953	test/Spec.hs	-	a modified document is a live journal key
-3954	test/Spec.hs	-	saving drops the journal key
-3955	test/Spec.hs	-	closing drops the journal key
-3956	test/Spec.hs	-	Save All drops every journal key
-3957	test/Spec.hs	-	undoing back to unmodified drops the journal key
-3958	test/Spec.hs	-	two untitled buffers get distinct journal names
-3959	test/Spec.hs	-	a kept untitled journal cannot be renumbered over
-3960	test/Spec.hs	-	journalDelayUs: the floor is the shipped 2 s debounce
-3961	test/Spec.hs	-	journalDelayUs: an ordinary file is untouched by any of this
-3962	test/Spec.hs	-	journalDelayUs: monotonic in the bytes to write
-3963	test/Spec.hs	-	journalDelayUs: never below the floor, never above the ceiling
-3964	test/Spec.hs	-	journalDelayUs: an absurd size still lands on the ceiling
-3965	test/Spec.hs	-	journalDelayUs: a 40 MB buffer lands at ~20 s
-3966	test/Spec.hs	-	journalDelayUs: traffic stays within the budget until the ceiling
-3967	test/Spec.hs	-	journalDelayUs: at the ceiling a 100 MB buffer still costs < 4 MB/s
-3968	test/Spec.hs	-	journalPendingBytes: nothing modified, nothing pending
-3969	test/Spec.hs	-	journalPendingBytes: an edited buffer is measured, cheaply
-3970	test/Spec.hs	-	journalPendingBytes: a 1 MB buffer still journals on the 2 s floor
-3971	test/Spec.hs	-	journalPendingBytes: journalling off means no pending bytes
-3972	test/Spec.hs	-	journalPendingBytes: sums the documents a pass would write
-3973	test/Spec.hs	-	journalsWritten: an edit during the write leaves the journal stale
-3974	test/Spec.hs	-	journalsWritten: recording the current version settles it
-3975	test/Spec.hs	-	journalsWritten: a key nobody wrote is left alone
-3976	test/Spec.hs	-	found journals open the recovery prompt
-3977	test/Spec.hs	-	the prompt offers Recover / Discard / Keep for later
-3978	test/Spec.hs	-	the prompt names the affected file and its caveat
-3979	test/Spec.hs	-	a recovered document holds the journalled text
-3980	test/Spec.hs	-	a recovered document is modified
-3981	test/Spec.hs	-	a recovered document restores its path
-3982	test/Spec.hs	-	a recovered document restores its line ending
-3983	test/Spec.hs	-	a recovered document restores its BOM
-3984	test/Spec.hs	-	a recovered document restores its final-newline setting
-3985	test/Spec.hs	-	a recovered document restores the cursor
-3986	test/Spec.hs	-	a recovered document keeps the journal's disk baseline
-3987	test/Spec.hs	-	a recovered file that changed on disk says so
-3988	test/Spec.hs	-	recovery closes the prompt and empties the offer
-3989	test/Spec.hs	-	a recovered document adopts its journal's key
-3990	test/Spec.hs	-	a recovered document does not immediately rewrite its journal
-3991	test/Spec.hs	-	editing a recovered document restales its own journal
-3992	test/Spec.hs	-	an untitled journal recovers as an untitled buffer
-3993	test/Spec.hs	-	an untitled recovery keeps its journal number
-3994	test/Spec.hs	-	recovering an already-open file does not open it twice
-3995	test/Spec.hs	-	recovering an already-open file applies the journal
-3996	test/Spec.hs	-	a read-only recovery is still offered but not writable
-3997	test/Spec.hs	-	a recovered .csv opens in the table view
-3998	test/Spec.hs	-	a recovered table is modified
-3999	test/Spec.hs	-	a recovered table's grid is itself modified
-4000	test/Spec.hs	-	a recovered table stays modified across a no-op undo
-4001	test/Spec.hs	-	a recovered table keeps its journal across a no-op undo
-4002	test/Spec.hs	-	a recovered table stays modified after editing and undoing
-4003	test/Spec.hs	-	a recovered table keeps its journal after editing and undoing
-4004	test/Spec.hs	-	saving a recovered table clears the flag normally
+3941	test/Spec.hs	journal	an unmodified document is not journalled
+3942	test/Spec.hs	journal	an edited document is journalled
+3943	test/Spec.hs	journal	journalling off writes nothing
+3944	test/Spec.hs	journal	journalling off drops the existing journals
+3945	test/Spec.hs	journal	a written journal is not written again
+3946	test/Spec.hs	journal	a further edit makes it stale again
+3947	test/Spec.hs	journal	editing one file does not restale another's journal
+3948	test/Spec.hs	journal	a CSV table edit is journalled
+3949	test/Spec.hs	journal	a journalled CSV holds the table, not the stale line buffer
+3950	test/Spec.hs	journal	an image document is never journalled
+3951	test/Spec.hs	journal	the manual is never journalled
+3952	test/Spec.hs	journal	a read-only ZIP listing is not journalled
+3953	test/Spec.hs	journal	a modified document is a live journal key
+3954	test/Spec.hs	journal	saving drops the journal key
+3955	test/Spec.hs	journal	closing drops the journal key
+3956	test/Spec.hs	journal	Save All drops every journal key
+3957	test/Spec.hs	journal	undoing back to unmodified drops the journal key
+3958	test/Spec.hs	journal	two untitled buffers get distinct journal names
+3959	test/Spec.hs	journal	a kept untitled journal cannot be renumbered over
+3960	test/Spec.hs	journal	journalDelayUs: the floor is the shipped 2 s debounce
+3961	test/Spec.hs	journal	journalDelayUs: an ordinary file is untouched by any of this
+3962	test/Spec.hs	journal	journalDelayUs: monotonic in the bytes to write
+3963	test/Spec.hs	journal	journalDelayUs: never below the floor, never above the ceiling
+3964	test/Spec.hs	journal	journalDelayUs: an absurd size still lands on the ceiling
+3965	test/Spec.hs	journal	journalDelayUs: a 40 MB buffer lands at ~20 s
+3966	test/Spec.hs	journal	journalDelayUs: traffic stays within the budget until the ceiling
+3967	test/Spec.hs	journal	journalDelayUs: at the ceiling a 100 MB buffer still costs < 4 MB/s
+3968	test/Spec.hs	journal	journalPendingBytes: nothing modified, nothing pending
+3969	test/Spec.hs	journal	journalPendingBytes: an edited buffer is measured, cheaply
+3970	test/Spec.hs	journal	journalPendingBytes: a 1 MB buffer still journals on the 2 s floor
+3971	test/Spec.hs	journal	journalPendingBytes: journalling off means no pending bytes
+3972	test/Spec.hs	journal	journalPendingBytes: sums the documents a pass would write
+3973	test/Spec.hs	journal	journalsWritten: an edit during the write leaves the journal stale
+3974	test/Spec.hs	journal	journalsWritten: recording the current version settles it
+3975	test/Spec.hs	journal	journalsWritten: a key nobody wrote is left alone
+3976	test/Spec.hs	journal	found journals open the recovery prompt
+3977	test/Spec.hs	journal	the prompt offers Recover / Discard / Keep for later
+3978	test/Spec.hs	journal	the prompt names the affected file and its caveat
+3979	test/Spec.hs	journal	a recovered document holds the journalled text
+3980	test/Spec.hs	journal	a recovered document is modified
+3981	test/Spec.hs	journal	a recovered document restores its path
+3982	test/Spec.hs	journal	a recovered document restores its line ending
+3983	test/Spec.hs	journal	a recovered document restores its BOM
+3984	test/Spec.hs	journal	a recovered document restores its final-newline setting
+3985	test/Spec.hs	journal	a recovered document restores the cursor
+3986	test/Spec.hs	journal	a recovered document keeps the journal's disk baseline
+3987	test/Spec.hs	journal	a recovered file that changed on disk says so
+3988	test/Spec.hs	journal	recovery closes the prompt and empties the offer
+3989	test/Spec.hs	journal	a recovered document adopts its journal's key
+3990	test/Spec.hs	journal	a recovered document does not immediately rewrite its journal
+3991	test/Spec.hs	journal	editing a recovered document restales its own journal
+3992	test/Spec.hs	journal	an untitled journal recovers as an untitled buffer
+3993	test/Spec.hs	journal	an untitled recovery keeps its journal number
+3994	test/Spec.hs	journal	recovering an already-open file does not open it twice
+3995	test/Spec.hs	journal	recovering an already-open file applies the journal
+3996	test/Spec.hs	journal	a read-only recovery is still offered but not writable
+3997	test/Spec.hs	journal	a recovered .csv opens in the table view
+3998	test/Spec.hs	journal	a recovered table is modified
+3999	test/Spec.hs	journal	a recovered table's grid is itself modified
+4000	test/Spec.hs	journal	a recovered table stays modified across a no-op undo
+4001	test/Spec.hs	journal	a recovered table keeps its journal across a no-op undo
+4002	test/Spec.hs	journal	a recovered table stays modified after editing and undoing
+4003	test/Spec.hs	journal	a recovered table keeps its journal after editing and undoing
+4004	test/Spec.hs	journal	saving a recovered table clears the flag normally
 4005	test/Spec.hs	-	session round-trip: folder, files, active, mtimes, closed
 4006	test/Spec.hs	-	session round-trip: no folder
 4007	test/Spec.hs	-	session round-trip: no closed stamp

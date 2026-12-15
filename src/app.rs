@@ -14,6 +14,8 @@ mod git;
 mod graphics;
 mod highlight;
 mod journal;
+#[cfg(test)]
+pub(crate) use journal::original_journal;
 mod lint;
 #[cfg(test)]
 pub(crate) use lint::original_lint;

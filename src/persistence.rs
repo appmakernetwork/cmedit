@@ -207,7 +207,9 @@ impl Journal {
                 final_newline: final_newline?,
             },
             readonly: readonly?,
-            cursor: buffer.clamp(cursor?),
+            // Keep the serialized position intact. Document::recover clamps
+            // it against the installed buffer before using it as a caret.
+            cursor: cursor?,
             buffer,
         })
     }

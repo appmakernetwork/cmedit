@@ -108,6 +108,24 @@ id	reason	observed
 3815	A completed result for an inactive file is discarded when the active document changes.	expected true, saw false
 3820	While tool detection is pending the row reads Checking availability….	expected true, saw false
 3879	Rust reports how many documents it skipped; Haskell includes “cannot write” in the explanation.	expected true, saw false
+3897	Rust normalizes embedded CR and CRLF when building the journal buffer.	expected Some((true, true, true, true, Pos { line: 412, col: 7 }, true)), saw Some((true, true, true, true, Pos { line: 412, col: 7 }, false))
+3908	The abbreviated header lacks required fields, so Rust rejects it before reading the body.	expected Some("hi"), saw None
+3909	Rust rejects the incomplete header even with a recognized EOL.	expected Some(Cr), saw None
+3910	Omitted final-newline and other required fields do not receive defaults.	expected Some(true), saw None
+3911	The sparse untitled header is rejected as incomplete.	expected Some(None), saw None
+3912	The state reader requires valid UTF-8 and a complete header.	expected Some("a��b"), saw None
+3929	Recovery detaches a changed file from its path without a changed-file warning.	expected true, saw false
+3930	Recovery detaches a missing file without a missing-file warning.	expected true, saw false
+3932	A newly created file also recovers untitled without a change warning.	expected true, saw false
+3937	The recovery prompt omits changed and missing file caveats.	expected true, saw false
+3952	An artificially dirty ZIP listing is eligible for a journal in Rust.	expected true, saw false
+3978	Recovery lists the filename without a changed-on-disk warning.	expected true, saw false
+3981	Rust recovers changed files into an untitled buffer to avoid overwriting newer data.	expected true, saw false
+3986	An untitled recovery carries no original modification time.	expected Some(500000000000000), saw None
+3987	An untitled recovery does not carry the changed-on-disk marker.	expected true, saw false
+3997	Recovering a changed CSV as untitled text loses table mode.	expected true, saw false
+3999	The recovery has no CSV grid to mark dirty.	expected true, saw false
+4004	The changed CSV recovers as plain text, so there is no grid to mark saved.	expected true, saw false
 5491	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
 5493	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
 5496	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)

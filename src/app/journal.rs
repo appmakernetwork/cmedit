@@ -107,9 +107,18 @@ fn prepare(path: &Path, data: &Journal, stop: Option<&Cancellation>) -> io::Resu
     Ok(tmp)
 }
 
+fn delay(bytes: u64) -> Duration {
+    const RATE: u64 = 2 * 1024 * 1024;
+    // Clamp before multiplying. A 5 MiB write needs 2.5 s, not 2 s.
+    Duration::from_micros(bytes.clamp(2 * RATE, 30 * RATE) * 1_000_000 / RATE)
+}
+
 impl Journals {
     pub fn scan(&mut self, e: &mut Editor) {
-        self.dir = cache_dir().map(|p| p.join("journal"));
+        self.scan_in(e, cache_dir().map(|p| p.join("journal")));
+    }
+    fn scan_in(&mut self, e: &mut Editor, dir: Option<PathBuf>) {
+        self.dir = dir;
         if !e.config.journal {
             return;
         }
@@ -310,10 +319,7 @@ impl Journals {
             }
             // Do not re-arm on every key. After the first two seconds, limit
             // whole-buffer writes for a continuously edited large document.
-            lease.due = now
-                + Duration::from_secs(
-                    (d.source_document().buffer.bytes() as u64 / (2 * 1024 * 1024)).clamp(2, 30),
-                );
+            lease.due = now + delay(d.source_document().buffer.bytes() as u64);
             let (id, generation, path) = (d.id, lease.generation, lease.path.clone());
             let data = Journal::capture(d);
             self.writer.start(move |stop, tx| {
@@ -354,3 +360,7 @@ impl Journals {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/journal.rs"]
+pub(crate) mod original_journal;

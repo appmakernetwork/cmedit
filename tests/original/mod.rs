@@ -226,6 +226,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    crate::app::original_journal::run(&mut t);
     crate::editor::original_doc_search::run(&mut t);
     crate::settings::original_lint_settings::run(&mut t);
     crate::app::original_lint::run(&mut t);
