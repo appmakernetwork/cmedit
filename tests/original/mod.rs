@@ -79,6 +79,36 @@ pub(crate) struct Checks {
     results: Vec<Option<ResultRow>>,
 }
 
+// Generated on Linux with the same installed fonts used by the
+// reference. A missing dependency never produces a pass or allows
+// publishing an incomplete map. Only consult this for an absent result.
+fn unavailable(id: usize) -> Option<&'static str> {
+    let unix = matches!(
+        id,
+        8785..=8788 | 8879 | 8895 | 9129..=9131 | 9272..=9273 | 9282..=9284
+            | 9427..=9430 | 9442..=9444 | 9448..=9450 | 9455 | 9458..=9459
+            | 9461..=9462 | 9467 | 9825..=9844
+    );
+    let linux = matches!(
+        id,
+        5462..=5469 | 6622 | 6673 | 6769 | 6771 | 6778 | 6781 | 6783..=6830
+            | 7601..=7602 | 7677..=7699 | 7777..=7778 | 7811..=7812 | 7814..=7815
+            | 7844..=7845 | 7865..=7882 | 7910..=7913 | 7921..=7942 | 7945..=7960
+            | 9203..=9206 | 9220 | 9285..=9294 | 9439..=9441 | 9466
+    );
+    if crate::vector::font::original_fonts::absent(id)
+        || crate::formats::docx::original_word_shape::absent(id)
+    {
+        Some("reference font is not installed")
+    } else if unix && !cfg!(unix) {
+        Some("requires Unix")
+    } else if linux && !cfg!(target_os = "linux") {
+        Some("requires Linux")
+    } else {
+        None
+    }
+}
+
 impl Checks {
     #[track_caller]
     pub(crate) fn eq<T: Debug + PartialEq<U>, U: Debug>(&mut self, id: usize, got: T, want: U) {
@@ -127,6 +157,7 @@ impl Checks {
         for row in KNOWN.lines().skip(1) {
             let mut parts = row.splitn(3, '\t');
             let id: usize = parts.next().unwrap().parse().unwrap();
+            assert!((1..=COUNT).contains(&id), "unknown exception {id}");
             let issue = parts.next().unwrap();
             let difference = parts.next().unwrap();
             assert!(!issue.is_empty() && !difference.is_empty());
@@ -142,6 +173,7 @@ impl Checks {
         let mut map = String::from("id\tsource\trust\tassertion\n");
         let mut report = String::from("id\tsource\trust\tstatus\tassertion\tdifference\treason\n");
         let (mut passed, mut failed, mut problems, mut added) = (0, 0, 0, 0);
+        let mut skipped = 0;
         let rows = INVENTORY.lines().skip(1);
         assert_eq!(rows.clone().count(), COUNT);
         for (i, row) in rows.enumerate() {
@@ -154,34 +186,34 @@ impl Checks {
                 fields.next().unwrap(),
             );
             let case = self.results[i].as_ref();
-            // This inventory comes from the Linux build. Shared memory, Unix
-            // sockets, shell integration and /proc checks run on that host.
-            let platform_skip = crate::vector::font::original_fonts::absent(id)
-                || crate::formats::docx::original_word_shape::absent(id)
-                || (!cfg!(unix)
-                    && matches!(id, 8785..=8788 | 8879 | 8895 | 9129..=9131 | 9272..=9273 | 9282..=9284 | 9427..=9430 | 9442..=9444 | 9448..=9450 | 9455 | 9458..=9459 | 9461..=9462 | 9467 | 9825..=9844))
-                || !cfg!(target_os = "linux")
-                    && matches!(id,5462..=5469|6622|6673|6769|6771|6778|6781|6783..=6830|7601..=7602|7677..=7699|7777..=7778|7811..=7812|7814..=7815|7844..=7845|7865..=7882|7910..=7913|7921..=7942|7945..=7960|9203..=9206|9220|9285..=9294|9439..=9441|9466);
-            let module = if platform_skip {
-                old
+            let unavailable = if case.is_none() {
+                unavailable(id)
             } else {
-                case.map_or("-", |r| r.module)
+                None
             };
+            let module = case.map_or(old, |r| r.module);
             let location =
                 case.map_or_else(|| "-".to_owned(), |r| format!("{module}.rs:{}", r.line));
             if old != module {
                 if old == "-" {
                     added += 1;
-                } else if !update || case.is_none() {
+                } else if !update {
                     problems += 1;
-                    eprintln!("Missing or moved #{id} {old} -> {module} ({label})");
+                    eprintln!("Moved #{id} {old} -> {module} ({label})");
                 }
             }
             let diff = case.and_then(|r| r.difference.as_deref());
-            let exception = if platform_skip { None } else { known[i] };
-            let issue = exception.map_or("", |(note, _)| note);
+            let exception = known[i];
+            let issue = unavailable.unwrap_or_else(|| exception.map_or("", |(note, _)| note));
             let status = match (case, diff, exception) {
-                (None, _, None) => "pending",
+                (None, _, _) if unavailable.is_some() && old != "-" => {
+                    skipped += 1;
+                    "unavailable"
+                }
+                (None, _, _) => {
+                    problems += 1;
+                    "missing test"
+                }
                 (Some(_), None, None) => {
                     passed += 1;
                     "pass"
@@ -190,21 +222,18 @@ impl Checks {
                     failed += 1;
                     "known failure"
                 }
-                (_, _, _) => {
+                (Some(_), None, Some(_)) => {
                     problems += 1;
-                    if diff.is_some() {
-                        failed += 1;
-                    }
-                    if case.is_none() {
-                        "stale exception"
-                    } else if diff.is_none() {
-                        "unexpected pass"
-                    } else {
-                        "new failure"
-                    }
+                    passed += 1;
+                    "unexpected pass"
+                }
+                (Some(_), Some(_), _) => {
+                    problems += 1;
+                    failed += 1;
+                    "new failure"
                 }
             };
-            if !matches!(status, "pending" | "pass") && (publish || status != "known failure") {
+            if status != "pass" && (publish || !matches!(status, "known failure" | "unavailable")) {
                 eprintln!(
                     "{status} #{id} {file} {label} [{location}] {} {issue}",
                     diff.unwrap_or("")
@@ -228,10 +257,14 @@ impl Checks {
         }
         let mapped = self.results.iter().flatten().count();
         println!(
-            "Haskell assertions: {mapped}/{COUNT} executed, {passed} passed, {failed} failed, {} pending",
-            COUNT - mapped
+            "Haskell assertions: {mapped}/{COUNT} executed, {passed} passed, {failed} failed, {skipped} unavailable, {} missing",
+            COUNT - mapped - skipped
         );
         assert_eq!(problems, 0, "unexpected results in the reference suite");
+        assert_eq!(mapped, passed + failed, "a result was not counted");
+        if strict || update {
+            assert_eq!(skipped, 0, "this mode requires the complete Linux suite");
+        }
         if strict {
             assert_eq!(failed, 0, "strict mode includes known failures");
         }
