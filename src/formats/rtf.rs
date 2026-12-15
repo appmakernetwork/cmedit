@@ -11,25 +11,36 @@ pub fn ansi(b: u8) -> char {
     }
 }
 
+mod container;
 mod layout;
+pub(super) use container::{Content, Run};
 pub(crate) use layout::{Formatting, Line};
 
 pub(crate) const LIMIT: usize = 8 * 1024 * 1024;
 type Color = [u8; 3];
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
-enum Align {
+pub(super) enum Align {
     #[default]
     Left,
     Center,
     Right,
 }
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
-struct Paragraph {
-    align: Align,
-    left: i16,
-    first: i16,
-    rule: bool,
+pub(super) struct Paragraph {
+    pub align: Align,
+    pub left: i16,
+    pub first: i16,
+    pub rule: bool,
+    pub page_after: bool,
+    pub space_after: bool,
+}
+impl Paragraph {
+    pub(super) fn indent(&mut self, left: i32, first: i32) {
+        let cells = |n: i32| n.clamp(-1_000_000, 1_000_000).div_euclid(120) as i16;
+        self.left = cells(left);
+        self.first = cells(first);
+    }
 }
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Destination {

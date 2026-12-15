@@ -247,6 +247,13 @@ zoomed out. A split table row closes at the foot of the page.
 Inline equations follow the text baseline. Display equations use their
 own alignment, with space for roots, fractions, scripts and large operators.
 
+In Word's reflowed view, ordinary paragraphs have a blank line between
+them. Lists use bullets and hanging indents, and table cells use tab stops.
+Headings, colours, emphasis, alignment and page rules follow the formatted
+reader. Ctrl+C copies the displayed lines. Export and `--convert` keep
+paragraph spacing without the screen wraps. Bookmarks remember the source
+character at the top of a wrapped page.
+
 In page view, `w` alternates between one page and a continuous column fit
 to width. Use `+` and `-` to zoom or drag a rectangle around a detail.
 Press `a` to switch between ASCII, colour cells and pixels without

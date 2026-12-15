@@ -33,7 +33,7 @@ pub(crate) fn read<R: Read + Seek>(
     let mut zip = Archive::open_checked(input, stop)?;
     let title = path.file_name().unwrap_or_default().to_string_lossy();
     let result = if let Some(main) = super::docx::main_part(&mut zip) {
-        zip.text(&main).and_then(|s| docx(&s)).map(|doc| {
+        zip.text(&main).and_then(|s| docx(&s, stop)).map(|doc| {
             let source = super::docx::Book::waiting(&doc.body.text());
             let mut reader = Reader::new(Kind::Docx, vec![doc]);
             reader.pages = Some(std::sync::Arc::new(source));
@@ -728,7 +728,7 @@ mod tests {
     use super::*;
     #[test]
     fn docx_run_spacing_and_tables() {
-        let d=docx("<w:body><w:p><w:r><w:b/><w:t>Hello</w:t></w:r><w:r><w:t> world</w:t></w:r></w:p><tbl><tr><tc><p><t>A</t></p></tc><tc><p><t>B</t></p></tc></tr></tbl></w:body>").unwrap();
+        let d=docx("<w:body><w:p><w:r><w:b/><w:t>Hello</w:t></w:r><w:r><w:t> world</w:t></w:r></w:p><tbl><tr><tc><p><t>A</t></p></tc><tc><p><t>B</t></p></tc></tr></tbl></w:body>",&||false).unwrap();
         assert_eq!(d.body.text(), "Hello world\nA\tB");
         assert_eq!(d.spans[0].end, 5);
     }

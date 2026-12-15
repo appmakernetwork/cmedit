@@ -42,7 +42,7 @@ impl Document {
         );
         self.vector = Some(View::page_view(pages, visible, self.revision));
         if visible && self.top.line > 0 {
-            self.page_goal(Goal::Line(self.top.line))
+            self.page_goal(Goal::Line(self.reading_line()))
         }
     }
     pub(crate) fn page_goal(&mut self, goal: Goal) {
@@ -105,7 +105,7 @@ impl Editor {
                 v.visible = true;
                 doc.anchor = None;
                 if doc.top.line > 0 {
-                    doc.page_goal(Goal::Line(doc.top.line))
+                    doc.page_goal(Goal::Line(doc.reading_line()))
                 }
             }
         }
@@ -200,6 +200,12 @@ impl Editor {
                 self.ensure_visible();
                 return Some(vec![]);
             }
+            let to_text = p
+                .source
+                .docx()
+                .filter(|_| v.visible)
+                .map(|book| d.reading_row(book.line(p.index)));
+            let from_text = d.reading_line();
             let d = self.doc_mut();
             let v = d.vector.as_mut().unwrap();
             let p = v.pages.as_mut().unwrap();
@@ -208,23 +214,29 @@ impl Editor {
             d.anchor = None;
             v.visible = !v.visible;
             let visible = v.visible;
-            if let Some(book) = p.source.docx() {
-                if visible {
-                    let line = d.top.line;
-                    if p.reflow_at != Some(line) {
-                        d.page_goal(Goal::Line(line))
-                    }
-                } else {
-                    let line = book.line(p.index).min(d.buffer.lines() - 1);
-                    p.reflow_at = Some(line);
-                    d.cursor = crate::buffer::Pos::start(line);
-                    d.top.line = line;
-                    d.top.segment = 0;
-                    d.left = 0;
-                }
+            if let Some(pos) = to_text {
+                d.cursor = pos;
+                d.top.line = pos.line;
+                d.top.segment = 0;
+                d.left = 0;
+            } else if visible && p.source.docx().is_some() && p.reflow_at != Some(from_text) {
+                d.page_goal(Goal::Line(from_text))
             }
             self.status = if visible { "Page view" } else { "Reading view" }.into();
             self.ensure_visible();
+            if to_text.is_some() {
+                // The last page may clamp to an earlier top row. An
+                // immediate round trip should still return to this page.
+                let line = self.doc().reading_line();
+                self.doc_mut()
+                    .vector
+                    .as_mut()
+                    .unwrap()
+                    .pages
+                    .as_mut()
+                    .unwrap()
+                    .reflow_at = Some(line);
+            }
             return Some(vec![]);
         }
         if !v.visible {

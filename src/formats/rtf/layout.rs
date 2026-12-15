@@ -15,18 +15,25 @@ pub(crate) struct Line {
     pub start: u32,
     pub pad: u16,
     pub rule: bool,
+    pub after: u8,
 }
 
 #[derive(Debug)]
 pub(crate) struct Formatting {
     paragraphs: Box<[Paragraph]>,
     pub(crate) count: usize,
+    pub(super) origins: Box<[u32]>,
+    spaced: bool,
+    pub(crate) restore: Option<(usize, u8)>,
     key: Option<(usize, usize)>,
     lines: Box<[Line]>,
 }
 impl Formatting {
     pub(super) fn new(paragraphs: Vec<Paragraph>, count: usize) -> Self {
         Self {
+            spaced: paragraphs.iter().any(|p| p.page_after || p.space_after),
+            origins: Box::default(),
+            restore: None,
             paragraphs: paragraphs.into_boxed_slice(),
             count,
             key: None,
@@ -34,6 +41,7 @@ impl Formatting {
         }
     }
     pub(crate) fn reset(&mut self) {
+        self.restore = None;
         self.key = None;
         self.lines = Box::default();
     }
@@ -49,6 +57,40 @@ impl Formatting {
     pub(crate) fn line(&self, row: usize) -> Option<Line> {
         self.lines.get(row).copied()
     }
+    /// The Word paginator counts empty paragraphs and hard line breaks,
+    /// while reflow removes empties and can split at manual page breaks.
+    pub(crate) fn origin(&self, row: usize) -> usize {
+        self.origins.get(row).map_or(row, |i| *i as usize)
+    }
+    pub(crate) fn source_row(&self, origin: usize) -> usize {
+        if self.origins.is_empty() {
+            return origin;
+        }
+        self.origins
+            .partition_point(|i| (*i as usize) < origin)
+            .min(self.origins.len() - 1)
+    }
+    pub(in crate::formats) fn spaced(&self) -> bool {
+        self.spaced
+    }
+    /// Add the paragraph spacing for a plain-text export. Leave screen
+    /// wrapping, indentation and alignment padding out of it.
+    pub(in crate::formats) fn export(&self, source: &Buffer, out: &mut String) {
+        for (i, line) in source.text().split('\n').enumerate() {
+            if i > 0 {
+                out.push('\n');
+            }
+            out.push_str(line);
+            if let Some(p) = self.paragraphs.get(i) {
+                if p.page_after {
+                    out.push('\n');
+                }
+                if p.space_after {
+                    out.push('\n');
+                }
+            }
+        }
+    }
     /// Map a displayed coordinate back to the paragraph before soft wraps.
     pub(crate) fn offset(&self, body: &Buffer, p: Pos) -> usize {
         self.line(p.line)
@@ -58,14 +100,27 @@ impl Formatting {
         if self.lines.is_empty() {
             return body.pos(offset);
         }
-        let n = self
+        let mut n = self
             .lines
             .partition_point(|r| r.start as usize <= offset)
             .saturating_sub(1);
+        // The rule and gap both map to the preceding end of line. A
+        // search match must end on the text, not underneath it.
+        while n > 0 && self.lines[n].after != 0 {
+            n -= 1;
+        }
         body.clamp(Pos::new(
             n,
             offset.saturating_sub(self.lines[n].start as usize),
         ))
+    }
+    pub(crate) fn after(&self, p: Pos, after: u8) -> Pos {
+        let target = p.line.saturating_add(after as usize);
+        if after > 0 && self.line(target).is_some_and(|r| r.after == after) {
+            Pos::start(target)
+        } else {
+            p
+        }
     }
     // At a soft break both sides refer to the same source offset. A range
     // ending there excludes the inserted newline, one starting there
@@ -132,8 +187,25 @@ impl Formatting {
                     start: (chars + start) as u32,
                     pad: (pad + extra).min(u16::MAX as usize) as u16,
                     rule: p.rule,
+                    after: 0,
                 });
             });
+            let mut after = 0;
+            for (enabled, rule) in [(p.page_after, true), (p.space_after, false)] {
+                if enabled && rows.len() <= MAX_ROWS {
+                    after += 1;
+                    let at = bytes + hard.len();
+                    rendered.push_str(&all[copied..at]);
+                    rendered.push('\n');
+                    copied = at;
+                    rows.push(Line {
+                        start: (chars + length) as u32,
+                        pad: 0,
+                        rule,
+                        after,
+                    });
+                }
+            }
             if rows.len() > MAX_ROWS {
                 return source.clone();
             }
@@ -141,7 +213,7 @@ impl Formatting {
             chars += length + 1;
         }
         self.lines = rows.into_boxed_slice();
-        if copied == 0 {
+        if rendered.is_empty() {
             source.clone()
         } else {
             rendered.push_str(&all[copied..]);

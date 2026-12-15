@@ -113,16 +113,42 @@ pub struct Viewport {
 pub struct Place {
     pub unit: usize,
     pub line: usize,
+    /// Source character at the start of a soft row and optional separator
+    /// below it (a page rule, a paragraph gap, or both).
+    pub col: usize,
+    pub after: u8,
+}
+impl std::fmt::Display for Place {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{}", self.unit, self.line)?;
+        if self.col > 0 || self.after > 0 {
+            write!(f, ":{}:{}", self.col, self.after)?;
+        }
+        Ok(())
+    }
 }
 
 impl Place {
     pub fn parse(s: &str) -> Option<Self> {
         let (unit, line) = s.split_once(':').unwrap_or(("0", s));
+        let mut fields = line.split(':');
+        let line = fields.next()?.parse().ok()?;
+        let (col, after) = match fields.next() {
+            None => (0, 0),
+            Some(col) => (col.parse().ok()?, fields.next()?.parse().ok()?),
+        };
         let place = Self {
             unit: unit.parse().ok()?,
-            line: line.parse().ok()?,
+            line,
+            col,
+            after,
         };
-        (place.unit < 100_000 && place.line < usize::MAX).then_some(place)
+        (place.unit < 100_000
+            && place.line < usize::MAX
+            && col <= 32 * 1024 * 1024
+            && after <= 2
+            && fields.next().is_none())
+        .then_some(place)
     }
 }
 

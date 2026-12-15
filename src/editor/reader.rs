@@ -88,6 +88,14 @@ impl Document {
         };
         layout.position(&self.buffer, self.reader.as_ref().unwrap().body().offset(p))
     }
+    pub(super) fn reading_line(&self) -> usize {
+        let row = self.paragraph_pos(Pos::start(self.top.line)).line;
+        self.formatting().map_or(row, |f| f.origin(row))
+    }
+    pub(super) fn reading_row(&self, origin: usize) -> Pos {
+        let row = self.formatting().map_or(origin, |f| f.source_row(origin));
+        self.display_pos(Pos::start(row))
+    }
     pub(crate) fn select_reader(&mut self, start: usize, end: usize) {
         if let Some(layout) = self.formatting() {
             self.select(
@@ -112,7 +120,10 @@ impl Document {
             return false;
         }
         let cursor = layout.offset(&self.buffer, self.cursor);
-        let top = layout.offset(&self.buffer, Pos::start(self.top.line));
+        let restore = layout.restore.take();
+        let (col, after) =
+            restore.unwrap_or_else(|| (0, layout.line(self.top.line).map_or(0, |line| line.after)));
+        let top = layout.offset(&self.buffer, Pos::new(self.top.line, col));
         let anchor = self
             .anchor
             .filter(|_| layout.initial())
@@ -124,7 +135,11 @@ impl Document {
             layout.position(&self.buffer, cursor)
         };
         self.anchor = anchor.map(|a| layout.position(&self.buffer, a));
-        self.top.line = layout.position(&self.buffer, top).line;
+        let pos = layout.after(layout.position(&self.buffer, top), after);
+        self.top.line = pos.line;
+        if restore.is_some() && anchor.is_none() {
+            self.cursor = pos;
+        }
         self.top.segment = 0;
         self.left = 0;
         self.scroll_px = 0;
@@ -238,15 +253,27 @@ impl Document {
             return Place {
                 unit: 0,
                 line: book.line(p.index),
+                ..Default::default()
             };
         }
-        Place {
-            unit: self.reader.as_ref().map_or(0, |r| r.current),
-            line: if self.laid_out() {
-                self.paragraph_pos(Pos::start(self.top.line)).line
-            } else {
-                self.cursor.line
-            },
+        let unit = self.reader.as_ref().map_or(0, |r| r.current);
+        if let Some(layout) = self.formatting() {
+            let p = self.paragraph_pos(Pos::start(self.top.line));
+            let (col, after) = layout
+                .restore
+                .unwrap_or_else(|| (p.col, layout.line(self.top.line).map_or(0, |l| l.after)));
+            Place {
+                unit,
+                line: layout.origin(p.line),
+                col,
+                after,
+            }
+        } else {
+            Place {
+                unit,
+                line: self.cursor.line,
+                ..Default::default()
+            }
         }
     }
     pub fn set_place(&mut self, place: Place) {
@@ -258,6 +285,10 @@ impl Document {
             }
             return;
         }
+        if self.pages().is_some_and(|p| p.source.docx().is_some()) {
+            self.page_goal(crate::vector::pages::Goal::Line(place.line));
+            return;
+        }
         if self
             .reader
             .as_ref()
@@ -265,7 +296,21 @@ impl Document {
         {
             self.set_part(place.unit)
         }
-        self.goto_text(self.display_pos(Pos::start(place.line)));
+        let mut pos = Pos::start(place.line);
+        if let Some(r) = self.reader.as_mut().filter(|r| !r.show_listing) {
+            let part = &mut r.parts[r.current];
+            if let Some(layout) = part.formatted.as_mut() {
+                let p = Pos::new(layout.source_row(place.line), place.col);
+                pos = layout.after(
+                    layout.position(&self.buffer, part.body.offset(p)),
+                    place.after,
+                );
+                if layout.initial() {
+                    layout.restore = Some((pos.col, place.after));
+                }
+            }
+        }
+        self.goto_text(pos);
         if self.reader.is_some() {
             self.top.line = self.cursor.line;
             self.top.segment = 0

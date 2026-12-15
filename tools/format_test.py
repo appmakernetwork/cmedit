@@ -175,7 +175,7 @@ class Formats(unittest.TestCase):
         paragraphs=[f"Line {i:04}: café &amp; tea" for i in range(2000)]
         doc="<w:document><w:body>"+"".join(f"<w:p><w:r><w:t>{p}</w:t></w:r></w:p>" for p in paragraphs)+"</w:body></w:document>"
         path=self.archive("test.docx",{"word/document.xml":doc})
-        self.assertEqual(self.convert(path), "".join(f"Line {i:04}: café & tea\n" for i in range(2000)))
+        self.assertEqual(self.convert(path), "".join(f"Line {i:04}: café & tea\n\n" for i in range(2000)))
         listing=self.archive("a.jar",{"dir/你好.txt":"hello","file2":"abc"})
         tree=self.convert(listing)
         self.assertIn("2 files in 1 folder",tree)
@@ -306,7 +306,8 @@ class Formats(unittest.TestCase):
             "book/text/p.xhtml":"<html><body>"+"".join(f"<p>{s}</p>" for s in lines)+"</body></html>"})
         (self.home/"file.rtf").write_text(r"{\rtf1\ansi "+r"\par ".join(lines)+"}")
         for name in ["file.docx","file.rtf","file.epub"]:
-            self.assertEqual(self.convert(self.home/name),"\n".join(lines)+"\n")
+            spacing="\n\n" if name.endswith(".docx") else "\n"
+            self.assertEqual(self.convert(self.home/name),spacing.join(lines)+spacing)
             for attempt in range(2):
                 s=Session(str(self.home),[name])
                 try:

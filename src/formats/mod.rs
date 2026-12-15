@@ -166,15 +166,27 @@ impl Reader {
         self.kind.sheet() && !self.show_listing
     }
     pub fn export(&self) -> Buffer {
-        if self.show_listing || self.sheet() || self.parts.len() == 1 {
+        if self.show_listing
+            || self.sheet()
+            || self.parts.len() == 1
+                && !self.parts[0].formatted.as_ref().is_some_and(|f| f.spaced())
+        {
             return self.body().clone();
         }
         let mut out = String::new();
         for (i, part) in self.parts.iter().enumerate() {
             if i > 0 {
-                out.push_str("\n\n")
+                out.push_str(if part.formatted.is_some() {
+                    "\n"
+                } else {
+                    "\n\n"
+                })
             }
-            out.extend(part.body.chunks());
+            if let Some(layout) = &part.formatted {
+                layout.export(&part.body, &mut out);
+            } else {
+                out.extend(part.body.chunks());
+            }
         }
         Buffer::new(&out)
     }

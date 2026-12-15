@@ -136,6 +136,7 @@ impl Image {
         Place {
             unit: (self.zoom + 4) as usize + self.x.min(3124) * 32,
             line: self.y,
+            ..Default::default()
         }
     }
     pub fn restore(&mut self, p: Place) {

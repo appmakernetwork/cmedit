@@ -220,6 +220,7 @@ impl Photo {
         Some(Place {
             unit: 65536 + zoom.clamp(1, 3) as usize,
             line: packed.try_into().ok()?,
+            ..Default::default()
         })
     }
     pub fn restore(&mut self, place: Place) -> i8 {
@@ -395,7 +396,8 @@ mod tests {
         assert_eq!(
             q.restore(Place {
                 unit: 65539,
-                line: usize::MAX
+                line: usize::MAX,
+                ..Default::default()
             }),
             0
         );

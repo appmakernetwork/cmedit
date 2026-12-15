@@ -13,11 +13,12 @@ mod objects;
 mod package;
 mod paint;
 mod parse;
+mod reflow;
 mod style;
 mod table;
 
 use crate::{
-    formats::{Emphasis, TextBuilder, zip::Result},
+    formats::{Emphasis, zip::Result},
     vector::{Rect, Scene, font::Resolver, pages::Source},
 };
 pub use package::main_part;
@@ -40,58 +41,7 @@ fn script(text: &str) -> Option<&'static str> {
     }
     None
 }
-pub(super) fn reflow(text: &str) -> Result<super::Section> {
-    fn walk(e: &node::Element<'_>, out: &mut TextBuilder, table: bool, mut fmt: Emphasis) {
-        use node::Ns;
-        if out.count >= 8 * 1024 * 1024 {
-            return;
-        }
-        if e.ns == Ns::Word {
-            match e.name {
-                "del" | "moveFrom" | "drawing" | "pict" | "object" | "sdtPr" | "pPr" | "rPr"
-                | "instrText" => return,
-                "tc" if !out.text.ends_with('\n') && !out.text.is_empty() => out.push('\t', fmt),
-                "r" => {
-                    let pr = e.child("rPr").unwrap_or(e);
-                    if pr.flag("vanish") == Some(true) || pr.flag("webHidden") == Some(true) {
-                        return;
-                    }
-                    fmt = Emphasis {
-                        bold: pr.flag("b").unwrap_or(false),
-                        italic: pr.flag("i").unwrap_or(false),
-                        strike: pr.flag("strike").unwrap_or(false),
-                        underline: pr.flag("u").unwrap_or(false),
-                    }
-                }
-                "tab" | "ptab" => out.push('\t', fmt),
-                "cr" | "br" => out.push('\n', fmt),
-                "noBreakHyphen" => out.push('‑', fmt),
-                _ => (),
-            }
-        }
-        if matches!(e.ns, Ns::Word | Ns::Math) && e.name == "t" {
-            for c in e
-                .text
-                .chars()
-                .take((8 * 1024 * 1024usize).saturating_sub(out.count))
-            {
-                out.push(c, fmt)
-            }
-        }
-        for c in &e.children {
-            walk(c, out, table || e.name == "tbl", fmt)
-        }
-        if e.ns == Ns::Word && (e.name == "tr" || e.name == "p" && !table) {
-            out.push('\n', Emphasis::default())
-        }
-    }
-    let mut out = TextBuilder::default();
-    node::body(text, &|| false, |e| {
-        walk(&e, &mut out, false, Emphasis::default());
-        Ok(())
-    })?;
-    Ok(out.finish("Document"))
-}
+pub(super) use reflow::read as reflow;
 
 #[derive(Clone)]
 struct Resume {

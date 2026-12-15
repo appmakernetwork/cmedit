@@ -390,6 +390,11 @@ view selection, a pixel display can show pages. Word documents can open
 in reflow when scripts or layout require it. Word pagination can continue
 in the background. A request for a later page can wait for layout.
 
+Word's reflowed view uses the same scrolling, selection and copying
+controls as the RTF reader. It represents numbered lists with bullets.
+Use page view for the actual numbering and full table layout.
+Ctrl+Shift+S exports paragraphs without screen wrapping.
+
 Press A to cycle through ASCII, coloured blocks and pixels where supported.
 The page position and scale remain the same when the display mode changes.
 Press W in page view to alternate between a single fitted page and a

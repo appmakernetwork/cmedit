@@ -766,3 +766,121 @@ fn note_numbers_follow_references_and_unreferenced_notes_stay_hidden() {
         "{alpha:?} {beta:?}"
     );
 }
+
+#[test]
+fn ordinary_spacing_list_indentation_and_colours_use_the_shared_reader() {
+    use cmedit_rs::{
+        document::Document,
+        editor::Editor,
+        input::Key,
+        render::{Screen, Style, draw},
+    };
+    let content = r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:color w:val="A06FC1"/></w:rPr><w:t>Book</w:t></w:r></w:p><w:p/><w:p><w:pPr><w:numPr><w:ilvl w:val="1"/></w:numPr></w:pPr><w:r><w:t>First</w:t></w:r></w:p><w:p><w:r><w:t>Final</w:t></w:r></w:p>"#;
+    let reader = office::open(Cursor::new(docx(content))).unwrap();
+    assert_eq!(reader.body().text(), "Book\n• First\nFinal");
+    assert_eq!(reader.export().text(), "Book\n\n• First\nFinal\n");
+    let mut e = Editor::new(16, 41, Default::default());
+    e.loaded(Document::reader(reader));
+    let mut s = Screen::default();
+    draw(&e, &mut s);
+    assert_eq!(s.line_text(1).trim_end(), "                  Book");
+    assert!(s.line_text(2).trim().is_empty());
+    assert_eq!(s.line_text(3).trim_end(), "   • First");
+    assert_eq!(s.line_text(4).trim_end(), "Final");
+    assert!(matches!(s.cells[41+18].style,Style::Rich(style,Some([160,111,193])) if style.bold));
+    e.update(Key::Ctrl('a'));
+    e.update(Key::Ctrl('c'));
+    assert_eq!(e.clipboard, "Book\n\n• First\nFinal\n");
+    assert!(!e.doc().modified());
+}
+
+#[test]
+fn reader_places_recover_soft_rows_and_separators_without_saving_display_indices() {
+    use cmedit_rs::{
+        config::Config,
+        document::{Document, Place},
+        editor::Editor,
+    };
+    let bytes = docx(&format!(
+        "{}{BR}{}",
+        para("Introduction"),
+        para(&"abcdef".repeat(200))
+    ));
+    let view = |cols, place| {
+        let mut d = Document::reader(office::open(Cursor::new(&bytes)).unwrap());
+        if let Some(p) = place {
+            d.set_place(p);
+        }
+        let mut e = Editor::new(
+            9,
+            cols,
+            Config {
+                vertical_bar: false,
+                ..Default::default()
+            },
+        );
+        e.loaded(d);
+        e
+    };
+    let mut e = view(24, None);
+    for (line, after) in [(1, 1), (2, 2), (8, 0)] {
+        e.scroll_to(line);
+        let saved = e.doc().reading_position();
+        assert_eq!(saved.after, after);
+        let parsed = Place::parse(&saved.to_string()).unwrap();
+        assert_eq!(saved, parsed);
+        let reopened = view(24, Some(parsed));
+        assert_eq!(reopened.doc().top.line, line);
+        let wider = view(40, Some(parsed));
+        let restored = wider.doc().reading_position();
+        assert_eq!((restored.line, restored.after), (saved.line, saved.after));
+        assert!(restored.col <= saved.col && saved.col - restored.col < 40);
+        e.doc_mut().set_place(parsed);
+        assert_eq!(e.doc().top.line, line);
+    }
+    assert_eq!(Place::parse("14"), Place::parse("0:14"));
+    for bad in ["0:0:0", "1:0:0:3", "0:0:4:1:8", "1:2:9999999999:0"] {
+        assert!(Place::parse(bad).is_none());
+    }
+}
+
+#[test]
+fn reflow_at_a_short_last_page_returns_to_that_page() {
+    use cmedit_rs::{
+        config::{Config, PageMode},
+        document::Document,
+        editor::Editor,
+        input::{Key, Nav},
+    };
+    let bytes = docx(
+        &(0..8)
+            .map(|n| format!("<w:p/>{}", para(&format!("Part {n}"))))
+            .collect::<Vec<_>>()
+            .join(BR),
+    );
+    let mut reader = office::open(Cursor::new(&bytes)).unwrap();
+    let book = open(&bytes);
+    let last = book.count() - 1;
+    assert!(last > 0);
+    reader.pages = Some(std::sync::Arc::new(book));
+    let mut e = Editor::new(
+        14,
+        72,
+        Config {
+            docx_view: PageMode::Page,
+            ..Default::default()
+        },
+    );
+    e.loaded(Document::reader(reader));
+    e.update(Key::Nav(Nav::End, Default::default()));
+    assert_eq!(e.doc().pages().unwrap().index, last);
+    e.update(Key::Alt('t'));
+    assert!(e.doc().pages().is_none());
+    assert_eq!(e.doc().buffer.line(e.doc().cursor.line), "Part 7");
+    e.update(Key::Alt('t'));
+    assert_eq!(e.doc().pages().unwrap().index, last);
+    e.update(Key::Alt('t'));
+    e.update(Key::Nav(Nav::Home, Default::default()));
+    e.update(Key::Alt('t'));
+    assert_eq!(e.doc().pages().unwrap().index, 0);
+}

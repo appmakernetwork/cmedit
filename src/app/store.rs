@@ -446,9 +446,9 @@ fn save_positions(e: &Editor, config: &Path) -> io::Result<()> {
         let Some(p) = &d.path else { continue };
         let key = path_key(p);
         let place = d.reading_position();
-        let _ = write!(value, "{key} {}:{}", place.unit, place.line);
+        let _ = write!(value, "{key} {place}");
         for bookmark in d.bookmarks.iter().take(200) {
-            let _ = write!(value, " {}:{}", bookmark.unit, bookmark.line);
+            let _ = write!(value, " {bookmark}");
         }
         value.push('\n');
         keys.insert(key);
@@ -469,6 +469,14 @@ fn save_positions(e: &Editor, config: &Path) -> io::Result<()> {
             value.push_str(line);
             value.push('\n');
         }
+    }
+    // Never create a history larger than the corresponding bounded read.
+    if value.len() > 1024 * 1024 {
+        let end = value.as_bytes()[..1024 * 1024]
+            .iter()
+            .rposition(|b| *b == b'\n')
+            .map_or(0, |i| i + 1);
+        value.truncate(end);
     }
     atomic(&path, value.as_bytes())
 }

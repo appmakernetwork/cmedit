@@ -255,6 +255,15 @@ Images and embedded fonts are preserved in the source but are not
 typeset in this view. Beyond a million laid-out rows the reader uses
 the bounded plain wrapping cache without paragraph alignment or rules.
 
+The same target checks 67 RTF text exports plus 29 Word exports and
+232 Word reflow layouts against the Haskell mappers. The latter cover
+2,516 rows and 9,784 styled characters. Word's page view keeps its own
+paragraph numbering. A map to those numbers accounts for omitted empty
+paragraphs, row boundaries and page breaks. `make pty-docx` exercises
+the page and reflow toggle, including reopening page 12 in a 25-page
+fixture. Stored reading positions still accept the old `unit:line` form.
+Wrapped passages can store a source column and separator offset as well.
+
 ## Terminal Activity
 
 `make parity-activity` compares the Markdown report and CSV byte for byte

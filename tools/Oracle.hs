@@ -8,6 +8,7 @@ import Cmedit.Types
 import Control.Monad (foldM, void)
 import qualified Data.ByteString as BS
 import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
 import Data.IORef
 import Data.Char (ord, chr)
 import qualified Cmedit.Csv as C
@@ -23,6 +24,9 @@ import qualified Cmedit.About as A
 import qualified Cmedit.Image as I
 import qualified Cmedit.ImageRetouch as R
 import qualified Cmedit.Rtf as Rtf
+import qualified Cmedit.Docx as Docx
+import qualified Cmedit.Epub as Epub
+import qualified Cmedit.Odf as Odf
 import qualified Cmedit.Geom as Geo
 import qualified Cmedit.PageGlyph as PG
 import qualified Cmedit.Pdf as PDF
@@ -126,7 +130,7 @@ main = do
   case args of
     ["pdf-select"] -> mapM_ pdfSelection (lines input)
     ["activity",count] -> putStr (activity (read count))
-    ["rtf"] -> mapM_ (putStrLn . rtfLayout) (lines input)
+    ["rich",kind] -> mapM_ (putStrLn . rtfLayout kind) (lines input)
     ["input"] -> mapM_ (\line -> parse (map read (words line)) >>= putStrLn . inputEvent) (lines input)
     ["scope"] -> mapM_ (putStrLn . searchScope) (lines input)
     ["definition"] -> mapM_ (putStrLn . declaration) (lines input)
@@ -156,10 +160,19 @@ main = do
 -- Compare the visible attributes, independent of how either parser
 -- coalesces adjacent runs. Input contains character values, including
 -- literals that would otherwise break this line-oriented protocol.
-rtfLayout :: String -> String
-rtfLayout s = case map read (words s) of
-  w:t:cs -> intercalate "|" $ map row $ toList $
-      Rtf.layoutRtf t w (Rtf.parseRtf (T.pack $ map chr cs))
+rtfLayout :: String -> String -> String
+rtfLayout kind s = case map read (words s) of
+  w:t:cs -> let input = T.pack $ map chr cs
+                bs = TE.encodeUtf8 input
+                pars = case kind of
+                  "docx" -> fst (Docx.docxPars bs)
+                  "epub" -> Epub.htmlPars bs
+                  "odt" -> fst (Odf.odfPars bs)
+                  "rtf" -> Rtf.parseRtf input
+                  _ -> error "unknown rich text source"
+                doc = Rtf.mkRtfDocFrom Rtf.RtfFromBuffer Seq.empty T.empty pars
+            in if w == 0 then unwords $ map (show . ord) $ T.unpack $ Rtf.rtfPlainText doc
+               else intercalate "|" $ map row $ toList $ Rtf.layoutRtf t w pars
   _ -> error "bad RTF sample"
   where
     row l = unwords (show (Rtf.rlPad l) : flag (Rtf.rlRule l) :
