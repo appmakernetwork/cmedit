@@ -552,176 +552,176 @@ id	source	rust	assertion
 551	test/Spec.hs	-	stats segment shifts the zones by its own width
 552	test/Spec.hs	-	debug-stats parses
 553	test/Spec.hs	-	debug-stats is off by default
-554	test/Spec.hs	-	jpeg gray: dimensions
-555	test/Spec.hs	-	jpeg gray: format
-556	test/Spec.hs	-	jpeg gray: neutral pixel
-557	test/Spec.hs	-	jpeg gray: red block luma
-558	test/Spec.hs	-	jpeg gray: green block luma
-559	test/Spec.hs	-	jpeg gray: corner
-560	test/Spec.hs	-	jpeg 4:2:0: dimensions
-561	test/Spec.hs	-	jpeg 4:2:0: red block
-562	test/Spec.hs	-	jpeg 4:2:0: red block b
-563	test/Spec.hs	-	jpeg 4:2:0: green block
-564	test/Spec.hs	-	jpeg 4:2:0: gradient
-565	test/Spec.hs	-	jpeg 4:2:0: corner
-566	test/Spec.hs	-	jpeg 4:2:0: checkerboard
-567	test/Spec.hs	-	jpeg 4:2:0: fully opaque
-568	test/Spec.hs	-	truncated JPEG -> error
-569	test/Spec.hs	-	jpeg fixtures: the markers the surgery assumes
-570	test/Spec.hs	-	jpeg gray: all RGBA bytes
-571	test/Spec.hs	-	jpeg 4:2:0: all RGBA bytes
-572	test/Spec.hs	-	jpeg progressive: all RGBA bytes
-573	test/Spec.hs	-	jpeg restart: all RGBA bytes
-574	test/Spec.hs	-	jpeg progressive, a restart every unit: all RGBA bytes
-575	test/Spec.hs	-	jpeg component ids all 1: all RGBA bytes
-576	test/Spec.hs	-	jpeg YCCK under Adobe transform 1: all RGBA bytes
-577	test/Spec.hs	-	jpeg Adobe 0 then Adobe 2: the last wins: all RGBA bytes
-578	test/Spec.hs	-	jpeg Adobe 2 then Adobe 0: the last wins: all RGBA bytes
-579	test/Spec.hs	-	jpeg 4:2:2: all RGBA bytes
-580	test/Spec.hs	-	jpeg 4:4:0: all RGBA bytes
-581	test/Spec.hs	-	jpeg 3x2 replicated: all RGBA bytes
-582	test/Spec.hs	-	jpeg RGB-coded (Adobe 0): all RGBA bytes
-583	test/Spec.hs	-	jpeg YCCK 4:2:0 with K at 2x2: all RGBA bytes
-584	test/Spec.hs	-	jpeg JFIF beside Adobe 0: all RGBA bytes
-585	test/Spec.hs	-	jpeg ids R G B, no marker: all RGBA bytes
-586	test/Spec.hs	-	jpeg ids R G B under JFIF: all RGBA bytes
-587	test/Spec.hs	-	jpeg 1/2 gray: size and all RGBA bytes
-588	test/Spec.hs	-	jpeg 1/4 gray: size and all RGBA bytes
-589	test/Spec.hs	-	jpeg 1/8 gray: size and all RGBA bytes
-590	test/Spec.hs	-	jpeg 1/1 gray: the full-size decode
-591	test/Spec.hs	-	jpeg 1/2 4:2:0: size and all RGBA bytes
-592	test/Spec.hs	-	jpeg 1/4 4:2:0: size and all RGBA bytes
-593	test/Spec.hs	-	jpeg 1/8 4:2:0: size and all RGBA bytes
-594	test/Spec.hs	-	jpeg 1/1 4:2:0: the full-size decode
-595	test/Spec.hs	-	jpeg 1/2 4:4:4: size and all RGBA bytes
-596	test/Spec.hs	-	jpeg 1/4 4:4:4: size and all RGBA bytes
-597	test/Spec.hs	-	jpeg 1/8 4:4:4: size and all RGBA bytes
-598	test/Spec.hs	-	jpeg 1/1 4:4:4: the full-size decode
-599	test/Spec.hs	-	jpeg 1/2 progressive: size and all RGBA bytes
-600	test/Spec.hs	-	jpeg 1/4 progressive: size and all RGBA bytes
-601	test/Spec.hs	-	jpeg 1/8 progressive: size and all RGBA bytes
-602	test/Spec.hs	-	jpeg 1/1 progressive: the full-size decode
-603	test/Spec.hs	-	jpeg 1/2 restart: size and all RGBA bytes
-604	test/Spec.hs	-	jpeg 1/4 restart: size and all RGBA bytes
-605	test/Spec.hs	-	jpeg 1/8 restart: size and all RGBA bytes
-606	test/Spec.hs	-	jpeg 1/1 restart: the full-size decode
-607	test/Spec.hs	-	jpeg 1/2 progressive, a restart every unit: size and all RGBA bytes
-608	test/Spec.hs	-	jpeg 1/4 progressive, a restart every unit: size and all RGBA bytes
-609	test/Spec.hs	-	jpeg 1/8 progressive, a restart every unit: size and all RGBA bytes
-610	test/Spec.hs	-	jpeg 1/1 progressive, a restart every unit: the full-size decode
-611	test/Spec.hs	-	jpeg 1/2 4:2:2: size and all RGBA bytes
-612	test/Spec.hs	-	jpeg 1/4 4:2:2: size and all RGBA bytes
-613	test/Spec.hs	-	jpeg 1/8 4:2:2: size and all RGBA bytes
-614	test/Spec.hs	-	jpeg 1/1 4:2:2: the full-size decode
-615	test/Spec.hs	-	jpeg 1/2 4:4:0: size and all RGBA bytes
-616	test/Spec.hs	-	jpeg 1/4 4:4:0: size and all RGBA bytes
-617	test/Spec.hs	-	jpeg 1/8 4:4:0: size and all RGBA bytes
-618	test/Spec.hs	-	jpeg 1/1 4:4:0: the full-size decode
-619	test/Spec.hs	-	jpeg 1/2 3x2 replicated: size and all RGBA bytes
-620	test/Spec.hs	-	jpeg 1/4 3x2 replicated: size and all RGBA bytes
-621	test/Spec.hs	-	jpeg 1/8 3x2 replicated: size and all RGBA bytes
-622	test/Spec.hs	-	jpeg 1/1 3x2 replicated: the full-size decode
-623	test/Spec.hs	-	jpeg 1/2 RGB-coded (Adobe 0): size and all RGBA bytes
-624	test/Spec.hs	-	jpeg 1/4 RGB-coded (Adobe 0): size and all RGBA bytes
-625	test/Spec.hs	-	jpeg 1/8 RGB-coded (Adobe 0): size and all RGBA bytes
-626	test/Spec.hs	-	jpeg 1/1 RGB-coded (Adobe 0): the full-size decode
-627	test/Spec.hs	-	jpeg 1/2 YCCK 4:2:0 with K at 2x2: size and all RGBA bytes
-628	test/Spec.hs	-	jpeg 1/4 YCCK 4:2:0 with K at 2x2: size and all RGBA bytes
-629	test/Spec.hs	-	jpeg 1/8 YCCK 4:2:0 with K at 2x2: size and all RGBA bytes
-630	test/Spec.hs	-	jpeg 1/1 YCCK 4:2:0 with K at 2x2: the full-size decode
-631	test/Spec.hs	-	jpeg 1/2 CMYK as stored (Adobe 0 last): size and all RGBA bytes
-632	test/Spec.hs	-	jpeg 1/4 CMYK as stored (Adobe 0 last): size and all RGBA bytes
-633	test/Spec.hs	-	jpeg 1/8 CMYK as stored (Adobe 0 last): size and all RGBA bytes
-634	test/Spec.hs	-	jpeg 1/1 CMYK as stored (Adobe 0 last): the full-size decode
-635	test/Spec.hs	-	jpeg: a scale other than 1, 2, 4 or 8 is refused
-636	test/Spec.hs	-	jpeg dims: the full-size frame
-637	test/Spec.hs	-	jpeg dims: a big frame, from the header alone
-638	test/Spec.hs	-	jpeg dims: not a JPEG
-639	test/Spec.hs	-	jpeg exif orientation 1 (II): read
-640	test/Spec.hs	-	jpeg exif orientation 1 (II): dims as shown
-641	test/Spec.hs	-	jpeg exif orientation 1 (II): the picture, upright
-642	test/Spec.hs	-	jpeg exif orientation 1 (MM): read
-643	test/Spec.hs	-	jpeg exif orientation 1 (MM): dims as shown
-644	test/Spec.hs	-	jpeg exif orientation 1 (MM): the picture, upright
-645	test/Spec.hs	-	jpeg exif orientation 2 (II): read
-646	test/Spec.hs	-	jpeg exif orientation 2 (II): dims as shown
-647	test/Spec.hs	-	jpeg exif orientation 2 (II): the picture, upright
-648	test/Spec.hs	-	jpeg exif orientation 2 (MM): read
-649	test/Spec.hs	-	jpeg exif orientation 2 (MM): dims as shown
-650	test/Spec.hs	-	jpeg exif orientation 2 (MM): the picture, upright
-651	test/Spec.hs	-	jpeg exif orientation 3 (II): read
-652	test/Spec.hs	-	jpeg exif orientation 3 (II): dims as shown
-653	test/Spec.hs	-	jpeg exif orientation 3 (II): the picture, upright
-654	test/Spec.hs	-	jpeg exif orientation 3 (MM): read
-655	test/Spec.hs	-	jpeg exif orientation 3 (MM): dims as shown
-656	test/Spec.hs	-	jpeg exif orientation 3 (MM): the picture, upright
-657	test/Spec.hs	-	jpeg exif orientation 4 (II): read
-658	test/Spec.hs	-	jpeg exif orientation 4 (II): dims as shown
-659	test/Spec.hs	-	jpeg exif orientation 4 (II): the picture, upright
-660	test/Spec.hs	-	jpeg exif orientation 4 (MM): read
-661	test/Spec.hs	-	jpeg exif orientation 4 (MM): dims as shown
-662	test/Spec.hs	-	jpeg exif orientation 4 (MM): the picture, upright
-663	test/Spec.hs	-	jpeg exif orientation 5 (II): read
-664	test/Spec.hs	-	jpeg exif orientation 5 (II): dims as shown
-665	test/Spec.hs	-	jpeg exif orientation 5 (II): the picture, upright
-666	test/Spec.hs	-	jpeg exif orientation 5 (MM): read
-667	test/Spec.hs	-	jpeg exif orientation 5 (MM): dims as shown
-668	test/Spec.hs	-	jpeg exif orientation 5 (MM): the picture, upright
-669	test/Spec.hs	-	jpeg exif orientation 6 (II): read
-670	test/Spec.hs	-	jpeg exif orientation 6 (II): dims as shown
-671	test/Spec.hs	-	jpeg exif orientation 6 (II): the picture, upright
-672	test/Spec.hs	-	jpeg exif orientation 6 (MM): read
-673	test/Spec.hs	-	jpeg exif orientation 6 (MM): dims as shown
-674	test/Spec.hs	-	jpeg exif orientation 6 (MM): the picture, upright
-675	test/Spec.hs	-	jpeg exif orientation 7 (II): read
-676	test/Spec.hs	-	jpeg exif orientation 7 (II): dims as shown
-677	test/Spec.hs	-	jpeg exif orientation 7 (II): the picture, upright
-678	test/Spec.hs	-	jpeg exif orientation 7 (MM): read
-679	test/Spec.hs	-	jpeg exif orientation 7 (MM): dims as shown
-680	test/Spec.hs	-	jpeg exif orientation 7 (MM): the picture, upright
-681	test/Spec.hs	-	jpeg exif orientation 8 (II): read
-682	test/Spec.hs	-	jpeg exif orientation 8 (II): dims as shown
-683	test/Spec.hs	-	jpeg exif orientation 8 (II): the picture, upright
-684	test/Spec.hs	-	jpeg exif orientation 8 (MM): read
-685	test/Spec.hs	-	jpeg exif orientation 8 (MM): dims as shown
-686	test/Spec.hs	-	jpeg exif orientation 8 (MM): the picture, upright
-687	test/Spec.hs	-	jpeg exif orientation 6 at 1/2: turned after the reduction
-688	test/Spec.hs	-	jpeg exif orientation: a Word picture is decoded as stored (its drawing turns it)
-689	test/Spec.hs	-	jpeg exif orientation: a PDF's samples stay as stored
-690	test/Spec.hs	-	jpeg exif orientation: none, or malformed, is as stored
-691	test/Spec.hs	-	jpeg exif orientation: an XMP APP1 first is skipped; the first Exif one decides
-692	test/Spec.hs	-	jpeg exif orientation: a segment cut short by the end of the file
-693	test/Spec.hs	-	jpeg 41 MP baseline: opens at 1/2
-694	test/Spec.hs	-	jpeg 41 MP baseline: mid-grey corners
-695	test/Spec.hs	-	jpeg 41 MP baseline: refused at full size
-696	test/Spec.hs	-	jpeg 24000-wide baseline: opens at 1/2 (a side past the limit)
-697	test/Spec.hs	-	jpeg 169 MP baseline: refused (past four times the limit)
-698	test/Spec.hs	-	jpeg 41 MP progressive: refused at every scale
-699	test/Spec.hs	-	jpeg samples: ids R G B with no marker are not transformed
-700	test/Spec.hs	-	jpeg: 12-bit precision is refused
-701	test/Spec.hs	-	jpeg: a scan with 255 selectors codes four components
-702	test/Spec.hs	-	jpeg: the shared-id file decodes
-703	test/Spec.hs	-	jpeg: more than 1000 scans is refused
-704	test/Spec.hs	-	jpeg: 1000 scans of a small picture decode
-705	test/Spec.hs	-	jpeg: scans past the work limit are refused
+554	test/Spec.hs	jpeg	jpeg gray: dimensions
+555	test/Spec.hs	jpeg	jpeg gray: format
+556	test/Spec.hs	jpeg	jpeg gray: neutral pixel
+557	test/Spec.hs	jpeg	jpeg gray: red block luma
+558	test/Spec.hs	jpeg	jpeg gray: green block luma
+559	test/Spec.hs	jpeg	jpeg gray: corner
+560	test/Spec.hs	jpeg	jpeg 4:2:0: dimensions
+561	test/Spec.hs	jpeg	jpeg 4:2:0: red block
+562	test/Spec.hs	jpeg	jpeg 4:2:0: red block b
+563	test/Spec.hs	jpeg	jpeg 4:2:0: green block
+564	test/Spec.hs	jpeg	jpeg 4:2:0: gradient
+565	test/Spec.hs	jpeg	jpeg 4:2:0: corner
+566	test/Spec.hs	jpeg	jpeg 4:2:0: checkerboard
+567	test/Spec.hs	jpeg	jpeg 4:2:0: fully opaque
+568	test/Spec.hs	jpeg	truncated JPEG -> error
+569	test/Spec.hs	jpeg	jpeg fixtures: the markers the surgery assumes
+570	test/Spec.hs	jpeg	jpeg gray: all RGBA bytes
+571	test/Spec.hs	jpeg	jpeg 4:2:0: all RGBA bytes
+572	test/Spec.hs	jpeg	jpeg progressive: all RGBA bytes
+573	test/Spec.hs	jpeg	jpeg restart: all RGBA bytes
+574	test/Spec.hs	jpeg	jpeg progressive, a restart every unit: all RGBA bytes
+575	test/Spec.hs	jpeg	jpeg component ids all 1: all RGBA bytes
+576	test/Spec.hs	jpeg	jpeg YCCK under Adobe transform 1: all RGBA bytes
+577	test/Spec.hs	jpeg	jpeg Adobe 0 then Adobe 2: the last wins: all RGBA bytes
+578	test/Spec.hs	jpeg	jpeg Adobe 2 then Adobe 0: the last wins: all RGBA bytes
+579	test/Spec.hs	jpeg	jpeg 4:2:2: all RGBA bytes
+580	test/Spec.hs	jpeg	jpeg 4:4:0: all RGBA bytes
+581	test/Spec.hs	jpeg	jpeg 3x2 replicated: all RGBA bytes
+582	test/Spec.hs	jpeg	jpeg RGB-coded (Adobe 0): all RGBA bytes
+583	test/Spec.hs	jpeg	jpeg YCCK 4:2:0 with K at 2x2: all RGBA bytes
+584	test/Spec.hs	jpeg	jpeg JFIF beside Adobe 0: all RGBA bytes
+585	test/Spec.hs	jpeg	jpeg ids R G B, no marker: all RGBA bytes
+586	test/Spec.hs	jpeg	jpeg ids R G B under JFIF: all RGBA bytes
+587	test/Spec.hs	jpeg	jpeg 1/2 gray: size and all RGBA bytes
+588	test/Spec.hs	jpeg	jpeg 1/4 gray: size and all RGBA bytes
+589	test/Spec.hs	jpeg	jpeg 1/8 gray: size and all RGBA bytes
+590	test/Spec.hs	jpeg	jpeg 1/1 gray: the full-size decode
+591	test/Spec.hs	jpeg	jpeg 1/2 4:2:0: size and all RGBA bytes
+592	test/Spec.hs	jpeg	jpeg 1/4 4:2:0: size and all RGBA bytes
+593	test/Spec.hs	jpeg	jpeg 1/8 4:2:0: size and all RGBA bytes
+594	test/Spec.hs	jpeg	jpeg 1/1 4:2:0: the full-size decode
+595	test/Spec.hs	jpeg	jpeg 1/2 4:4:4: size and all RGBA bytes
+596	test/Spec.hs	jpeg	jpeg 1/4 4:4:4: size and all RGBA bytes
+597	test/Spec.hs	jpeg	jpeg 1/8 4:4:4: size and all RGBA bytes
+598	test/Spec.hs	jpeg	jpeg 1/1 4:4:4: the full-size decode
+599	test/Spec.hs	jpeg	jpeg 1/2 progressive: size and all RGBA bytes
+600	test/Spec.hs	jpeg	jpeg 1/4 progressive: size and all RGBA bytes
+601	test/Spec.hs	jpeg	jpeg 1/8 progressive: size and all RGBA bytes
+602	test/Spec.hs	jpeg	jpeg 1/1 progressive: the full-size decode
+603	test/Spec.hs	jpeg	jpeg 1/2 restart: size and all RGBA bytes
+604	test/Spec.hs	jpeg	jpeg 1/4 restart: size and all RGBA bytes
+605	test/Spec.hs	jpeg	jpeg 1/8 restart: size and all RGBA bytes
+606	test/Spec.hs	jpeg	jpeg 1/1 restart: the full-size decode
+607	test/Spec.hs	jpeg	jpeg 1/2 progressive, a restart every unit: size and all RGBA bytes
+608	test/Spec.hs	jpeg	jpeg 1/4 progressive, a restart every unit: size and all RGBA bytes
+609	test/Spec.hs	jpeg	jpeg 1/8 progressive, a restart every unit: size and all RGBA bytes
+610	test/Spec.hs	jpeg	jpeg 1/1 progressive, a restart every unit: the full-size decode
+611	test/Spec.hs	jpeg	jpeg 1/2 4:2:2: size and all RGBA bytes
+612	test/Spec.hs	jpeg	jpeg 1/4 4:2:2: size and all RGBA bytes
+613	test/Spec.hs	jpeg	jpeg 1/8 4:2:2: size and all RGBA bytes
+614	test/Spec.hs	jpeg	jpeg 1/1 4:2:2: the full-size decode
+615	test/Spec.hs	jpeg	jpeg 1/2 4:4:0: size and all RGBA bytes
+616	test/Spec.hs	jpeg	jpeg 1/4 4:4:0: size and all RGBA bytes
+617	test/Spec.hs	jpeg	jpeg 1/8 4:4:0: size and all RGBA bytes
+618	test/Spec.hs	jpeg	jpeg 1/1 4:4:0: the full-size decode
+619	test/Spec.hs	jpeg	jpeg 1/2 3x2 replicated: size and all RGBA bytes
+620	test/Spec.hs	jpeg	jpeg 1/4 3x2 replicated: size and all RGBA bytes
+621	test/Spec.hs	jpeg	jpeg 1/8 3x2 replicated: size and all RGBA bytes
+622	test/Spec.hs	jpeg	jpeg 1/1 3x2 replicated: the full-size decode
+623	test/Spec.hs	jpeg	jpeg 1/2 RGB-coded (Adobe 0): size and all RGBA bytes
+624	test/Spec.hs	jpeg	jpeg 1/4 RGB-coded (Adobe 0): size and all RGBA bytes
+625	test/Spec.hs	jpeg	jpeg 1/8 RGB-coded (Adobe 0): size and all RGBA bytes
+626	test/Spec.hs	jpeg	jpeg 1/1 RGB-coded (Adobe 0): the full-size decode
+627	test/Spec.hs	jpeg	jpeg 1/2 YCCK 4:2:0 with K at 2x2: size and all RGBA bytes
+628	test/Spec.hs	jpeg	jpeg 1/4 YCCK 4:2:0 with K at 2x2: size and all RGBA bytes
+629	test/Spec.hs	jpeg	jpeg 1/8 YCCK 4:2:0 with K at 2x2: size and all RGBA bytes
+630	test/Spec.hs	jpeg	jpeg 1/1 YCCK 4:2:0 with K at 2x2: the full-size decode
+631	test/Spec.hs	jpeg	jpeg 1/2 CMYK as stored (Adobe 0 last): size and all RGBA bytes
+632	test/Spec.hs	jpeg	jpeg 1/4 CMYK as stored (Adobe 0 last): size and all RGBA bytes
+633	test/Spec.hs	jpeg	jpeg 1/8 CMYK as stored (Adobe 0 last): size and all RGBA bytes
+634	test/Spec.hs	jpeg	jpeg 1/1 CMYK as stored (Adobe 0 last): the full-size decode
+635	test/Spec.hs	jpeg	jpeg: a scale other than 1, 2, 4 or 8 is refused
+636	test/Spec.hs	jpeg	jpeg dims: the full-size frame
+637	test/Spec.hs	jpeg	jpeg dims: a big frame, from the header alone
+638	test/Spec.hs	jpeg	jpeg dims: not a JPEG
+639	test/Spec.hs	jpeg	jpeg exif orientation 1 (II): read
+640	test/Spec.hs	jpeg	jpeg exif orientation 1 (II): dims as shown
+641	test/Spec.hs	jpeg	jpeg exif orientation 1 (II): the picture, upright
+642	test/Spec.hs	jpeg	jpeg exif orientation 1 (MM): read
+643	test/Spec.hs	jpeg	jpeg exif orientation 1 (MM): dims as shown
+644	test/Spec.hs	jpeg	jpeg exif orientation 1 (MM): the picture, upright
+645	test/Spec.hs	jpeg	jpeg exif orientation 2 (II): read
+646	test/Spec.hs	jpeg	jpeg exif orientation 2 (II): dims as shown
+647	test/Spec.hs	jpeg	jpeg exif orientation 2 (II): the picture, upright
+648	test/Spec.hs	jpeg	jpeg exif orientation 2 (MM): read
+649	test/Spec.hs	jpeg	jpeg exif orientation 2 (MM): dims as shown
+650	test/Spec.hs	jpeg	jpeg exif orientation 2 (MM): the picture, upright
+651	test/Spec.hs	jpeg	jpeg exif orientation 3 (II): read
+652	test/Spec.hs	jpeg	jpeg exif orientation 3 (II): dims as shown
+653	test/Spec.hs	jpeg	jpeg exif orientation 3 (II): the picture, upright
+654	test/Spec.hs	jpeg	jpeg exif orientation 3 (MM): read
+655	test/Spec.hs	jpeg	jpeg exif orientation 3 (MM): dims as shown
+656	test/Spec.hs	jpeg	jpeg exif orientation 3 (MM): the picture, upright
+657	test/Spec.hs	jpeg	jpeg exif orientation 4 (II): read
+658	test/Spec.hs	jpeg	jpeg exif orientation 4 (II): dims as shown
+659	test/Spec.hs	jpeg	jpeg exif orientation 4 (II): the picture, upright
+660	test/Spec.hs	jpeg	jpeg exif orientation 4 (MM): read
+661	test/Spec.hs	jpeg	jpeg exif orientation 4 (MM): dims as shown
+662	test/Spec.hs	jpeg	jpeg exif orientation 4 (MM): the picture, upright
+663	test/Spec.hs	jpeg	jpeg exif orientation 5 (II): read
+664	test/Spec.hs	jpeg	jpeg exif orientation 5 (II): dims as shown
+665	test/Spec.hs	jpeg	jpeg exif orientation 5 (II): the picture, upright
+666	test/Spec.hs	jpeg	jpeg exif orientation 5 (MM): read
+667	test/Spec.hs	jpeg	jpeg exif orientation 5 (MM): dims as shown
+668	test/Spec.hs	jpeg	jpeg exif orientation 5 (MM): the picture, upright
+669	test/Spec.hs	jpeg	jpeg exif orientation 6 (II): read
+670	test/Spec.hs	jpeg	jpeg exif orientation 6 (II): dims as shown
+671	test/Spec.hs	jpeg	jpeg exif orientation 6 (II): the picture, upright
+672	test/Spec.hs	jpeg	jpeg exif orientation 6 (MM): read
+673	test/Spec.hs	jpeg	jpeg exif orientation 6 (MM): dims as shown
+674	test/Spec.hs	jpeg	jpeg exif orientation 6 (MM): the picture, upright
+675	test/Spec.hs	jpeg	jpeg exif orientation 7 (II): read
+676	test/Spec.hs	jpeg	jpeg exif orientation 7 (II): dims as shown
+677	test/Spec.hs	jpeg	jpeg exif orientation 7 (II): the picture, upright
+678	test/Spec.hs	jpeg	jpeg exif orientation 7 (MM): read
+679	test/Spec.hs	jpeg	jpeg exif orientation 7 (MM): dims as shown
+680	test/Spec.hs	jpeg	jpeg exif orientation 7 (MM): the picture, upright
+681	test/Spec.hs	jpeg	jpeg exif orientation 8 (II): read
+682	test/Spec.hs	jpeg	jpeg exif orientation 8 (II): dims as shown
+683	test/Spec.hs	jpeg	jpeg exif orientation 8 (II): the picture, upright
+684	test/Spec.hs	jpeg	jpeg exif orientation 8 (MM): read
+685	test/Spec.hs	jpeg	jpeg exif orientation 8 (MM): dims as shown
+686	test/Spec.hs	jpeg	jpeg exif orientation 8 (MM): the picture, upright
+687	test/Spec.hs	jpeg	jpeg exif orientation 6 at 1/2: turned after the reduction
+688	test/Spec.hs	jpeg	jpeg exif orientation: a Word picture is decoded as stored (its drawing turns it)
+689	test/Spec.hs	jpeg	jpeg exif orientation: a PDF's samples stay as stored
+690	test/Spec.hs	jpeg	jpeg exif orientation: none, or malformed, is as stored
+691	test/Spec.hs	jpeg	jpeg exif orientation: an XMP APP1 first is skipped; the first Exif one decides
+692	test/Spec.hs	jpeg	jpeg exif orientation: a segment cut short by the end of the file
+693	test/Spec.hs	jpeg	jpeg 41 MP baseline: opens at 1/2
+694	test/Spec.hs	jpeg	jpeg 41 MP baseline: mid-grey corners
+695	test/Spec.hs	jpeg	jpeg 41 MP baseline: refused at full size
+696	test/Spec.hs	jpeg	jpeg 24000-wide baseline: opens at 1/2 (a side past the limit)
+697	test/Spec.hs	jpeg	jpeg 169 MP baseline: refused (past four times the limit)
+698	test/Spec.hs	jpeg	jpeg 41 MP progressive: refused at every scale
+699	test/Spec.hs	jpeg	jpeg samples: ids R G B with no marker are not transformed
+700	test/Spec.hs	jpeg	jpeg: 12-bit precision is refused
+701	test/Spec.hs	jpeg	jpeg: a scan with 255 selectors codes four components
+702	test/Spec.hs	jpeg	jpeg: the shared-id file decodes
+703	test/Spec.hs	jpeg	jpeg: more than 1000 scans is refused
+704	test/Spec.hs	jpeg	jpeg: 1000 scans of a small picture decode
+705	test/Spec.hs	jpeg	jpeg: scans past the work limit are refused
 706	test/Spec.hs	-	jpeg cost hint: one baseline scan
 707	test/Spec.hs	-	jpeg cost hint: progressive has several scans
 708	test/Spec.hs	-	jpeg cost hint: the header of a big picture
-709	test/Spec.hs	-	async: a small baseline JPEG crosses at the image threshold
-710	test/Spec.hs	-	async: a tiny file declaring 40 MP decodes in the background
-711	test/Spec.hs	-	async: a multi-scan JPEG decodes in the background
-712	test/Spec.hs	-	jpeg fixtures end in EOI
-713	test/Spec.hs	-	jpeg: a DQT after the scan is ignored (tables latch at the first scan)
-714	test/Spec.hs	-	jpeg 4:2:0: decodes
-715	test/Spec.hs	-	jpeg: a DQT between progressive scans is ignored
-716	test/Spec.hs	-	jpeg: a second scan is honoured
-717	test/Spec.hs	-	jpeg restart: a trailing DQT is ignored
-718	test/Spec.hs	-	jpeg restart: a second scan is honoured
-719	test/Spec.hs	-	jpeg restart: decodes
-720	test/Spec.hs	-	jpeg: segments after EOI are ignored
-721	test/Spec.hs	-	jpeg synthetic: decodes at 512x512
+709	test/Spec.hs	jpeg	async: a small baseline JPEG crosses at the image threshold
+710	test/Spec.hs	jpeg	async: a tiny file declaring 40 MP decodes in the background
+711	test/Spec.hs	jpeg	async: a multi-scan JPEG decodes in the background
+712	test/Spec.hs	jpeg	jpeg fixtures end in EOI
+713	test/Spec.hs	jpeg	jpeg: a DQT after the scan is ignored (tables latch at the first scan)
+714	test/Spec.hs	jpeg	jpeg 4:2:0: decodes
+715	test/Spec.hs	jpeg	jpeg: a DQT between progressive scans is ignored
+716	test/Spec.hs	jpeg	jpeg: a second scan is honoured
+717	test/Spec.hs	jpeg	jpeg restart: a trailing DQT is ignored
+718	test/Spec.hs	jpeg	jpeg restart: a second scan is honoured
+719	test/Spec.hs	jpeg	jpeg restart: decodes
+720	test/Spec.hs	jpeg	jpeg: segments after EOI are ignored
+721	test/Spec.hs	jpeg	jpeg synthetic: decodes at 512x512
 722	test/Spec.hs	-	jpeg parallel bands (streamed): same bytes at 4 capabilities as at 1
-723	test/Spec.hs	-	jpeg parallel bands (whole-image): same bytes as the streamed decode
+723	test/Spec.hs	jpeg	jpeg parallel bands (whole-image): same bytes as the streamed decode
 724	test/Spec.hs	-	jpeg streamed: a decode killed at 3/10 resumes when forced again
 725	test/Spec.hs	-	jpeg streamed: a decode killed at 6/10 resumes when forced again
 726	test/Spec.hs	-	jpeg whole-image: a decode killed at 3/10 resumes when forced again

@@ -11,6 +11,7 @@ mod files;
 mod icons;
 mod images;
 mod input;
+mod jpeg;
 mod search;
 mod sixel;
 mod syntax;
@@ -217,6 +218,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    jpeg::run(&mut t);
     images::run(&mut t);
     csv::run(&mut t);
     syntax::run(&mut t);

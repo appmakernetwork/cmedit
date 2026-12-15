@@ -4,6 +4,16 @@ id	reason	observed
 331	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok([0, 255, 0, 255]), saw Err("Bad PNG checksum")
 332	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok([0, 0, 255, 255]), saw Err("Bad PNG checksum")
 333	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok([255, 255, 0, 255]), saw Err("Bad PNG checksum")
+692	Rust reads EXIF through the JPEG parser, which reports the short input instead of returning a default orientation.	expected Ok(1), saw Err("Truncated JPEG")
+693	The original blank baseline JPEG contains no entropy data. Rust rejects it before returning a reduced image.	expected Ok((3200, 3200)), saw Err("Invalid JPEG Huffman code")
+694	The original blank baseline JPEG contains no entropy data. Rust rejects it before returning a reduced image.	expected Ok([[128, 128, 128, 255], [128, 128, 128, 255]]), saw Err("Invalid JPEG Huffman code")
+696	The original blank baseline JPEG contains no entropy data. Rust rejects it before returning a reduced image.	expected Ok((12000, 32)), saw Err("Invalid JPEG Huffman code")
+701	Rust refuses a malformed 255-selector scan at its header, earlier than the four-selector version.	expected Err("Invalid JPEG Huffman code"), saw Err("Invalid JPEG scan header")
+702	Rust rejects the synthetic repeated-ID entropy stream.	expected Ok(()), saw Err("Invalid JPEG Huffman code")
+703	The synthetic scan has no entropy data. Rust rejects it before the scan count or work limit is reached.	expected Some("scans"), saw Some("Invalid JPEG Huffman code")
+704	The synthetic scan has no entropy data. Rust rejects it before the scan count or work limit is reached.	expected Ok(()), saw Err("Invalid JPEG Huffman code")
+705	The synthetic scan has no entropy data. Rust rejects it before the scan count or work limit is reached.	expected Some("work limit"), saw Some("Invalid JPEG Huffman code")
+709	The Rust loader runs every recognized JPEG on a worker, even below 64 KiB.	expected true, saw false
 1352	Synthetic pending entry for a populated cell. Rust inserts the answer after 999. The production reader excludes cached cells, as checked by 1348.	expected "10,20,30,30", saw "10,20,99930,30"
 2463	At terminal EOF the Rust driver ends the batch without flushing an unfinished bracketed paste.	expected [Paste("tail")], saw []
 2787	Table::build supplies one editable empty cell. The Haskell parser returns zero records before making a view.	expected [], saw [[""]]

@@ -109,10 +109,10 @@ struct Tables {
 }
 impl Frame {
     fn new(data: &[u8], progressive: bool, den: usize, raw: bool) -> Result<Self> {
-        if data.len() < 6
-            || data[0] != 8
-            || !matches!(data[5], 1 | 3 | 4)
-            || data.len() != 6 + 3 * data[5] as usize
+        if data.first().is_some_and(|&precision| precision != 8) {
+            return Err("Unsupported JPEG sample precision");
+        }
+        if data.len() < 6 || !matches!(data[5], 1 | 3 | 4) || data.len() != 6 + 3 * data[5] as usize
         {
             return Err("Unsupported JPEG frame");
         }
@@ -416,6 +416,12 @@ pub(crate) fn document_samples(
     let (frame, meta) = parse_as(bytes, 1, true, false, stop)?;
     transform::samples(frame, meta.jfif, meta.adobe, convert, stop)
 }
+#[cfg(test)]
+pub(crate) fn metadata(bytes: &[u8]) -> Result<(usize, usize, u8)> {
+    let (frame, meta) = parse_as(bytes, 1, false, true, &|| false)?;
+    Ok((frame.width, frame.height, meta.orientation))
+}
+
 fn parse_as(
     bytes: &[u8],
     den: usize,

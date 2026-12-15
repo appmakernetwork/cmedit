@@ -14,6 +14,8 @@ mod highlight;
 mod journal;
 mod lint;
 mod loader;
+#[cfg(test)]
+pub(crate) use loader::asynchronous;
 mod location;
 use loader::Target as Destination;
 mod pagination;

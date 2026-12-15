@@ -30,7 +30,7 @@ pub(super) struct Loader {
     active: Option<(PathBuf, Target, Instant)>,
     select_first: bool,
 }
-fn asynchronous(path: &Path) -> bool {
+pub(crate) fn asynchronous(path: &Path) -> bool {
     let Ok(m) = path.metadata() else { return false };
     if !m.is_file() {
         return false;
