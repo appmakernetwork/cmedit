@@ -7,6 +7,7 @@ use std::{
 
 mod buffer;
 mod config;
+mod control;
 mod conversion;
 mod csv;
 pub(crate) mod editor;
@@ -236,6 +237,8 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    control::run(&mut t);
+    crate::terminal::original_stats::run(&mut t);
     crate::app::original_terminal_io::run(&mut t);
     panel::run(&mut t);
     crate::vt::graphics::original_vt_graphics::run(&mut t);

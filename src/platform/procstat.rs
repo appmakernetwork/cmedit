@@ -13,6 +13,8 @@ pub(crate) struct Snapshot {
 pub(crate) fn tree(_: u32, _: &dyn Fn() -> bool) -> Snapshot {
     Snapshot::default()
 }
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use linux::stat;
 #[cfg(target_os = "linux")]
 pub(crate) use linux::tree;
 #[cfg(target_os = "linux")]
@@ -49,7 +51,7 @@ mod linux {
                 .ok()
         })
     }
-    fn stat(s: &str, hz: u64, uptime: u64) -> Option<(u32, Process)> {
+    pub(crate) fn stat(s: &str, hz: u64, uptime: u64) -> Option<(u32, Process)> {
         // The name is not escaped. It can contain spaces, ')' and even
         // newlines, so the last closing parenthesis is the only safe split.
         let (pid, rest) = s.split_once('(')?;

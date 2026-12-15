@@ -20,6 +20,10 @@ pub struct Line {
     offset: usize,
 }
 impl Line {
+    #[cfg(test)]
+    pub(crate) fn run_header(self) -> bool {
+        self.run != 0 && self.offset == 0
+    }
     /// A running command may move to Recent or appear again in Heaviest.
     /// Match the same terminal and row of the same block when possible.
     pub fn relocate(self, old: usize, lines: &[Self]) -> usize {
@@ -140,41 +144,47 @@ impl Panel {
     /// Export the entire retained history, oldest first within each
     /// terminal. The table parser receives ordinary LF records.
     pub fn activity_csv(&self) -> (String, usize) {
-        let mut out = String::from(
-            "terminal,id,start,command,cwd,duration_s,exit,peak_rss_bytes,avg_rss_bytes,cpu_s,samples\n",
-        );
-        let mut rows = 0;
-        for t in self.terms() {
-            for r in t.stats.history.iter().rev() {
-                let _ = write!(out, "{},{},{},", t.name, r.id, iso(r.start));
-                for field in [&*r.name, &*r.cwd] {
-                    let quoted = crate::csv::quote(field, ',');
-                    if (field.starts_with(' ') || field.ends_with(' ')) && !quoted.starts_with('"')
-                    {
-                        out.push('"');
-                        out.push_str(field);
-                        out.push('"');
-                    } else {
-                        out.push_str(&quoted);
-                    }
-                    out.push(',');
-                }
-                let _ = writeln!(
-                    out,
-                    "{}.{:03},{},{},{},{:.2},{}",
-                    r.ms / 1000,
-                    r.ms % 1000,
-                    r.exit.map(|n| n.to_string()).unwrap_or_default(),
-                    r.peak,
-                    r.avg,
-                    r.cpu_ms as f64 / 1000.,
-                    r.samples
-                );
-                rows += 1;
-            }
-        }
-        (out, rows)
+        activity_rows(self.terms().map(|t| (t.name, t.stats)))
     }
+}
+
+pub(super) fn activity_rows<'a>(
+    terms: impl Iterator<Item = (String, &'a Stats)>,
+) -> (String, usize) {
+    let mut out = String::from(
+        "terminal,id,start,command,cwd,duration_s,exit,peak_rss_bytes,avg_rss_bytes,cpu_s,samples\n",
+    );
+    let mut rows = 0;
+    for (name, stats) in terms {
+        let name = crate::csv::quote(&name, ',');
+        for r in stats.history.iter().rev() {
+            let _ = write!(out, "{},{},{},", name, r.id, iso(r.start));
+            for field in [&*r.name, &*r.cwd] {
+                let quoted = crate::csv::quote(field, ',');
+                if (field.starts_with(' ') || field.ends_with(' ')) && !quoted.starts_with('"') {
+                    out.push('"');
+                    out.push_str(field);
+                    out.push('"');
+                } else {
+                    out.push_str(&quoted);
+                }
+                out.push(',');
+            }
+            let _ = writeln!(
+                out,
+                "{}.{:03},{},{},{},{:.2},{}",
+                r.ms / 1000,
+                r.ms % 1000,
+                r.exit.map(|n| n.to_string()).unwrap_or_default(),
+                r.peak,
+                r.avg,
+                r.cpu_ms as f64 / 1000.,
+                r.samples
+            );
+            rows += 1;
+        }
+    }
+    (out, rows)
 }
 
 fn clean(s: &str) -> String {

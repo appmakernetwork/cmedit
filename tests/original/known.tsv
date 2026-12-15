@@ -293,3 +293,9 @@ id	reason	observed
 7302	Scrollback retains the undercurl but lacks the child terminal’s SGR 58 colour.	expected ["\u{1b}[0;31m", "\u{1b}[0;4:3;58:5:2m", "\u{1b}[0m"], saw ["\u{1b}[0;31m", "\u{1b}[0;4:3m", "\u{1b}[0m"]
 7359	Range extraction trims a real space at a soft wrap in the visible grid.	expected true, saw false
 7362	Scrollback discards real trailing spaces at soft wraps.	expected true, saw false
+7556	Timing uses unsigned milliseconds. Converting NaN at the adapter boundary produces zero milliseconds instead of a question mark.	expected ["3d 04h", "0 ms", "0 ms", "?"], saw ["3d 04h", "0 ms", "0 ms", "0 ms"]
+7609	The inferred monotonic start is backdated, but wall time is recorded in whole seconds at the first sample.	expected 1796461201600, saw 1796461202000
+7630	The running-command tracker holds 256 process identities. Haskell retains a ranked list of 32.	expected 32, saw 256
+7635	Per-process tracking is drained into per-program totals at completion. The finished Rust run retains no individual processes.	expected 32, saw 0
+7639	The report formats a zero-offset time without a UTC suffix.	expected true, saw false
+7671	Generated activity reports are identified by a label and a typed document kind. They have no cmedit:// path.	expected true, saw false

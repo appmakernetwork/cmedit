@@ -7542,139 +7542,139 @@ id	source	rust	assertion
 7541	test/VtGfxSpec.hs	vt_graphics	vtgfx: a=d,d=r from 0 keeps a sixel
 7542	test/VtGfxSpec.hs	vt_graphics	vtgfx: a=d,d=n with no number keeps a sixel
 7543	test/VtGfxSpec.hs	vt_graphics	vtgfx: a=d,d=a still deletes it
-7544	test/TermStatsSpec.hs	-	fmtBytes: bytes
-7545	test/TermStatsSpec.hs	-	fmtBytes: 18 KiB
-7546	test/TermStatsSpec.hs	-	fmtBytes: 312 MiB
-7547	test/TermStatsSpec.hs	-	fmtBytes: 1.4 GiB
-7548	test/TermStatsSpec.hs	-	fmtBytes: one decimal under ten
-7549	test/TermStatsSpec.hs	-	fmtBytes: 1000 of a unit moves up
-7550	test/TermStatsSpec.hs	-	fmtBytes: never wider than 7
-7551	test/TermStatsSpec.hs	-	fmtDuration: 850 ms
-7552	test/TermStatsSpec.hs	-	fmtDuration: 12.4 s
-7553	test/TermStatsSpec.hs	-	fmtDuration: 3m 07s
-7554	test/TermStatsSpec.hs	-	fmtDuration: 2h 14m
-7555	test/TermStatsSpec.hs	-	fmtDuration: edges round up a unit
-7556	test/TermStatsSpec.hs	-	fmtDuration: days, zero, negative, NaN
-7557	test/TermStatsSpec.hs	-	fmtDuration: never wider than 7
-7558	test/TermStatsSpec.hs	-	sparkline: the eight levels
-7559	test/TermStatsSpec.hs	-	sparkline: zero is the lowest bar, all zeros too
-7560	test/TermStatsSpec.hs	-	sparkline: a small value above zero is not the lowest bar
-7561	test/TermStatsSpec.hs	-	sparkline: empty and zero width
-7562	test/TermStatsSpec.hs	-	sparkline: more values than cells are grouped by their largest
-7563	test/TermStatsSpec.hs	-	sparkline: never wider than asked
-7564	test/TermStatsSpec.hs	-	an empty model has nothing
-7565	test/TermStatsSpec.hs	-	a prompt alone starts nothing
-7566	test/TermStatsSpec.hs	-	MarkExec starts a command
-7567	test/TermStatsSpec.hs	-	the running command has no end yet
-7568	test/TermStatsSpec.hs	-	MarkDone ends it
-7569	test/TermStatsSpec.hs	-	the command line is trimmed
-7570	test/TermStatsSpec.hs	-	cwd, line, exit and exactness come from the marks
-7571	test/TermStatsSpec.hs	-	start and end are the marks' times
-7572	test/TermStatsSpec.hs	-	six samples
-7573	test/TermStatsSpec.hs	-	the average is weighted by time (78.75 MiB)
-7574	test/TermStatsSpec.hs	-	an unweighted mean would have been 51.7 MiB
-7575	test/TermStatsSpec.hs	-	peak is the largest sample
-7576	test/TermStatsSpec.hs	-	CPU seconds are the tick deltas (135 ticks)
-7577	test/TermStatsSpec.hs	-	peak CPU is 200% of a core
-7578	test/TermStatsSpec.hs	-	the sparklines hold every sample, oldest first
-7579	test/TermStatsSpec.hs	-	the process summary
-7580	test/TermStatsSpec.hs	-	the average so far stops at the last sample (81.4 MiB)
-7581	test/TermStatsSpec.hs	-	VmHWM is a floor for the peak
-7582	test/TermStatsSpec.hs	-	a pipeline's peak is the largest sum (130 MiB), not one process's 70
-7583	test/TermStatsSpec.hs	-	its processes are listed by peak
-7584	test/TermStatsSpec.hs	-	a pipeline's average is of the sums
-7585	test/TermStatsSpec.hs	-	a prompt ends a command whose end mark was lost, status unknown
-7586	test/TermStatsSpec.hs	-	a second MarkExec ends the first
-7587	test/TermStatsSpec.hs	-	MarkDone with nothing running is ignored
-7588	test/TermStatsSpec.hs	-	a mark without a command line takes the foreground process's
-7589	test/TermStatsSpec.hs	-	ids count up
-7590	test/TermStatsSpec.hs	-	statsEnd closes the running command
-7591	test/TermStatsSpec.hs	-	a process older than the command gives no CPU on its first sight
-7592	test/TermStatsSpec.hs	-	peak CPU: 160 ticks in 1 s
-7593	test/TermStatsSpec.hs	-	the old process's VmHWM is not this command's peak
-7594	test/TermStatsSpec.hs	-	a child that started between samples counts from zero
-7595	test/TermStatsSpec.hs	-	the live tree leaves the shell out
-7596	test/TermStatsSpec.hs	-	children are indented under their parent
-7597	test/TermStatsSpec.hs	-	live CPU%: 100 ticks over 2 s is 50%
-7598	test/TermStatsSpec.hs	-	a process's age comes from its start time
-7599	test/TermStatsSpec.hs	-	the shell is reported apart
-7600	test/TermStatsSpec.hs	-	a reused pid does not give a negative or stale delta
+7544	test/TermStatsSpec.hs	stats	fmtBytes: bytes
+7545	test/TermStatsSpec.hs	stats	fmtBytes: 18 KiB
+7546	test/TermStatsSpec.hs	stats	fmtBytes: 312 MiB
+7547	test/TermStatsSpec.hs	stats	fmtBytes: 1.4 GiB
+7548	test/TermStatsSpec.hs	stats	fmtBytes: one decimal under ten
+7549	test/TermStatsSpec.hs	stats	fmtBytes: 1000 of a unit moves up
+7550	test/TermStatsSpec.hs	stats	fmtBytes: never wider than 7
+7551	test/TermStatsSpec.hs	stats	fmtDuration: 850 ms
+7552	test/TermStatsSpec.hs	stats	fmtDuration: 12.4 s
+7553	test/TermStatsSpec.hs	stats	fmtDuration: 3m 07s
+7554	test/TermStatsSpec.hs	stats	fmtDuration: 2h 14m
+7555	test/TermStatsSpec.hs	stats	fmtDuration: edges round up a unit
+7556	test/TermStatsSpec.hs	stats	fmtDuration: days, zero, negative, NaN
+7557	test/TermStatsSpec.hs	stats	fmtDuration: never wider than 7
+7558	test/TermStatsSpec.hs	stats	sparkline: the eight levels
+7559	test/TermStatsSpec.hs	stats	sparkline: zero is the lowest bar, all zeros too
+7560	test/TermStatsSpec.hs	stats	sparkline: a small value above zero is not the lowest bar
+7561	test/TermStatsSpec.hs	stats	sparkline: empty and zero width
+7562	test/TermStatsSpec.hs	stats	sparkline: more values than cells are grouped by their largest
+7563	test/TermStatsSpec.hs	stats	sparkline: never wider than asked
+7564	test/TermStatsSpec.hs	stats	an empty model has nothing
+7565	test/TermStatsSpec.hs	stats	a prompt alone starts nothing
+7566	test/TermStatsSpec.hs	stats	MarkExec starts a command
+7567	test/TermStatsSpec.hs	stats	the running command has no end yet
+7568	test/TermStatsSpec.hs	stats	MarkDone ends it
+7569	test/TermStatsSpec.hs	stats	the command line is trimmed
+7570	test/TermStatsSpec.hs	stats	cwd, line, exit and exactness come from the marks
+7571	test/TermStatsSpec.hs	stats	start and end are the marks' times
+7572	test/TermStatsSpec.hs	stats	six samples
+7573	test/TermStatsSpec.hs	stats	the average is weighted by time (78.75 MiB)
+7574	test/TermStatsSpec.hs	stats	an unweighted mean would have been 51.7 MiB
+7575	test/TermStatsSpec.hs	stats	peak is the largest sample
+7576	test/TermStatsSpec.hs	stats	CPU seconds are the tick deltas (135 ticks)
+7577	test/TermStatsSpec.hs	stats	peak CPU is 200% of a core
+7578	test/TermStatsSpec.hs	stats	the sparklines hold every sample, oldest first
+7579	test/TermStatsSpec.hs	stats	the process summary
+7580	test/TermStatsSpec.hs	stats	the average so far stops at the last sample (81.4 MiB)
+7581	test/TermStatsSpec.hs	stats	VmHWM is a floor for the peak
+7582	test/TermStatsSpec.hs	stats	a pipeline's peak is the largest sum (130 MiB), not one process's 70
+7583	test/TermStatsSpec.hs	stats	its processes are listed by peak
+7584	test/TermStatsSpec.hs	stats	a pipeline's average is of the sums
+7585	test/TermStatsSpec.hs	stats	a prompt ends a command whose end mark was lost, status unknown
+7586	test/TermStatsSpec.hs	stats	a second MarkExec ends the first
+7587	test/TermStatsSpec.hs	stats	MarkDone with nothing running is ignored
+7588	test/TermStatsSpec.hs	stats	a mark without a command line takes the foreground process's
+7589	test/TermStatsSpec.hs	stats	ids count up
+7590	test/TermStatsSpec.hs	stats	statsEnd closes the running command
+7591	test/TermStatsSpec.hs	stats	a process older than the command gives no CPU on its first sight
+7592	test/TermStatsSpec.hs	stats	peak CPU: 160 ticks in 1 s
+7593	test/TermStatsSpec.hs	stats	the old process's VmHWM is not this command's peak
+7594	test/TermStatsSpec.hs	stats	a child that started between samples counts from zero
+7595	test/TermStatsSpec.hs	stats	the live tree leaves the shell out
+7596	test/TermStatsSpec.hs	stats	children are indented under their parent
+7597	test/TermStatsSpec.hs	stats	live CPU%: 100 ticks over 2 s is 50%
+7598	test/TermStatsSpec.hs	stats	a process's age comes from its start time
+7599	test/TermStatsSpec.hs	stats	the shell is reported apart
+7600	test/TermStatsSpec.hs	stats	a reused pid does not give a negative or stale delta
 7601	test/TermStatsSpec.hs	-	tree order is depth first, by pid within a parent
 7602	test/TermStatsSpec.hs	-	a parent loop still lists every process once
-7603	test/TermStatsSpec.hs	-	the shell in the foreground is not a command
-7604	test/TermStatsSpec.hs	-	another foreground group starts one
-7605	test/TermStatsSpec.hs	-	its command is the group leader's
-7606	test/TermStatsSpec.hs	-	it ends when the shell is back in the foreground
-7607	test/TermStatsSpec.hs	-	exit status unknown, not exact, no line
-7608	test/TermStatsSpec.hs	-	it started when its leader started, not at the sample
-7609	test/TermStatsSpec.hs	-	the wall-clock start follows
-7610	test/TermStatsSpec.hs	-	two samples, 2 ticks of CPU
-7611	test/TermStatsSpec.hs	-	a change of foreground group is a new command
-7612	test/TermStatsSpec.hs	-	the first mark ends a heuristic command
-7613	test/TermStatsSpec.hs	-	after a mark, samples start nothing
-7614	test/TermStatsSpec.hs	-	after a mark, the shell in the foreground ends nothing
-7615	test/TermStatsSpec.hs	-	without /proc a command is still timed
-7616	test/TermStatsSpec.hs	-	programs are listed by their largest peak
-7617	test/TermStatsSpec.hs	-	a program's commands are counted
-7618	test/TermStatsSpec.hs	-	its largest peak
-7619	test/TermStatsSpec.hs	-	the average of its per-command peaks
-7620	test/TermStatsSpec.hs	-	total and average time
-7621	test/TermStatsSpec.hs	-	total CPU
-7622	test/TermStatsSpec.hs	-	a command no sample caught counts under its first word
-7623	test/TermStatsSpec.hs	-	history and aggregates agree on the count
-7624	test/TermStatsSpec.hs	-	10 000 commands into a cap of 200 leave 200
-7625	test/TermStatsSpec.hs	-	the newest are kept, newest first
-7626	test/TermStatsSpec.hs	-	the count of finished commands is not capped
-7627	test/TermStatsSpec.hs	-	the program aggregate is capped
+7603	test/TermStatsSpec.hs	stats	the shell in the foreground is not a command
+7604	test/TermStatsSpec.hs	stats	another foreground group starts one
+7605	test/TermStatsSpec.hs	stats	its command is the group leader's
+7606	test/TermStatsSpec.hs	stats	it ends when the shell is back in the foreground
+7607	test/TermStatsSpec.hs	stats	exit status unknown, not exact, no line
+7608	test/TermStatsSpec.hs	stats	it started when its leader started, not at the sample
+7609	test/TermStatsSpec.hs	stats	the wall-clock start follows
+7610	test/TermStatsSpec.hs	stats	two samples, 2 ticks of CPU
+7611	test/TermStatsSpec.hs	stats	a change of foreground group is a new command
+7612	test/TermStatsSpec.hs	stats	the first mark ends a heuristic command
+7613	test/TermStatsSpec.hs	stats	after a mark, samples start nothing
+7614	test/TermStatsSpec.hs	stats	after a mark, the shell in the foreground ends nothing
+7615	test/TermStatsSpec.hs	stats	without /proc a command is still timed
+7616	test/TermStatsSpec.hs	stats	programs are listed by their largest peak
+7617	test/TermStatsSpec.hs	stats	a program's commands are counted
+7618	test/TermStatsSpec.hs	stats	its largest peak
+7619	test/TermStatsSpec.hs	stats	the average of its per-command peaks
+7620	test/TermStatsSpec.hs	stats	total and average time
+7621	test/TermStatsSpec.hs	stats	total CPU
+7622	test/TermStatsSpec.hs	stats	a command no sample caught counts under its first word
+7623	test/TermStatsSpec.hs	stats	history and aggregates agree on the count
+7624	test/TermStatsSpec.hs	stats	10 000 commands into a cap of 200 leave 200
+7625	test/TermStatsSpec.hs	stats	the newest are kept, newest first
+7626	test/TermStatsSpec.hs	stats	the count of finished commands is not capped
+7627	test/TermStatsSpec.hs	stats	the program aggregate is capped
 7628	test/TermStatsSpec.hs	-	a cap of zero keeps nothing
-7629	test/TermStatsSpec.hs	-	a sparkline keeps the last 120 samples
-7630	test/TermStatsSpec.hs	-	a command lists at most 32 processes, the largest first
-7631	test/TermStatsSpec.hs	-	1000 samples counted
-7632	test/TermStatsSpec.hs	-	the live tree is the last sample only
-7633	test/TermStatsSpec.hs	-	100 000 samples of one command were folded
-7634	test/TermStatsSpec.hs	-	live heap is flat from 20 000 to 100 000 samples (2762080 -> 2765136 bytes)
-7635	test/TermStatsSpec.hs	-	the finished command keeps 32 processes
-7636	test/TermStatsSpec.hs	-	the report has a title, the terminals and the sections
-7637	test/TermStatsSpec.hs	-	the summary counts terminals and running commands
-7638	test/TermStatsSpec.hs	-	the summary gives local time when a zone is given
-7639	test/TermStatsSpec.hs	-	without a zone the times are UTC and say so
-7640	test/TermStatsSpec.hs	-	the running command leads its block
-7641	test/TermStatsSpec.hs	-	its elapsed time is live
-7642	test/TermStatsSpec.hs	-	the process tree is indented
-7643	test/TermStatsSpec.hs	-	a failed command shows its status
-7644	test/TermStatsSpec.hs	-	a killed command shows its signal
-7645	test/TermStatsSpec.hs	-	an interrupted command shows its signal
-7646	test/TermStatsSpec.hs	-	a command no sample caught has dashes, not zeros
-7647	test/TermStatsSpec.hs	-	the peak of the heaviest command is shown
-7648	test/TermStatsSpec.hs	-	the programs table has the compiler
-7649	test/TermStatsSpec.hs	-	an empty terminal has a friendly line
-7650	test/TermStatsSpec.hs	-	the footer names the keys
-7651	test/TermStatsSpec.hs	-	no line is wider than 100 cells
-7652	test/TermStatsSpec.hs	-	the same arguments give the same text
-7653	test/TermStatsSpec.hs	-	the report ends with a newline and has no control characters
-7654	test/TermStatsSpec.hs	-	every finished command has a line that reads back to its id
-7655	test/TermStatsSpec.hs	-	the running command reads back too
-7656	test/TermStatsSpec.hs	-	headings, table titles and program rows are no command
+7629	test/TermStatsSpec.hs	stats	a sparkline keeps the last 120 samples
+7630	test/TermStatsSpec.hs	stats	a command lists at most 32 processes, the largest first
+7631	test/TermStatsSpec.hs	stats	1000 samples counted
+7632	test/TermStatsSpec.hs	stats	the live tree is the last sample only
+7633	test/TermStatsSpec.hs	stats	100 000 samples of one command were folded
+7634	test/TermStatsSpec.hs	stats	live heap is flat from 20 000 to 100 000 samples (2762080 -> 2765136 bytes)
+7635	test/TermStatsSpec.hs	stats	the finished command keeps 32 processes
+7636	test/TermStatsSpec.hs	stats	the report has a title, the terminals and the sections
+7637	test/TermStatsSpec.hs	stats	the summary counts terminals and running commands
+7638	test/TermStatsSpec.hs	stats	the summary gives local time when a zone is given
+7639	test/TermStatsSpec.hs	stats	without a zone the times are UTC and say so
+7640	test/TermStatsSpec.hs	stats	the running command leads its block
+7641	test/TermStatsSpec.hs	stats	its elapsed time is live
+7642	test/TermStatsSpec.hs	stats	the process tree is indented
+7643	test/TermStatsSpec.hs	stats	a failed command shows its status
+7644	test/TermStatsSpec.hs	stats	a killed command shows its signal
+7645	test/TermStatsSpec.hs	stats	an interrupted command shows its signal
+7646	test/TermStatsSpec.hs	stats	a command no sample caught has dashes, not zeros
+7647	test/TermStatsSpec.hs	stats	the peak of the heaviest command is shown
+7648	test/TermStatsSpec.hs	stats	the programs table has the compiler
+7649	test/TermStatsSpec.hs	stats	an empty terminal has a friendly line
+7650	test/TermStatsSpec.hs	stats	the footer names the keys
+7651	test/TermStatsSpec.hs	stats	no line is wider than 100 cells
+7652	test/TermStatsSpec.hs	stats	the same arguments give the same text
+7653	test/TermStatsSpec.hs	stats	the report ends with a newline and has no control characters
+7654	test/TermStatsSpec.hs	stats	every finished command has a line that reads back to its id
+7655	test/TermStatsSpec.hs	stats	the running command reads back too
+7656	test/TermStatsSpec.hs	stats	headings, table titles and program rows are no command
 7657	test/TermStatsSpec.hs	-	reportRunAt: forms
-7658	test/TermStatsSpec.hs	-	reportLocate: above the first terminal is nothing
-7659	test/TermStatsSpec.hs	-	reportLocate: a recent command's line
-7660	test/TermStatsSpec.hs	-	reportLocate: a process row belongs to the running command
-7661	test/TermStatsSpec.hs	-	reportLocate: the memory line belongs to the running command
-7662	test/TermStatsSpec.hs	-	reportLocate: a heading is its terminal, no command
-7663	test/TermStatsSpec.hs	-	reportLocate: the second terminal
-7664	test/TermStatsSpec.hs	-	reportLocate: the footer and past the end are nothing
-7665	test/TermStatsSpec.hs	-	wide and long command lines stay within 100 cells
-7666	test/TermStatsSpec.hs	-	wide text keeps the columns: every recent row's command starts at the same cell
-7667	test/TermStatsSpec.hs	-	control characters and backquotes in a command are made harmless
-7668	test/TermStatsSpec.hs	-	an exited terminal says so
-7669	test/TermStatsSpec.hs	-	no terminals at all
-7670	test/TermStatsSpec.hs	-	commands without shell integration are flagged
-7671	test/TermStatsSpec.hs	-	reportTitle and reportPath
-7672	test/TermStatsSpec.hs	-	csv: the header
-7673	test/TermStatsSpec.hs	-	csv: quoting of commas, quotes and newlines; ISO 8601 UTC start; plain numbers
-7674	test/TermStatsSpec.hs	-	csv: one row per finished command, oldest first
-7675	test/TermStatsSpec.hs	-	csv: the running command is not in it
-7676	test/TermStatsSpec.hs	-	csv: an unknown exit status is an empty field
+7658	test/TermStatsSpec.hs	stats	reportLocate: above the first terminal is nothing
+7659	test/TermStatsSpec.hs	stats	reportLocate: a recent command's line
+7660	test/TermStatsSpec.hs	stats	reportLocate: a process row belongs to the running command
+7661	test/TermStatsSpec.hs	stats	reportLocate: the memory line belongs to the running command
+7662	test/TermStatsSpec.hs	stats	reportLocate: a heading is its terminal, no command
+7663	test/TermStatsSpec.hs	stats	reportLocate: the second terminal
+7664	test/TermStatsSpec.hs	stats	reportLocate: the footer and past the end are nothing
+7665	test/TermStatsSpec.hs	stats	wide and long command lines stay within 100 cells
+7666	test/TermStatsSpec.hs	stats	wide text keeps the columns: every recent row's command starts at the same cell
+7667	test/TermStatsSpec.hs	stats	control characters and backquotes in a command are made harmless
+7668	test/TermStatsSpec.hs	stats	an exited terminal says so
+7669	test/TermStatsSpec.hs	stats	no terminals at all
+7670	test/TermStatsSpec.hs	stats	commands without shell integration are flagged
+7671	test/TermStatsSpec.hs	stats	reportTitle and reportPath
+7672	test/TermStatsSpec.hs	stats	csv: the header
+7673	test/TermStatsSpec.hs	stats	csv: quoting of commas, quotes and newlines; ISO 8601 UTC start; plain numbers
+7674	test/TermStatsSpec.hs	stats	csv: one row per finished command, oldest first
+7675	test/TermStatsSpec.hs	stats	csv: the running command is not in it
+7676	test/TermStatsSpec.hs	stats	csv: an unknown exit status is an empty field
 7677	test/TermStatsSpec.hs	-	shellKind: by file name, a login dash ignored
 7678	test/TermStatsSpec.hs	-	no integration for other shells
 7679	test/TermStatsSpec.hs	-	bash: --rcfile on the file it writes
@@ -7698,27 +7698,27 @@ id	source	rust	assertion
 7697	test/TermStatsSpec.hs	-	bash: the user's PROMPT_COMMAND still runs and sees the status
 7698	test/TermStatsSpec.hs	-	bash: an empty line sends no C and no D
 7699	test/TermStatsSpec.hs	-	bash: sourced twice, the hooks still run once per prompt
-7700	test/TermStatsSpec.hs	-	requests round-trip
-7701	test/TermStatsSpec.hs	-	responses round-trip
-7702	test/TermStatsSpec.hs	-	maxCtlFrame is 16 MiB and 8 KiB
-7703	test/TermStatsSpec.hs	-	ctlFrameLen gives the whole frame's length from its header
-7704	test/TermStatsSpec.hs	-	a request is not a response, nor the reverse
-7705	test/TermStatsSpec.hs	-	a relative path is refused
-7706	test/TermStatsSpec.hs	-	an empty path is refused
-7707	test/TermStatsSpec.hs	-	a path with a NUL is refused
-7708	test/TermStatsSpec.hs	-	a path over 4 KiB is refused
-7709	test/TermStatsSpec.hs	-	text over 16 MiB is refused, by the header alone
-7710	test/TermStatsSpec.hs	-	text of exactly 16 MiB is accepted
-7711	test/TermStatsSpec.hs	-	invalid UTF-8 in a path is refused
-7712	test/TermStatsSpec.hs	-	a wrong magic byte is refused
-7713	test/TermStatsSpec.hs	-	an unknown type is refused
-7714	test/TermStatsSpec.hs	-	a flag that is not 0 or 1 is refused
-7715	test/TermStatsSpec.hs	-	trailing bytes are refused
-7716	test/TermStatsSpec.hs	-	every truncation of a frame is refused
-7717	test/TermStatsSpec.hs	-	an empty frame is refused
-7718	test/TermStatsSpec.hs	-	4000 random, cut and corrupted frames decode without an exception
-7719	test/TermStatsSpec.hs	-	what decodes from them is a valid request
-7720	test/TermStatsSpec.hs	-	most of them are refused
+7700	test/TermStatsSpec.hs	control	requests round-trip
+7701	test/TermStatsSpec.hs	control	responses round-trip
+7702	test/TermStatsSpec.hs	control	maxCtlFrame is 16 MiB and 8 KiB
+7703	test/TermStatsSpec.hs	control	ctlFrameLen gives the whole frame's length from its header
+7704	test/TermStatsSpec.hs	control	a request is not a response, nor the reverse
+7705	test/TermStatsSpec.hs	control	a relative path is refused
+7706	test/TermStatsSpec.hs	control	an empty path is refused
+7707	test/TermStatsSpec.hs	control	a path with a NUL is refused
+7708	test/TermStatsSpec.hs	control	a path over 4 KiB is refused
+7709	test/TermStatsSpec.hs	control	text over 16 MiB is refused, by the header alone
+7710	test/TermStatsSpec.hs	control	text of exactly 16 MiB is accepted
+7711	test/TermStatsSpec.hs	control	invalid UTF-8 in a path is refused
+7712	test/TermStatsSpec.hs	control	a wrong magic byte is refused
+7713	test/TermStatsSpec.hs	control	an unknown type is refused
+7714	test/TermStatsSpec.hs	control	a flag that is not 0 or 1 is refused
+7715	test/TermStatsSpec.hs	control	trailing bytes are refused
+7716	test/TermStatsSpec.hs	control	every truncation of a frame is refused
+7717	test/TermStatsSpec.hs	control	an empty frame is refused
+7718	test/TermStatsSpec.hs	control	4000 random, cut and corrupted frames decode without an exception
+7719	test/TermStatsSpec.hs	control	what decodes from them is a valid request
+7720	test/TermStatsSpec.hs	control	most of them are refused
 7721	test/TermCoupleSpec.hs	-	couple: a command and the next prompt make two blocks
 7722	test/TermCoupleSpec.hs	-	couple: the finished block keeps its lines
 7723	test/TermCoupleSpec.hs	-	couple: exit status and command

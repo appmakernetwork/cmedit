@@ -642,3 +642,7 @@ mod tests {
         assert_eq!(st.history[0].exit, None);
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/stats.rs"]
+pub(crate) mod original_stats;

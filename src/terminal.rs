@@ -23,6 +23,8 @@ pub use links::Link;
 #[cfg(target_os = "linux")]
 pub(crate) use stats::Process;
 pub(crate) use stats::Sample;
+#[cfg(test)]
+pub(crate) use stats::original_stats;
 pub use stats::{Clock, Run, Stats};
 use std::path::PathBuf;
 
