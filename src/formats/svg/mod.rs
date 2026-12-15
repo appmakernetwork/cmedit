@@ -133,6 +133,7 @@ fn compile(s: &str, work: &mut Work<'_>, level: usize) -> Result<Scene, &'static
     let root = Style {
         size: Point::new(dest.w, dest.h),
         em: 16.,
+        shift: 0.,
         current: BLACK,
         alpha: 1.,
         props: vec![],
@@ -183,6 +184,7 @@ fn inherited(k: &str) -> bool {
 struct Style<'a> {
     size: Point,
     em: f32,
+    shift: f32,
     current: Pixel,
     alpha: f32,
     props: Vec<(&'a str, &'a str)>,
@@ -193,6 +195,11 @@ impl<'a> Style<'a> {
         let mut st = self.clone();
         for (k, v) in &e.attrs {
             let (k, v) = (k.as_str(), v.trim());
+            let k = if k == "alignment-baseline" {
+                "dominant-baseline"
+            } else {
+                k
+            };
             if !inherited(k)
                 || v == "inherit"
                 || (matches!(k, "fill" | "stroke")
@@ -218,6 +225,12 @@ impl<'a> Style<'a> {
             _ => length(size, self.em, self.em).unwrap_or(self.em),
         }
         .clamp(0., 1e6);
+        st.shift = match e.get("baseline-shift").trim() {
+            "baseline" => 0.,
+            "sub" => self.shift + 0.2 * st.em,
+            "super" => self.shift - 0.4 * st.em,
+            v => self.shift - length(v, st.em, st.em).unwrap_or(0.),
+        };
         st.current = color(e.get("color"), self.current).unwrap_or(self.current);
         st.alpha = match e.get("opacity") {
             "inherit" => self.alpha,
@@ -333,6 +346,7 @@ impl<'a> Builder<'a, '_, '_> {
         let mut st = Style {
             size: base.size,
             em: 16.,
+            shift: 0.,
             current: BLACK,
             props: vec![],
             alpha: 1.,

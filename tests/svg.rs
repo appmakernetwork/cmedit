@@ -212,3 +212,151 @@ fn path_arc_sweep_and_literal_style_definitions() {
     assert_eq!(at(&img, 40, 40), CLEAR);
     assert_eq!(at(&img, 89, 11), CLEAR);
 }
+
+// Inspect text geometry independently of the colour threshold on a whole page.
+fn text_fills(scene: &Scene) -> Vec<(Matrix, &vector::Path)> {
+    fn visit<'a>(
+        nodes: &'a [vector::Node],
+        base: Matrix,
+        out: &mut Vec<(Matrix, &'a vector::Path)>,
+    ) {
+        for item in nodes {
+            let m = base * item.m;
+            match &item.op {
+                Kind::Group(group) => visit(&group.children, m, out),
+                Kind::Fill(path, _, _) => out.push((m, path)),
+                _ => (),
+            }
+        }
+    }
+    let mut out = vec![];
+    visit(&scene.nodes, Matrix::ID, &mut out);
+    out
+}
+
+fn mono_advance(c: char) -> f32 {
+    let face = vector::font::bundled("monospace");
+    face.advance(face.glyph(c).unwrap()) * 10.
+}
+
+fn near(a: f32, b: f32) {
+    assert!((a - b).abs() < 0.002, "{a} != {b}");
+}
+
+#[test]
+fn svg_path_text_stops_at_the_first_subpath_and_the_pen_leaves_at_its_end() {
+    let step = mono_advance('A');
+    let s=scene(&format!("<defs><path id='v' transform='translate(4 5)' d='M40 10v{} M60 50h30'/></defs>
+        <text x='90' y='80' font-family='monospace' font-size='10'><textPath href='#v' x='70' y='25'>AAA</textPath>B</text>",step*2.));
+    let glyphs = text_fills(&s);
+    assert_eq!(glyphs.len(), 3);
+    for (k, (m, _)) in glyphs.iter().take(2).enumerate() {
+        near(m.0, 0.);
+        near(m.1, 10.);
+        near(m.4, 44.);
+        near(m.5, 15. + step * k as f32);
+    }
+    let (after, _) = glyphs[2];
+    near(after.0, 10.);
+    near(after.4, 44.);
+    near(after.5, 15. + step * 2.);
+}
+
+#[test]
+fn svg_path_offsets_and_anchors_use_the_glyph_advance_before_spacing() {
+    let step = mono_advance('A');
+    let s=scene(&format!("<defs><path id='p' d='M0 50H100'/><path id='short' d='M0 75H{}'/></defs>
+        <text font-family='monospace' font-size='10' text-anchor='middle'><textPath href='#p' startOffset='50%'>AA</textPath></text>
+        <text font-family='monospace' font-size='10' letter-spacing='40'><textPath href='#short'>AA</textPath></text>",step));
+    let glyphs = text_fills(&s);
+    assert_eq!(glyphs.len(), 3);
+    near(glyphs[0].0.4, 50. - step);
+    near(glyphs[1].0.4, 50.);
+    near(glyphs[2].0.5, 75.);
+    let closed = scene(
+        "<defs><path id='p' d='M20 20h50v20z'/></defs>
+        <text font-size='10'><textPath href='#p' startOffset='80%'>A</textPath></text>",
+    );
+    assert!(text_fills(&closed)[0].0.0 < 0.);
+}
+
+#[test]
+fn svg_text_keeps_baselines_and_anchors_across_nested_spans() {
+    let s = scene(
+        "<text x='10' y='40' font-family='monospace' font-size='10'>A<tspan baseline-shift='super'>B<tspan baseline-shift='sub'>C</tspan><tspan baseline-shift='baseline'>D</tspan></tspan><tspan baseline-shift='30%'>E</tspan><tspan alignment-baseline='middle'>F</tspan>G</text>",
+    );
+    let glyphs = text_fills(&s);
+    assert_eq!(glyphs.len(), 7);
+    for ((m, _), y) in glyphs.iter().zip([40., 36., 38., 40., 37., 42.5, 40.]) {
+        near(m.5, y);
+    }
+    let step = mono_advance('A');
+    let more = scene(
+        "<text x='50' y='10' text-anchor='middle' font-family='monospace' font-size='10'>AA<tspan y='25' dx='3'>AA</tspan></text>",
+    );
+    let glyphs = text_fills(&more);
+    near(glyphs[0].0.4, 50. - step);
+    near(glyphs[2].0.4, 50. + step + 3.);
+}
+
+#[test]
+fn svg_underlines_and_gradient_fills_span_spaces_and_letters() {
+    let s = scene(
+        "<text x='10' y='20' font-family='monospace' font-size='10' text-decoration='underline'>A A</text>",
+    );
+    let fills = text_fills(&s);
+    assert_eq!(fills.len(), 3);
+    let (m, line) = fills[2];
+    let r = line.bounds().unwrap().map(m);
+    near(r.x, 10.);
+    near(r.y, 21.);
+    near(r.w, 2. * mono_advance('A') + mono_advance(' '));
+    near(r.h, 10. / 16.);
+    let gradient=scene("<linearGradient id='p'><stop stop-color='red'/><stop offset='1' stop-color='blue'/></linearGradient>
+        <text fill='url(#p)' font-size='32' x='0' y='50'>AA</text>");
+    assert_eq!(text_fills(&gradient).len(), 1);
+    let img = render(&gradient);
+    let mut left = 0;
+    let mut right = 0;
+    for (i, &[r, _, b, a]) in img.pixels.iter().enumerate() {
+        if a > 128 && r > b && i % 100 < 14 {
+            left += 1;
+        }
+        if a > 128 && b > r && i % 100 > 30 {
+            right += 1;
+        }
+    }
+    assert!(left > 10 && right > 10);
+}
+
+#[test]
+fn svg_missing_glyphs_use_the_next_family() {
+    let narrow = Arc::new(
+        vector::font::Face::parse(include_bytes!("data/font/simple.ttf").as_slice().into(), 0)
+            .unwrap(),
+    );
+    let wide = vector::font::bundled("monospace");
+    let src = "<svg width='100' height='100'><text font-family='Test, Next' font-size='10' y='15'>AZA</text></svg>";
+    let s = svg::parse_with_fonts(
+        src,
+        &|_| None,
+        &|family, _, _| {
+            if family.starts_with("Test") {
+                Some(narrow.clone())
+            } else if family == "Next" {
+                Some(wide.clone())
+            } else {
+                None
+            }
+        },
+        &|| false,
+    )
+    .unwrap();
+    let fills = text_fills(&s);
+    assert_eq!(fills.len(), 3);
+    near(
+        fills[1].0.4,
+        10. * narrow.advance(narrow.glyph('A').unwrap()),
+    );
+    near(fills[2].0.4 - fills[1].0.4, mono_advance('Z'));
+}
