@@ -160,4 +160,20 @@ pub(crate) fn run(t: &mut Checks) {
             cell(&e, "main.hs") == 'M' && cell(&e, "src") == '●' && cell(&e, "README.md") == ' '
         }),
     );
+    ignored(t);
+}
+
+fn ignored(t: &mut Checks) {
+    use crate::render::original_frames::dimmed;
+    let mut e = landed(true);
+    e.update(Key::Ctrl('2'));
+    let ignored = dimmed(&e, "photo.JPG");
+    let normal = dimmed(&e, "main.hs");
+    get(&mut e).reveal(&std::path::Path::new(ROOT).join("photo.JPG"));
+    e.update(Key::Ctrl('x'));
+    t.eq(
+        9310,
+        (ignored, normal, dimmed(&e, "photo.JPG")),
+        (Some(true), Some(false), Some(true)),
+    );
 }

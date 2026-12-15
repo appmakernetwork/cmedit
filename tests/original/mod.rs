@@ -155,9 +155,10 @@ impl Checks {
             // This inventory comes from the Linux build. Shared memory, Unix
             // sockets, shell integration and /proc checks run on that host.
             let platform_skip = crate::vector::font::original_fonts::absent(id)
-                || (!cfg!(unix) && matches!(id, 8785..=8788 | 8879 | 8895 | 9129..=9131))
+                || (!cfg!(unix)
+                    && matches!(id, 8785..=8788 | 8879 | 8895 | 9129..=9131 | 9272..=9273 | 9282..=9284))
                 || !cfg!(target_os = "linux")
-                    && matches!(id,5462..=5469|6622|6673|6769|6771|6778|6781|6783..=6830|7601..=7602|7677..=7699|7777..=7778|7811..=7812|7814..=7815|7844..=7845|7865..=7882|7910..=7913|7921..=7942|7945..=7960|9203..=9206);
+                    && matches!(id,5462..=5469|6622|6673|6769|6771|6778|6781|6783..=6830|7601..=7602|7677..=7699|7777..=7778|7811..=7812|7814..=7815|7844..=7845|7865..=7882|7910..=7913|7921..=7942|7945..=7960|9203..=9206|9220|9285..=9294);
             let module = if platform_skip {
                 old
             } else {
@@ -249,6 +250,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    crate::file_ops::original_folder_names::run(&mut t);
     crate::render::original_menu_pixels::run(&mut t);
     crate::app::original_folder_io::run(&mut t);
     folder_pixels::run(&mut t);

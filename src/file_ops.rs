@@ -188,6 +188,26 @@ fn copy_dir(
     stage.0.clear();
     Ok(())
 }
+// lstat the directory entry itself, including a dangling link. The final
+// no-replace rename also protects against a new arrival after the check.
+fn rename_checked(
+    src: &Path,
+    dest: &Path,
+    target: io::Result<fs::Metadata>,
+) -> io::Result<PathBuf> {
+    match target {
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "Destination exists",
+            ));
+        }
+        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+        _ => {}
+    }
+    crate::platform::rename_new(src, dest)?;
+    Ok(dest.to_owned())
+}
 pub fn perform(
     op: &Operation,
     cancel: &Cancellation,
@@ -212,14 +232,7 @@ pub fn perform(
             Ok(p.clone())
         }
         Operation::Rename(src, dest) | Operation::Move(src, dest) => {
-            if dest.try_exists()? || dest.is_symlink() {
-                return Err(io::Error::new(
-                    io::ErrorKind::AlreadyExists,
-                    "Destination exists",
-                ));
-            }
-            crate::platform::rename_new(src, dest)?;
-            Ok(dest.clone())
+            rename_checked(src, dest, dest.symlink_metadata())
         }
         Operation::Replace(src, dest, stamp, true) => {
             if dest.is_symlink()
@@ -255,3 +268,7 @@ pub fn perform(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/original/folder_names.rs"]
+pub(crate) mod original_folder_names;

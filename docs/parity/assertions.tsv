@@ -9218,7 +9218,7 @@ id	source	rust	assertion
 9217	test/FolderPolishSpec.hs	badges	classify: work-tree change modified, index-only added
 9218	test/FolderPolishSpec.hs	badges	classify: ?? untracked, !! ignored, UU and AA conflicts
 9219	test/FolderPolishSpec.hs	badges	classify: a staged rename is added
-9220	test/FolderPolishSpec.hs	-	relDirIn: the folder's components below the top
+9220	test/FolderPolishSpec.hs	badge_driver	relDirIn: the folder's components below the top
 9221	test/FolderPolishSpec.hs	badges	marks: a file's own badge
 9222	test/FolderPolishSpec.hs	badges	marks: a folder with changes inside gets an aggregate (the highest kind)
 9223	test/FolderPolishSpec.hs	badges	marks: a folder's own record wins over what is inside it
@@ -9245,7 +9245,7 @@ id	source	rust	assertion
 9244	test/FolderPolishSpec.hs	badge_driver	git: gitWant names the folder in front
 9245	test/FolderPolishSpec.hs	badge_driver	git: off in the settings, nothing is asked
 9246	test/FolderPolishSpec.hs	badges	git: a landed status gives the tiles their badges
-9247	test/FolderPolishSpec.hs	-	git: a status for another folder is dropped
+9247	test/FolderPolishSpec.hs	badge_driver	git: a status for another folder is dropped
 9248	test/FolderPolishSpec.hs	badge_driver	git: not a repository, no badges
 9249	test/FolderPolishSpec.hs	badges	git: the setting off hides the badges
 9250	test/FolderPolishSpec.hs	badges	git: a modified file's label row ends in M
@@ -9270,29 +9270,29 @@ id	source	rust	assertion
 9269	test/FolderPolishSpec.hs	typeahead	type-ahead: a dot after letters continues the name (no hidden-files toggle)
 9270	test/FolderPolishSpec.hs	typeahead	dialog: the click's release does not end the first-key-replaces window
 9271	test/FolderPolishSpec.hs	typeahead	dialog: a real key still ends it (then typing appends)
-9272	test/FolderPolishSpec.hs	-	removeTreeSafe: an entry that cannot be looked at reports why (permission), not "not empty"
-9273	test/FolderPolishSpec.hs	-	removeTreeSafe: nothing past the failure was removed
-9274	test/FolderPolishSpec.hs	-	renameCheck: a free name is free
-9275	test/FolderPolishSpec.hs	-	renameCheck: a case-only change of the same file is the same file
-9276	test/FolderPolishSpec.hs	-	renameCheck: a distinct file differing only in case is taken
-9277	test/FolderPolishSpec.hs	-	renameCheck: a hard link to the same file under another name is taken
-9278	test/FolderPolishSpec.hs	-	renameCheck: two hard links whose names differ only in case are taken (rename(2) would do nothing)
-9279	test/FolderPolishSpec.hs	-	renameNoReplaceSafe: an existing target is refused (already exists)
-9280	test/FolderPolishSpec.hs	-	renameNoReplaceSafe: both files are left as they were
-9281	test/FolderPolishSpec.hs	-	renameNoReplaceSafe: a free target is renamed
-9282	test/FolderPolishSpec.hs	-	pathIdentity: a missing path has none
-9283	test/FolderPolishSpec.hs	-	pathIdentity: two files differ
-9284	test/FolderPolishSpec.hs	-	pathIdentity: a hard link is the same file
-9285	test/FolderPolishSpec.hs	-	git badges: a status that did not time out never claims the root's retry
-9286	test/FolderPolishSpec.hs	-	git badges: no filter, include-defined filter or submodule command ran
-9287	test/FolderPolishSpec.hs	-	git badges: the hostile repository still gets its badges
-9288	test/FolderPolishSpec.hs	-	git badges: (control) a plain git status in that repository runs its filters
-9289	test/FolderPolishSpec.hs	-	git badges: a filter named in UTF-8 e-acute never runs; no badges for that repository
-9290	test/FolderPolishSpec.hs	-	git badges: (control) plain git runs the filter named in UTF-8 e-acute
-9291	test/FolderPolishSpec.hs	-	git badges: a filter named in CJK never runs; no badges for that repository
-9292	test/FolderPolishSpec.hs	-	git badges: (control) plain git runs the filter named in CJK
-9293	test/FolderPolishSpec.hs	-	git badges: a filter named in raw bytes never runs; no badges for that repository
-9294	test/FolderPolishSpec.hs	-	git badges: (control) plain git runs the filter named in raw bytes
+9272	test/FolderPolishSpec.hs	folder_names	removeTreeSafe: an entry that cannot be looked at reports why (permission), not "not empty"
+9273	test/FolderPolishSpec.hs	folder_names	removeTreeSafe: nothing past the failure was removed
+9274	test/FolderPolishSpec.hs	folder_names	renameCheck: a free name is free
+9275	test/FolderPolishSpec.hs	folder_names	renameCheck: a case-only change of the same file is the same file
+9276	test/FolderPolishSpec.hs	folder_names	renameCheck: a distinct file differing only in case is taken
+9277	test/FolderPolishSpec.hs	folder_names	renameCheck: a hard link to the same file under another name is taken
+9278	test/FolderPolishSpec.hs	folder_names	renameCheck: two hard links whose names differ only in case are taken (rename(2) would do nothing)
+9279	test/FolderPolishSpec.hs	folder_names	renameNoReplaceSafe: an existing target is refused (already exists)
+9280	test/FolderPolishSpec.hs	folder_names	renameNoReplaceSafe: both files are left as they were
+9281	test/FolderPolishSpec.hs	folder_names	renameNoReplaceSafe: a free target is renamed
+9282	test/FolderPolishSpec.hs	folder_names	pathIdentity: a missing path has none
+9283	test/FolderPolishSpec.hs	folder_names	pathIdentity: two files differ
+9284	test/FolderPolishSpec.hs	folder_names	pathIdentity: a hard link is the same file
+9285	test/FolderPolishSpec.hs	badge_driver	git badges: a status that did not time out never claims the root's retry
+9286	test/FolderPolishSpec.hs	badge_driver	git badges: no filter, include-defined filter or submodule command ran
+9287	test/FolderPolishSpec.hs	badge_driver	git badges: the hostile repository still gets its badges
+9288	test/FolderPolishSpec.hs	badge_driver	git badges: (control) a plain git status in that repository runs its filters
+9289	test/FolderPolishSpec.hs	badge_driver	git badges: a filter named in UTF-8 e-acute never runs; no badges for that repository
+9290	test/FolderPolishSpec.hs	badge_driver	git badges: (control) plain git runs the filter named in UTF-8 e-acute
+9291	test/FolderPolishSpec.hs	badge_driver	git badges: a filter named in CJK never runs; no badges for that repository
+9292	test/FolderPolishSpec.hs	badge_driver	git badges: (control) plain git runs the filter named in CJK
+9293	test/FolderPolishSpec.hs	badge_driver	git badges: a filter named in raw bytes never runs; no badges for that repository
+9294	test/FolderPolishSpec.hs	badge_driver	git badges: (control) plain git runs the filter named in raw bytes
 9295	test/FolderPolishSpec.hs	naming	4+5: a new file's placeholder sits where the file will land, in every order
 9296	test/FolderPolishSpec.hs	naming	4+5: a new folder's placeholder too
 9297	test/FolderPolishSpec.hs	naming	4+5: by date, newest first, the placeholder is at the top
@@ -9308,7 +9308,7 @@ id	source	rust	assertion
 9307	test/FolderPolishSpec.hs	naming	4+5: Esc ends the edit first, and nothing else
 9308	test/FolderPolishSpec.hs	naming	4+5: in Quick Look a Space continues a type-ahead, alone it closes the panel
 9309	test/FolderPolishSpec.hs	badges	4+5: details rows carry the badge letter beside the icon (pixels and cells alike)
-9310	test/FolderPolishSpec.hs	-	4+5: an ignored row is dimmed like a cut one; cut and ignored together stay dimmed
+9310	test/FolderPolishSpec.hs	badges	4+5: an ignored row is dimmed like a cut one; cut and ignored together stay dimmed
 9311	test/FolderPolishSpec.hs	naming	4+5: type-ahead clears the marks and their totals; the counts line shows it
 9312	test/FolderPolishSpec.hs	naming	4+5: a placeholder clears the marks and their totals
 9313	test/FolderPolishSpec.hs	naming	4+5: marked totals stay right across a rename's re-list

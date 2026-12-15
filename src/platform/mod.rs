@@ -238,6 +238,12 @@ mod tests {
 
 pub(crate) use os::{local_parts, rename_new};
 
+#[cfg(unix)]
+pub(crate) fn file_identity(meta: &std::fs::Metadata) -> (u64, u64) {
+    use std::os::unix::fs::MetadataExt;
+    (meta.dev(), meta.ino())
+}
+
 #[cfg(test)]
 mod rename_tests {
     use super::*;

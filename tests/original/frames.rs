@@ -937,3 +937,11 @@ fn status_prefix(t: &mut Checks) {
         !off.status_bar().2.contains("ms ") && off.status.is_empty(),
     );
 }
+
+pub(crate) fn dimmed(e: &Editor, name: &str) -> Option<bool> {
+    let f = e.doc().folder.as_deref()?;
+    super::tiles::Tiles::plan(e, f, e.layout())
+        .into_iter()
+        .find(|tile| !tile.label && f.entries[tile.index].name == name)
+        .map(|t| t.dimmed())
+}

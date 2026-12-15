@@ -18,6 +18,8 @@ use std::{
 const LIMIT: usize = 16 * 1024 * 1024;
 #[derive(Default)]
 struct Answer {
+    #[cfg(all(test, target_os = "linux"))]
+    prefix: Vec<u8>,
     marks: Marks,
     index: Option<(PathBuf, Option<SystemTime>)>,
 }
@@ -196,6 +198,8 @@ fn status(dir: &Path, stop: &Cancellation) -> Option<Answer> {
     let executable = git_path(root)?;
     let deadline = Instant::now() + Duration::from_secs(5);
     let run = |cmd: &mut Command, limit: usize| -> Option<Output> {
+        #[cfg(all(test, target_os = "linux"))]
+        original_badge_driver::isolate(cmd);
         process::status_output(cmd, deadline, limit, stop).ok()
     };
     let repo = run(
@@ -235,6 +239,8 @@ fn status(dir: &Path, stop: &Cancellation) -> Option<Answer> {
         return None;
     }
     Some(Answer {
+        #[cfg(all(test, target_os = "linux"))]
+        prefix: prefix.into(),
         marks: Marks::parse(prefix, &status.stdout),
         index: Some((index, stamp)),
     })

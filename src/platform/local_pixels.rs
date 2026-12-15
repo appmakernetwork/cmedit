@@ -1,7 +1,7 @@
 //! One-shot backing stores for the outer terminal. Never accept a path
 //! from a terminal reply, an image or a child process.
 #[cfg(unix)]
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::{
     collections::hash_map::RandomState,
     fs::{self, OpenOptions},
@@ -48,7 +48,7 @@ impl Object {
         let mut file = options.open(&path)?;
         #[cfg(unix)]
         let identity = match file.metadata() {
-            Ok(m) => (m.dev(), m.ino()),
+            Ok(m) => super::file_identity(&m),
             Err(err) => {
                 let _ = fs::remove_file(&path);
                 return Err(err);
@@ -73,7 +73,9 @@ impl Drop for Object {
         // A working terminal has usually already unlinked it. Avoid
         // touching a replacement if the old name is reused.
         #[cfg(unix)]
-        if !fs::symlink_metadata(&self.path).is_ok_and(|m| (m.dev(), m.ino()) == self.identity) {
+        if !fs::symlink_metadata(&self.path)
+            .is_ok_and(|m| super::file_identity(&m) == self.identity)
+        {
             return;
         }
         let _ = fs::remove_file(&self.path);
@@ -83,6 +85,7 @@ impl Drop for Object {
 #[cfg(all(test, target_os = "linux"))]
 #[test]
 fn private_shm_bytes_and_automatic_cleanup() {
+    use std::os::unix::fs::MetadataExt;
     let pixels = [15, 16, 17, 255].repeat(1024 * 1024);
     let Ok(obj) = Object::store(&pixels) else {
         // Shared memory is optional in a sandbox.

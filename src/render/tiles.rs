@@ -117,6 +117,11 @@ fn label_rect(
     })
 }
 impl Tile {
+    #[cfg(test)]
+    pub(super) fn dimmed(self) -> bool {
+        self.cut
+    }
+
     pub(super) fn visible(self) -> bool {
         self.covered != Some(self.rect)
     }

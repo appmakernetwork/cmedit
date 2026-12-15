@@ -861,6 +861,8 @@ id	reason	observed
 9232	The Rust status command disables all configured filters for this invocation, including global and system filters. The reference limits overrides to repository-defined names.	expected Some({"Mixed", "a.b", "pwn"}), saw Some({"Mixed", "a.b", "lfs", "pwn", "sys"})
 9250	In the cell grid the M badge is at the left edge of the label instead of its right edge.	expected 'M', saw ' '
 9251	In the cell grid the aggregated folder dot precedes its name.	expected '●', saw ' '
+9272	Folder deletion in Rust deliberately refuses nonempty directories. It does not traverse down to the locked child.	expected Some(PermissionDenied), saw Some(DirectoryNotEmpty)
+9275	Any existing target is refused, including a case-insensitive lookup that returns the source itself.	expected true, saw false
 9314	The isolated naming footer uses the word Enter for the accept key. The reference draws ↵.	expected true, saw false
 9497	Opening the first folder reuses the pristine untitled tab’s document ID.	expected true, saw false
 9505	Rust records the previous location on successful load. Haskell records it at the open request.	expected true, saw false
