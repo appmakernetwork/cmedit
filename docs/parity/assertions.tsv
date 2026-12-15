@@ -2477,169 +2477,169 @@ id	source	rust	assertion
 2476	test/Spec.hs	-	lexer is not quadratic in line length (JS, ratio 1x for 4x input)
 2477	test/Spec.hs	-	lexer is not quadratic in line length (Python, ratio 1x for 4x input)
 2478	test/Spec.hs	-	lexer is not quadratic in line length (SQL, ratio 1x for 4x input)
-2479	test/Spec.hs	-	lexLine emits one token per character
-2480	test/Spec.hs	-	lexLine emits one token per character
-2481	test/Spec.hs	-	lexLine emits one token per character
-2482	test/Spec.hs	-	lexLine emits one token per character
-2483	test/Spec.hs	-	lexLine emits one token per character
-2484	test/Spec.hs	-	lexLine emits one token per character
-2485	test/Spec.hs	-	lexLine emits one token per character
-2486	test/Spec.hs	-	lexLine emits one token per character
-2487	test/Spec.hs	-	lexLine emits one token per character
-2488	test/Spec.hs	-	lexLine emits one token per character
-2489	test/Spec.hs	-	lexLine emits one token per character
-2490	test/Spec.hs	-	lexLine emits one token per character
-2491	test/Spec.hs	-	lexLine emits one token per character
-2492	test/Spec.hs	-	lexLine emits one token per character
-2493	test/Spec.hs	-	lexLine emits one token per character
-2494	test/Spec.hs	-	token runs expand to lexLine
-2495	test/Spec.hs	-	token runs contain no adjacent equal classes
-2496	test/Spec.hs	-	token runs expand to lexLine
-2497	test/Spec.hs	-	token runs contain no adjacent equal classes
-2498	test/Spec.hs	-	token runs expand to lexLine
-2499	test/Spec.hs	-	token runs contain no adjacent equal classes
-2500	test/Spec.hs	-	token runs expand to lexLine
-2501	test/Spec.hs	-	token runs contain no adjacent equal classes
-2502	test/Spec.hs	-	token runs expand to lexLine
-2503	test/Spec.hs	-	token runs contain no adjacent equal classes
-2504	test/Spec.hs	-	token runs expand to lexLine
-2505	test/Spec.hs	-	token runs contain no adjacent equal classes
-2506	test/Spec.hs	-	token runs expand to lexLine
-2507	test/Spec.hs	-	token runs contain no adjacent equal classes
-2508	test/Spec.hs	-	token runs expand to lexLine
-2509	test/Spec.hs	-	token runs contain no adjacent equal classes
-2510	test/Spec.hs	-	token runs expand to lexLine
-2511	test/Spec.hs	-	token runs contain no adjacent equal classes
-2512	test/Spec.hs	-	token runs expand to lexLine
-2513	test/Spec.hs	-	token runs contain no adjacent equal classes
-2514	test/Spec.hs	-	token runs expand to lexLine
-2515	test/Spec.hs	-	token runs contain no adjacent equal classes
-2516	test/Spec.hs	-	token runs expand to lexLine
-2517	test/Spec.hs	-	token runs contain no adjacent equal classes
-2518	test/Spec.hs	-	token runs expand to lexLine
-2519	test/Spec.hs	-	token runs contain no adjacent equal classes
-2520	test/Spec.hs	-	token runs expand to lexLine
-2521	test/Spec.hs	-	token runs contain no adjacent equal classes
-2522	test/Spec.hs	-	token runs expand to lexLine
-2523	test/Spec.hs	-	token runs contain no adjacent equal classes
-2524	test/Spec.hs	-	token runs expand to lexLine
-2525	test/Spec.hs	-	token runs contain no adjacent equal classes
-2526	test/Spec.hs	-	token runs expand to lexLine
-2527	test/Spec.hs	-	token runs contain no adjacent equal classes
-2528	test/Spec.hs	-	token runs expand to lexLine
-2529	test/Spec.hs	-	token runs contain no adjacent equal classes
-2530	test/Spec.hs	-	token runs expand to lexLine
-2531	test/Spec.hs	-	token runs contain no adjacent equal classes
-2532	test/Spec.hs	-	token runs expand to lexLine
-2533	test/Spec.hs	-	token runs contain no adjacent equal classes
-2534	test/Spec.hs	-	token runs expand to lexLine
-2535	test/Spec.hs	-	token runs contain no adjacent equal classes
-2536	test/Spec.hs	-	token runs expand to lexLine
-2537	test/Spec.hs	-	token runs contain no adjacent equal classes
-2538	test/Spec.hs	-	token runs expand to lexLine
-2539	test/Spec.hs	-	token runs contain no adjacent equal classes
-2540	test/Spec.hs	-	token runs expand to lexLine
-2541	test/Spec.hs	-	token runs contain no adjacent equal classes
-2542	test/Spec.hs	-	token runs expand to lexLine
-2543	test/Spec.hs	-	token runs contain no adjacent equal classes
-2544	test/Spec.hs	-	token runs expand to lexLine
-2545	test/Spec.hs	-	token runs contain no adjacent equal classes
-2546	test/Spec.hs	-	token runs expand to lexLine
-2547	test/Spec.hs	-	token runs contain no adjacent equal classes
-2548	test/Spec.hs	-	token runs expand to lexLine
-2549	test/Spec.hs	-	token runs contain no adjacent equal classes
-2550	test/Spec.hs	-	token runs expand to lexLine
-2551	test/Spec.hs	-	token runs contain no adjacent equal classes
-2552	test/Spec.hs	-	token runs expand to lexLine
-2553	test/Spec.hs	-	token runs contain no adjacent equal classes
-2554	test/Spec.hs	-	token runs expand to lexLine
-2555	test/Spec.hs	-	token runs contain no adjacent equal classes
-2556	test/Spec.hs	-	token runs expand to lexLine
-2557	test/Spec.hs	-	token runs contain no adjacent equal classes
-2558	test/Spec.hs	-	token runs expand to lexLine
-2559	test/Spec.hs	-	token runs contain no adjacent equal classes
-2560	test/Spec.hs	-	token runs expand to lexLine
-2561	test/Spec.hs	-	token runs contain no adjacent equal classes
-2562	test/Spec.hs	-	token runs expand to lexLine
-2563	test/Spec.hs	-	token runs contain no adjacent equal classes
-2564	test/Spec.hs	-	token runs expand to lexLine
-2565	test/Spec.hs	-	token runs contain no adjacent equal classes
-2566	test/Spec.hs	-	token runs expand to lexLine
-2567	test/Spec.hs	-	token runs contain no adjacent equal classes
-2568	test/Spec.hs	-	token runs expand to lexLine
-2569	test/Spec.hs	-	token runs contain no adjacent equal classes
-2570	test/Spec.hs	-	token runs expand to lexLine
-2571	test/Spec.hs	-	token runs contain no adjacent equal classes
-2572	test/Spec.hs	-	token runs expand to lexLine
-2573	test/Spec.hs	-	token runs contain no adjacent equal classes
-2574	test/Spec.hs	-	token runs expand to lexLine
-2575	test/Spec.hs	-	token runs contain no adjacent equal classes
-2576	test/Spec.hs	-	token runs expand to lexLine
-2577	test/Spec.hs	-	token runs contain no adjacent equal classes
-2578	test/Spec.hs	-	token runs expand to lexLine
-2579	test/Spec.hs	-	token runs contain no adjacent equal classes
-2580	test/Spec.hs	-	token runs expand to lexLine
-2581	test/Spec.hs	-	token runs contain no adjacent equal classes
-2582	test/Spec.hs	-	token runs expand to lexLine
-2583	test/Spec.hs	-	token runs contain no adjacent equal classes
-2584	test/Spec.hs	-	token runs expand to lexLine
-2585	test/Spec.hs	-	token runs contain no adjacent equal classes
-2586	test/Spec.hs	-	token runs expand to lexLine
-2587	test/Spec.hs	-	token runs contain no adjacent equal classes
-2588	test/Spec.hs	-	token runs expand to lexLine
-2589	test/Spec.hs	-	token runs contain no adjacent equal classes
-2590	test/Spec.hs	-	token runs expand to lexLine
-2591	test/Spec.hs	-	token runs contain no adjacent equal classes
-2592	test/Spec.hs	-	token runs expand to lexLine
-2593	test/Spec.hs	-	token runs contain no adjacent equal classes
-2594	test/Spec.hs	-	token runs expand to lexLine
-2595	test/Spec.hs	-	token runs contain no adjacent equal classes
-2596	test/Spec.hs	-	token runs expand to lexLine
-2597	test/Spec.hs	-	token runs contain no adjacent equal classes
-2598	test/Spec.hs	-	token runs expand to lexLine
-2599	test/Spec.hs	-	token runs contain no adjacent equal classes
-2600	test/Spec.hs	-	token runs expand to lexLine
-2601	test/Spec.hs	-	token runs contain no adjacent equal classes
-2602	test/Spec.hs	-	token runs expand to lexLine
-2603	test/Spec.hs	-	token runs contain no adjacent equal classes
-2604	test/Spec.hs	-	token runs expand to lexLine
-2605	test/Spec.hs	-	token runs contain no adjacent equal classes
-2606	test/Spec.hs	-	token runs expand to lexLine
-2607	test/Spec.hs	-	token runs contain no adjacent equal classes
-2608	test/Spec.hs	-	token runs expand to lexLine
-2609	test/Spec.hs	-	token runs contain no adjacent equal classes
-2610	test/Spec.hs	-	token runs expand to lexLine
-2611	test/Spec.hs	-	token runs contain no adjacent equal classes
-2612	test/Spec.hs	-	token runs expand to lexLine
-2613	test/Spec.hs	-	token runs contain no adjacent equal classes
-2614	test/Spec.hs	-	token runs expand to lexLine
-2615	test/Spec.hs	-	token runs contain no adjacent equal classes
-2616	test/Spec.hs	-	token runs expand to lexLine
-2617	test/Spec.hs	-	token runs contain no adjacent equal classes
-2618	test/Spec.hs	-	token runs expand to lexLine
-2619	test/Spec.hs	-	token runs contain no adjacent equal classes
-2620	test/Spec.hs	-	token runs expand to lexLine
-2621	test/Spec.hs	-	token runs contain no adjacent equal classes
-2622	test/Spec.hs	-	token runs expand to lexLine
-2623	test/Spec.hs	-	token runs contain no adjacent equal classes
-2624	test/Spec.hs	-	token runs expand to lexLine
-2625	test/Spec.hs	-	token runs contain no adjacent equal classes
-2626	test/Spec.hs	-	token runs expand to lexLine
-2627	test/Spec.hs	-	token runs contain no adjacent equal classes
-2628	test/Spec.hs	-	token runs expand to lexLine
-2629	test/Spec.hs	-	token runs contain no adjacent equal classes
-2630	test/Spec.hs	-	hlcache: block-comment state survives past the old 2000-line cap
-2631	test/Spec.hs	-	hlcache: deep states agree with brute force
-2632	test/Spec.hs	-	hlcache: refresh of unchanged buffer keeps coverage
+2479	test/Spec.hs	syntax	lexLine emits one token per character
+2480	test/Spec.hs	syntax	lexLine emits one token per character
+2481	test/Spec.hs	syntax	lexLine emits one token per character
+2482	test/Spec.hs	syntax	lexLine emits one token per character
+2483	test/Spec.hs	syntax	lexLine emits one token per character
+2484	test/Spec.hs	syntax	lexLine emits one token per character
+2485	test/Spec.hs	syntax	lexLine emits one token per character
+2486	test/Spec.hs	syntax	lexLine emits one token per character
+2487	test/Spec.hs	syntax	lexLine emits one token per character
+2488	test/Spec.hs	syntax	lexLine emits one token per character
+2489	test/Spec.hs	syntax	lexLine emits one token per character
+2490	test/Spec.hs	syntax	lexLine emits one token per character
+2491	test/Spec.hs	syntax	lexLine emits one token per character
+2492	test/Spec.hs	syntax	lexLine emits one token per character
+2493	test/Spec.hs	syntax	lexLine emits one token per character
+2494	test/Spec.hs	syntax	token runs expand to lexLine
+2495	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2496	test/Spec.hs	syntax	token runs expand to lexLine
+2497	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2498	test/Spec.hs	syntax	token runs expand to lexLine
+2499	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2500	test/Spec.hs	syntax	token runs expand to lexLine
+2501	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2502	test/Spec.hs	syntax	token runs expand to lexLine
+2503	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2504	test/Spec.hs	syntax	token runs expand to lexLine
+2505	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2506	test/Spec.hs	syntax	token runs expand to lexLine
+2507	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2508	test/Spec.hs	syntax	token runs expand to lexLine
+2509	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2510	test/Spec.hs	syntax	token runs expand to lexLine
+2511	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2512	test/Spec.hs	syntax	token runs expand to lexLine
+2513	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2514	test/Spec.hs	syntax	token runs expand to lexLine
+2515	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2516	test/Spec.hs	syntax	token runs expand to lexLine
+2517	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2518	test/Spec.hs	syntax	token runs expand to lexLine
+2519	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2520	test/Spec.hs	syntax	token runs expand to lexLine
+2521	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2522	test/Spec.hs	syntax	token runs expand to lexLine
+2523	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2524	test/Spec.hs	syntax	token runs expand to lexLine
+2525	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2526	test/Spec.hs	syntax	token runs expand to lexLine
+2527	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2528	test/Spec.hs	syntax	token runs expand to lexLine
+2529	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2530	test/Spec.hs	syntax	token runs expand to lexLine
+2531	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2532	test/Spec.hs	syntax	token runs expand to lexLine
+2533	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2534	test/Spec.hs	syntax	token runs expand to lexLine
+2535	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2536	test/Spec.hs	syntax	token runs expand to lexLine
+2537	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2538	test/Spec.hs	syntax	token runs expand to lexLine
+2539	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2540	test/Spec.hs	syntax	token runs expand to lexLine
+2541	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2542	test/Spec.hs	syntax	token runs expand to lexLine
+2543	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2544	test/Spec.hs	syntax	token runs expand to lexLine
+2545	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2546	test/Spec.hs	syntax	token runs expand to lexLine
+2547	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2548	test/Spec.hs	syntax	token runs expand to lexLine
+2549	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2550	test/Spec.hs	syntax	token runs expand to lexLine
+2551	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2552	test/Spec.hs	syntax	token runs expand to lexLine
+2553	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2554	test/Spec.hs	syntax	token runs expand to lexLine
+2555	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2556	test/Spec.hs	syntax	token runs expand to lexLine
+2557	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2558	test/Spec.hs	syntax	token runs expand to lexLine
+2559	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2560	test/Spec.hs	syntax	token runs expand to lexLine
+2561	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2562	test/Spec.hs	syntax	token runs expand to lexLine
+2563	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2564	test/Spec.hs	syntax	token runs expand to lexLine
+2565	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2566	test/Spec.hs	syntax	token runs expand to lexLine
+2567	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2568	test/Spec.hs	syntax	token runs expand to lexLine
+2569	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2570	test/Spec.hs	syntax	token runs expand to lexLine
+2571	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2572	test/Spec.hs	syntax	token runs expand to lexLine
+2573	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2574	test/Spec.hs	syntax	token runs expand to lexLine
+2575	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2576	test/Spec.hs	syntax	token runs expand to lexLine
+2577	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2578	test/Spec.hs	syntax	token runs expand to lexLine
+2579	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2580	test/Spec.hs	syntax	token runs expand to lexLine
+2581	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2582	test/Spec.hs	syntax	token runs expand to lexLine
+2583	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2584	test/Spec.hs	syntax	token runs expand to lexLine
+2585	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2586	test/Spec.hs	syntax	token runs expand to lexLine
+2587	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2588	test/Spec.hs	syntax	token runs expand to lexLine
+2589	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2590	test/Spec.hs	syntax	token runs expand to lexLine
+2591	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2592	test/Spec.hs	syntax	token runs expand to lexLine
+2593	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2594	test/Spec.hs	syntax	token runs expand to lexLine
+2595	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2596	test/Spec.hs	syntax	token runs expand to lexLine
+2597	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2598	test/Spec.hs	syntax	token runs expand to lexLine
+2599	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2600	test/Spec.hs	syntax	token runs expand to lexLine
+2601	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2602	test/Spec.hs	syntax	token runs expand to lexLine
+2603	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2604	test/Spec.hs	syntax	token runs expand to lexLine
+2605	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2606	test/Spec.hs	syntax	token runs expand to lexLine
+2607	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2608	test/Spec.hs	syntax	token runs expand to lexLine
+2609	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2610	test/Spec.hs	syntax	token runs expand to lexLine
+2611	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2612	test/Spec.hs	syntax	token runs expand to lexLine
+2613	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2614	test/Spec.hs	syntax	token runs expand to lexLine
+2615	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2616	test/Spec.hs	syntax	token runs expand to lexLine
+2617	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2618	test/Spec.hs	syntax	token runs expand to lexLine
+2619	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2620	test/Spec.hs	syntax	token runs expand to lexLine
+2621	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2622	test/Spec.hs	syntax	token runs expand to lexLine
+2623	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2624	test/Spec.hs	syntax	token runs expand to lexLine
+2625	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2626	test/Spec.hs	syntax	token runs expand to lexLine
+2627	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2628	test/Spec.hs	syntax	token runs expand to lexLine
+2629	test/Spec.hs	syntax	token runs contain no adjacent equal classes
+2630	test/Spec.hs	syntax	hlcache: block-comment state survives past the old 2000-line cap
+2631	test/Spec.hs	syntax	hlcache: deep states agree with brute force
+2632	test/Spec.hs	syntax	hlcache: refresh of unchanged buffer keeps coverage
 2633	test/Spec.hs	-	hlcache: re-convergence adopts the old tail
 2634	test/Spec.hs	-	hlcache: adopted states agree with brute force
-2635	test/Spec.hs	-	versioned hlcache bounds validation to the viewport
-2636	test/Spec.hs	-	versioned hlcache tokens agree with direct lexing
-2637	test/Spec.hs	-	hlcache: closing the comment reflows the states below
-2638	test/Spec.hs	-	hlcache: line insert stays correct
-2639	test/Spec.hs	-	hlcache: line delete stays correct
-2640	test/Spec.hs	-	hlcache: 300 randomized edits all agree with brute force
-2641	test/Spec.hs	-	render: comment style survives past the old look-back cap
+2635	test/Spec.hs	syntax	versioned hlcache bounds validation to the viewport
+2636	test/Spec.hs	syntax	versioned hlcache tokens agree with direct lexing
+2637	test/Spec.hs	syntax	hlcache: closing the comment reflows the states below
+2638	test/Spec.hs	syntax	hlcache: line insert stays correct
+2639	test/Spec.hs	syntax	hlcache: line delete stays correct
+2640	test/Spec.hs	syntax	hlcache: 300 randomized edits all agree with brute force
+2641	test/Spec.hs	syntax	render: comment style survives past the old look-back cap
 2642	test/Spec.hs	-	framediff: text edits replay exactly
 2643	test/Spec.hs	-	framediff: menu overlay open/close replays exactly
 2644	test/Spec.hs	-	framediff: wide glyphs shifted by an edit replay exactly

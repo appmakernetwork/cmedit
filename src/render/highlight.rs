@@ -109,6 +109,16 @@ impl Request {
 }
 
 impl Highlight {
+    #[cfg(test)]
+    pub(crate) fn coverage(&self) -> usize {
+        self.visible.values().filter(|line| line.verified).count()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn state(&self) -> State {
+        self.state
+    }
+
     pub(crate) fn request(&self) -> Option<Request> {
         Some(Request {
             gap: self.pending?,

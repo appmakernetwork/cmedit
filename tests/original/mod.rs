@@ -11,6 +11,7 @@ mod icons;
 mod input;
 mod search;
 mod sixel;
+mod syntax;
 mod vt_keys;
 mod vt_screen;
 
@@ -214,6 +215,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    syntax::run(&mut t);
     vt_screen::run(&mut t);
     sixel::run(&mut t);
     icons::run(&mut t);
