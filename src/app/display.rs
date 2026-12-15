@@ -38,6 +38,18 @@ pub(super) struct Reader {
 }
 
 impl Reader {
+    pub fn pending_escape(&self) -> bool {
+        self.decoder.pending_escape()
+    }
+    /// A completed result can still be cancelled until the editor takes
+    /// it. In particular a prepared picture owns an unpublished temp file.
+    pub fn cancellable<T>(&self, worker: &mut crate::jobs::Worker<T>) -> Option<T> {
+        if self.pending_escape() {
+            None
+        } else {
+            worker.receive()
+        }
+    }
     fn timeout(&self, budget: i32, now: Instant) -> i32 {
         let Some(end) = self.deadline else {
             return budget;
@@ -231,6 +243,40 @@ mod tests {
         assert!(matches!(r.idle(at(25)), Batch::Keys(keys) if keys == [Key::Esc]));
         assert_eq!(r.timeout(100, at(25)), 100);
         assert!(matches!(r.idle(at(26)), Batch::Idle));
+    }
+
+    #[test]
+    fn escape_disambiguation_precedes_publishing_a_finished_job() {
+        let mut r = Reader::default();
+        let now = Instant::now();
+        let mut worker = crate::jobs::Worker::default();
+        let (signal, ready) = std::sync::mpsc::channel();
+        worker.start(move |_, tx| {
+            tx.send(17).unwrap();
+            signal.send(()).unwrap();
+        });
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        r.bytes(b"\x1b", false, now);
+        assert!(matches!(
+            r.idle(now + Duration::from_millis(10)),
+            Batch::Idle
+        ));
+        assert_eq!(r.cancellable(&mut worker), None);
+        r.bytes(b"[2", false, now);
+        assert_eq!(r.cancellable(&mut worker), None);
+        r.bytes(b"7;", false, now);
+        assert_eq!(r.cancellable(&mut worker), None);
+        // A modified letter, not an Esc. The result is still available.
+        r.bytes(b"5;115~", false, now);
+        assert_eq!(r.cancellable(&mut worker), Some(17));
+        r.bytes(b"\x1b[<35;", false, now);
+        assert!(!r.pending_escape());
+        r.bytes(b"12;12M\x1b", false, now);
+        assert!(r.pending_escape());
+        assert!(
+            matches!(r.idle(now + Duration::from_millis(25)), Batch::Keys(keys) if keys == [Key::Esc])
+        );
+        assert!(!r.pending_escape());
     }
 
     #[test]

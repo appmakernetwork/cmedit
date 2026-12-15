@@ -523,11 +523,15 @@ pub fn run_display(
                 jobs.fonts.notify_on_finish(notify);
             }
         }
-        let (photo_changed, effects) = jobs.photo.tick(&mut e);
-        repaint |= photo_changed;
-        if !effects.is_empty() && apply(&mut e, effects, &mut jobs) {
-            clean = true;
-            break;
+        // A full-size JPEG result can resume a deferred save, copy or
+        // edit. Let an already-received cancellation reach that view first.
+        if !reader.pending_escape() {
+            let (photo_changed, effects) = jobs.photo.tick(&mut e);
+            repaint |= photo_changed;
+            if !effects.is_empty() && apply(&mut e, effects, &mut jobs) {
+                clean = true;
+                break;
+            }
         }
         repaint |= jobs.vectors.tick(&mut e, graphics.ready());
         repaint |= jobs.fonts.tick(&mut e, display.needs_glyphs());
@@ -679,7 +683,11 @@ pub fn run_display(
             }
             timeout = 0;
         }
-        repaint |= jobs.loader.tick(&mut e);
+        // Keep the busy surface in place until a possible cancellation
+        // is decoded. Short frame timers can fire before the Escape delay.
+        if !reader.pending_escape() {
+            repaint |= jobs.loader.tick(&mut e);
+        }
         if repaint && e.loading.is_none() {
             let _ = jobs.store.persist(&e, false);
         }
@@ -723,7 +731,7 @@ pub fn run_display(
             }
             repaint = true;
         }
-        if let Some(result) = jobs.raster.receive() {
+        if let Some(result) = reader.cancellable(&mut jobs.raster) {
             let effects = e.raster_done(result);
             if apply(&mut e, effects, &mut jobs) {
                 clean = true;
@@ -731,7 +739,7 @@ pub fn run_display(
             }
             repaint = true
         }
-        if let Some(result) = jobs.picture.receive() {
+        if let Some(result) = reader.cancellable(&mut jobs.picture) {
             e.picture_busy = false;
             let effects = picture::finish(&mut e, result);
             if apply(&mut e, effects, &mut jobs) {

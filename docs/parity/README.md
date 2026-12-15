@@ -413,6 +413,9 @@ interrupts them with fresh reports. It checks the raw terminal flags,
 the saved file after a deliberate click and edit, and restoration of
 echo on exit. The input driver uses a separate deadline for partial
 packets so short polling intervals cannot expire a key early.
+If those bytes can still denote Esc, completed image and load jobs wait
+for the key decision. This keeps a prepared replacement image in its
+temporary file when the user has already pressed Esc to cancel it.
 Other cases exercise a pixel report preceding a mode acknowledgement,
 two clicks at different pixels in the same cell and an old X10 packet
 arriving while the editor expects pixels. They also check focus return

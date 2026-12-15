@@ -129,6 +129,16 @@ impl Decoder {
     pub fn waiting(&self) -> bool {
         self.control.discard.is_some() || !self.pending.is_empty() && self.paste.is_none()
     }
+    /// A bare ESC and the prefixes of CSI 27 u or modifyOtherKeys can
+    /// still be the cancellation key. Do not hold a result for unrelated
+    /// mouse packets, a bracketed paste, or a long file-transfer reply.
+    pub(crate) fn pending_escape(&self) -> bool {
+        let b = self.pending.as_slice();
+        self.paste.is_none()
+            && self.control.discard.is_none()
+            && !b.is_empty()
+            && (b"\x1b[27".starts_with(b) || b.starts_with(b"\x1b[27"))
+    }
 
     /// Only a lone Escape needs the short key delay. Once a packet has
     /// announced itself, give split reads and remote terminals time to
