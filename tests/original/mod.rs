@@ -6,6 +6,7 @@ use std::{
 };
 
 mod buffer;
+mod config;
 mod csv;
 pub(crate) mod editor;
 pub(crate) mod encode;
@@ -16,6 +17,7 @@ pub(crate) mod image_view;
 mod images;
 mod input;
 mod jpeg;
+mod lines;
 mod search;
 mod sixel;
 mod syntax;
@@ -224,6 +226,9 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    lines::run(&mut t);
+    config::run(&mut t);
+    crate::render::original_cards::run(&mut t);
     crate::app::original_picture_output::run(&mut t);
     crate::picture::original_annotation::run(&mut t);
     crate::editor::original_picture_ui::run(&mut t);

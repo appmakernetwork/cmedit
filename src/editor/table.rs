@@ -49,6 +49,10 @@ impl Editor {
             | CtrlShift('s' | 'p' | 'f' | 'h')
             | CtrlTab
             | Function(1 | 3 | 4 | 6 | 7 | 10 | 11, _) => return None,
+            Alt('j' | 'J') => {
+                self.status = "Join lines is only available in text view".into();
+                return Some(vec![]);
+            }
             Alt(c) if !matches!(c, 's' | 'S' | '\x7f' | 'l' | 'L' | 'z' | 'Z') => return None,
             Nav(N::PageUp | N::PageDown, m) if m.ctrl => return None,
             Mouse(m) if m.y == 0 || m.y + 2 >= l.rows => {

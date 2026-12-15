@@ -301,7 +301,7 @@ impl Config {
                 None => Err("Expected key = value".into()),
             };
             if let Err(e) = result {
-                errors.push(format!("Line {}: {e}", i + 1))
+                errors.push(format!("line {}: {e}", i + 1))
             }
         }
         errors

@@ -3328,64 +3328,64 @@ id	source	rust	assertion
 3327	test/Spec.hs	photo	a picture from a stream never wants a finer decode, however zoomed
 3328	test/Spec.hs	photo	a picture changed on disk is marked and can be reverted
 3329	test/Spec.hs	photo	a full-size bitmap never wants a re-decode, however zoomed
-3330	test/Spec.hs	-	CSI u ctrl+shift+f
-3331	test/Spec.hs	-	CSI u ctrl+shift+h
-3332	test/Spec.hs	-	CSI u ctrl+f (no shift) stays Ctrl
-3333	test/Spec.hs	-	search view shows SEARCH header
-3334	test/Spec.hs	-	about frames stay in the canvas
-3335	test/Spec.hs	-	about animation settles
-3336	test/Spec.hs	-	about final wordmark spans the canvas
-3337	test/Spec.hs	-	about narrow canvas clips
-3338	test/Spec.hs	-	openAbout starts animating
-3339	test/Spec.hs	-	about tick stops at the end
-3340	test/Spec.hs	-	aboutText reserves the canvas rows
-3341	test/Spec.hs	-	About shows the version --version prints (one source)
-3342	test/Spec.hs	-	F1 opens the help card
-3343	test/Spec.hs	-	help preselects Close
-3344	test/Spec.hs	-	help message reserves the canvas rows
-3345	test/Spec.hs	-	help card has content
-3346	test/Spec.hs	-	help card cells stay in bounds
-3347	test/Spec.hs	-	help card narrow width clips
-3348	test/Spec.hs	-	help card emits single-width glyphs only
-3349	test/Spec.hs	-	Enter closes the help card
-3350	test/Spec.hs	-	Enter alone does not open the manual
-3351	test/Spec.hs	-	Manual button opens the manual
-3352	test/Spec.hs	-	manual is read-only
-3353	test/Spec.hs	-	manual has content
-3354	test/Spec.hs	-	manual closed the dialog
-3355	test/Spec.hs	-	manual refuses edits
-3356	test/Spec.hs	-	manual stays unmodified
-3357	test/Spec.hs	-	re-opening the manual switches, not duplicates
-3358	test/Spec.hs	-	re-opening lands on the manual
-3359	test/Spec.hs	-	manual leaves no recents entry
-3360	test/Spec.hs	-	config defaults untouched by empty
-3361	test/Spec.hs	-	config tab-width
-3362	test/Spec.hs	-	config indent spaces
-3363	test/Spec.hs	-	config word-wrap
-3364	test/Spec.hs	-	config line-numbers
-3365	test/Spec.hs	-	config no warnings
-3366	test/Spec.hs	-	config bad value keeps default
-3367	test/Spec.hs	-	config later keys still apply
-3368	test/Spec.hs	-	config warning count
-3369	test/Spec.hs	-	config warnings carry line numbers
-3370	test/Spec.hs	-	config inline comment
-3371	test/Spec.hs	-	config drives editor toggles
-3372	test/Spec.hs	-	config write roundtrip on empty
-3373	test/Spec.hs	-	config write roundtrip on pristine defaults
-3374	test/Spec.hs	-	config write roundtrip all defaults keeps empty
-3375	test/Spec.hs	-	config write appends nothing for defaults
-3376	test/Spec.hs	-	config write preserves header
-3377	test/Spec.hs	-	config write preserves inline comment
-3378	test/Spec.hs	-	config write rewrites value in place
-3379	test/Spec.hs	-	config write preserves unknown key
-3380	test/Spec.hs	-	config write preserves malformed line
-3381	test/Spec.hs	-	config write rewrites present theme
-3382	test/Spec.hs	-	config write roundtrips through comments
-3383	test/Spec.hs	-	config write updates duplicate keys
-3384	test/Spec.hs	-	config write updated both duplicates
-3385	test/Spec.hs	-	config write appends the changed key
-3386	test/Spec.hs	-	config write does not append unchanged keys
-3387	test/Spec.hs	-	config write keeps original content when appending
+3330	test/Spec.hs	input	CSI u ctrl+shift+f
+3331	test/Spec.hs	input	CSI u ctrl+shift+h
+3332	test/Spec.hs	input	CSI u ctrl+f (no shift) stays Ctrl
+3333	test/Spec.hs	config	search view shows SEARCH header
+3334	test/Spec.hs	cards	about frames stay in the canvas
+3335	test/Spec.hs	cards	about animation settles
+3336	test/Spec.hs	cards	about final wordmark spans the canvas
+3337	test/Spec.hs	cards	about narrow canvas clips
+3338	test/Spec.hs	cards	openAbout starts animating
+3339	test/Spec.hs	cards	about tick stops at the end
+3340	test/Spec.hs	cards	aboutText reserves the canvas rows
+3341	test/Spec.hs	cards	About shows the version --version prints (one source)
+3342	test/Spec.hs	cards	F1 opens the help card
+3343	test/Spec.hs	cards	help preselects Close
+3344	test/Spec.hs	cards	help message reserves the canvas rows
+3345	test/Spec.hs	cards	help card has content
+3346	test/Spec.hs	cards	help card cells stay in bounds
+3347	test/Spec.hs	cards	help card narrow width clips
+3348	test/Spec.hs	cards	help card emits single-width glyphs only
+3349	test/Spec.hs	cards	Enter closes the help card
+3350	test/Spec.hs	cards	Enter alone does not open the manual
+3351	test/Spec.hs	cards	Manual button opens the manual
+3352	test/Spec.hs	cards	manual is read-only
+3353	test/Spec.hs	cards	manual has content
+3354	test/Spec.hs	cards	manual closed the dialog
+3355	test/Spec.hs	cards	manual refuses edits
+3356	test/Spec.hs	cards	manual stays unmodified
+3357	test/Spec.hs	cards	re-opening the manual switches, not duplicates
+3358	test/Spec.hs	cards	re-opening lands on the manual
+3359	test/Spec.hs	cards	manual leaves no recents entry
+3360	test/Spec.hs	config	config defaults untouched by empty
+3361	test/Spec.hs	config	config tab-width
+3362	test/Spec.hs	config	config indent spaces
+3363	test/Spec.hs	config	config word-wrap
+3364	test/Spec.hs	config	config line-numbers
+3365	test/Spec.hs	config	config no warnings
+3366	test/Spec.hs	config	config bad value keeps default
+3367	test/Spec.hs	config	config later keys still apply
+3368	test/Spec.hs	config	config warning count
+3369	test/Spec.hs	config	config warnings carry line numbers
+3370	test/Spec.hs	config	config inline comment
+3371	test/Spec.hs	config	config drives editor toggles
+3372	test/Spec.hs	config	config write roundtrip on empty
+3373	test/Spec.hs	config	config write roundtrip on pristine defaults
+3374	test/Spec.hs	config	config write roundtrip all defaults keeps empty
+3375	test/Spec.hs	config	config write appends nothing for defaults
+3376	test/Spec.hs	config	config write preserves header
+3377	test/Spec.hs	config	config write preserves inline comment
+3378	test/Spec.hs	config	config write rewrites value in place
+3379	test/Spec.hs	config	config write preserves unknown key
+3380	test/Spec.hs	config	config write preserves malformed line
+3381	test/Spec.hs	config	config write rewrites present theme
+3382	test/Spec.hs	config	config write roundtrips through comments
+3383	test/Spec.hs	config	config write updates duplicate keys
+3384	test/Spec.hs	config	config write updated both duplicates
+3385	test/Spec.hs	config	config write appends the changed key
+3386	test/Spec.hs	config	config write does not append unchanged keys
+3387	test/Spec.hs	config	config write keeps original content when appending
 3388	test/Spec.hs	-	recent parse count
 3389	test/Spec.hs	-	recent parse entry
 3390	test/Spec.hs	-	recent path may contain colons
@@ -3393,91 +3393,91 @@ id	source	rust	assertion
 3392	test/Spec.hs	-	the recents parser is byte-identical to the pre-0030 one (7400 inputs)
 3393	test/Spec.hs	-	a recent path ending in a blank round-trips
 3394	test/Spec.hs	-	recent list is capped
-3395	test/Spec.hs	-	recent most-recent-first
-3396	test/Spec.hs	-	touch moves to front, keeps pos
+3395	test/Spec.hs	config	recent most-recent-first
+3396	test/Spec.hs	config	touch moves to front, keeps pos
 3397	test/Spec.hs	-	setLoaded restores remembered cursor
-3398	test/Spec.hs	-	setLoaded touches recents front
+3398	test/Spec.hs	config	setLoaded touches recents front
 3399	test/Spec.hs	-	restored cursor clamps to buffer
 3400	test/Spec.hs	-	close records cursor into recents
-3401	test/Spec.hs	-	File menu lists closed recents
-3402	test/Spec.hs	-	open files are not offered as recents
-3403	test/Spec.hs	-	recent entry emits EffOpen
+3401	test/Spec.hs	config	File menu lists closed recents
+3402	test/Spec.hs	config	open files are not offered as recents
+3403	test/Spec.hs	config	recent entry emits EffOpen
 3404	test/Spec.hs	-	recentsForPersist uses live cursor
-3405	test/Spec.hs	-	dup line content
-3406	test/Spec.hs	-	dup cursor follows down
-3407	test/Spec.hs	-	dup-up content
-3408	test/Spec.hs	-	dup-up cursor stays
-3409	test/Spec.hs	-	dup selection block
-3410	test/Spec.hs	-	dup selection moves selection
-3411	test/Spec.hs	-	move down content
-3412	test/Spec.hs	-	move down cursor
-3413	test/Spec.hs	-	move up restores
-3414	test/Spec.hs	-	move up at top is a no-op
-3415	test/Spec.hs	-	edge no-op pushes no undo
-3416	test/Spec.hs	-	two moves, one undo step
-3417	test/Spec.hs	-	undo restores both moves
-3418	test/Spec.hs	-	delete middle line
-3419	test/Spec.hs	-	delete keeps column
-3420	test/Spec.hs	-	delete last line
-3421	test/Spec.hs	-	delete only line empties
-3422	test/Spec.hs	-	join collapses seam
-3423	test/Spec.hs	-	join cursor at seam
-3424	test/Spec.hs	-	join with empty line
-3425	test/Spec.hs	-	join at eof no-op
-3426	test/Spec.hs	-	line ops blocked in table view
-3427	test/Spec.hs	-	blocked op leaves the grid alone
-3428	test/Spec.hs	-	menu shows line ops in text
-3429	test/Spec.hs	-	menu hides line ops in table view
-3430	test/Spec.hs	-	comment python line
-3431	test/Spec.hs	-	comment shifts cursor
-3432	test/Spec.hs	-	uncomment restores
-3433	test/Spec.hs	-	uncomment shifts back
-3434	test/Spec.hs	-	block comment aligned + blank skipped
-3435	test/Spec.hs	-	uncomment whole span
-3436	test/Spec.hs	-	html wraps in block comment
-3437	test/Spec.hs	-	html unwrap restores
-3438	test/Spec.hs	-	sql comment prefix
-3439	test/Spec.hs	-	txt reports no comment syntax
-3440	test/Spec.hs	-	txt buffer untouched
-3441	test/Spec.hs	-	kitty Ctrl+/ decodes
-3442	test/Spec.hs	-	legacy Ctrl+/ decodes
-3443	test/Spec.hs	-	live match count in dialog
-3444	test/Spec.hs	-	live spans on a line
-3445	test/Spec.hs	-	no-match message
-3446	test/Spec.hs	-	matches highlighted on screen
-3447	test/Spec.hs	-	match ordinal in status
-3448	test/Spec.hs	-	F3 advances the ordinal
-3449	test/Spec.hs	-	bracket ( to )
-3450	test/Spec.hs	-	bracket ) to (
-3451	test/Spec.hs	-	bracket [ nests
-3452	test/Spec.hs	-	bracket before cursor
-3453	test/Spec.hs	-	no bracket here
-3454	test/Spec.hs	-	unmatched open
-3455	test/Spec.hs	-	Ctrl+] jumps to partner
-3456	test/Spec.hs	-	bracketPair highlights both
-3457	test/Spec.hs	-	Ctrl+] reports no match
-3458	test/Spec.hs	-	menu shows LF
-3459	test/Spec.hs	-	cycle to CRLF
-3460	test/Spec.hs	-	EOL change marks modified
-3461	test/Spec.hs	-	menu shows CRLF
-3462	test/Spec.hs	-	undo keeps EOL-modified flag
-3463	test/Spec.hs	-	save clears EOL-modified
-3464	test/Spec.hs	-	cycling back is clean again
-3465	test/Spec.hs	-	BOM toggle marks modified
-3466	test/Spec.hs	-	click LF switches EOL
-3467	test/Spec.hs	-	click INS toggles overwrite
-3468	test/Spec.hs	-	click Ln/Col opens Go To
-3469	test/Spec.hs	-	click BOM zone toggles encoding
-3470	test/Spec.hs	-	trim strips trailing ws
-3471	test/Spec.hs	-	final newline forced on
-3472	test/Spec.hs	-	cursor clamps after trim
-3473	test/Spec.hs	-	trim is undoable
-3474	test/Spec.hs	-	fixups off by default
-3475	test/Spec.hs	-	final newline untouched by default
-3476	test/Spec.hs	-	clean buffer pushes no undo
-3477	test/Spec.hs	-	csv exempt from trim
-3478	test/Spec.hs	-	background trim is an undoable edit
-3479	test/Spec.hs	-	save-all trims zipper docs
+3405	test/Spec.hs	lines	dup line content
+3406	test/Spec.hs	lines	dup cursor follows down
+3407	test/Spec.hs	lines	dup-up content
+3408	test/Spec.hs	lines	dup-up cursor stays
+3409	test/Spec.hs	lines	dup selection block
+3410	test/Spec.hs	lines	dup selection moves selection
+3411	test/Spec.hs	lines	move down content
+3412	test/Spec.hs	lines	move down cursor
+3413	test/Spec.hs	lines	move up restores
+3414	test/Spec.hs	lines	move up at top is a no-op
+3415	test/Spec.hs	lines	edge no-op pushes no undo
+3416	test/Spec.hs	lines	two moves, one undo step
+3417	test/Spec.hs	lines	undo restores both moves
+3418	test/Spec.hs	lines	delete middle line
+3419	test/Spec.hs	lines	delete keeps column
+3420	test/Spec.hs	lines	delete last line
+3421	test/Spec.hs	lines	delete only line empties
+3422	test/Spec.hs	lines	join collapses seam
+3423	test/Spec.hs	lines	join cursor at seam
+3424	test/Spec.hs	lines	join with empty line
+3425	test/Spec.hs	lines	join at eof no-op
+3426	test/Spec.hs	lines	line ops blocked in table view
+3427	test/Spec.hs	lines	blocked op leaves the grid alone
+3428	test/Spec.hs	lines	menu shows line ops in text
+3429	test/Spec.hs	lines	menu hides line ops in table view
+3430	test/Spec.hs	lines	comment python line
+3431	test/Spec.hs	lines	comment shifts cursor
+3432	test/Spec.hs	lines	uncomment restores
+3433	test/Spec.hs	lines	uncomment shifts back
+3434	test/Spec.hs	lines	block comment aligned + blank skipped
+3435	test/Spec.hs	lines	uncomment whole span
+3436	test/Spec.hs	lines	html wraps in block comment
+3437	test/Spec.hs	lines	html unwrap restores
+3438	test/Spec.hs	lines	sql comment prefix
+3439	test/Spec.hs	lines	txt reports no comment syntax
+3440	test/Spec.hs	lines	txt buffer untouched
+3441	test/Spec.hs	lines	kitty Ctrl+/ decodes
+3442	test/Spec.hs	lines	legacy Ctrl+/ decodes
+3443	test/Spec.hs	lines	live match count in dialog
+3444	test/Spec.hs	lines	live spans on a line
+3445	test/Spec.hs	lines	no-match message
+3446	test/Spec.hs	lines	matches highlighted on screen
+3447	test/Spec.hs	lines	match ordinal in status
+3448	test/Spec.hs	lines	F3 advances the ordinal
+3449	test/Spec.hs	lines	bracket ( to )
+3450	test/Spec.hs	lines	bracket ) to (
+3451	test/Spec.hs	lines	bracket [ nests
+3452	test/Spec.hs	lines	bracket before cursor
+3453	test/Spec.hs	lines	no bracket here
+3454	test/Spec.hs	lines	unmatched open
+3455	test/Spec.hs	lines	Ctrl+] jumps to partner
+3456	test/Spec.hs	lines	bracketPair highlights both
+3457	test/Spec.hs	lines	Ctrl+] reports no match
+3458	test/Spec.hs	lines	menu shows LF
+3459	test/Spec.hs	lines	cycle to CRLF
+3460	test/Spec.hs	lines	EOL change marks modified
+3461	test/Spec.hs	lines	menu shows CRLF
+3462	test/Spec.hs	lines	undo keeps EOL-modified flag
+3463	test/Spec.hs	lines	save clears EOL-modified
+3464	test/Spec.hs	lines	cycling back is clean again
+3465	test/Spec.hs	lines	BOM toggle marks modified
+3466	test/Spec.hs	lines	click LF switches EOL
+3467	test/Spec.hs	lines	click INS toggles overwrite
+3468	test/Spec.hs	lines	click Ln/Col opens Go To
+3469	test/Spec.hs	lines	click BOM zone toggles encoding
+3470	test/Spec.hs	lines	trim strips trailing ws
+3471	test/Spec.hs	lines	final newline forced on
+3472	test/Spec.hs	lines	cursor clamps after trim
+3473	test/Spec.hs	lines	trim is undoable
+3474	test/Spec.hs	lines	fixups off by default
+3475	test/Spec.hs	lines	final newline untouched by default
+3476	test/Spec.hs	lines	clean buffer pushes no undo
+3477	test/Spec.hs	lines	csv exempt from trim
+3478	test/Spec.hs	lines	background trim is an undoable edit
+3479	test/Spec.hs	lines	save-all trims zipper docs
 3480	test/Spec.hs	-	fuzzy: subsequence matches
 3481	test/Spec.hs	-	fuzzy: non-subsequence fails
 3482	test/Spec.hs	-	fuzzy: case-insensitive

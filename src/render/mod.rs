@@ -1127,3 +1127,7 @@ fn draw_picker(s: &mut Screen, p: &crate::picker::Picker, graphics: bool) {
     let status = format!("{state}   ↑↓ move   ↵ {what}   Esc cancel");
     s.clip(r.y + r.h - 2, x, w, &status, Style::Border);
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/cards.rs"]
+pub(crate) mod original_cards;

@@ -132,6 +132,13 @@ pub(super) fn run(t: &mut Checks) {
     t.eq(2466, e.doc().buffer.line(0), "abc");
     t.ok(2467, e.status.contains("too large"));
     pixel_probe(t);
+    for (id, seq, want) in [
+        (3330, b"\x1b[102;6u".as_slice(), Key::CtrlShift('f')),
+        (3331, b"\x1b[104;6u", Key::CtrlShift('h')),
+        (3332, b"\x1b[102;5u", Key::Ctrl('f')),
+    ] {
+        t.eq(id, packet(seq, 64), [want]);
+    }
 }
 
 fn pixel_probe(t: &mut Checks) {
