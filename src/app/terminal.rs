@@ -30,6 +30,35 @@ struct Reading {
     ms: u64,
     data: procstat::Snapshot,
 }
+fn sample_gap(t: &Tab, report: bool, ramp: &mut usize) -> Option<u64> {
+    if t.stats.job.is_some() {
+        let delay = [50, 100, 200, 400]
+            .get(*ramp)
+            .copied()
+            .unwrap_or(if report { 500 } else { 1000 });
+        *ramp = (*ramp + 1).min(4);
+        Some(delay)
+    } else if report || !t.stats.marks || t.stats.sample.processes.len() > 1 {
+        Some(1000)
+    } else {
+        None
+    }
+}
+fn command_notice(t: &mut Tab, finished: u64, notify: usize, message: &mut String) {
+    if finished < t.stats.finished
+        && notify > 0
+        && !t.paused
+        && let Some(r) = t
+            .stats
+            .history
+            .iter()
+            .take((t.stats.finished - finished) as usize)
+            .find(|r| r.ms >= (notify as u64).saturating_mul(1000))
+    {
+        *message = r.notification();
+        t.attention = true;
+    }
+}
 fn notification(t: &mut Tab, focused: bool, status: &mut String, message: String) {
     *status = message;
     t.attention = !focused;
@@ -248,36 +277,13 @@ impl Live {
         if before == self.target(t) {
             return false;
         }
-        if before.finished != t.stats.finished
-            && notify > 0
-            && !t.paused
-            && let Some(r) = t
-                .stats
-                .history
-                .iter()
-                .take((t.stats.finished - before.finished) as usize)
-                .find(|r| r.ms >= (notify as u64).saturating_mul(1000))
-        {
-            *message = r.notification();
-            t.attention = true;
-        }
+        command_notice(t, before.finished, notify, message);
         self.due = Some(Instant::now());
         self.ramp = 0;
         true
     }
     fn schedule(&mut self, t: &Tab, report: bool) {
-        let interval = if t.stats.job.is_some() {
-            let delay = [50, 100, 200, 400]
-                .get(self.ramp)
-                .copied()
-                .unwrap_or(if report { 500 } else { 1000 });
-            self.ramp = (self.ramp + 1).min(4);
-            Some(delay)
-        } else if report || !t.stats.marks || t.stats.sample.processes.len() > 1 {
-            Some(1000)
-        } else {
-            None
-        };
+        let interval = sample_gap(t, report, &mut self.ramp);
         self.due = interval.map(|n| Instant::now() + Duration::from_millis(n));
     }
 }

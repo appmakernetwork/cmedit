@@ -204,8 +204,11 @@ impl Editor {
                         }
                         r.name.as_bytes().to_vec()
                     } else {
-                        self.status =
-                            "Command line unverified — check it before pressing Enter".into();
+                        self.status = if r.line.is_some() {
+                            "Typed, not run: the shell integration did not report this command line — check it, then Enter"
+                        } else {
+                            "Typed, not run: without shell integration the command line is an estimate — check it, then Enter"
+                        }.into();
                         r.name
                             .chars()
                             .filter(|c| !c.is_control())

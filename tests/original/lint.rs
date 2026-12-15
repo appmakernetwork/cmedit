@@ -384,3 +384,6 @@ fn inactive(t: &mut Checks) {
     e.sync_issues();
     t.ok(3818, e.issues.attached.is_empty());
 }
+pub(crate) fn requested(e: &Editor) -> bool {
+    Version::get(e).is_some()
+}

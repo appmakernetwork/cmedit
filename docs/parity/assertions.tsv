@@ -6621,166 +6621,166 @@ id	source	rust	assertion
 6620	test/TermPanelSpec.hs	panel	menubar: a hidden panel's terminal keeps the menu on the bar
 6621	test/TermPanelSpec.hs	-	menubar: without ptys the Terminal menu stays for the host split
 6622	test/TermActivitySpec.hs	-	act: the sampler is told about the live terminal
-6623	test/TermActivitySpec.hs	-	act: no terminal, nothing to sample
-6624	test/TermActivitySpec.hs	-	act: an idle sample starts nothing
-6625	test/TermActivitySpec.hs	-	act: a foreground group that is not the shell's is a command
-6626	test/TermActivitySpec.hs	-	act: the command line comes from the process
-6627	test/TermActivitySpec.hs	-	act: the clock follows the samples
-6628	test/TermActivitySpec.hs	-	act: back at the shell, the command is history
-6629	test/TermActivitySpec.hs	-	act: its peak is the largest sample
-6630	test/TermActivitySpec.hs	-	act: the directory the shell started in is the command's
-6631	test/TermActivitySpec.hs	-	act: a mark starts a command exactly
-6632	test/TermActivitySpec.hs	-	act: marks own the boundaries from then on
-6633	test/TermActivitySpec.hs	-	act: the end mark carries the status and the last sample
-6634	test/TermActivitySpec.hs	-	act: output without marks asks the driver for nothing
-6635	test/TermActivitySpec.hs	-	act: the shell's exit ends its command
-6636	test/TermActivitySpec.hs	-	act: a restarted tab keeps its history
-6637	test/TermActivitySpec.hs	-	act: a closed terminal's history is kept
-6638	test/TermActivitySpec.hs	-	act: a terminal in which nothing ran leaves nothing
-6639	test/TermActivitySpec.hs	-	act: closed histories are bounded
-6640	test/TermActivitySpec.hs	-	act: an idle shell's header shows its directory
-6641	test/TermActivitySpec.hs	-	act: a running command's header names it
-6642	test/TermActivitySpec.hs	-	act: with its time, CPU and memory
-6643	test/TermActivitySpec.hs	-	act: and a sparkline of its memory
-6644	test/TermActivitySpec.hs	-	act: the finished command gives the directory back
-6645	test/TermActivitySpec.hs	-	act: the info never overflows its cells
-6646	test/TermActivitySpec.hs	-	act: 60 cells hold everything
-6647	test/TermActivitySpec.hs	-	act: the sparkline goes first
-6648	test/TermActivitySpec.hs	-	act: then the CPU
-6649	test/TermActivitySpec.hs	-	act: then the memory
-6650	test/TermActivitySpec.hs	-	act: at the last only the time
-6651	test/TermActivitySpec.hs	-	act: a long command line is cut with an ellipsis
-6652	test/TermActivitySpec.hs	-	act: idle, there is nothing live to show
-6653	test/TermActivitySpec.hs	-	act: the header fits at every width
-6654	test/TermActivitySpec.hs	-	act: the header has the report's button
-6655	test/TermActivitySpec.hs	-	act: which opens the report
-6656	test/TermActivitySpec.hs	-	act: a long command that worked
-6657	test/TermActivitySpec.hs	-	act: one that failed
-6658	test/TermActivitySpec.hs	-	act: a short one is not announced
-6659	test/TermActivitySpec.hs	-	act: 0 turns the notes off
-6660	test/TermActivitySpec.hs	-	act: a running command is not announced
-6661	test/TermActivitySpec.hs	-	act: the panel has the keys: no status note, the driver decides by the window's focus
-6662	test/TermActivitySpec.hs	-	act: the document has the keys: the status bar says it
-6663	test/TermActivitySpec.hs	-	act: the panel is hidden: the status bar says it
-6664	test/TermActivitySpec.hs	-	act: hidden panel + shell marks sets edStatus for long command
-6665	test/TermActivitySpec.hs	-	act: a 3 s command ends quietly
-6666	test/TermActivitySpec.hs	-	act: terminal-notify-after = 0 is silence
-6667	test/TermActivitySpec.hs	-	act: the key rejects nonsense
-6668	test/TermActivitySpec.hs	-	act: the key is written back
-6669	test/TermActivitySpec.hs	-	act: a right press on the header opens its menu (running command: no Resume yet)
-6670	test/TermActivitySpec.hs	-	act: Shift+F10 in the panel opens it too
-6671	test/TermActivitySpec.hs	-	act: at an idle prompt the header menu offers only Interrupt
-6672	test/TermActivitySpec.hs	-	act: Interrupt signals the foreground job
+6623	test/TermActivitySpec.hs	activity	act: no terminal, nothing to sample
+6624	test/TermActivitySpec.hs	activity	act: an idle sample starts nothing
+6625	test/TermActivitySpec.hs	activity	act: a foreground group that is not the shell's is a command
+6626	test/TermActivitySpec.hs	activity	act: the command line comes from the process
+6627	test/TermActivitySpec.hs	activity	act: the clock follows the samples
+6628	test/TermActivitySpec.hs	activity	act: back at the shell, the command is history
+6629	test/TermActivitySpec.hs	activity	act: its peak is the largest sample
+6630	test/TermActivitySpec.hs	activity	act: the directory the shell started in is the command's
+6631	test/TermActivitySpec.hs	activity	act: a mark starts a command exactly
+6632	test/TermActivitySpec.hs	activity	act: marks own the boundaries from then on
+6633	test/TermActivitySpec.hs	activity	act: the end mark carries the status and the last sample
+6634	test/TermActivitySpec.hs	activity	act: output without marks asks the driver for nothing
+6635	test/TermActivitySpec.hs	activity	act: the shell's exit ends its command
+6636	test/TermActivitySpec.hs	activity	act: a restarted tab keeps its history
+6637	test/TermActivitySpec.hs	activity	act: a closed terminal's history is kept
+6638	test/TermActivitySpec.hs	activity	act: a terminal in which nothing ran leaves nothing
+6639	test/TermActivitySpec.hs	activity	act: closed histories are bounded
+6640	test/TermActivitySpec.hs	activity	act: an idle shell's header shows its directory
+6641	test/TermActivitySpec.hs	activity	act: a running command's header names it
+6642	test/TermActivitySpec.hs	activity	act: with its time, CPU and memory
+6643	test/TermActivitySpec.hs	activity	act: and a sparkline of its memory
+6644	test/TermActivitySpec.hs	activity	act: the finished command gives the directory back
+6645	test/TermActivitySpec.hs	activity	act: the info never overflows its cells
+6646	test/TermActivitySpec.hs	activity	act: 60 cells hold everything
+6647	test/TermActivitySpec.hs	activity	act: the sparkline goes first
+6648	test/TermActivitySpec.hs	activity	act: then the CPU
+6649	test/TermActivitySpec.hs	activity	act: then the memory
+6650	test/TermActivitySpec.hs	activity	act: at the last only the time
+6651	test/TermActivitySpec.hs	activity	act: a long command line is cut with an ellipsis
+6652	test/TermActivitySpec.hs	activity	act: idle, there is nothing live to show
+6653	test/TermActivitySpec.hs	activity	act: the header fits at every width
+6654	test/TermActivitySpec.hs	activity	act: the header has the report's button
+6655	test/TermActivitySpec.hs	activity	act: which opens the report
+6656	test/TermActivitySpec.hs	terminal_io	act: a long command that worked
+6657	test/TermActivitySpec.hs	terminal_io	act: one that failed
+6658	test/TermActivitySpec.hs	terminal_io	act: a short one is not announced
+6659	test/TermActivitySpec.hs	terminal_io	act: 0 turns the notes off
+6660	test/TermActivitySpec.hs	terminal_io	act: a running command is not announced
+6661	test/TermActivitySpec.hs	terminal_io	act: the panel has the keys: no status note, the driver decides by the window's focus
+6662	test/TermActivitySpec.hs	terminal_io	act: the document has the keys: the status bar says it
+6663	test/TermActivitySpec.hs	terminal_io	act: the panel is hidden: the status bar says it
+6664	test/TermActivitySpec.hs	terminal_io	act: hidden panel + shell marks sets edStatus for long command
+6665	test/TermActivitySpec.hs	terminal_io	act: a 3 s command ends quietly
+6666	test/TermActivitySpec.hs	terminal_io	act: terminal-notify-after = 0 is silence
+6667	test/TermActivitySpec.hs	activity	act: the key rejects nonsense
+6668	test/TermActivitySpec.hs	activity	act: the key is written back
+6669	test/TermActivitySpec.hs	activity	act: a right press on the header opens its menu (running command: no Resume yet)
+6670	test/TermActivitySpec.hs	activity	act: Shift+F10 in the panel opens it too
+6671	test/TermActivitySpec.hs	activity	act: at an idle prompt the header menu offers only Interrupt
+6672	test/TermActivitySpec.hs	activity	act: Interrupt signals the foreground job
 6673	test/TermActivitySpec.hs	-	act: and asks for a sample soon
-6674	test/TermActivitySpec.hs	-	act: the Terminal menu's signals while a command runs
-6675	test/TermActivitySpec.hs	-	act: destructive signals are refused at an idle prompt
-6676	test/TermActivitySpec.hs	-	act: Interrupt stays available at an idle prompt
-6677	test/TermActivitySpec.hs	-	act: Resume is refused when nothing is paused
-6678	test/TermActivitySpec.hs	-	act: once a group is paused, Resume is offered (even at the shell prompt) and signals it
-6679	test/TermActivitySpec.hs	-	act: a dead terminal's menu has no signals and clears tmPaused
-6680	test/TermActivitySpec.hs	-	act: the menus offer Terminal Activity
-6681	test/TermActivitySpec.hs	-	act: idle shell prunes Terminate/Kill/Pause/Resume from the Terminal menu
-6682	test/TermActivitySpec.hs	-	act: running command offers Terminate/Kill/Pause in the Terminal menu
-6683	test/TermActivitySpec.hs	-	act: paused group offers Resume in the Terminal menu
-6684	test/TermActivitySpec.hs	-	act: F9 opens the report from the document
-6685	test/TermActivitySpec.hs	-	act: in the panel F9 is the child's
-6686	test/TermActivitySpec.hs	-	act: Shift+F9 opens it from the panel, and the document has the keys
-6687	test/TermActivitySpec.hs	-	act: interrupted from the editor, the command ended with INT
-6688	test/TermActivitySpec.hs	-	act: one that ran on long after the signal did not
-6689	test/TermActivitySpec.hs	-	act: the report is a read-only document at its pseudo-path
-6690	test/TermActivitySpec.hs	-	act: opening it asks the driver to fill it in
-6691	test/TermActivitySpec.hs	-	act: the other document stays open
-6692	test/TermActivitySpec.hs	-	act: it lists the terminal and its command
-6693	test/TermActivitySpec.hs	-	act: a refresh is not an edit
-6694	test/TermActivitySpec.hs	-	act: the status bar explains its keys
-6695	test/TermActivitySpec.hs	-	act: and so does the hint bar
-6696	test/TermActivitySpec.hs	-	act: opening it again switches to it
-6697	test/TermActivitySpec.hs	-	act: no editing action changes it or marks it modified
-6698	test/TermActivitySpec.hs	-	act: Revert has no file to go back to
-6699	test/TermActivitySpec.hs	-	act: it is not journalled
-6700	test/TermActivitySpec.hs	-	act: nor snapshotted
-6701	test/TermActivitySpec.hs	-	act: nor in the session
-6702	test/TermActivitySpec.hs	-	act: nor linted
-6703	test/TermActivitySpec.hs	-	act: a refresh does not move the journal's fingerprint
-6704	test/TermActivitySpec.hs	-	act: closing it leaves the recents alone
-6705	test/TermActivitySpec.hs	-	act: and asks nothing
-6706	test/TermActivitySpec.hs	-	act: a refresh adds no navigation stop
-6707	test/TermActivitySpec.hs	-	act: Save refuses
-6708	test/TermActivitySpec.hs	-	act: Save As offers a real name
-6709	test/TermActivitySpec.hs	-	act: Save As writes a copy of the text and the report stays the report
-6710	test/TermActivitySpec.hs	-	act: arrows move
-6711	test/TermActivitySpec.hs	-	act: Ctrl+F finds
-6712	test/TermActivitySpec.hs	-	act: Shift+arrows select
-6713	test/TermActivitySpec.hs	-	act: typing is refused, not inserted
-6714	test/TermActivitySpec.hs	-	act: an inactive report is left alone
-6715	test/TermActivitySpec.hs	-	act: active and idle it ticks once a second, with a command twice
-6716	test/TermActivitySpec.hs	-	act: no terminals, still a report
-6717	test/TermActivitySpec.hs	-	act: a closed terminal's commands stay in the report
-6718	test/TermActivitySpec.hs	-	act: there is a row for the command
-6719	test/TermActivitySpec.hs	-	act: the report gains a running block
-6720	test/TermActivitySpec.hs	-	act: the cursor stays on its command while rows move
-6721	test/TermActivitySpec.hs	-	act: a second finished command has its own row
-6722	test/TermActivitySpec.hs	-	act: the row keeps its place on the screen
-6723	test/TermActivitySpec.hs	-	act: a quiet refresh keeps the cursor, column and scroll
-6724	test/TermActivitySpec.hs	-	act: but the text is new
-6725	test/TermActivitySpec.hs	-	act: a row of the running block stays that row
-6726	test/TermActivitySpec.hs	-	act: the cursor follows a command from running to history
-6727	test/TermActivitySpec.hs	-	act: a selection survives a refresh
-6728	test/TermActivitySpec.hs	-	act: and moves with its lines
-6729	test/TermActivitySpec.hs	-	act: a selection past the end is dropped, the cursor clamped
-6730	test/TermActivitySpec.hs	-	act: no refresh marks it modified or undoable
-6731	test/TermActivitySpec.hs	-	act: on a line that is no command's the keys do nothing
-6732	test/TermActivitySpec.hs	-	act: on a terminal's heading Enter, r and c do nothing
-6733	test/TermActivitySpec.hs	-	act: k there says nothing is running
-6734	test/TermActivitySpec.hs	-	act: c copies the command line
-6735	test/TermActivitySpec.hs	-	act: r without shell integration types the command and leaves Enter to the user
-6736	test/TermActivitySpec.hs	-	act: r runs a command the shell reported
-6737	test/TermActivitySpec.hs	-	act: r never runs over text at the prompt
-6738	test/TermActivitySpec.hs	-	act: r types an unverified command line without Enter
-6739	test/TermActivitySpec.hs	-	act: the report says the command line is unverified
-6740	test/TermActivitySpec.hs	-	act: Enter shows the panel scrolled to the command's output
-6741	test/TermActivitySpec.hs	-	act: and shows a hidden panel first
-6742	test/TermActivitySpec.hs	-	act: Enter without a known line focuses the terminal and says why
-6743	test/TermActivitySpec.hs	-	act: r refuses while that terminal runs something
-6744	test/TermActivitySpec.hs	-	act: k interrupts the running command
-6745	test/TermActivitySpec.hs	-	act: k works from any line of that terminal's section
-6746	test/TermActivitySpec.hs	-	act: K asks first
-6747	test/TermActivitySpec.hs	-	act: and Cancel is the default answer
-6748	test/TermActivitySpec.hs	-	act: Kill kills
-6749	test/TermActivitySpec.hs	-	act: confirming K after the command ended sends no signal
-6750	test/TermActivitySpec.hs	-	act: confirming K after a different command started sends no signal
-6751	test/TermActivitySpec.hs	-	act: K with nothing running asks nothing
-6752	test/TermActivitySpec.hs	-	act: a closed terminal's command can be copied
-6753	test/TermActivitySpec.hs	-	act: but not run, jumped to or signalled
-6754	test/TermActivitySpec.hs	-	act: e opens the history as a CSV table
-6755	test/TermActivitySpec.hs	-	act: the report stays open behind it
-6756	test/TermActivitySpec.hs	-	act: the table is the editor's own document: no journal, no session, no lint
-6757	test/TermActivitySpec.hs	-	act: Save on it asks for a name instead of writing the pseudo-path
-6758	test/TermActivitySpec.hs	-	act: Revert is not offered for the CSV export
-6759	test/TermActivitySpec.hs	-	act: Close -> Save on CSV export opens Save As (never EffSaveTo pseudo-path)
-6760	test/TermActivitySpec.hs	-	act: Quit -> Save on CSV export opens Save As (never EffSaveTo pseudo-path)
-6761	test/TermActivitySpec.hs	-	act: Save All excludes the pseudo-path CSV from its count (matches modifiedDocsToSave)
-6762	test/TermActivitySpec.hs	-	act: Save All is hidden and refuses when only the pseudo-path CSV is modified
-6763	test/TermActivitySpec.hs	-	act: openActivity from a pager clears edPager and activates reportActive
-6764	test/TermActivitySpec.hs	-	act: openActivityCsv from a pager clears edPager and enters table view
-6765	test/TermActivitySpec.hs	-	act: openManual from a pager clears edPager
-6766	test/TermActivitySpec.hs	-	act: reportActive is False when edPager is set
-6767	test/TermActivitySpec.hs	-	act: e again refills the same document
-6768	test/TermActivitySpec.hs	-	act: in another document r is a letter
+6674	test/TermActivitySpec.hs	activity	act: the Terminal menu's signals while a command runs
+6675	test/TermActivitySpec.hs	activity	act: destructive signals are refused at an idle prompt
+6676	test/TermActivitySpec.hs	activity	act: Interrupt stays available at an idle prompt
+6677	test/TermActivitySpec.hs	activity	act: Resume is refused when nothing is paused
+6678	test/TermActivitySpec.hs	activity	act: once a group is paused, Resume is offered (even at the shell prompt) and signals it
+6679	test/TermActivitySpec.hs	activity	act: a dead terminal's menu has no signals and clears tmPaused
+6680	test/TermActivitySpec.hs	activity	act: the menus offer Terminal Activity
+6681	test/TermActivitySpec.hs	activity	act: idle shell prunes Terminate/Kill/Pause/Resume from the Terminal menu
+6682	test/TermActivitySpec.hs	activity	act: running command offers Terminate/Kill/Pause in the Terminal menu
+6683	test/TermActivitySpec.hs	activity	act: paused group offers Resume in the Terminal menu
+6684	test/TermActivitySpec.hs	activity	act: F9 opens the report from the document
+6685	test/TermActivitySpec.hs	activity	act: in the panel F9 is the child's
+6686	test/TermActivitySpec.hs	activity	act: Shift+F9 opens it from the panel, and the document has the keys
+6687	test/TermActivitySpec.hs	activity	act: interrupted from the editor, the command ended with INT
+6688	test/TermActivitySpec.hs	activity	act: one that ran on long after the signal did not
+6689	test/TermActivitySpec.hs	activity	act: the report is a read-only document at its pseudo-path
+6690	test/TermActivitySpec.hs	activity	act: opening it asks the driver to fill it in
+6691	test/TermActivitySpec.hs	activity	act: the other document stays open
+6692	test/TermActivitySpec.hs	activity	act: it lists the terminal and its command
+6693	test/TermActivitySpec.hs	activity	act: a refresh is not an edit
+6694	test/TermActivitySpec.hs	activity	act: the status bar explains its keys
+6695	test/TermActivitySpec.hs	activity	act: and so does the hint bar
+6696	test/TermActivitySpec.hs	activity	act: opening it again switches to it
+6697	test/TermActivitySpec.hs	activity	act: no editing action changes it or marks it modified
+6698	test/TermActivitySpec.hs	activity	act: Revert has no file to go back to
+6699	test/TermActivitySpec.hs	activity	act: it is not journalled
+6700	test/TermActivitySpec.hs	activity	act: nor snapshotted
+6701	test/TermActivitySpec.hs	activity	act: nor in the session
+6702	test/TermActivitySpec.hs	activity	act: nor linted
+6703	test/TermActivitySpec.hs	activity	act: a refresh does not move the journal's fingerprint
+6704	test/TermActivitySpec.hs	activity	act: closing it leaves the recents alone
+6705	test/TermActivitySpec.hs	activity	act: and asks nothing
+6706	test/TermActivitySpec.hs	activity	act: a refresh adds no navigation stop
+6707	test/TermActivitySpec.hs	activity	act: Save refuses
+6708	test/TermActivitySpec.hs	activity	act: Save As offers a real name
+6709	test/TermActivitySpec.hs	activity	act: Save As writes a copy of the text and the report stays the report
+6710	test/TermActivitySpec.hs	activity	act: arrows move
+6711	test/TermActivitySpec.hs	activity	act: Ctrl+F finds
+6712	test/TermActivitySpec.hs	activity	act: Shift+arrows select
+6713	test/TermActivitySpec.hs	activity	act: typing is refused, not inserted
+6714	test/TermActivitySpec.hs	activity	act: an inactive report is left alone
+6715	test/TermActivitySpec.hs	terminal_io	act: active and idle it ticks once a second, with a command twice
+6716	test/TermActivitySpec.hs	activity	act: no terminals, still a report
+6717	test/TermActivitySpec.hs	activity	act: a closed terminal's commands stay in the report
+6718	test/TermActivitySpec.hs	activity	act: there is a row for the command
+6719	test/TermActivitySpec.hs	activity	act: the report gains a running block
+6720	test/TermActivitySpec.hs	activity	act: the cursor stays on its command while rows move
+6721	test/TermActivitySpec.hs	activity	act: a second finished command has its own row
+6722	test/TermActivitySpec.hs	activity	act: the row keeps its place on the screen
+6723	test/TermActivitySpec.hs	activity	act: a quiet refresh keeps the cursor, column and scroll
+6724	test/TermActivitySpec.hs	activity	act: but the text is new
+6725	test/TermActivitySpec.hs	activity	act: a row of the running block stays that row
+6726	test/TermActivitySpec.hs	activity	act: the cursor follows a command from running to history
+6727	test/TermActivitySpec.hs	activity	act: a selection survives a refresh
+6728	test/TermActivitySpec.hs	activity	act: and moves with its lines
+6729	test/TermActivitySpec.hs	activity	act: a selection past the end is dropped, the cursor clamped
+6730	test/TermActivitySpec.hs	activity	act: no refresh marks it modified or undoable
+6731	test/TermActivitySpec.hs	activity	act: on a line that is no command's the keys do nothing
+6732	test/TermActivitySpec.hs	activity	act: on a terminal's heading Enter, r and c do nothing
+6733	test/TermActivitySpec.hs	activity	act: k there says nothing is running
+6734	test/TermActivitySpec.hs	activity	act: c copies the command line
+6735	test/TermActivitySpec.hs	activity	act: r without shell integration types the command and leaves Enter to the user
+6736	test/TermActivitySpec.hs	activity	act: r runs a command the shell reported
+6737	test/TermActivitySpec.hs	activity	act: r never runs over text at the prompt
+6738	test/TermActivitySpec.hs	activity	act: r types an unverified command line without Enter
+6739	test/TermActivitySpec.hs	activity	act: the report says the command line is unverified
+6740	test/TermActivitySpec.hs	activity	act: Enter shows the panel scrolled to the command's output
+6741	test/TermActivitySpec.hs	activity	act: and shows a hidden panel first
+6742	test/TermActivitySpec.hs	activity	act: Enter without a known line focuses the terminal and says why
+6743	test/TermActivitySpec.hs	activity	act: r refuses while that terminal runs something
+6744	test/TermActivitySpec.hs	activity	act: k interrupts the running command
+6745	test/TermActivitySpec.hs	activity	act: k works from any line of that terminal's section
+6746	test/TermActivitySpec.hs	activity	act: K asks first
+6747	test/TermActivitySpec.hs	activity	act: and Cancel is the default answer
+6748	test/TermActivitySpec.hs	activity	act: Kill kills
+6749	test/TermActivitySpec.hs	activity	act: confirming K after the command ended sends no signal
+6750	test/TermActivitySpec.hs	activity	act: confirming K after a different command started sends no signal
+6751	test/TermActivitySpec.hs	activity	act: K with nothing running asks nothing
+6752	test/TermActivitySpec.hs	activity	act: a closed terminal's command can be copied
+6753	test/TermActivitySpec.hs	activity	act: but not run, jumped to or signalled
+6754	test/TermActivitySpec.hs	activity	act: e opens the history as a CSV table
+6755	test/TermActivitySpec.hs	activity	act: the report stays open behind it
+6756	test/TermActivitySpec.hs	activity	act: the table is the editor's own document: no journal, no session, no lint
+6757	test/TermActivitySpec.hs	activity	act: Save on it asks for a name instead of writing the pseudo-path
+6758	test/TermActivitySpec.hs	activity	act: Revert is not offered for the CSV export
+6759	test/TermActivitySpec.hs	activity	act: Close -> Save on CSV export opens Save As (never EffSaveTo pseudo-path)
+6760	test/TermActivitySpec.hs	activity	act: Quit -> Save on CSV export opens Save As (never EffSaveTo pseudo-path)
+6761	test/TermActivitySpec.hs	activity	act: Save All excludes the pseudo-path CSV from its count (matches modifiedDocsToSave)
+6762	test/TermActivitySpec.hs	activity	act: Save All is hidden and refuses when only the pseudo-path CSV is modified
+6763	test/TermActivitySpec.hs	activity	act: openActivity from a pager clears edPager and activates reportActive
+6764	test/TermActivitySpec.hs	activity	act: openActivityCsv from a pager clears edPager and enters table view
+6765	test/TermActivitySpec.hs	activity	act: openManual from a pager clears edPager
+6766	test/TermActivitySpec.hs	activity	act: reportActive is False when edPager is set
+6767	test/TermActivitySpec.hs	activity	act: e again refills the same document
+6768	test/TermActivitySpec.hs	activity	act: in another document r is a letter
 6769	test/TermActivitySpec.hs	-	sched: a new terminal is sampled at once
-6770	test/TermActivitySpec.hs	-	sched: with marks an idle shell asks for no timer
+6770	test/TermActivitySpec.hs	terminal_io	sched: with marks an idle shell asks for no timer
 6771	test/TermActivitySpec.hs	-	sched: a start mark is sampled now
-6772	test/TermActivitySpec.hs	-	sched: the ramp is +50, +150, +350, +750 ms, then every second
-6773	test/TermActivitySpec.hs	-	sched: twice a second while the report is the active document
-6774	test/TermActivitySpec.hs	-	sched: the ramp's gaps
-6775	test/TermActivitySpec.hs	-	sched: without marks an idle shell is looked at every second
-6776	test/TermActivitySpec.hs	-	sched: and its tree read only every idleRefreshS
-6777	test/TermActivitySpec.hs	-	sched: with the report active, every second
+6772	test/TermActivitySpec.hs	terminal_io	sched: the ramp is +50, +150, +350, +750 ms, then every second
+6773	test/TermActivitySpec.hs	terminal_io	sched: twice a second while the report is the active document
+6774	test/TermActivitySpec.hs	terminal_io	sched: the ramp's gaps
+6775	test/TermActivitySpec.hs	terminal_io	sched: without marks an idle shell is looked at every second
+6776	test/TermActivitySpec.hs	terminal_io	sched: and its tree read only every idleRefreshS
+6777	test/TermActivitySpec.hs	terminal_io	sched: with the report active, every second
 6778	test/TermActivitySpec.hs	-	sched: switching to the report over a slow refresh samples now
-6779	test/TermActivitySpec.hs	-	sched: inactive report tab has reportOpen True, reportActive False
-6780	test/TermActivitySpec.hs	-	sched: inactive report tab keeps idle shells off the fast cadence
+6779	test/TermActivitySpec.hs	activity	sched: inactive report tab has reportOpen True, reportActive False
+6780	test/TermActivitySpec.hs	terminal_io	sched: inactive report tab keeps idle shells off the fast cadence
 6781	test/TermActivitySpec.hs	-	sched: a command a sample found is one ramp step in
-6782	test/TermActivitySpec.hs	-	sched: its samples: +50, +150, +350, +750 ms after the one that found it
+6782	test/TermActivitySpec.hs	terminal_io	sched: its samples: +50, +150, +350, +750 ms after the one that found it
 6783	test/TermActivitySpec.hs	-	sched: back at the prompt the ramp is forgotten
 6784	test/TermActivitySpec.hs	-	sched: a restarted shell (a new pid) starts over
 6785	test/TermActivitySpec.hs	-	sched: an unchanged terminal's entry is left alone

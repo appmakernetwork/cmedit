@@ -145,6 +145,8 @@ pub(crate) fn run(t: &mut Checks) {
     socket(t);
     #[cfg(target_os = "linux")]
     writer(t);
+    command_notes(t);
+    schedule(t);
 }
 fn rerun(t: &mut Checks) {
     use crate::original::couple::{run_at, sh};
@@ -293,4 +295,149 @@ fn writer(t: &mut Checks) {
     e.status.clear();
     driver.apply(&mut e, Request::Write(id, b"x".to_vec()));
     t.ok(7960, e.status.is_empty() && driver.live.is_empty());
+}
+
+fn command_notes(t: &mut Checks) {
+    use crate::editor::original_activity::{at, mark, running, shell};
+    let note = |e: &mut Editor, threshold| {
+        let mut out = String::new();
+        super::command_notice(active(e), 0, threshold, &mut out);
+        out
+    };
+    let announced = |ms: u64, exit, threshold| {
+        let mut e = shell();
+        mark(
+            &mut e,
+            100000,
+            "\x1b]633;E;make -j8;exact\x07\x1b]133;C\x07",
+        );
+        mark(&mut e, 100000 + ms, &format!("\x1b]133;D;{exit}\x07"));
+        note(&mut e, threshold)
+    };
+    t.eq(
+        6656,
+        announced(134000, 0, 10),
+        "✓ make -j8 finished in 2m 14s",
+    );
+    t.eq(
+        6657,
+        announced(134000, 2, 10),
+        "✗ make -j8 failed (exit 2) after 2m 14s",
+    );
+    t.ok(6658, announced(9900, 0, 10).is_empty());
+    t.ok(6659, announced(500000, 0, 0).is_empty());
+    let mut e = running();
+    active(&mut e).stats.tick(Clock {
+        ms: 510000,
+        unix: 1_000_510,
+    });
+    t.ok(6660, note(&mut e, 10).is_empty());
+    let end = |mode, ms, off| {
+        let mut e = running();
+        if mode == 1 {
+            e.update(TOGGLE);
+        } else if mode == 2 {
+            crate::original::panel::action(&mut e, crate::terminal::Action::Hide);
+        }
+        if off {
+            let warnings = e.config.apply("terminal-notify-after = 0\n");
+            assert!(warnings.is_empty() && e.config.terminal_notify_after == 0);
+        }
+        if ms >= 20000 {
+            at(&mut e, 20000, Some(("make -j8", 300)));
+        }
+        at(&mut e, ms, None);
+        let threshold = if e.terminal.focused && e.terminal.visible {
+            0
+        } else {
+            e.config.terminal_notify_after
+        };
+        note(&mut e, threshold)
+    };
+    t.ok(6661, end(0, 22500, false).is_empty());
+    t.ok(
+        6662,
+        end(1, 22500, false).starts_with("✓ make -j8 ended after"),
+    );
+    t.ok(6663, end(2, 22500, false).contains("make -j8"));
+    let mut e = shell();
+    crate::original::panel::action(&mut e, crate::terminal::Action::Hide);
+    mark(&mut e, 10000, "\x1b]633;E;long-job;exact\x07\x1b]133;C\x07");
+    mark(&mut e, 25000, "\r\n\x1b]133;D;0\x07");
+    t.ok(
+        6664,
+        note(&mut e, 10).contains("long-job") && tab(&e).attention && !e.terminal.visible,
+    );
+    t.ok(6665, end(1, 13000, false).is_empty());
+    t.ok(6666, end(1, 22500, true).is_empty());
+}
+fn schedule(t: &mut Checks) {
+    use super::{Shells, sample_gap};
+    use crate::editor::original_activity::{mark, rep, report, running, shell};
+    let mut driver = Shells::default();
+    let interval = |d: &mut Shells, e: &mut Editor, ms| {
+        d.report = Some((e.doc().id, Instant::now() - Duration::from_millis(ms)));
+        d.refresh_report(e)
+    };
+    let mut idle = rep();
+    let mut busy = report(running(), 13);
+    t.ok(
+        6715,
+        !interval(&mut driver, &mut idle, 600)
+            && interval(&mut driver, &mut idle, 1010)
+            && !interval(&mut driver, &mut busy, 100)
+            && interval(&mut driver, &mut busy, 600),
+    );
+    let mut marked = shell();
+    mark(&mut marked, 100000, "\x1b]133;A\x07");
+    t.eq(6770, sample_gap(tab(&marked), false, &mut 0), None);
+    mark(
+        &mut marked,
+        200000,
+        "\x1b]633;E;job;exact\x07\x1b]133;C\x07",
+    );
+    let walk = |e: &Editor, visible| {
+        let mut gaps = vec![0u64];
+        let mut ramp = 0;
+        for _ in 0..6 {
+            let n = sample_gap(tab(e), visible, &mut ramp).unwrap();
+            gaps.push(gaps.last().unwrap() + n);
+        }
+        gaps
+    };
+    t.eq(
+        6772,
+        walk(&marked, false),
+        [0, 50, 150, 350, 750, 1750, 2750],
+    );
+    t.eq(
+        6773,
+        walk(&marked, true),
+        [0, 50, 150, 350, 750, 1250, 1750],
+    );
+    let mut ramp = 0;
+    t.eq(
+        6774,
+        std::array::from_fn::<_, 4, _>(|_| sample_gap(tab(&marked), false, &mut ramp).unwrap()),
+        [50, 100, 200, 400],
+    );
+    let idle = shell();
+    t.eq(6775, sample_gap(tab(&idle), false, &mut 0), Some(1000));
+    t.eq(6776, sample_gap(tab(&idle), false, &mut 0), Some(10000));
+    t.eq(6777, sample_gap(tab(&idle), true, &mut 0), Some(1000));
+    let mut e = rep();
+    e.update(crate::input::Key::Ctrl('n'));
+    let active_report = e.doc().is_activity();
+    let mut idle_mark = shell();
+    mark(&mut idle_mark, 0, "\x1b]133;A\x07");
+    t.ok(
+        6780,
+        sample_gap(tab(&idle_mark), active_report, &mut 0).is_none()
+            && sample_gap(tab(&idle), active_report, &mut 0) == Some(10000),
+    );
+    t.eq(
+        6782,
+        &walk(&running(), false)[1..=5],
+        &[50, 150, 350, 750, 1750],
+    );
 }

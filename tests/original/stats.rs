@@ -1222,3 +1222,47 @@ fn reports(t: &mut Checks) {
             .ends_with(",,0,0,0.00,0\n"),
     );
 }
+
+// TermActivitySpec uses a different shell PID and a 100 Hz clock.
+pub(crate) fn activity_sample(s: &mut Stats, ms: u64, job: Option<(&str, u64)>) {
+    let mut shell = process(101, 101, "bash", "bash", 5, 0, 5);
+    shell.depth = 0;
+    shell.start = 0;
+    shell.age_ms = ms;
+    shell.state = 'S';
+    let mut ps = vec![shell];
+    if let Some((name, rss)) = job {
+        let mut p = process(
+            200,
+            200,
+            name.split(' ').next().unwrap(),
+            name,
+            ms / 20,
+            10000,
+            rss,
+        );
+        p.state = 'S';
+        p.start = 1000;
+        p.age_ms = ms.saturating_sub(10000);
+        ps.push(p);
+    }
+    s.foreground(
+        Clock {
+            ms,
+            unix: 1_000_000 + ms / 1000,
+        },
+        Path::new("/work"),
+        job.map(|_| 200),
+    );
+    s.observe(
+        ms,
+        Sample {
+            shell: 101,
+            memory: 16 * 1024 * M,
+            processes: ps,
+        },
+    );
+}
+pub(crate) fn activity_clock(s: &Stats) -> u64 {
+    s.clock.ms
+}

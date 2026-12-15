@@ -866,3 +866,18 @@ fn reading_limits(t: &mut Checks) {
         d.reading_position() == Place::default() && d.bookmarks.is_empty(),
     );
 }
+pub(crate) fn activity_files(e: &Editor) -> (usize, usize) {
+    let _tmp = isolate();
+    let mut store = Store::default();
+    store.persist(e, true).unwrap();
+    let s = store.last.unwrap();
+    let n = snapshot_dir(&s)
+        .and_then(|d| d.read_dir().ok())
+        .map_or(0, |files| {
+            files
+                .flatten()
+                .filter(|f| f.path().extension().is_some_and(|x| x == "cmj"))
+                .count()
+        });
+    (s.files.len(), n)
+}

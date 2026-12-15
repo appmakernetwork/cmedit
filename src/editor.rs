@@ -1124,3 +1124,7 @@ pub(crate) mod original_rtf;
 #[cfg(test)]
 #[path = "../tests/original/readers.rs"]
 pub(crate) mod original_readers;
+
+#[cfg(test)]
+#[path = "../tests/original/activity.rs"]
+pub(crate) mod original_activity;

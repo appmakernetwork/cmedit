@@ -285,6 +285,21 @@ id	reason	observed
 6555	The child emulator discards OSC 52 at the parser. The clipboard and screen stay untouched.	expected (1, 0, "keep-me", false), saw (0, 0, "keep-me", false)
 6593	Completion is clipped to the document area. The last row of the shorter popup remains clickable.	expected true, saw false
 6609	Rust lists individual tabs without a next-tab accelerator and hides command actions until authenticated integration.	expected [[Some("Ctrl+PgDn"), Some("")], [Some("Ctrl+Shift+↑"), Some("")]], saw [[Some(""), Some("")], [None, None]]
+6636	Restart creates a new tab with empty statistics. The old history remains in the list of closed terminals.	expected 1, saw 0
+6654	The terminal header has no Activity button.	expected true, saw false
+6655	There is no header hit target for Activity.	expected true, saw false
+6669	The running terminal’s header menu also contains Maximize Panel, Hide Panel and Clear Scrollback.	expected ["Interrupt (SIGINT)", "Terminate (SIGTERM)", "Kill (SIGKILL)", "Pause (SIGSTOP)", "Terminal Activity", "New Terminal", "Close Terminal"], saw ["Interrupt (SIGINT)", "Terminate (SIGTERM)", "Kill (SIGKILL)", "Pause (SIGSTOP)", "Terminal Activity", "New Terminal", "Maximize Panel", "Hide Panel", "Clear Scrollback", "Close Terminal"]
+6671	The idle terminal’s header menu contains extra display actions.	expected ["Interrupt (SIGINT)", "Terminal Activity", "New Terminal", "Close Terminal"], saw ["Interrupt (SIGINT)", "Terminal Activity", "New Terminal", "Maximize Panel", "Hide Panel", "Clear Scrollback", "Close Terminal"]
+6675	Direct actions produce requests that the PTY driver checks against the foreground job. The editor itself does not reject these requests.	expected true, saw false
+6677	The driver checks whether a paused process exists after dispatch. The reference refuses Resume in the editor.	expected true, saw false
+6678	The paused header also offers display controls.	expected true, saw false
+6679	An exited shell’s menu includes Restart and display controls.	expected true, saw false
+6680	There is a single Activity entry with no terminal open.	expected 2, saw 1
+6749	No signal is sent. The existing Rust activity test requires a message containing “finished”. Haskell says “already ended”.	expected true, saw false
+6750	The later job is protected by its run ID. The cancellation message says “finished” instead of “already ended”.	expected true, saw false
+6766	In a synthetic document containing both a pager and generated report metadata, is_activity checks only the generated flag.	expected true, saw false
+6776	Rust samples the unmarked idle shell tree every second. Haskell separates the one-second foreground check from a ten-second tree refresh.	expected Some(10000), saw Some(1000)
+6780	An inactive report still leaves the unmarked idle shell on a one-second tree refresh.	expected true, saw false
 6828	The bounded /proc walker reads argv for process group leaders only. A sleep child in the shell’s group has RSS and a name but no command line.	expected true, saw false
 7233	Vt::line reads the active alternate grid instead of the retained primary grid.	expected Some("prompt$"), saw Some("line")
 7254	SGR 58 is consumed without retaining the child terminal's underline colour.	expected ["\u{1b}[0;4:3;58:2::9:8:7m", "\u{1b}[0;58:5:4m", "\u{1b}[0;4m", "\u{1b}[0m", "\u{1b}[0;4m", "\u{1b}[0;4m"], saw ["\u{1b}[0;4:3m", "\u{1b}[0m", "\u{1b}[0;4m", "\u{1b}[0m", "\u{1b}[0;4m", "\u{1b}[0;4m"]
