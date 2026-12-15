@@ -120,6 +120,8 @@ impl Theme {
     /// basedOn chain defines a single style, so all its members use the
     /// same base. Direct formatting instead sets the flag unconditionally.
     fn apply_character(&self, r: &mut Format, n: &E<'_>, base: Option<&Format>) {
+        let mut strike = None;
+        let mut double_strike = None;
         for c in &n.children {
             let toggle = |flag: fn(&Format) -> bool| c.on() && !base.is_some_and(flag);
             match c.name {
@@ -144,8 +146,27 @@ impl Theme {
                 }
                 "b" => r.style.bold = toggle(|f| f.style.bold),
                 "i" => r.style.italic = toggle(|f| f.style.italic),
-                "u" => r.style.underline = c.on(),
-                "strike" | "dstrike" => r.style.strike = toggle(|f| f.style.strike),
+                "u" => {
+                    r.style.underline = c.on();
+                    r.underline = match c.val().as_ref() {
+                        "double" => Underline::Double,
+                        "thick" => Underline::Thick,
+                        "dotted" | "dottedHeavy" => Underline::Dotted,
+                        "dash" | "dashedHeavy" | "dashLong" | "dashLongHeavy" => Underline::Dash,
+                        "dotDash" | "dashDotHeavy" => Underline::DotDash,
+                        "dotDotDash" | "dashDotDotHeavy" => Underline::DotDotDash,
+                        "wave" | "wavyHeavy" | "wavyDouble" => Underline::Wave,
+                        _ => Underline::Single,
+                    };
+                    if !r.style.underline
+                        || !c.attr("color").is_empty()
+                        || !c.attr("themeColor").is_empty()
+                    {
+                        r.underline_color = self.color(c, "color");
+                    }
+                }
+                "strike" => strike = Some(toggle(|f| f.style.strike && !f.double_strike)),
+                "dstrike" => double_strike = Some(toggle(|f| f.double_strike)),
                 "caps" => r.caps = toggle(|f| f.caps),
                 "smallCaps" => r.small = toggle(|f| f.small),
                 "vanish" | "webHidden" => r.hidden = c.on(),
@@ -184,6 +205,12 @@ impl Theme {
                 }
                 _ => (),
             }
+        }
+        // Producers may explicitly clear the other strike style after
+        // setting the active one. Property order must not erase the ink.
+        if strike.is_some() || double_strike.is_some() {
+            r.double_strike = double_strike.unwrap_or(false);
+            r.style.strike = r.double_strike || strike.unwrap_or(false);
         }
     }
     pub fn paragraph(&self, p: &mut ParagraphStyle, n: &E<'_>) {

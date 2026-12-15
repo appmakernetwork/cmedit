@@ -11,7 +11,7 @@ tests also compare layout data.
 | [17 SVG fixtures](svg.tsv) | All within 1% | 0.028% on text along a path |
 | 2,404 SVG icons under `/usr/share/icons` | All within 1% at 256 × 256 | 0.62% |
 | [13 PDF fixtures](pdf.tsv) | All within 1% | 0.134% on tiling patterns |
-| [37 DOCX fixtures](docx.tsv) | All 98 pages matched in size and met the pixel threshold | 0.1256% on mixed run styles |
+| [37 DOCX fixtures](docx.tsv) | All 98 pages matched in size and met the pixel threshold | 0.0051% on section page counts |
 
 ## What the numbers mean
 
@@ -67,6 +67,11 @@ tests also compare layout data.
   rectangles against Haskell with a tolerance of 0.01 point per edge.
   Equation symbols are outside the selectable prose on these pages.
   A misplaced equation can pass a page-wide pixel comparison on its own.
+- The mixed-style and inline picture pages have no pixels over the
+  threshold. Double, thick, dotted, dashed and wavy underlines use the
+  font's decoration metrics. A coloured underline leaves the glyph colour
+  alone. The tests inspect the paths and styles separately from selection
+  text and bound the segment count of a wave.
 - [PDF selection](../../tools/pdf_selection.py) compares 42 synthetic
   one-page PDFs with the Haskell reader. It checks 2,561 character boxes,
   writing directions, baselines and sizes, then 474 sets of copied text

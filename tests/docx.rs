@@ -939,3 +939,54 @@ fn chart_point_limit_is_shared_by_all_plots() {
         "an over-budget chart must stay a small placeholder"
     );
 }
+
+#[test]
+fn word_decoration_patterns_keep_ink_colour_and_selectable_text_independent() {
+    use cmedit_rs::vector::{Brush, Join, Kind};
+    let scene = page(
+        &open(&docx(
+            r#"<w:p>
+        <w:r><w:rPr><w:u w:val="double" w:color="224466"/></w:rPr><w:t>double</w:t></w:r>
+        <w:r><w:rPr><w:u w:val="dotted" w:color="33aa44"/></w:rPr><w:t>dots</w:t></w:r>
+        <w:r><w:rPr><w:u w:val="wave" w:color="dd0022"/></w:rPr><w:t>wave</w:t></w:r>
+        <w:r><w:rPr><w:u w:val="none" w:color="aa66ff"/></w:rPr><w:t>plain</w:t></w:r>
+        <w:r><w:rPr><w:dstrike/><w:strike w:val="0"/><w:color w:val="7711ee"/></w:rPr><w:t>strike</w:t></w:r>
+        </w:p>"#,
+        )),
+        0,
+    );
+    assert_eq!(text(&scene), "doubledotswaveplainstrike");
+    assert!(scene.glyphs[..14].iter().all(|g| g.style.underline));
+    assert!(scene.glyphs[14..19].iter().all(|g| !g.style.underline));
+    assert!(scene.glyphs[19..].iter().all(|g| g.style.strike));
+    let rules = |ink| {
+        contents(&scene)
+            .iter()
+            .filter(|node| {
+                node.glyph.is_none()
+                    && matches!(&node.op,Kind::Fill(_,Brush::Solid(c),_) if *c==ink)
+            })
+            .count()
+    };
+    assert_eq!(rules([34, 68, 102, 255]), 2);
+    assert_eq!(rules([119, 17, 238, 255]), 2);
+    assert_eq!(rules([170, 102, 255, 255]), 0);
+    let mut dots = false;
+    let mut wave = false;
+    for node in contents(&scene) {
+        if let Kind::Stroke(path, Brush::Solid(ink), pen) = &node.op {
+            match ink {
+                [51, 170, 68, 255] => {
+                    dots = true;
+                    assert_eq!(&*pen.dash, [pen.width, pen.width]);
+                }
+                [221, 0, 34, 255] => {
+                    wave = true;
+                    assert!(path.0.len() > 4 && pen.join == Join::Round);
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(dots && wave);
+}

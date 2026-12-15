@@ -2,7 +2,7 @@
 //! images for this page only. A picture member is decoded at most once.
 use super::{
     layout::Page,
-    lines::{Glyph, Op, TextRole, grid, pt},
+    lines::{Glyph, Op, TextRole, grid, pt, quant},
     model::*,
     *,
 };
@@ -135,12 +135,16 @@ impl Painter<'_, '_> {
     fn text(&mut self, origin: Matrix, font: &Font, glyphs: &[Glyph], role: TextRole) {
         let fmt = &font.fmt;
         let face = &font.face;
-        let em = font.size();
         let m = origin * Matrix::translate(0., -font.shift());
-        let top = -face.metrics.ascent * em;
-        let height = (face.metrics.ascent - face.metrics.descent) * em;
         let width = pt(glyphs.iter().map(Glyph::units).sum());
-        self.fill(m, Rect::new(0., top, width, height), fmt.bg);
+        if fmt.bg[3] != 0 {
+            let [ascent, descent, _] = font.metrics();
+            self.fill(
+                m,
+                Rect::new(0., font.shift() - ascent, width, ascent + descent),
+                fmt.bg,
+            );
+        }
         let field = if let TextRole::Field(_, reserved) = role {
             Some(grid(reserved) / glyphs.len().max(1) as i64)
         } else {
@@ -246,18 +250,75 @@ impl Painter<'_, '_> {
                 }
             }
         }
-        let mut rule = |(pos, thickness): (f32, f32)| {
-            self.fill(
-                m,
-                Rect::new(0., -pos * em, width, (thickness * em).max(0.35)),
-                fmt.color,
+        if width > 0. && (fmt.style.underline || fmt.style.strike) && !self.limited {
+            self.decoration(m, font, width);
+        }
+    }
+    fn decoration(&mut self, m: Matrix, font: &Font, width: f32) {
+        let f = &font.fmt;
+        let metric = |(pos, thickness): (f32, f32)| {
+            (
+                -quant(pos * font.size()),
+                quant(thickness * font.size()).max(0.25),
             )
         };
-        if fmt.style.underline {
-            rule(face.metrics.underline)
+        let bar = |y: f32, t: f32| Rect::new(0., y - t * 0.5, width, t);
+        if f.style.underline {
+            let color = f.underline_color.unwrap_or(f.color);
+            let (y, t) = metric(font.face.metrics.underline);
+            match f.underline {
+                Underline::Single => self.fill(m, bar(y, t), color),
+                Underline::Double => {
+                    self.fill(m, bar(y - t, t), color);
+                    self.fill(m, bar(y + t, t), color);
+                }
+                Underline::Thick => self.fill(m, bar(y, 2. * t), color),
+                kind => {
+                    let mut pen = Pen {
+                        width: t,
+                        ..Default::default()
+                    };
+                    let mut path = Path::default();
+                    if kind == Underline::Wave {
+                        pen.join = Join::Round;
+                        let n = ((width / (3. * t).max(1.)) as usize).clamp(1, 4000);
+                        if n > self.points {
+                            self.limited = true;
+                            return;
+                        }
+                        self.points -= n;
+                        path.mov(Point::new(0., y - t));
+                        for i in 1..=n {
+                            path.line(Point::new(
+                                i as f32 * width / n as f32,
+                                if i % 2 == 0 { y - t } else { y + t },
+                            ));
+                        }
+                    } else {
+                        let dash: &[f32] = match kind {
+                            Underline::Dotted => &[1., 1.],
+                            Underline::Dash => &[4., 2.],
+                            Underline::DotDash => &[4., 2., 1., 2.],
+                            _ => &[4., 2., 1., 2., 1., 2.],
+                        };
+                        pen.dash = dash.iter().map(|d| d * t).collect();
+                        path.mov(Point::new(0., y));
+                        path.line(Point::new(width, y));
+                    }
+                    self.nodes.push(
+                        Node::new(Kind::Stroke(path.into(), color.into(), Arc::new(pen))).at(m),
+                    );
+                }
+            }
         }
-        if fmt.style.strike {
-            rule(face.metrics.strike)
+        if f.style.strike {
+            let (y, t) = metric(font.face.metrics.strike);
+            if f.double_strike {
+                self.fill(m, bar(y - t, t), f.color);
+                self.fill(m, bar(y + t, t), f.color);
+            } else {
+                self.fill(m, bar(y, t), f.color);
+            }
         }
     }
     fn decode(&mut self, bytes: &[u8], is_svg: bool) -> Option<Node> {

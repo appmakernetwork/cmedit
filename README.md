@@ -246,6 +246,8 @@ Word list items keep their indentation when the number is hidden.
 Linked lists continue numbering across paragraphs and honour explicit restarts.
 The page view supports right, centred and decimal tab stops. Tab leaders
 are visible on the page and omitted when you copy a selection.
+Underlines can have their own colour, weight and pattern. Word's double
+strike, dotted and wavy rules follow the font's baseline and thickness.
 Shared table borders use the stronger of the two neighbouring rules.
 Thin borders, column dividers and footnote separators stay visible when
 zoomed out. A split table row closes at the foot of the page.

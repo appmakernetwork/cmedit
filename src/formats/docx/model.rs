@@ -6,11 +6,27 @@ pub const BLACK: Pixel = [0, 0, 0, 255];
 pub const WHITE: Pixel = [255; 4];
 pub const EMPTY: Pixel = [0; 4];
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum Underline {
+    #[default]
+    Single,
+    Double,
+    Thick,
+    Dotted,
+    Dash,
+    DotDash,
+    DotDotDash,
+    Wave,
+}
+
 #[derive(Clone)]
 pub struct Format {
     pub family: Arc<str>,
     pub size: f32,
     pub style: Emphasis,
+    pub underline: Underline,
+    pub underline_color: Option<Pixel>,
+    pub double_strike: bool,
     pub color: Pixel,
     pub bg: Pixel,
     pub shift: f32,
@@ -28,6 +44,9 @@ impl Default for Format {
             family: "Times New Roman".into(),
             size: 11.,
             style: Default::default(),
+            underline: Underline::Single,
+            underline_color: None,
+            double_strike: false,
             color: BLACK,
             bg: EMPTY,
             shift: 0.,
