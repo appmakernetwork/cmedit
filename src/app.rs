@@ -15,6 +15,8 @@ mod graphics;
 mod highlight;
 mod journal;
 mod lint;
+#[cfg(test)]
+pub(crate) use lint::original_lint;
 mod loader;
 #[cfg(test)]
 pub(crate) use loader::asynchronous;

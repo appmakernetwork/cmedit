@@ -124,6 +124,7 @@ pub(crate) fn run(t: &mut Checks) {
     t.ok(3358, manual(&e));
     e.update(Key::Ctrl('w'));
     t.ok(3359, e.recents.is_empty());
+    underline(t);
 }
 
 use super::{Style, theme::Theme};
@@ -364,4 +365,72 @@ fn preferences(t: &mut Checks) {
         button(&mut e, 0) == [Effect::SaveSettings]
             && e.settings.as_ref().is_some_and(|s| s.draft.wrap),
     );
+}
+
+fn underline(t: &mut Checks) {
+    use crate::{
+        buffer::Pos,
+        lint::{Diagnostic, Severity, Tool},
+        vt::{self, Paint},
+    };
+    let sgr = |on, color| {
+        let mut s = String::new();
+        Paint {
+            flags: vt::CURL,
+            ..Default::default()
+        }
+        .sgr_with(&mut s, on, color);
+        s
+    };
+    let rgb = vt::TRUE | 0xc82828;
+    let on = sgr(true, rgb);
+    let off = sgr(false, rgb);
+    t.ok(3831, on.contains("4:3"));
+    t.ok(3832, on.contains("58:"));
+    t.ok(3833, off.contains(";4"));
+    t.ok(3834, !off.contains("4:3"));
+    t.ok(3835, !off.contains("58"));
+    t.ok(3836, sgr(true, 2).contains("58:5:1"));
+    // The reference passes a colour to the line painter. The Rust painter
+    // carries severity, resolving the theme's colour at emission time.
+    let row = |s: &str, span| {
+        let mut e = editor(s);
+        e.attach_issues(vec![Diagnostic {
+            pos: Pos::start(0),
+            code: String::new(),
+            message: String::new(),
+            tool: Tool::Ruff,
+            severity: Severity::Error,
+            span,
+        }]);
+        e.issues.attached[0].span = span;
+        let screen = screen(&e);
+        let l = e.layout();
+        let start = l.top * screen.cols + l.left;
+        (screen.theme, screen.cells[start..start + 4].to_vec())
+    };
+    let (theme, cs) = row("abcd", (1, 3));
+    let curl = |c: &Cell| theme.paint(c.style).flags & vt::CURL != 0;
+    let color = |c: &Cell| {
+        let mut s = String::new();
+        theme.emit(c.style, true, &mut s);
+        s.split_once("58:")
+            .map(|(_, tail)| tail.trim_end_matches('m').to_string())
+    };
+    t.ok(3837, curl(&cs[1]));
+    t.eq(3838, color(&cs[1]).as_deref(), Some("5:1"));
+    t.eq(
+        3839,
+        theme.paint(cs[1].style).fg,
+        theme.paint(cs[0].style).fg,
+    );
+    t.ok(3840, !curl(&cs[0]));
+    t.eq(3841, color(&cs[0]), None);
+    let (_, cs) = row("中x", (0, 1));
+    for (i, c) in ['中', '\0', 'x'].into_iter().enumerate() {
+        t.eq(3842 + i, cs[i].ch, c)
+    }
+    t.ok(3845, curl(&cs[0]));
+    t.ok(3846, curl(&cs[1]));
+    t.eq(3847, color(&cs[1]).as_deref(), Some("5:1"));
 }

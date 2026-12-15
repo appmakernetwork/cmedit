@@ -717,3 +717,7 @@ mod tests {
         assert!(!s.replace("\r\n", "").contains('\n'));
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/original/lint_settings.rs"]
+pub(crate) mod original_lint_settings;

@@ -3723,129 +3723,129 @@ id	source	rust	assertion
 3722	test/Spec.hs	picker	switching to file mode starts the walk
 3723	test/Spec.hs	picker	Ctrl+Shift+P preseeds '>'
 3724	test/Spec.hs	picker	deleting '>' returns to files
-3725	test/Spec.hs	-	ruff count
-3726	test/Spec.hs	-	ruff line 0-based
-3727	test/Spec.hs	-	ruff col 0-based
-3728	test/Spec.hs	-	ruff code
-3729	test/Spec.hs	-	ruff sev
-3730	test/Spec.hs	-	ruff [*] stripped
-3731	test/Spec.hs	-	ruff E999 error
-3732	test/Spec.hs	-	flake8 sev list
-3733	test/Spec.hs	-	flake8 codes
-3734	test/Spec.hs	-	eslint count
-3735	test/Spec.hs	-	eslint parse-error pos
-3736	test/Spec.hs	-	eslint parse-error code
-3737	test/Spec.hs	-	eslint parse-error msg
-3738	test/Spec.hs	-	eslint pos
-3739	test/Spec.hs	-	eslint code
-3740	test/Spec.hs	-	eslint sev
-3741	test/Spec.hs	-	eslint msg
-3742	test/Spec.hs	-	eslint plugin code
-3743	test/Spec.hs	-	eslint plugin sev
-3744	test/Spec.hs	-	stylelint sev
-3745	test/Spec.hs	-	stylelint codes
-3746	test/Spec.hs	-	stylelint msg no paren
-3747	test/Spec.hs	-	shellcheck sev
-3748	test/Spec.hs	-	shellcheck codes
-3749	test/Spec.hs	-	pyright count
-3750	test/Spec.hs	-	pyright pos
-3751	test/Spec.hs	-	pyright code
-3752	test/Spec.hs	-	pyright msg
-3753	test/Spec.hs	-	windows path parses
-3754	test/Spec.hs	-	lint cap
-3755	test/Spec.hs	-	lint shim: corepack wrapper script
-3756	test/Spec.hs	-	lint shim: a link into corepack
-3757	test/Spec.hs	-	lint shim: npx by name
-3758	test/Spec.hs	-	lint shim: PyPI pyright wrapper
-3759	test/Spec.hs	-	lint shim: a native binary is not one
-3760	test/Spec.hs	-	lint shim: an ordinary script is not one
+3725	test/Spec.hs	lint	ruff count
+3726	test/Spec.hs	lint	ruff line 0-based
+3727	test/Spec.hs	lint	ruff col 0-based
+3728	test/Spec.hs	lint	ruff code
+3729	test/Spec.hs	lint	ruff sev
+3730	test/Spec.hs	lint	ruff [*] stripped
+3731	test/Spec.hs	lint	ruff E999 error
+3732	test/Spec.hs	lint	flake8 sev list
+3733	test/Spec.hs	lint	flake8 codes
+3734	test/Spec.hs	lint	eslint count
+3735	test/Spec.hs	lint	eslint parse-error pos
+3736	test/Spec.hs	lint	eslint parse-error code
+3737	test/Spec.hs	lint	eslint parse-error msg
+3738	test/Spec.hs	lint	eslint pos
+3739	test/Spec.hs	lint	eslint code
+3740	test/Spec.hs	lint	eslint sev
+3741	test/Spec.hs	lint	eslint msg
+3742	test/Spec.hs	lint	eslint plugin code
+3743	test/Spec.hs	lint	eslint plugin sev
+3744	test/Spec.hs	lint	stylelint sev
+3745	test/Spec.hs	lint	stylelint codes
+3746	test/Spec.hs	lint	stylelint msg no paren
+3747	test/Spec.hs	lint	shellcheck sev
+3748	test/Spec.hs	lint	shellcheck codes
+3749	test/Spec.hs	lint	pyright count
+3750	test/Spec.hs	lint	pyright pos
+3751	test/Spec.hs	lint	pyright code
+3752	test/Spec.hs	lint	pyright msg
+3753	test/Spec.hs	lint	windows path parses
+3754	test/Spec.hs	lint	lint cap
+3755	test/Spec.hs	lint	lint shim: corepack wrapper script
+3756	test/Spec.hs	lint	lint shim: a link into corepack
+3757	test/Spec.hs	lint	lint shim: npx by name
+3758	test/Spec.hs	lint	lint shim: PyPI pyright wrapper
+3759	test/Spec.hs	lint	lint shim: a native binary is not one
+3760	test/Spec.hs	lint	lint shim: an ordinary script is not one
 3761	test/Spec.hs	-	lint detect: startup detection runs nothing
 3762	test/Spec.hs	-	lint detect: tools found without running them
 3763	test/Spec.hs	-	lint detect: Settings probes a plain tool's version
 3764	test/Spec.hs	-	lint detect: ... but never runs a shim
 3765	test/Spec.hs	-	lint detect: a shim is installed, version unchecked
-3766	test/Spec.hs	-	span identifier run
-3767	test/Spec.hs	-	span non-ident width 1
-3768	test/Spec.hs	-	span past EOL
-3769	test/Spec.hs	-	span empty line
-3770	test/Spec.hs	-	span overlap severity order
-3771	test/Spec.hs	-	diagAt severity
-3772	test/Spec.hs	-	diagAt miss on other line
-3773	test/Spec.hs	-	lintersForPath .PY
-3774	test/Spec.hs	-	lintersForPath .tsx
-3775	test/Spec.hs	-	lintersForPath none
-3776	test/Spec.hs	-	linterById total
-3777	test/Spec.hs	-	linters count
-3778	test/Spec.hs	-	settingsSpec has editing + master + per-linter + terminal rows
-3779	test/Spec.hs	-	applySettingRow round-trips every spec row to its default
-3780	test/Spec.hs	-	applySettingRow 12 toggles cfgJournal
-3781	test/Spec.hs	-	applySettingRow 13 toggles cfgRestoreSession
-3782	test/Spec.hs	-	applySettingRow 19 toggles cfgAutoReload
-3783	test/Spec.hs	-	auto-reload = off parses
-3784	test/Spec.hs	-	lint master parses off
-3785	test/Spec.hs	-	lint-pyright = on parses
-3786	test/Spec.hs	-	lint config no warnings
-3787	test/Spec.hs	-	unknown lint- key warns
-3788	test/Spec.hs	-	lint config round-trips through the writer
-3789	test/Spec.hs	-	writer renders lint keys
-3790	test/Spec.hs	-	master off -> no lint
-3791	test/Spec.hs	-	edit-time runs ruff, drops superseded flake8
-3792	test/Spec.hs	-	edit-time excludes save-time-only pyright
-3793	test/Spec.hs	-	save-time also runs pyright
-3794	test/Spec.hs	-	disabling ruff keeps flake8
-3795	test/Spec.hs	-	csv doc -> no lint
-3796	test/Spec.hs	-	image doc -> no lint
-3797	test/Spec.hs	-	untitled -> no lint
-3798	test/Spec.hs	-	cmedit:// pseudo-path -> no lint
-3799	test/Spec.hs	-	edEditSeq bumps on insert
-3800	test/Spec.hs	-	edEditSeq bumps on undo
-3801	test/Spec.hs	-	edEditSeq bumps on redo
-3802	test/Spec.hs	-	edEditSeq unchanged by navigation
+3766	test/Spec.hs	lint	span identifier run
+3767	test/Spec.hs	lint	span non-ident width 1
+3768	test/Spec.hs	lint	span past EOL
+3769	test/Spec.hs	lint	span empty line
+3770	test/Spec.hs	lint	span overlap severity order
+3771	test/Spec.hs	lint	diagAt severity
+3772	test/Spec.hs	lint	diagAt miss on other line
+3773	test/Spec.hs	lint	lintersForPath .PY
+3774	test/Spec.hs	lint	lintersForPath .tsx
+3775	test/Spec.hs	lint	lintersForPath none
+3776	test/Spec.hs	lint	linterById total
+3777	test/Spec.hs	lint	linters count
+3778	test/Spec.hs	lint_settings	settingsSpec has editing + master + per-linter + terminal rows
+3779	test/Spec.hs	lint_settings	applySettingRow round-trips every spec row to its default
+3780	test/Spec.hs	lint_settings	applySettingRow 12 toggles cfgJournal
+3781	test/Spec.hs	lint_settings	applySettingRow 13 toggles cfgRestoreSession
+3782	test/Spec.hs	lint_settings	applySettingRow 19 toggles cfgAutoReload
+3783	test/Spec.hs	lint_settings	auto-reload = off parses
+3784	test/Spec.hs	lint_settings	lint master parses off
+3785	test/Spec.hs	lint_settings	lint-pyright = on parses
+3786	test/Spec.hs	lint_settings	lint config no warnings
+3787	test/Spec.hs	lint_settings	unknown lint- key warns
+3788	test/Spec.hs	lint_settings	lint config round-trips through the writer
+3789	test/Spec.hs	lint_settings	writer renders lint keys
+3790	test/Spec.hs	lint	master off -> no lint
+3791	test/Spec.hs	lint	edit-time runs ruff, drops superseded flake8
+3792	test/Spec.hs	lint	edit-time excludes save-time-only pyright
+3793	test/Spec.hs	lint	save-time also runs pyright
+3794	test/Spec.hs	lint	disabling ruff keeps flake8
+3795	test/Spec.hs	lint	csv doc -> no lint
+3796	test/Spec.hs	lint	image doc -> no lint
+3797	test/Spec.hs	lint	untitled -> no lint
+3798	test/Spec.hs	lint	cmedit:// pseudo-path -> no lint
+3799	test/Spec.hs	lint	edEditSeq bumps on insert
+3800	test/Spec.hs	lint	edEditSeq bumps on undo
+3801	test/Spec.hs	lint	edEditSeq bumps on redo
+3802	test/Spec.hs	lint	edEditSeq unchanged by navigation
 3803	test/Spec.hs	-	diagCounts (errors, warns+info)
-3804	test/Spec.hs	-	diagUnderCursor at (0,0)
-3805	test/Spec.hs	-	jumpNextDiag advances
-3806	test/Spec.hs	-	jumpNextDiag wraps to first
-3807	test/Spec.hs	-	jumpNextDiag on empty is a no-op with a note
-3808	test/Spec.hs	-	diagToolNames in catalogue order
-3809	test/Spec.hs	-	status bar names the tool before the counts
-3810	test/Spec.hs	-	status bar joins multiple tools
-3811	test/Spec.hs	-	no linter for file type -> Next Problem hidden
-3812	test/Spec.hs	-	active linter for file type -> Next Problem shown
-3813	test/Spec.hs	-	existing diags keep Next Problem shown
-3814	test/Spec.hs	-	master lint off without diags hides Next Problem
-3815	test/Spec.hs	-	lintResults sets a zipper doc's docDiags
-3816	test/Spec.hs	-	lintResults leaves the active doc alone
-3817	test/Spec.hs	-	master lint off clears active diags
-3818	test/Spec.hs	-	master lint off clears zipper diags
-3819	test/Spec.hs	-	master lint on keeps diags
-3820	test/Spec.hs	-	settings shows not-installed note before detection
-3821	test/Spec.hs	-	lintersDetected refreshes the note in place
-3822	test/Spec.hs	-	lintersDetected preserves dialog focus and choice indices
-3823	test/Spec.hs	-	check glyph width
-3824	test/Spec.hs	-	cross glyph width
-3825	test/Spec.hs	-	dialogScroll fits -> 0
-3826	test/Spec.hs	-	dialogScroll overflow scrolls to reach the buttons
+3804	test/Spec.hs	lint	diagUnderCursor at (0,0)
+3805	test/Spec.hs	lint	jumpNextDiag advances
+3806	test/Spec.hs	lint	jumpNextDiag wraps to first
+3807	test/Spec.hs	lint	jumpNextDiag on empty is a no-op with a note
+3808	test/Spec.hs	lint	diagToolNames in catalogue order
+3809	test/Spec.hs	lint	status bar names the tool before the counts
+3810	test/Spec.hs	lint	status bar joins multiple tools
+3811	test/Spec.hs	lint	no linter for file type -> Next Problem hidden
+3812	test/Spec.hs	lint	active linter for file type -> Next Problem shown
+3813	test/Spec.hs	lint	existing diags keep Next Problem shown
+3814	test/Spec.hs	lint	master lint off without diags hides Next Problem
+3815	test/Spec.hs	lint	lintResults sets a zipper doc's docDiags
+3816	test/Spec.hs	lint	lintResults leaves the active doc alone
+3817	test/Spec.hs	lint	master lint off clears active diags
+3818	test/Spec.hs	lint	master lint off clears zipper diags
+3819	test/Spec.hs	lint	master lint on keeps diags
+3820	test/Spec.hs	lint	settings shows not-installed note before detection
+3821	test/Spec.hs	lint	lintersDetected refreshes the note in place
+3822	test/Spec.hs	lint	lintersDetected preserves dialog focus and choice indices
+3823	test/Spec.hs	lint	check glyph width
+3824	test/Spec.hs	lint	cross glyph width
+3825	test/Spec.hs	lint_settings	dialogScroll fits -> 0
+3826	test/Spec.hs	lint_settings	dialogScroll overflow scrolls to reach the buttons
 3827	test/Spec.hs	-	Style synonym == StyleU with default ul
 3828	test/Spec.hs	-	synonym-built styleUl defaults to Default
 3829	test/Spec.hs	-	record update preserves styleUl (default)
 3830	test/Spec.hs	-	record update preserves styleUl (set)
-3831	test/Spec.hs	-	undercurl caps on: emits 4:3
-3832	test/Spec.hs	-	undercurl caps on: emits 58:
-3833	test/Spec.hs	-	undercurl caps off: plain ;4
-3834	test/Spec.hs	-	undercurl caps off: no 4:3
-3835	test/Spec.hs	-	undercurl caps off: no 58
-3836	test/Spec.hs	-	named underline colour -> 58:5:1
-3837	test/Spec.hs	-	diag: covered cell gains attrUndercurl
-3838	test/Spec.hs	-	diag: covered cell underline colour
-3839	test/Spec.hs	-	diag: covered cell keeps base fg
-3840	test/Spec.hs	-	diag: uncovered cell has no undercurl
-3841	test/Spec.hs	-	diag: uncovered cell keeps default ul
-3842	test/Spec.hs	-	wide glyph head char
-3843	test/Spec.hs	-	wide glyph continuation sentinel
-3844	test/Spec.hs	-	wide glyph tail char
-3845	test/Spec.hs	-	wide glyph head has undercurl
-3846	test/Spec.hs	-	wide glyph continuation has undercurl
-3847	test/Spec.hs	-	wide glyph continuation shares underline colour
+3831	test/Spec.hs	cards	undercurl caps on: emits 4:3
+3832	test/Spec.hs	cards	undercurl caps on: emits 58:
+3833	test/Spec.hs	cards	undercurl caps off: plain ;4
+3834	test/Spec.hs	cards	undercurl caps off: no 4:3
+3835	test/Spec.hs	cards	undercurl caps off: no 58
+3836	test/Spec.hs	cards	named underline colour -> 58:5:1
+3837	test/Spec.hs	cards	diag: covered cell gains attrUndercurl
+3838	test/Spec.hs	cards	diag: covered cell underline colour
+3839	test/Spec.hs	cards	diag: covered cell keeps base fg
+3840	test/Spec.hs	cards	diag: uncovered cell has no undercurl
+3841	test/Spec.hs	cards	diag: uncovered cell keeps default ul
+3842	test/Spec.hs	cards	wide glyph head char
+3843	test/Spec.hs	cards	wide glyph continuation sentinel
+3844	test/Spec.hs	cards	wide glyph tail char
+3845	test/Spec.hs	cards	wide glyph head has undercurl
+3846	test/Spec.hs	cards	wide glyph continuation has undercurl
+3847	test/Spec.hs	cards	wide glyph continuation shares underline colour
 3848	test/Spec.hs	-	epub search finds both
 3849	test/Spec.hs	-	epub match 1 is in chapter 1
 3850	test/Spec.hs	-	epub match 1 label

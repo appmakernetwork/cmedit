@@ -34,6 +34,12 @@ struct Version {
     local: bool,
 }
 impl Version {
+    fn applies(&self, tool: Tool, on_save: bool, tools: &[Option<bool>; 6]) -> bool {
+        self.enabled[tool as usize]
+            && tool.matches(&self.path)
+            && (tool != Tool::Pyright || on_save)
+            && (tool != Tool::Flake8 || tools[Tool::Ruff as usize] != Some(true))
+    }
     fn get(e: &Editor) -> Option<Self> {
         let d = e.doc();
         if !e.config.lint
@@ -46,6 +52,9 @@ impl Version {
             return None;
         }
         let path = d.path.as_ref()?;
+        if path.to_str().is_some_and(|p| p.starts_with("cmedit://")) {
+            return None;
+        }
         let enabled = e.config.lint_tools;
         if !TOOLS
             .iter()
@@ -157,11 +166,7 @@ fn check(
         if stop.stopped() || Instant::now() >= deadline {
             break;
         }
-        if !v.enabled[tool as usize]
-            || !tool.matches(&v.path)
-            || tool == Tool::Pyright && !on_save
-            || tool == Tool::Flake8 && tools[Tool::Ruff as usize] == Some(true)
-        {
+        if !v.applies(tool, on_save, &tools) {
             continue;
         }
         let Some(exe) = detect(tool, &v.cwd, v.local) else {
@@ -275,3 +280,7 @@ impl Lint {
         changed
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/lint.rs"]
+pub(crate) mod original_lint;

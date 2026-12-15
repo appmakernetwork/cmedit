@@ -101,6 +101,12 @@ id	reason	observed
 3670	Release retains the drag offset, which differs from Haskell’s leading-edge target.	expected 221, saw 187
 3673	Pressing within the CSV thumb captures it without jumping.	expected (0, 6), saw (0, 0)
 3674	The CSV offset remains zero until the captured thumb moves.	expected true, saw false
+3778	Rust currently exposes 47 Settings rows, six more than the reference.	expected 41, saw 47
+3809	Rust keeps information and warning counts separate in the badge.	expected true, saw false
+3810	Each linter has its own counts rather than a shared list of tool names.	expected true, saw false
+3812	Next Problem is offered only after diagnostics exist.	expected true, saw false
+3815	A completed result for an inactive file is discarded when the active document changes.	expected true, saw false
+3820	While tool detection is pending the row reads Checking availability….	expected true, saw false
 5491	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
 5493	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
 5496	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
