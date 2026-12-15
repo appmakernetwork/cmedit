@@ -136,45 +136,66 @@ impl Outline<'_> {
         let mut index = 0;
         let mut remaining = pattern[0];
         let mut offset = self.pen.offset.rem_euclid(cycle);
-        while offset >= remaining {
+        if !offset.is_finite() || offset >= cycle {
+            offset = 0.
+        }
+        // A zero-length on interval exactly at the start is a dot when
+        // it has a round or square cap. Do not skip it while phasing.
+        while offset > 0. && offset >= remaining {
             self.left = self.left.checked_sub(1)?;
             offset -= remaining;
             index += 1;
-            remaining = pattern[index % pattern.len()]
+            remaining = pattern[index % pattern.len()];
         }
         remaining -= offset;
+        let start_on = index % 2 == 0;
+        let mut first: Option<Vec<Point>> = None;
         let mut drawn = vec![map(points[0])];
         for i in 1..points.len() + usize::from(closed) {
-            let mut at = points[i - 1];
-            let end = points[i % points.len()];
-            let mut dist = (end - at).length();
-            while dist > 0.00001 {
+            let a = points[i - 1];
+            let b = points[i % points.len()];
+            let distance = (b - a).length();
+            if !distance.is_finite() || distance <= 0. {
+                continue;
+            }
+            let mut pos = 0.;
+            // Strict comparison leaves the endpoint in its own dash.
+            // Never start another dot exactly at the end of the path.
+            while distance - pos > remaining {
                 self.left = self.left.checked_sub(1)?;
-                let n = remaining.min(dist);
-                let next = if n == dist {
-                    end
-                } else {
-                    at.lerp(end, n / dist)
-                };
-                if index % 2 == 0 && n > 0. {
-                    drawn.push(map(next))
-                }
-                dist -= n;
-                remaining -= n;
-                at = next;
-                if remaining <= 0.00001 {
-                    if index % 2 == 0 {
-                        self.solid(&drawn, false)?
+                pos += remaining;
+                let p = map(a.lerp(b, pos / distance));
+                if index % 2 == 0 {
+                    if drawn.last() != Some(&p) {
+                        drawn.push(p);
                     }
-                    index += 1;
-                    remaining = pattern[index % pattern.len()];
-                    drawn.clear();
-                    drawn.push(map(at));
+                    if closed && start_on && first.is_none() {
+                        first = Some(std::mem::take(&mut drawn));
+                    } else {
+                        self.solid(&drawn, false)?;
+                    }
                 }
+                index += 1;
+                remaining = pattern[index % pattern.len()];
+                drawn.clear();
+                drawn.push(p);
+            }
+            remaining -= distance - pos;
+            if index % 2 == 0 {
+                drawn.push(map(b))
             }
         }
-        if index % 2 == 0 && drawn.len() > 1 {
-            self.solid(&drawn, false)?
+        if index % 2 == 0 {
+            if let Some(begin) = first {
+                // A dash spanning the closing vertex has a join there,
+                // not two end caps. Only the first dash needs retaining.
+                drawn.extend_from_slice(&begin[1..]);
+                self.solid(&drawn, false)?;
+            } else {
+                self.solid(&drawn, closed && start_on)?;
+            }
+        } else if let Some(begin) = first {
+            self.solid(&begin, false)?;
         }
         Some(())
     }
@@ -199,14 +220,34 @@ pub(super) fn expand(
     let mut edge = Outline {
         pen: p,
         radius,
-        circle: ((size.sqrt() * 6.).ceil() as usize).clamp(8, 128),
+        circle: ((size.sqrt() * 10.).ceil() as usize)
+            .clamp(12, 128)
+            .next_multiple_of(4),
         m: if fixed { Matrix::ID } else { m },
         left: 600_000,
         emit: &mut emit,
     };
     let dash = &p.dash;
-    let cycle = dash.iter().sum::<f32>() * if dash.len() % 2 == 1 { 2. } else { 1. };
-    let pattern = cycle > 0.0001 && cycle.is_finite() && dash.iter().all(|v| *v >= 0.);
+    let repeats = 1 + dash.len() % 2;
+    let cycle = dash.iter().sum::<f32>() * repeats as f32;
+    let pattern = cycle > 0. && cycle.is_finite() && dash.iter().all(|v| *v >= 0.) && {
+        // Estimate before expanding. CMeDit strokes excessively dense
+        // patterns solid, bounding both tessellation and clock time.
+        let mut intervals = contours.len() as f64;
+        let map = |q| if p.fixed { m.map(q) } else { q };
+        for contour in contours {
+            let points = &contour.points;
+            let mut length = 0.;
+            for pair in points.windows(2) {
+                length += f64::from(map(pair[0]).distance(map(pair[1])));
+            }
+            if contour.closed && points.len() > 1 {
+                length += f64::from(map(points[0]).distance(map(points[points.len() - 1])));
+            }
+            intervals += length / f64::from(cycle);
+        }
+        intervals * (dash.len() * repeats) as f64 <= 100_000.
+    };
     for contour in contours {
         let mapped;
         let dashed = pattern && contour.points.len() >= 2;

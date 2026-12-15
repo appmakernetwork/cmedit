@@ -104,13 +104,12 @@ impl State {
         }
     }
     pub fn dashes(&mut self, a: &Value, b: &Value) {
-        self.pen.dash = a
-            .array()
-            .iter()
-            .take(512)
-            .filter_map(Value::num)
-            .map(f32::abs)
-            .collect();
+        let dash: Vec<_> = a.array().iter().take(64).filter_map(Value::num).collect();
+        self.pen.dash = if dash.iter().any(|&v| v < 0.) || dash.iter().all(|&v| v == 0.) {
+            Arc::default()
+        } else {
+            dash.into()
+        };
         self.pen.offset = b.num().unwrap_or(0.);
     }
     pub fn wrap(&self, mut n: Node, alpha: f32) -> Node {

@@ -588,3 +588,19 @@ fn sampled_function_uses_its_domain_for_shading_and_pattern_paints() {
         "{center:?}"
     );
 }
+
+#[test]
+fn invalid_pdf_dash_patterns_are_solid() {
+    let stroke = |pattern: &str| {
+        render(&page(document(
+            &format!("{pattern} 0 d 2 w 20 20 m 180 20 l S"),
+            "",
+            "",
+            &[],
+        )))
+    };
+    let solid = stroke("[]");
+    assert_eq!(stroke("[5 -1]"), solid);
+    assert_eq!(stroke("[0 0]"), solid);
+    assert_ne!(stroke("[5 1]"), solid);
+}

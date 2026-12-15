@@ -8,7 +8,7 @@ tests also compare layout data.
 
 | Input | Result against Haskell | Largest share of different pixels on any page |
 | --- | --- | ---: |
-| [17 SVG fixtures](svg.tsv) | All within 1% | 0.545% on text along a path |
+| [17 SVG fixtures](svg.tsv) | All within 1% | 0.028% on text along a path |
 | 2,404 SVG icons under `/usr/share/icons` | All within 1% at 256 × 256 | 0.62% |
 | [13 PDF fixtures](pdf.tsv) | All within 1% | 0.134% on tiling patterns |
 | [37 DOCX fixtures](docx.tsv) | All 98 pages matched in size and met the pixel threshold | 0.6479% on a line chart |
@@ -36,6 +36,11 @@ tests also compare layout data.
   `-fuzz 15% -metric AE`. The icon and DOCX checks use the equivalent
   root-mean-square RGB difference threshold of 15% of full scale. The
   result is the fraction of pixels over that threshold.
+- The SVG stroke and bitmap pages have no pixels above threshold.
+  Curved text uses the first subpath, including its closing segment.
+  Glyph placement uses 16 steps per cubic, independent of zoom. Tests
+  cover returning to ordinary text, nested baseline shifts, font
+  fallback, decorated spaces, and dashed joins across a closing point.
 - All seven table pages, the three column pages and both footnote pages
   have zero pixels over that threshold. The table tests also check split
   rows, the precedence of shared borders, grid spans and diagonal rules.

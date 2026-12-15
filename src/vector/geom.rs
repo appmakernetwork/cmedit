@@ -258,11 +258,21 @@ impl Path {
         Self::polygon(&r.corners(), true)
     }
     pub fn ellipse(center: Point, rx: f32, ry: f32) -> Self {
-        Self::rounded(
-            Rect::new(center.x - rx, center.y - ry, 2. * rx, 2. * ry),
-            rx,
-            ry,
-        )
+        // Start at three o'clock. The start and direction are visible
+        // in a dash pattern and in text placed along the perimeter.
+        let mut p = Self::default();
+        if rx <= 0. || ry <= 0. {
+            return p;
+        }
+        let at = |x, y| center + Point::new(rx * x, ry * y);
+        let k = 0.5522848;
+        p.mov(at(1., 0.));
+        p.cubic(at(1., k), at(k, 1.), at(0., 1.));
+        p.cubic(at(-k, 1.), at(-1., k), at(-1., 0.));
+        p.cubic(at(-1., -k), at(-k, -1.), at(0., -1.));
+        p.cubic(at(k, -1.), at(1., -k), at(1., 0.));
+        p.close();
+        p
     }
     pub fn rounded(r: Rect, rx: f32, ry: f32) -> Self {
         if r.w <= 0. || r.h <= 0. {
@@ -366,6 +376,7 @@ impl Path {
         let (mut contours, mut points) = (vec![], vec![]);
         let mut last = Point::default();
         let mut left = MAX;
+        let mut has_segment = false;
         for verb in &self.0 {
             if left == 0 {
                 return None;
@@ -375,10 +386,17 @@ impl Path {
                 if *verb == Verb::Close {
                     last = points[0]
                 }
-                contours.push(Contour {
-                    points: std::mem::take(&mut points),
-                    closed: *verb == Verb::Close,
-                });
+                // A moveto alone is not a stroke. A zero-length line or
+                // close still has caps, even when only one point remains.
+                if has_segment || *verb == Verb::Close {
+                    contours.push(Contour {
+                        points: std::mem::take(&mut points),
+                        closed: *verb == Verb::Close,
+                    });
+                } else {
+                    points.clear()
+                }
+                has_segment = false;
             }
             match *verb {
                 Verb::Move(p) => {
@@ -386,6 +404,7 @@ impl Path {
                     last = p
                 }
                 Verb::Line(p) => {
+                    has_segment = true;
                     if points.is_empty() {
                         points.push(last)
                     }
@@ -395,6 +414,7 @@ impl Path {
                     last = p
                 }
                 Verb::Cubic(a, b, p) => {
+                    has_segment = true;
                     if points.is_empty() {
                         points.push(last)
                     }
@@ -410,7 +430,7 @@ impl Path {
                 Verb::Close => {}
             }
         }
-        if !points.is_empty() {
+        if has_segment && !points.is_empty() {
             contours.push(Contour {
                 points,
                 closed: false,

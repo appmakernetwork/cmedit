@@ -367,3 +367,108 @@ fn image_coverage_is_geometric_and_magnification_respects_interpolation() {
         assert!((area(&image) - m.det().abs()).abs() < 0.15);
     }
 }
+
+fn stroke_image(path: Path, pen: Pen) -> Image {
+    paint(
+        100,
+        80,
+        vec![Node::new(Kind::Stroke(
+            path.into(),
+            BLACK.into(),
+            pen.into(),
+        ))],
+    )
+}
+
+#[test]
+fn a_dash_crossing_the_close_point_has_a_miter_join() {
+    let make = |dash: Vec<f32>, offset| {
+        stroke_image(
+            rect(20., 20., 40., 40.),
+            Pen {
+                width: 4.,
+                dash: dash.into(),
+                offset,
+                ..Pen::default()
+            },
+        )
+    };
+    let im = make(vec![50., 10.], 40.);
+    assert_eq!(alpha(&im, 18, 18), 255);
+    assert_eq!(alpha(&im, 19, 19), 255);
+    assert_eq!(alpha(&im, 35, 20), 0);
+    let full = make(vec![], 0.);
+    assert_eq!(make(vec![200., 2.], 0.).pixels, full.pixels);
+    assert_eq!(make(vec![0.0001, 0.0001], 0.).pixels, full.pixels);
+}
+
+#[test]
+fn round_zero_length_dashes_are_dots_including_the_start_excluding_the_end() {
+    let path = Path::polygon(&[Point::new(10., 10.), Point::new(90., 10.)], false);
+    let dot = |offset| {
+        stroke_image(
+            path.clone(),
+            Pen {
+                cap: Cap::Round,
+                width: 6.,
+                dash: [0., 20.].into(),
+                offset,
+                ..Default::default()
+            },
+        )
+    };
+    let image = dot(0.);
+    let wanted = 4. * std::f32::consts::PI * 9.;
+    assert!((area(&image) - wanted).abs() / wanted < 0.03);
+    for x in [10, 30, 50, 70] {
+        assert_eq!(alpha(&image, x, 10), 255)
+    }
+    assert_eq!(alpha(&image, 90, 10), 0);
+    assert_eq!(alpha(&dot(-5.), 15, 10), 255);
+}
+
+#[test]
+fn zero_length_strokes_keep_their_caps_but_a_moveto_has_none() {
+    let path = |commands, cap| {
+        stroke_image(
+            Path(commands),
+            Pen {
+                width: 10.,
+                cap,
+                ..Default::default()
+            },
+        )
+    };
+    let p = Point::new(20., 20.);
+    let point = vec![Verb::Move(p), Verb::Line(p)];
+    assert_eq!(area(&path(vec![Verb::Move(p)], Cap::Round)), 0.);
+    assert_eq!(area(&path(point.clone(), Cap::Butt)), 0.);
+    assert_eq!(area(&path(point.clone(), Cap::Square)), 100.);
+    let dot = path(point, Cap::Round);
+    assert!((area(&dot) - std::f32::consts::PI * 25.).abs() < 1.57);
+    assert_eq!(
+        dot.pixels,
+        path(vec![Verb::Move(p), Verb::Close], Cap::Round).pixels
+    );
+}
+
+#[test]
+fn elliptical_paths_begin_on_the_right_and_advance_clockwise() {
+    let e = Path::ellipse(Point::new(35., 19.), 20., 15.);
+    assert_eq!(e.0[0], Verb::Move(Point::new(55., 19.)));
+    let Verb::Cubic(_, _, p) = e.0[1] else {
+        panic!("ellipse needs an arc")
+    };
+    assert_eq!(p, Point::new(35., 34.));
+    assert_eq!(e.0.last(), Some(&Verb::Close));
+    let im = stroke_image(
+        e,
+        Pen {
+            width: 3.,
+            dash: [8., 1000.].into(),
+            ..Default::default()
+        },
+    );
+    assert_eq!(alpha(&im, 54, 21), 255);
+    assert_eq!(alpha(&im, 35, 4), 0);
+}
