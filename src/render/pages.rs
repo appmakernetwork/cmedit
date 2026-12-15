@@ -55,6 +55,9 @@ pub(super) fn drag(e: &Editor) -> Option<Rect> {
         h: (r.h as usize).max(2),
     })
 }
+pub(super) const FIRST: u32 = 100_000;
+pub(super) const IDS: u32 = 1_000_000_000;
+
 const BOX: u32 = 99995;
 const SELECT: u32 = 99996;
 const EDGE: u32 = 99997;
@@ -212,8 +215,8 @@ impl Overlay {
             for b in &sheet.bands {
                 let key = (e.doc().id, b.key);
                 let id = *self.bands.entry(key).or_insert_with(|| {
-                    self.seq = self.seq.wrapping_add(1) % 1_000_000_000;
-                    let id = 100000 + self.seq;
+                    self.seq = self.seq.wrapping_add(1) % IDS;
+                    let id = FIRST + self.seq;
                     tx.upload_rgba(
                         &mut bytes,
                         id,

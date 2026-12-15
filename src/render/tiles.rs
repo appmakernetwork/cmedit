@@ -20,6 +20,8 @@ use crate::{
 };
 use std::{collections::BTreeMap, fmt::Write, sync::Arc};
 
+pub(super) const FIRST: u32 = 3_000_000_000;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Tile {
     pub(super) rect: Rect,
@@ -423,9 +425,9 @@ impl Tiles {
             let ignored = state.is_some_and(|b| b.state == State::Ignored);
             let badge = state.filter(|_| !g.details && !ignored);
             let (image, key) = if !g.details && entry.thumb.is_some() {
-                (3_000_000_100 + i as u32, (e.doc().id, f.revision))
+                (FIRST + 100 + i as u32, (e.doc().id, f.revision))
             } else {
-                (3_000_000_000 + entry.icon as u32, (0, 0))
+                (FIRST + entry.icon as u32, (0, 0))
             };
             let cut = ignored
                 || e.explorer.clip.as_ref().is_some_and(|(_, cut)| *cut)
@@ -460,7 +462,8 @@ impl Tiles {
             {
                 // The low bit switches between the selected and unselected
                 // label. An inactive selection can have different ink.
-                let id = 3_100_000_000
+                let id = FIRST
+                    + 100_000_000
                     + i as u32 * 8
                     + u32::from(selected)
                     + 2 * u32::from(cut)

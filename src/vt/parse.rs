@@ -46,6 +46,13 @@ fn percent_decode(path: &str) -> Option<String> {
 }
 
 impl Vt {
+    #[cfg(test)]
+    pub(super) fn pending_string(&self) -> Option<(u8, &[u8])> {
+        match self.parser.state {
+            State::String(kind) => Some((kind, &self.parser.params)),
+            _ => None,
+        }
+    }
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<Event> {
         // The host feeds bounded chunks. Coalesce repeated bells and cap
         // event count per batch even when every input byte is a command.

@@ -13,6 +13,9 @@ use crate::{
 };
 use std::fmt::Write;
 
+pub(super) const FIRST: u32 = 2_700_000_000;
+pub(super) const IDS: u32 = 100_000_000;
+
 fn picture_rect(e: &Editor, v: &Preview) -> Option<Rect> {
     let mut b = body(e.layout());
     if v.card {
@@ -182,7 +185,6 @@ impl Overlay {
             return;
         }
         const END: &str = "\x1b[?2026l";
-        const FIRST: u32 = 2_700_000_000;
         out.truncate(out.len() - END.len());
         if self.kitty() {
             let id = FIRST + self.seq;
@@ -198,7 +200,7 @@ impl Overlay {
             out.push_str("\x1b7");
             let r = p.rect;
             if p.protocol == Protocol::Kitty {
-                self.seq = (self.seq + 1) % 100_000_000;
+                self.seq = (self.seq + 1) % IDS;
                 let id = FIRST + self.seq;
                 tx.upload(out, id, img);
                 let _ = write!(

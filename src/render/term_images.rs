@@ -13,8 +13,8 @@ use crate::{
 use std::{collections::BTreeMap, fmt::Write};
 
 // Disjoint from Quick Look below and the folder grid above.
-const FIRST: u32 = 2_800_000_000;
-const LAST: u32 = 3_000_000_000;
+pub(super) const FIRST: u32 = 2_800_000_000;
+pub(super) const LAST: u32 = 3_000_000_000;
 type Key = (u64, u64); // terminal id and monotonic VT image key
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

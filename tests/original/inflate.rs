@@ -311,7 +311,7 @@ fn graphics(t: &mut Checks) {
     }
     let white = [255; 3200];
     let mut band = white;
-    for pixel in band[400..2800].chunks_exact_mut(16) {
+    for pixel in band[400..2800].as_chunks_mut::<16>().0 {
         pixel[..8].copy_from_slice(&[32, 32, 32, 255, 32, 32, 32, 255])
     }
     let page = (0..600)

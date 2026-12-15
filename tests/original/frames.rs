@@ -203,6 +203,7 @@ pub(crate) fn run(t: &mut Checks) {
     probes(t);
     kinds(t);
     pointers(t);
+    ids(t);
 }
 
 fn event(x: usize, y: usize, button: Button, ctrl: bool) -> Key {
@@ -666,4 +667,46 @@ fn pointers(t: &mut Checks) {
     }));
     e.explorer.collapsed = true;
     t.eq(2777, hover(&mut e, 0, row), "pointer");
+}
+
+pub(crate) fn sixel(w: usize, h: usize, rgba: [u8; 4]) -> String {
+    let mut out = String::new();
+    super::graphics::sixel(&mut out, w, h, |_, _| rgba);
+    out
+}
+
+// VtGfxSpec ID allocation. Intervals are half-open. Tiles have the
+// remaining high range, including thumbnail, label and badge variants.
+fn ids(t: &mut Checks) {
+    use super::{
+        folder_menu, pages, preview,
+        strips::{self, Role},
+        term_images, tiles,
+    };
+    let span = |first: u32, count: u32| u64::from(first)..u64::from(first) + u64::from(count);
+    let end = u64::from(u32::MAX) + 1;
+    let intervals = [
+        span(pages::FIRST, pages::IDS),
+        span(Role::Text.first(), strips::IDS),
+        span(Role::Grid.first(), strips::IDS),
+        span(Role::Menu.first(), strips::IDS),
+        span(folder_menu::ID, folder_menu::IDS),
+        span(preview::FIRST, preview::IDS),
+        u64::from(term_images::FIRST)..u64::from(term_images::LAST),
+        u64::from(tiles::FIRST)..end,
+    ];
+    t.ok(
+        7521,
+        intervals.iter().enumerate().all(|(i, a)| {
+            intervals[i + 1..]
+                .iter()
+                .all(|b| a.end <= b.start || b.end <= a.start)
+        }),
+    );
+    t.ok(
+        7522,
+        intervals
+            .iter()
+            .all(|r| r.start > 0 && r.start < r.end && r.end <= end),
+    );
 }

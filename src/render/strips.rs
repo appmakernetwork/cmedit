@@ -17,6 +17,7 @@ use crate::{
 };
 use std::{collections::HashMap, fmt::Write};
 
+pub(super) const IDS: u32 = 9_999_999;
 const MAX_BYTES: usize = 24 * 1024 * 1024;
 const MAX_ROWS: usize = 512;
 
@@ -79,7 +80,7 @@ impl Role {
     pub(super) fn mono(self) -> bool {
         matches!(self, Self::Text | Self::Grid)
     }
-    fn first(self) -> u32 {
+    pub(super) fn first(self) -> u32 {
         match self {
             Self::Text => 2100000000,
             Self::Title | Self::Grid | Self::Bar | Self::Footer | Self::Scrollbar { .. } => {
@@ -446,7 +447,7 @@ impl Strips {
             }
         }
         let img = self.raster(key, cells);
-        self.seq = (self.seq + 1) % 9_999_999;
+        self.seq = (self.seq + 1) % IDS;
         let id = key.role.first() + self.seq;
         tx.upload(out, id, &img);
         self.rows.push(Cached {
@@ -466,7 +467,7 @@ impl Strips {
             return item.id;
         }
         let img = self.painter.raster(&self.faces, &key);
-        self.seq = (self.seq + 1) % 9_999_999;
+        self.seq = (self.seq + 1) % IDS;
         let id = Role::Text.first() + self.seq;
         tx.upload(out, id, &img);
         self.rows.push(Cached {
@@ -536,7 +537,7 @@ impl Strips {
                     let at = j * band.pixels.len();
                     img.pixels[at..at + band.pixels.len()].copy_from_slice(&band.pixels);
                 }
-                self.seq = (self.seq + 1) % 9_999_999;
+                self.seq = (self.seq + 1) % IDS;
                 let id = Role::Menu.first() + self.seq;
                 tx.upload(out, id, &img);
                 self.rows.push(Cached {

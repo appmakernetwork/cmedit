@@ -7384,164 +7384,164 @@ id	source	rust	assertion
 7383	test/VtSpec.hs	-	vt: an OSC fed a byte at a time stays compact (100 000 bytes: 0.1 MiB)
 7384	test/VtSpec.hs	-	vt: and still decodes
 7385	test/VtSpec.hs	-	vt: a 1 MiB OSC 52 allocates 2.48 MiB (< 16 + 8 x 0.0 MiB for the scan)
-7386	test/VtGfxSpec.hs	-	vtgfx: a DCS string is collected
-7387	test/VtGfxSpec.hs	-	vtgfx: an APC string is collected
-7388	test/VtGfxSpec.hs	-	vtgfx: a DCS split across chunks is the same string
-7389	test/VtGfxSpec.hs	-	vtgfx: BEL does not end a DCS
-7390	test/VtGfxSpec.hs	-	vtgfx: C1 ST ends an APC
-7391	test/VtGfxSpec.hs	-	vtgfx: CAN aborts a DCS
-7392	test/VtGfxSpec.hs	-	vtgfx: SOS and PM are still swallowed
-7393	test/VtGfxSpec.hs	-	vtgfx: a DCS over the cap is dropped whole
-7394	test/VtGfxSpec.hs	-	vtgfx: DA1 without pictures has no sixel attribute
-7395	test/VtGfxSpec.hs	-	vtgfx: DA1 with pictures says sixel
-7396	test/VtGfxSpec.hs	-	vtgfx: DA1 with graphics but no cell size has no sixel
-7397	test/VtGfxSpec.hs	-	vtgfx: CSI 16 t without a cell size is silent
-7398	test/VtGfxSpec.hs	-	vtgfx: CSI 16 t gives the cell
-7399	test/VtGfxSpec.hs	-	vtgfx: CSI 14 t gives the text area
-7400	test/VtGfxSpec.hs	-	vtgfx: CSI 14 t needs only the cell size
-7401	test/VtGfxSpec.hs	-	vtgfx: XTSMGRAPHICS colour registers
-7402	test/VtGfxSpec.hs	-	vtgfx: XTSMGRAPHICS geometry
-7403	test/VtGfxSpec.hs	-	vtgfx: XTSMGRAPHICS silent without pictures
-7404	test/VtGfxSpec.hs	-	vtgfx: DECRQM 1016 unknown without a cell size
-7405	test/VtGfxSpec.hs	-	vtgfx: DECRQM 1016 reset with a cell size
-7406	test/VtGfxSpec.hs	-	vtgfx: ?1016 set needs the cell size
-7407	test/VtGfxSpec.hs	-	vtgfx: ?1016 reset still resets
-7408	test/VtGfxSpec.hs	-	vtgfx: DECRQM 80 and 8452
-7409	test/VtGfxSpec.hs	-	vtgfx: DECRQSS margins
-7410	test/VtGfxSpec.hs	-	vtgfx: DECRQSS cursor style
-7411	test/VtGfxSpec.hs	-	vtgfx: DECRQSS unknown is invalid
-7412	test/VtGfxSpec.hs	-	vtgfx: the real terminal's own emulator fingerprints for curly underline
-7413	test/VtGfxSpec.hs	-	vtgfx: turning graphics off drops the pictures
-7414	test/VtGfxSpec.hs	-	vtgfx: kitty query OK
-7415	test/VtGfxSpec.hs	-	vtgfx: kitty is silent without pictures
-7416	test/VtGfxSpec.hs	-	vtgfx: kitty refuses shared memory and files
-7417	test/VtGfxSpec.hs	-	vtgfx: kitty takes zlib
-7418	test/VtGfxSpec.hs	-	vtgfx: no reply without an id
-7419	test/VtGfxSpec.hs	-	vtgfx: q=2 silences errors
-7420	test/VtGfxSpec.hs	-	vtgfx: short data is an error
-7421	test/VtGfxSpec.hs	-	vtgfx: too large is an error
-7422	test/VtGfxSpec.hs	-	vtgfx: a=T places at the cursor
-7423	test/VtGfxSpec.hs	-	vtgfx: a=T moves the cursor to the last row, right of it
-7424	test/VtGfxSpec.hs	-	vtgfx: a=T replies OK with the id
-7425	test/VtGfxSpec.hs	-	vtgfx: half-block colours of a red picture
-7426	test/VtGfxSpec.hs	-	vtgfx: C=1 leaves the cursor
-7427	test/VtGfxSpec.hs	-	vtgfx: text over a kitty placement leaves it
-7428	test/VtGfxSpec.hs	-	vtgfx: ED 2 removes it
-7429	test/VtGfxSpec.hs	-	vtgfx: EL does not
-7430	test/VtGfxSpec.hs	-	vtgfx: a=t stores without placing
-7431	test/VtGfxSpec.hs	-	vtgfx: a=p places a stored picture
-7432	test/VtGfxSpec.hs	-	vtgfx: a=p of an unknown id
-7433	test/VtGfxSpec.hs	-	vtgfx: the same placement id moves it
-7434	test/VtGfxSpec.hs	-	vtgfx: another placement id adds one
-7435	test/VtGfxSpec.hs	-	vtgfx: d=i deletes a picture's placements, keeps it
-7436	test/VtGfxSpec.hs	-	vtgfx: d=I frees it too
-7437	test/VtGfxSpec.hs	-	vtgfx: d=i with p deletes one placement
-7438	test/VtGfxSpec.hs	-	vtgfx: d=a deletes what is on screen
-7439	test/VtGfxSpec.hs	-	vtgfx: a clear keeps the pictures
-7440	test/VtGfxSpec.hs	-	vtgfx: d=a after a clear keeps them
-7441	test/VtGfxSpec.hs	-	vtgfx: d=A after a clear frees them
-7442	test/VtGfxSpec.hs	-	vtgfx: d=A keeps a picture still placed
-7443	test/VtGfxSpec.hs	-	vtgfx: d=I frees only the one it names
-7444	test/VtGfxSpec.hs	-	vtgfx: the picture count is capped
-7445	test/VtGfxSpec.hs	-	vtgfx: d=p deletes at a cell
-7446	test/VtGfxSpec.hs	-	vtgfx: d=z by layer
-7447	test/VtGfxSpec.hs	-	vtgfx: a number gets an id
-7448	test/VtGfxSpec.hs	-	vtgfx: a chunked transfer
-7449	test/VtGfxSpec.hs	-	vtgfx: the chunked reply comes at the end
-7450	test/VtGfxSpec.hs	-	vtgfx: chunks padded one by one
-7451	test/VtGfxSpec.hs	-	vtgfx: a bad chunk is answered at the end
-7452	test/VtGfxSpec.hs	-	vtgfx: after a bad transfer the next command is its own
-7453	test/VtGfxSpec.hs	-	vtgfx: a file transfer in chunks is refused at the end
-7454	test/VtGfxSpec.hs	-	vtgfx: base64 round trip at every length
-7455	test/VtGfxSpec.hs	-	vtgfx: unpadded base64
-7456	test/VtGfxSpec.hs	-	vtgfx: bad base64
-7457	test/VtGfxSpec.hs	-	vtgfx: f=24
-7458	test/VtGfxSpec.hs	-	vtgfx: f=100 (PNG)
-7459	test/VtGfxSpec.hs	-	vtgfx: f=100 that is not a PNG
-7460	test/VtGfxSpec.hs	-	vtgfx: a placement scrolls up with its text
-7461	test/VtGfxSpec.hs	-	vtgfx: and is still in the scrollback
-7462	test/VtGfxSpec.hs	-	vtgfx: a placement on the alternate screen
-7463	test/VtGfxSpec.hs	-	vtgfx: leaving the alternate screen drops it
-7464	test/VtGfxSpec.hs	-	vtgfx: the alternate screen's placement scrolls with it
-7465	test/VtGfxSpec.hs	-	vtgfx: SU moves an alternate-screen placement up
-7466	test/VtGfxSpec.hs	-	vtgfx: a region scroll moves a primary placement in it
-7467	test/VtGfxSpec.hs	-	vtgfx: RIS forgets everything
-7468	test/VtGfxSpec.hs	-	vtgfx: native size rounds up to cells
-7469	test/VtGfxSpec.hs	-	vtgfx: offsets count
-7470	test/VtGfxSpec.hs	-	vtgfx: offsets are clamped into the cell
-7471	test/VtGfxSpec.hs	-	vtgfx: c and r stretch
-7472	test/VtGfxSpec.hs	-	vtgfx: c alone keeps the aspect
-7473	test/VtGfxSpec.hs	-	vtgfx: a source rectangle is clamped
-7474	test/VtGfxSpec.hs	-	vtgfx: an empty source is nothing
-7475	test/VtGfxSpec.hs	-	vtgfx: a sixel picture is placed at the cursor
-7476	test/VtGfxSpec.hs	-	vtgfx: the cursor ends below it at the left margin
-7477	test/VtGfxSpec.hs	-	vtgfx: its pixels
-7478	test/VtGfxSpec.hs	-	vtgfx: sixel is ignored without pictures
-7479	test/VtGfxSpec.hs	-	vtgfx: ?8452 leaves the cursor right of it
-7480	test/VtGfxSpec.hs	-	vtgfx: DECSDM puts it at the top left and leaves the cursor
-7481	test/VtGfxSpec.hs	-	vtgfx: text over a sixel cell erases that cell
-7482	test/VtGfxSpec.hs	-	vtgfx: EL erases cells
-7483	test/VtGfxSpec.hs	-	vtgfx: erasing every cell removes the picture
-7484	test/VtGfxSpec.hs	-	vtgfx: ED 2 removes it
-7485	test/VtGfxSpec.hs	-	vtgfx: a tall sixel scrolls the screen
-7486	test/VtGfxSpec.hs	-	vtgfx: a sixel that leaves the scrollback is dropped
-7487	test/VtGfxSpec.hs	-	vtgfx: P2=1 is transparent where nothing is drawn
-7488	test/VtGfxSpec.hs	-	vtgfx: OSC 12 sets the cursor colour
-7489	test/VtGfxSpec.hs	-	vtgfx: OSC 12 rgb: form
-7490	test/VtGfxSpec.hs	-	vtgfx: OSC 112 resets it
-7491	test/VtGfxSpec.hs	-	vtgfx: OSC 12 query reports it
-7492	test/VtGfxSpec.hs	-	vtgfx: OSC 22 sets the pointer
-7493	test/VtGfxSpec.hs	-	vtgfx: OSC 22 refuses odd names
-7494	test/VtGfxSpec.hs	-	vtgfx: OSC 22 empty resets
-7495	test/VtGfxSpec.hs	-	vtgfx: an upscaled picture fills its cells
-7496	test/VtGfxSpec.hs	-	vtgfx: drawn placements are cut at twice the grid
-7497	test/VtGfxSpec.hs	-	vtgfx: a placement out of the grid costs nothing
-7498	test/VtGfxSpec.hs	-	vtgfx: a whole placement is one native piece
-7499	test/VtGfxSpec.hs	-	vtgfx: the grid clips it
-7500	test/VtGfxSpec.hs	-	vtgfx: an erased cell splits it
-7501	test/VtGfxSpec.hs	-	vtgfx: another cell size scales a native piece
-7502	test/VtGfxSpec.hs	-	vtgfx: cropScale lays the source into the cells
-7503	test/VtGfxSpec.hs	-	vtgfx: hostile stream 1 is harmless
-7504	test/VtGfxSpec.hs	-	vtgfx: hostile stream 2 is harmless
-7505	test/VtGfxSpec.hs	-	vtgfx: hostile stream 3 is harmless
-7506	test/VtGfxSpec.hs	-	vtgfx: hostile stream 4 is harmless
-7507	test/VtGfxSpec.hs	-	vtgfx: hostile stream 5 is harmless
-7508	test/VtGfxSpec.hs	-	vtgfx: hostile stream 6 is harmless
-7509	test/VtGfxSpec.hs	-	vtgfx: hostile stream 7 is harmless
-7510	test/VtGfxSpec.hs	-	vtgfx: hostile stream 8 is harmless
-7511	test/VtGfxSpec.hs	-	vtgfx: hostile stream 9 is harmless
-7512	test/VtGfxSpec.hs	-	vtgfx: hostile stream 10 is harmless
-7513	test/VtGfxSpec.hs	-	vtgfx: hostile stream 11 is harmless
-7514	test/VtGfxSpec.hs	-	vtgfx: hostile stream 12 is harmless
-7515	test/VtGfxSpec.hs	-	vtgfx: hostile stream 13 is harmless
-7516	test/VtGfxSpec.hs	-	vtgfx: hostile stream 14 is harmless
-7517	test/VtGfxSpec.hs	-	vtgfx: hostile stream 15 is harmless
-7518	test/VtGfxSpec.hs	-	vtgfx: placements are capped
-7519	test/VtGfxSpec.hs	-	vtgfx: the store drops the oldest pictures past its budget
-7520	test/VtGfxSpec.hs	-	vtgfx: the newest picture survives
-7521	test/VtGfxSpec.hs	-	terminal panel kitty ids clear of every other overlay's range
-7522	test/VtGfxSpec.hs	-	kitty id ranges are non-empty and fit 32 bits
-7523	test/VtGfxSpec.hs	-	vtgfx: alt placement starts at row 2
-7524	test/VtGfxSpec.hs	-	vtgfx: alt placement keeps scrolling past the top (3 LFs: row -1)
-7525	test/VtGfxSpec.hs	-	vtgfx: alt placement keeps scrolling (7 LFs: row -5)
-7526	test/VtGfxSpec.hs	-	vtgfx: alt placement goes with its last row (8 LFs)
-7527	test/VtGfxSpec.hs	-	vtgfx: region placement at row 2
-7528	test/VtGfxSpec.hs	-	vtgfx: region placement moves while any row is in the region (2 LFs: row 0)
-7529	test/VtGfxSpec.hs	-	vtgfx: region placement goes when no row is left in it (5 LFs)
-7530	test/VtGfxSpec.hs	-	vtgfx: deferred region scrolls equal scrolling one line at a time
-7531	test/VtGfxSpec.hs	-	vtgfx: deferred scrolls equal one at a time over 12 random scripts
-7532	test/VtGfxSpec.hs	-	vtgfx: up then down: a 1-row picture at the top is gone
-7533	test/VtGfxSpec.hs	-	vtgfx: down then up: a 1-row picture at the bottom is gone
-7534	test/VtGfxSpec.hs	-	vtgfx: up 2 then down 2: a 3-row picture that kept a row comes back to row 0
-7535	test/VtGfxSpec.hs	-	vtgfx: down 1 then up 1 in a region: a picture that kept a row in it returns
-7536	test/VtGfxSpec.hs	-	vtgfx: down 2 then up 2 in a region: a picture pushed out is gone
-7537	test/VtGfxSpec.hs	-	vtgfx: z clamped to int32
-7538	test/VtGfxSpec.hs	-	vtgfx: the sixel is placed
-7539	test/VtGfxSpec.hs	-	vtgfx: a=d,d=i with no id keeps a sixel
-7540	test/VtGfxSpec.hs	-	vtgfx: a=d,d=I with no id keeps a sixel
-7541	test/VtGfxSpec.hs	-	vtgfx: a=d,d=r from 0 keeps a sixel
-7542	test/VtGfxSpec.hs	-	vtgfx: a=d,d=n with no number keeps a sixel
-7543	test/VtGfxSpec.hs	-	vtgfx: a=d,d=a still deletes it
+7386	test/VtGfxSpec.hs	vt_graphics	vtgfx: a DCS string is collected
+7387	test/VtGfxSpec.hs	vt_graphics	vtgfx: an APC string is collected
+7388	test/VtGfxSpec.hs	vt_graphics	vtgfx: a DCS split across chunks is the same string
+7389	test/VtGfxSpec.hs	vt_graphics	vtgfx: BEL does not end a DCS
+7390	test/VtGfxSpec.hs	vt_graphics	vtgfx: C1 ST ends an APC
+7391	test/VtGfxSpec.hs	vt_graphics	vtgfx: CAN aborts a DCS
+7392	test/VtGfxSpec.hs	vt_graphics	vtgfx: SOS and PM are still swallowed
+7393	test/VtGfxSpec.hs	vt_graphics	vtgfx: a DCS over the cap is dropped whole
+7394	test/VtGfxSpec.hs	vt_graphics	vtgfx: DA1 without pictures has no sixel attribute
+7395	test/VtGfxSpec.hs	vt_graphics	vtgfx: DA1 with pictures says sixel
+7396	test/VtGfxSpec.hs	vt_graphics	vtgfx: DA1 with graphics but no cell size has no sixel
+7397	test/VtGfxSpec.hs	vt_graphics	vtgfx: CSI 16 t without a cell size is silent
+7398	test/VtGfxSpec.hs	vt_graphics	vtgfx: CSI 16 t gives the cell
+7399	test/VtGfxSpec.hs	vt_graphics	vtgfx: CSI 14 t gives the text area
+7400	test/VtGfxSpec.hs	vt_graphics	vtgfx: CSI 14 t needs only the cell size
+7401	test/VtGfxSpec.hs	vt_graphics	vtgfx: XTSMGRAPHICS colour registers
+7402	test/VtGfxSpec.hs	vt_graphics	vtgfx: XTSMGRAPHICS geometry
+7403	test/VtGfxSpec.hs	vt_graphics	vtgfx: XTSMGRAPHICS silent without pictures
+7404	test/VtGfxSpec.hs	vt_graphics	vtgfx: DECRQM 1016 unknown without a cell size
+7405	test/VtGfxSpec.hs	vt_graphics	vtgfx: DECRQM 1016 reset with a cell size
+7406	test/VtGfxSpec.hs	vt_graphics	vtgfx: ?1016 set needs the cell size
+7407	test/VtGfxSpec.hs	vt_graphics	vtgfx: ?1016 reset still resets
+7408	test/VtGfxSpec.hs	vt_graphics	vtgfx: DECRQM 80 and 8452
+7409	test/VtGfxSpec.hs	vt_graphics	vtgfx: DECRQSS margins
+7410	test/VtGfxSpec.hs	vt_graphics	vtgfx: DECRQSS cursor style
+7411	test/VtGfxSpec.hs	vt_graphics	vtgfx: DECRQSS unknown is invalid
+7412	test/VtGfxSpec.hs	vt_graphics	vtgfx: the real terminal's own emulator fingerprints for curly underline
+7413	test/VtGfxSpec.hs	vt_graphics	vtgfx: turning graphics off drops the pictures
+7414	test/VtGfxSpec.hs	vt_graphics	vtgfx: kitty query OK
+7415	test/VtGfxSpec.hs	vt_graphics	vtgfx: kitty is silent without pictures
+7416	test/VtGfxSpec.hs	vt_graphics	vtgfx: kitty refuses shared memory and files
+7417	test/VtGfxSpec.hs	vt_graphics	vtgfx: kitty takes zlib
+7418	test/VtGfxSpec.hs	vt_graphics	vtgfx: no reply without an id
+7419	test/VtGfxSpec.hs	vt_graphics	vtgfx: q=2 silences errors
+7420	test/VtGfxSpec.hs	vt_graphics	vtgfx: short data is an error
+7421	test/VtGfxSpec.hs	vt_graphics	vtgfx: too large is an error
+7422	test/VtGfxSpec.hs	vt_graphics	vtgfx: a=T places at the cursor
+7423	test/VtGfxSpec.hs	vt_graphics	vtgfx: a=T moves the cursor to the last row, right of it
+7424	test/VtGfxSpec.hs	vt_graphics	vtgfx: a=T replies OK with the id
+7425	test/VtGfxSpec.hs	vt_graphics	vtgfx: half-block colours of a red picture
+7426	test/VtGfxSpec.hs	vt_graphics	vtgfx: C=1 leaves the cursor
+7427	test/VtGfxSpec.hs	vt_graphics	vtgfx: text over a kitty placement leaves it
+7428	test/VtGfxSpec.hs	vt_graphics	vtgfx: ED 2 removes it
+7429	test/VtGfxSpec.hs	vt_graphics	vtgfx: EL does not
+7430	test/VtGfxSpec.hs	vt_graphics	vtgfx: a=t stores without placing
+7431	test/VtGfxSpec.hs	vt_graphics	vtgfx: a=p places a stored picture
+7432	test/VtGfxSpec.hs	vt_graphics	vtgfx: a=p of an unknown id
+7433	test/VtGfxSpec.hs	vt_graphics	vtgfx: the same placement id moves it
+7434	test/VtGfxSpec.hs	vt_graphics	vtgfx: another placement id adds one
+7435	test/VtGfxSpec.hs	vt_graphics	vtgfx: d=i deletes a picture's placements, keeps it
+7436	test/VtGfxSpec.hs	vt_graphics	vtgfx: d=I frees it too
+7437	test/VtGfxSpec.hs	vt_graphics	vtgfx: d=i with p deletes one placement
+7438	test/VtGfxSpec.hs	vt_graphics	vtgfx: d=a deletes what is on screen
+7439	test/VtGfxSpec.hs	vt_graphics	vtgfx: a clear keeps the pictures
+7440	test/VtGfxSpec.hs	vt_graphics	vtgfx: d=a after a clear keeps them
+7441	test/VtGfxSpec.hs	vt_graphics	vtgfx: d=A after a clear frees them
+7442	test/VtGfxSpec.hs	vt_graphics	vtgfx: d=A keeps a picture still placed
+7443	test/VtGfxSpec.hs	vt_graphics	vtgfx: d=I frees only the one it names
+7444	test/VtGfxSpec.hs	vt_graphics	vtgfx: the picture count is capped
+7445	test/VtGfxSpec.hs	vt_graphics	vtgfx: d=p deletes at a cell
+7446	test/VtGfxSpec.hs	vt_graphics	vtgfx: d=z by layer
+7447	test/VtGfxSpec.hs	vt_graphics	vtgfx: a number gets an id
+7448	test/VtGfxSpec.hs	vt_graphics	vtgfx: a chunked transfer
+7449	test/VtGfxSpec.hs	vt_graphics	vtgfx: the chunked reply comes at the end
+7450	test/VtGfxSpec.hs	vt_graphics	vtgfx: chunks padded one by one
+7451	test/VtGfxSpec.hs	vt_graphics	vtgfx: a bad chunk is answered at the end
+7452	test/VtGfxSpec.hs	vt_graphics	vtgfx: after a bad transfer the next command is its own
+7453	test/VtGfxSpec.hs	vt_graphics	vtgfx: a file transfer in chunks is refused at the end
+7454	test/VtGfxSpec.hs	vt_graphics	vtgfx: base64 round trip at every length
+7455	test/VtGfxSpec.hs	vt_graphics	vtgfx: unpadded base64
+7456	test/VtGfxSpec.hs	vt_graphics	vtgfx: bad base64
+7457	test/VtGfxSpec.hs	vt_graphics	vtgfx: f=24
+7458	test/VtGfxSpec.hs	vt_graphics	vtgfx: f=100 (PNG)
+7459	test/VtGfxSpec.hs	vt_graphics	vtgfx: f=100 that is not a PNG
+7460	test/VtGfxSpec.hs	vt_graphics	vtgfx: a placement scrolls up with its text
+7461	test/VtGfxSpec.hs	vt_graphics	vtgfx: and is still in the scrollback
+7462	test/VtGfxSpec.hs	vt_graphics	vtgfx: a placement on the alternate screen
+7463	test/VtGfxSpec.hs	vt_graphics	vtgfx: leaving the alternate screen drops it
+7464	test/VtGfxSpec.hs	vt_graphics	vtgfx: the alternate screen's placement scrolls with it
+7465	test/VtGfxSpec.hs	vt_graphics	vtgfx: SU moves an alternate-screen placement up
+7466	test/VtGfxSpec.hs	vt_graphics	vtgfx: a region scroll moves a primary placement in it
+7467	test/VtGfxSpec.hs	vt_graphics	vtgfx: RIS forgets everything
+7468	test/VtGfxSpec.hs	vt_graphics	vtgfx: native size rounds up to cells
+7469	test/VtGfxSpec.hs	vt_graphics	vtgfx: offsets count
+7470	test/VtGfxSpec.hs	vt_graphics	vtgfx: offsets are clamped into the cell
+7471	test/VtGfxSpec.hs	vt_graphics	vtgfx: c and r stretch
+7472	test/VtGfxSpec.hs	vt_graphics	vtgfx: c alone keeps the aspect
+7473	test/VtGfxSpec.hs	vt_graphics	vtgfx: a source rectangle is clamped
+7474	test/VtGfxSpec.hs	vt_graphics	vtgfx: an empty source is nothing
+7475	test/VtGfxSpec.hs	vt_graphics	vtgfx: a sixel picture is placed at the cursor
+7476	test/VtGfxSpec.hs	vt_graphics	vtgfx: the cursor ends below it at the left margin
+7477	test/VtGfxSpec.hs	vt_graphics	vtgfx: its pixels
+7478	test/VtGfxSpec.hs	vt_graphics	vtgfx: sixel is ignored without pictures
+7479	test/VtGfxSpec.hs	vt_graphics	vtgfx: ?8452 leaves the cursor right of it
+7480	test/VtGfxSpec.hs	vt_graphics	vtgfx: DECSDM puts it at the top left and leaves the cursor
+7481	test/VtGfxSpec.hs	vt_graphics	vtgfx: text over a sixel cell erases that cell
+7482	test/VtGfxSpec.hs	vt_graphics	vtgfx: EL erases cells
+7483	test/VtGfxSpec.hs	vt_graphics	vtgfx: erasing every cell removes the picture
+7484	test/VtGfxSpec.hs	vt_graphics	vtgfx: ED 2 removes it
+7485	test/VtGfxSpec.hs	vt_graphics	vtgfx: a tall sixel scrolls the screen
+7486	test/VtGfxSpec.hs	vt_graphics	vtgfx: a sixel that leaves the scrollback is dropped
+7487	test/VtGfxSpec.hs	vt_graphics	vtgfx: P2=1 is transparent where nothing is drawn
+7488	test/VtGfxSpec.hs	vt_graphics	vtgfx: OSC 12 sets the cursor colour
+7489	test/VtGfxSpec.hs	vt_graphics	vtgfx: OSC 12 rgb: form
+7490	test/VtGfxSpec.hs	vt_graphics	vtgfx: OSC 112 resets it
+7491	test/VtGfxSpec.hs	vt_graphics	vtgfx: OSC 12 query reports it
+7492	test/VtGfxSpec.hs	vt_graphics	vtgfx: OSC 22 sets the pointer
+7493	test/VtGfxSpec.hs	vt_graphics	vtgfx: OSC 22 refuses odd names
+7494	test/VtGfxSpec.hs	vt_graphics	vtgfx: OSC 22 empty resets
+7495	test/VtGfxSpec.hs	vt_graphics	vtgfx: an upscaled picture fills its cells
+7496	test/VtGfxSpec.hs	vt_graphics	vtgfx: drawn placements are cut at twice the grid
+7497	test/VtGfxSpec.hs	vt_graphics	vtgfx: a placement out of the grid costs nothing
+7498	test/VtGfxSpec.hs	vt_graphics	vtgfx: a whole placement is one native piece
+7499	test/VtGfxSpec.hs	vt_graphics	vtgfx: the grid clips it
+7500	test/VtGfxSpec.hs	vt_graphics	vtgfx: an erased cell splits it
+7501	test/VtGfxSpec.hs	vt_graphics	vtgfx: another cell size scales a native piece
+7502	test/VtGfxSpec.hs	vt_graphics	vtgfx: cropScale lays the source into the cells
+7503	test/VtGfxSpec.hs	vt_graphics	vtgfx: hostile stream 1 is harmless
+7504	test/VtGfxSpec.hs	vt_graphics	vtgfx: hostile stream 2 is harmless
+7505	test/VtGfxSpec.hs	vt_graphics	vtgfx: hostile stream 3 is harmless
+7506	test/VtGfxSpec.hs	vt_graphics	vtgfx: hostile stream 4 is harmless
+7507	test/VtGfxSpec.hs	vt_graphics	vtgfx: hostile stream 5 is harmless
+7508	test/VtGfxSpec.hs	vt_graphics	vtgfx: hostile stream 6 is harmless
+7509	test/VtGfxSpec.hs	vt_graphics	vtgfx: hostile stream 7 is harmless
+7510	test/VtGfxSpec.hs	vt_graphics	vtgfx: hostile stream 8 is harmless
+7511	test/VtGfxSpec.hs	vt_graphics	vtgfx: hostile stream 9 is harmless
+7512	test/VtGfxSpec.hs	vt_graphics	vtgfx: hostile stream 10 is harmless
+7513	test/VtGfxSpec.hs	vt_graphics	vtgfx: hostile stream 11 is harmless
+7514	test/VtGfxSpec.hs	vt_graphics	vtgfx: hostile stream 12 is harmless
+7515	test/VtGfxSpec.hs	vt_graphics	vtgfx: hostile stream 13 is harmless
+7516	test/VtGfxSpec.hs	vt_graphics	vtgfx: hostile stream 14 is harmless
+7517	test/VtGfxSpec.hs	vt_graphics	vtgfx: hostile stream 15 is harmless
+7518	test/VtGfxSpec.hs	vt_graphics	vtgfx: placements are capped
+7519	test/VtGfxSpec.hs	vt_graphics	vtgfx: the store drops the oldest pictures past its budget
+7520	test/VtGfxSpec.hs	vt_graphics	vtgfx: the newest picture survives
+7521	test/VtGfxSpec.hs	frames	terminal panel kitty ids clear of every other overlay's range
+7522	test/VtGfxSpec.hs	frames	kitty id ranges are non-empty and fit 32 bits
+7523	test/VtGfxSpec.hs	vt_graphics	vtgfx: alt placement starts at row 2
+7524	test/VtGfxSpec.hs	vt_graphics	vtgfx: alt placement keeps scrolling past the top (3 LFs: row -1)
+7525	test/VtGfxSpec.hs	vt_graphics	vtgfx: alt placement keeps scrolling (7 LFs: row -5)
+7526	test/VtGfxSpec.hs	vt_graphics	vtgfx: alt placement goes with its last row (8 LFs)
+7527	test/VtGfxSpec.hs	vt_graphics	vtgfx: region placement at row 2
+7528	test/VtGfxSpec.hs	vt_graphics	vtgfx: region placement moves while any row is in the region (2 LFs: row 0)
+7529	test/VtGfxSpec.hs	vt_graphics	vtgfx: region placement goes when no row is left in it (5 LFs)
+7530	test/VtGfxSpec.hs	vt_graphics	vtgfx: deferred region scrolls equal scrolling one line at a time
+7531	test/VtGfxSpec.hs	vt_graphics	vtgfx: deferred scrolls equal one at a time over 12 random scripts
+7532	test/VtGfxSpec.hs	vt_graphics	vtgfx: up then down: a 1-row picture at the top is gone
+7533	test/VtGfxSpec.hs	vt_graphics	vtgfx: down then up: a 1-row picture at the bottom is gone
+7534	test/VtGfxSpec.hs	vt_graphics	vtgfx: up 2 then down 2: a 3-row picture that kept a row comes back to row 0
+7535	test/VtGfxSpec.hs	vt_graphics	vtgfx: down 1 then up 1 in a region: a picture that kept a row in it returns
+7536	test/VtGfxSpec.hs	vt_graphics	vtgfx: down 2 then up 2 in a region: a picture pushed out is gone
+7537	test/VtGfxSpec.hs	vt_graphics	vtgfx: z clamped to int32
+7538	test/VtGfxSpec.hs	vt_graphics	vtgfx: the sixel is placed
+7539	test/VtGfxSpec.hs	vt_graphics	vtgfx: a=d,d=i with no id keeps a sixel
+7540	test/VtGfxSpec.hs	vt_graphics	vtgfx: a=d,d=I with no id keeps a sixel
+7541	test/VtGfxSpec.hs	vt_graphics	vtgfx: a=d,d=r from 0 keeps a sixel
+7542	test/VtGfxSpec.hs	vt_graphics	vtgfx: a=d,d=n with no number keeps a sixel
+7543	test/VtGfxSpec.hs	vt_graphics	vtgfx: a=d,d=a still deletes it
 7544	test/TermStatsSpec.hs	-	fmtBytes: bytes
 7545	test/TermStatsSpec.hs	-	fmtBytes: 18 KiB
 7546	test/TermStatsSpec.hs	-	fmtBytes: 312 MiB

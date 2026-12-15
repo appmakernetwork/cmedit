@@ -18,7 +18,8 @@ use crate::{
 };
 use std::fmt::Write;
 
-const ID: u32 = 2_500_000_000;
+pub(super) const ID: u32 = 2_500_000_000;
+pub(super) const IDS: u32 = 100_000_000;
 const SLOT: u32 = 200_000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -213,7 +214,7 @@ impl Popup {
             out.push_str("\x1b7");
             match p.protocol {
                 Protocol::Kitty => {
-                    self.seq = (self.seq + 1) % 100_000_000;
+                    self.seq = (self.seq + 1) % IDS;
                     let id = ID + self.seq;
                     tx.upload(out, id, &image);
                     // Details rows themselves sit at z=1.

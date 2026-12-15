@@ -424,3 +424,7 @@ impl Vt {
         view
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/original/vt_graphics.rs"]
+pub(crate) mod original_vt_graphics;

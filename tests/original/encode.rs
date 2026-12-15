@@ -45,7 +45,7 @@ pub(crate) fn seeded(w: usize, h: usize, mut seed: u32, alpha: bool) -> Image {
         ]
     })
 }
-fn png(img: &Image) -> Vec<u8> {
+pub(crate) fn png(img: &Image) -> Vec<u8> {
     let mut b = Vec::new();
     Png.write(img, &mut b, || false).unwrap();
     b
