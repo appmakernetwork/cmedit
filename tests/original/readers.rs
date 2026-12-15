@@ -111,7 +111,15 @@ fn containers(t: &mut Checks) {
             t.eq(base + i, (effects.len(), !e.status.is_empty()), (0, true));
         }
     }
-    // 1145 is about syncCsvToBuffer. This port has no stale backing CSV.
+    // The Rust projection already lives in the buffer. Exercise the
+    // synchronization boundary and check for the original empty backing.
+    let before = wb.doc().buffer.clone();
+    wb.doc_mut().commit_table_edit();
+    t.eq(
+        1145,
+        (wb.doc().buffer == before, wb.doc().buffer.is_empty()),
+        (true, true),
+    );
     for (id, e, title) in [(1146, &mut book, "Chapter"), (1147, &mut wb, "Sheet")] {
         e.action(ctrl('g'));
         t.ok(

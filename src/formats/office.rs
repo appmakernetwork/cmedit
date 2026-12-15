@@ -187,6 +187,9 @@ struct Pending {
     source: String,
 }
 
+const SHEET_CELLS: usize = 2_000_000;
+const WORKBOOK_CELLS: usize = 4_000_000;
+
 #[derive(Default)]
 struct Grid {
     pending: Vec<Pending>,
@@ -206,7 +209,7 @@ impl Grid {
         }
         if self.rows <= row {
             self.cost += row - self.rows;
-            if self.cost > 2_000_000 {
+            if self.cost > SHEET_CELLS {
                 return Err("Sheet row limit");
             }
             self.text.extend(std::iter::repeat_n(
@@ -228,7 +231,7 @@ impl Grid {
         }
         self.fields += index + 1 - self.col;
         self.cost += index + 1 - self.col + value.len() / 128;
-        if self.cost > 2_000_000 || self.text.len() + value.len() > 32 * 1024 * 1024 {
+        if self.cost > SHEET_CELLS || self.text.len() + value.len() > 32 * 1024 * 1024 {
             return Err("Sheet exceeds cell or text limit");
         }
         let n = index + 1 - self.col - usize::from(self.col == 0);
@@ -270,7 +273,7 @@ impl Grid {
         if self.width <= 1
             || extra == 0
             || extra > *remaining
-            || self.cost + extra > 2_000_000
+            || self.cost + extra > SHEET_CELLS
             || self.text.len() + extra > 32 * 1024 * 1024
         {
             return;
@@ -340,7 +343,22 @@ fn shared_strings(s: &str) -> Vec<String> {
 }
 
 fn worksheet(s: &str, strings: &[String], stop: &dyn Fn() -> bool) -> Result<Grid> {
-    let mut grid = Grid::default();
+    worksheet_within(s, strings, SHEET_CELLS, stop)
+}
+
+fn worksheet_within(
+    s: &str,
+    strings: &[String],
+    budget: usize,
+    stop: &dyn Fn() -> bool,
+) -> Result<Grid> {
+    // Charge the part of the sheet limit already unavailable up front.
+    // The parser's cell, row and string checks all see the same budget.
+    let used = SHEET_CELLS.saturating_sub(budget);
+    let mut grid = Grid {
+        cost: used,
+        ..Grid::default()
+    };
     let (mut val, mut formula) = (String::new(), String::new());
     let mut col = 0;
     let mut kind = Cow::Borrowed("");
@@ -405,6 +423,7 @@ fn worksheet(s: &str, strings: &[String], stop: &dyn Fn() -> bool) -> Result<Gri
             _ => {}
         }
     }
+    grid.cost -= used;
     Ok(grid)
 }
 
@@ -448,7 +467,7 @@ fn xlsx<R: Read + Seek>(zip: &mut Archive<R>, stop: &dyn Fn() -> bool) -> Result
             }
             let grid = worksheet(&zip.text(&member)?, &sst, stop)?;
             cost += grid.cost;
-            if cost > 4_000_000 || n > 256 {
+            if cost > WORKBOOK_CELLS || n > 256 {
                 return Err("Workbook cell or sheet limit");
             }
             sheets.push((name, grid))
@@ -467,7 +486,7 @@ fn finish_book(
 ) -> Result<Reader> {
     let counts = formula::resolve(&mut sheets, stop)?;
     let mut parts = Vec::with_capacity(sheets.len());
-    let mut remaining = 4_000_000usize.saturating_sub(sheets.iter().map(|(_, g)| g.cost).sum());
+    let mut remaining = WORKBOOK_CELLS.saturating_sub(sheets.iter().map(|(_, g)| g.cost).sum());
     for (name, mut grid) in sheets {
         if stop() {
             return Err("Reading cancelled");
@@ -623,7 +642,7 @@ fn ods_grids(data: &str, stop: &dyn Fn() -> bool) -> Result<Vec<(String, Grid)>>
                     let n = rows - 1;
                     let row_cost = grid.col + body.len() / 128;
                     grid.cost = grid.cost.saturating_add(n.saturating_mul(row_cost));
-                    if grid.cost > 2_000_000
+                    if grid.cost > SHEET_CELLS
                         || row.saturating_add(rows) > 1_000_000
                         || (body.len() + 1).saturating_mul(n)
                             > (32usize * 1024 * 1024).saturating_sub(grid.text.len())
@@ -643,7 +662,7 @@ fn ods_grids(data: &str, stop: &dyn Fn() -> bool) -> Result<Vec<(String, Grid)>>
             }
             End("table") => {
                 cost += grid.cost;
-                if cost > 4_000_000 || sheets.len() >= 256 {
+                if cost > WORKBOOK_CELLS || sheets.len() >= 256 {
                     return Err("Workbook cell or sheet limit");
                 }
                 sheets.push((std::mem::take(&mut title), std::mem::take(&mut grid)));

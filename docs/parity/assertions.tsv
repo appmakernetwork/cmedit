@@ -1115,7 +1115,7 @@ id	source	rust	assertion
 1114	test/Spec.hs	office	epub keeps the space between inline elements
 1115	test/Spec.hs	office	epub keeps whitespace inside pre
 1116	test/Spec.hs	office	epub nests inline formatting
-1117	test/Spec.hs	-	epub gives a heading a heading size
+1117	test/Spec.hs	office	epub gives a heading a heading size
 1118	test/Spec.hs	office	epub numbers an ordered list and bullets an unordered one
 1119	test/Spec.hs	office	epub sets list items tight and paragraphs spaced
 1120	test/Spec.hs	office	epub indents a blockquote's paragraphs
@@ -1143,7 +1143,7 @@ id	source	rust	assertion
 1142	test/Spec.hs	readers	workbook refuses MARevert
 1143	test/Spec.hs	readers	workbook refuses MAPaste
 1144	test/Spec.hs	readers	workbook refuses MACut
-1145	test/Spec.hs	-	syncCsvToBuffer leaves a workbook alone
+1145	test/Spec.hs	readers	syncCsvToBuffer leaves a workbook alone
 1146	test/Spec.hs	readers	an e-book's Go To is titled for chapters
 1147	test/Spec.hs	readers	a workbook's Go To is titled for sheets
 1148	test/Spec.hs	readers	a docx has no Go To
@@ -1353,15 +1353,15 @@ id	source	rust	assertion
 1352	test/Spec.hs	formula	resolveFormulas fills the cells it is given
 1353	test/Spec.hs	formula	resolveFormulas counts what it did
 1354	test/Spec.hs	formula	a workbook with no uncached formulas is untouched
-1355	test/Spec.hs	-	a sheet inside its budget is whole
-1356	test/Spec.hs	-	a sheet over its budget is cut to it, and says so
-1357	test/Spec.hs	-	no budget, no cells
-1358	test/Spec.hs	-	the budget cannot raise the per-sheet limit
-1359	test/Spec.hs	-	a workbook may hold more than one sheet's worth, but not many
-1360	test/Spec.hs	-	an ordinary cell costs one
-1361	test/Spec.hs	-	a long cell costs its text
-1362	test/Spec.hs	-	short shared strings fill the budget cell by cell
-1363	test/Spec.hs	-	one long shared string named by every cell is cut early
+1355	test/Spec.hs	office	a sheet inside its budget is whole
+1356	test/Spec.hs	office	a sheet over its budget is cut to it, and says so
+1357	test/Spec.hs	office	no budget, no cells
+1358	test/Spec.hs	office	the budget cannot raise the per-sheet limit
+1359	test/Spec.hs	office	a workbook may hold more than one sheet's worth, but not many
+1360	test/Spec.hs	office	an ordinary cell costs one
+1361	test/Spec.hs	office	a long cell costs its text
+1362	test/Spec.hs	office	short shared strings fill the budget cell by cell
+1363	test/Spec.hs	office	one long shared string named by every cell is cut early
 1364	test/Spec.hs	readers	a workbook exports the showing sheet as CSV
 1365	test/Spec.hs	readers	the exported text is the sheet, quoted as CSV
 1366	test/Spec.hs	readers	turning the sheet changes what is exported
@@ -2862,12 +2862,12 @@ id	source	rust	assertion
 2861	test/Spec.hs	csv	cellWidth counts a wide glyph as two cells
 2862	test/Spec.hs	csv	cellWidth ignores an invisible format character
 2863	test/Spec.hs	csv	csv width cache correct at load
-2864	test/Spec.hs	-	csv width cache survives 600 random ops
-2865	test/Spec.hs	-	csv dirty state survives 600 random ops on a wider table
-2866	test/Spec.hs	-	csv width/dirty caches survive 600 ops on a multi-line table
-2867	test/Spec.hs	-	0029: csv newline map and text mappings survive 600 random ops
-2868	test/Spec.hs	-	0029: ...and 600 more on a wider table
-2869	test/Spec.hs	-	0029: ...and 600 more on a table full of multi-line cells
+2864	test/Spec.hs	csv_fuzz	csv width cache survives 600 random ops
+2865	test/Spec.hs	csv_fuzz	csv dirty state survives 600 random ops on a wider table
+2866	test/Spec.hs	csv_fuzz	csv width/dirty caches survive 600 ops on a multi-line table
+2867	test/Spec.hs	csv_fuzz	0029: csv newline map and text mappings survive 600 random ops
+2868	test/Spec.hs	csv_fuzz	0029: ...and 600 more on a wider table
+2869	test/Spec.hs	csv_fuzz	0029: ...and 600 more on a table full of multi-line cells
 2870	test/Spec.hs	csv	csv dirty state at load
 2871	test/Spec.hs	csv	0028: a loaded table is clean
 2872	test/Spec.hs	csv	0028: a loaded table is not modified

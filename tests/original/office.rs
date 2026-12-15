@@ -115,6 +115,7 @@ pub(crate) fn run(t: &mut Checks) {
     t.eq(1099, width::cells(&wide), wide.chars().count());
     epub(t);
     odf(t);
+    budgets(t);
 }
 
 #[rustfmt::skip]
@@ -233,7 +234,18 @@ fn epub(t: &mut Checks) {
             .collect::<Vec<_>>(),
         [(0, 1, true, false), (1, 2, true, true), (2, 3, true, false)],
     );
-    // 1117 requires a point size. HTML only exposes emphasis in Rust.
+    // The cell renderer exposes no point-size field. Measure the actual
+    // vertical space for the run relative to a 12pt (24 half-point) body
+    // line. Bold alone must not count as a larger type size.
+    let height = |body| {
+        let mut s = html(body);
+        let fmt = s.formatted.as_mut().unwrap();
+        let fitted = fmt.fit(&s.body, 80, 4);
+        fitted.lines()
+    };
+    let title = height("<h1>Title</h1>");
+    let body = height("<p>Title</p>");
+    t.ok(1117, body > 0 && title * 24 >= body * 28);
     let s = html("<p>p</p><ul><li>a</li><li>b</li></ul>");
     t.eq(
         1119,
@@ -544,3 +556,62 @@ fn odf(t: &mut Checks) {
 }
 
 const STYLES: &str = r##"<style:style style:name="T1" style:family="text"><style:text-properties fo:font-weight="bold"/></style:style><style:style style:name="T2" style:family="text" style:parent-style-name="T1"><style:text-properties fo:font-style="italic" fo:color="#cc0000"/></style:style><style:style style:name="T3" style:family="text"><style:text-properties style:text-underline-style="solid" style:text-line-through-style="solid" fo:font-size="14pt"/></style:style><style:style style:name="P1" style:family="paragraph"><style:paragraph-properties fo:text-align="center" fo:margin-left="0.5in" fo:text-indent="-0.25in"/></style:style>"##;
+
+fn budgets(t: &mut Checks) {
+    use super::{Grid, SHEET_CELLS, WORKBOOK_CELLS, worksheet_within};
+    let sheet = |n: usize, shared: Option<usize>| {
+        let mut xml = String::from("<worksheet><sheetData>");
+        for r in 1..=n {
+            use std::fmt::Write;
+            write!(xml, "<row r=\"{r}\">").unwrap();
+            if let Some(ix) = shared {
+                write!(xml, "<c r=\"A{r}\" t=\"s\"><v>{ix}</v></c>").unwrap();
+            } else {
+                write!(xml, "<c r=\"A{r}\"><v>1</v></c><c r=\"B{r}\"><v>2</v></c>").unwrap();
+            }
+            xml.push_str("</row>");
+        }
+        xml.push_str("</sheetData></worksheet>");
+        xml
+    };
+    let rows = sheet(20, None);
+    let shared = ["x".repeat(12800), "ok".into()];
+    let within = |max, src: &str, strings: &[String]| {
+        worksheet_within(src, strings, max, &|| false)
+            .map(|g| (g.fields, g.rows < src.matches("<row ").count()))
+    };
+    t.eq(1355, within(100, &rows, &[]), Ok((40, false)));
+    t.ok(
+        1356,
+        within(10, &rows, &[]).is_ok_and(|(n, cut)| n <= 10 && cut),
+    );
+    t.eq(1357, within(0, &rows, &[]), Ok((0, true)));
+    let plain = worksheet(&rows, &[], &|| false).unwrap();
+    t.ok(
+        1358,
+        worksheet_within(&rows, &[], usize::MAX, &|| false)
+            .is_ok_and(|g| g.text == plain.text && g.fields == plain.fields),
+    );
+    t.ok(
+        1359,
+        (SHEET_CELLS..=4 * SHEET_CELLS).contains(&WORKBOOK_CELLS),
+    );
+    let cost = |s: &str| {
+        let mut g = Grid::default();
+        g.new_row(0).unwrap();
+        g.cell(0, s).unwrap();
+        g.cost
+    };
+    t.eq(1360, (cost("ok"), cost("")), (1, 1));
+    t.eq(1361, cost(&shared[0]), 101);
+    t.eq(
+        1362,
+        within(50, &sheet(40, Some(1)), &shared),
+        Ok((40, false)),
+    );
+    t.ok(
+        1363,
+        within(1000, &sheet(40, Some(0)), &shared)
+            .is_ok_and(|(n, cut)| (9..=10).contains(&n) && cut),
+    );
+}

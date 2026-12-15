@@ -263,6 +263,7 @@ pub(super) fn run(t: &mut Checks) {
     basics(t);
     newline_edit(t);
     find_cells(t);
+    fuzz::run(t);
 }
 
 use crate::{
@@ -988,3 +989,6 @@ fn find_cells(t: &mut Checks) {
     e.find(false, true);
     t.ok(1480, e.status.starts_with("Found in "));
 }
+
+#[path = "csv_fuzz.rs"]
+mod fuzz;
