@@ -652,10 +652,18 @@ impl Editor {
     pub(super) fn menu_shortcuts(&mut self, key: &Key) -> bool {
         match key {
             Key::Function(1, _) => self.dialog = Some(Dialog::help()),
-            Key::Function(10, m) if m.shift && self.doc().selection().is_some() => self.text_menu(
-                self.layout().left + self.doc().desired,
-                self.layout().top + self.doc().cursor.line.saturating_sub(self.doc().top.line),
-            ),
+            Key::Function(10, m)
+                if m.shift && self.text_context() && self.doc().selection().is_some() =>
+            {
+                let l = self.layout();
+                let (above, _, col) =
+                    self.text_anchor(self.doc().cursor, l)
+                        .unwrap_or((l.top, l.top + 1, l.left));
+                self.text_menu(
+                    col.clamp(l.left, l.left + l.body_width() - 1),
+                    above.clamp(l.top, l.top + l.body_height() - 1),
+                );
+            }
             Key::Function(10, _) => self.open_menu(0, false),
             Key::Alt(c) if menu::ACCELS[..self.menu_count()].contains(c.to_ascii_lowercase()) => {
                 self.open_menu(menu::ACCELS.find(c.to_ascii_lowercase()).unwrap(), true)
@@ -679,6 +687,8 @@ impl Editor {
             items.push(Item::key("&Paste", "Ctrl+V", Key::Ctrl('v')))
         }
         if !items.is_empty() {
+            self.status.clear();
+            self.hover_url = None;
             self.menu = Some(Menu::popup(items, x, y))
         }
     }

@@ -20,6 +20,15 @@ pub(super) enum Drag {
     },
 }
 
+/// No clipboard payload is kept in the editor while a menu is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PasteTarget {
+    doc: u64,
+    revision: u64,
+    caret: Pos,
+    at: (usize, usize),
+}
+
 pub(super) fn track_target(track: usize, shown: usize, total: usize, rel: usize) -> usize {
     let len = view_thumb(track, shown, total, 0).1;
     let available = track.saturating_sub(len).max(1);
@@ -28,6 +37,40 @@ pub(super) fn track_target(track: usize, shown: usize, total: usize, rel: usize)
 }
 
 impl Editor {
+    pub(super) fn text_context(&self) -> bool {
+        let d = self.doc();
+        d.table.is_none()
+            && d.image.is_none()
+            && !d.showing_vector()
+            && d.folder.is_none()
+            && d.reader.is_none()
+            && d.pager.is_none()
+            && self.menu.is_none()
+            && !self.has_modal()
+            && !self.explorer.focused
+            && !self.panel.visible
+            && !self.terminal.focused
+            && self.terminal.activity.is_none()
+            && self.loading.is_none()
+    }
+
+    pub fn paste_menu_ready(&mut self, target: PasteTarget, available: bool) {
+        let d = self.doc();
+        if !self.focused
+            || !self.text_context()
+            || d.readonly
+            || d.selection().is_some()
+            || (d.id, d.revision, d.cursor) != (target.doc, target.revision, target.caret)
+        {
+            return;
+        }
+        if available {
+            self.text_menu(target.at.0, target.at.1);
+        } else {
+            self.status = "Clipboard is empty".into();
+        }
+    }
+
     pub(super) fn dialog_mouse(&mut self, m: Mouse) -> Vec<Effect> {
         let d = self.dialog.as_mut().unwrap();
         if !m.pressed
@@ -109,6 +152,12 @@ impl Editor {
                 let row = d.step_row(d.top, (m.y - l.top) as isize, v);
                 let prose = self.prose_point(m);
                 let pos = prose.unwrap_or_else(|| d.pos_in_row(row, m.x - l.left, v));
+                let context = m.button == Button::Right && self.text_context();
+                if context && d.selection().is_some_and(|(a, b)| a <= pos && pos < b) {
+                    // Selection actions take precedence over a URL inside it.
+                    self.text_menu(screen_x, screen_y);
+                    return vec![];
+                }
                 if (prose.is_some() || v.wrap || row.line == d.top.line + m.y - l.top)
                     && let Some(u) = crate::link::window(&d.buffer, pos.line, pos.col, pos.col + 1)
                         .into_iter()
@@ -119,6 +168,14 @@ impl Editor {
                         return vec![];
                     }
                     return vec![Effect::OpenLink(u.uri)];
+                }
+                if context && !d.readonly && pos == d.cursor && d.selection().is_none() {
+                    return vec![Effect::PasteMenu(PasteTarget {
+                        doc: d.id,
+                        revision: d.revision,
+                        caret: pos,
+                        at: (screen_x, screen_y),
+                    })];
                 }
             }
         }
@@ -258,11 +315,7 @@ impl Editor {
             return self.definition(p);
         }
         if m.button == Button::Right {
-            if d.selection().is_some_and(|(a, b)| p >= a && p < b)
-                || (p == d.cursor && d.selection().is_none())
-            {
-                self.text_menu(screen_x, screen_y);
-            } else {
+            if !m.drag {
                 d.move_to(p, false);
                 d.update_desired(v);
             }

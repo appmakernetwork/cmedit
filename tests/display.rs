@@ -436,7 +436,107 @@ fn text_context_menu_stays_under_the_pointer_after_zoom() {
     let click = press(col * 9 + 1, row * 18 + 1, Button::Right);
     e.update(click.clone());
     assert_eq!(e.doc().cursor, Pos::new(4, 4));
-    e.update(click);
+    let [Effect::PasteMenu(target)] = e.update(click)[..] else {
+        panic!("right-click on caret should check the clipboard")
+    };
+    e.paste_menu_ready(target, true);
     let rect = e.menu.as_ref().unwrap().rect(e.rows, e.cols).0;
     assert_eq!((rect.x, rect.y), (col, row));
+}
+
+#[test]
+fn right_click_in_a_selected_link_is_a_text_action() {
+    let mut e = editor("see https://example.org end");
+    let l = e.layout();
+    let (a, b) = (Pos::new(0, 4), Pos::new(0, 23));
+    e.doc_mut().select(a, b);
+    let click = press(l.left + 12, l.top, Button::Right);
+    assert!(e.update(click.clone()).is_empty());
+    assert_eq!(e.doc().selection(), Some((a, b)));
+    let labels: Vec<_> = e
+        .menu
+        .as_ref()
+        .unwrap()
+        .items
+        .iter()
+        .map(|i| i.label.as_str())
+        .collect();
+    assert_eq!(labels, ["Cut", "Copy", "Paste"]);
+    e.update(Key::Esc);
+    e.doc_mut().readonly = true;
+    assert!(e.update(click.clone()).is_empty());
+    let menu = e.menu.as_ref().unwrap();
+    assert_eq!(menu.items.len(), 1);
+    assert_eq!(menu.items[0].label, "Copy");
+    assert_eq!(e.update(Key::Enter), [Effect::Copy]);
+    assert_eq!(e.clipboard, "https://example.org");
+    e.update(Key::Esc);
+    assert_eq!(
+        e.update(click),
+        [Effect::OpenLink("https://example.org".into())]
+    );
+}
+
+#[test]
+fn caret_menu_rechecks_empty_clipboard_focus_and_selection() {
+    let mut e = editor("word");
+    let click = press(e.layout().left + 12, e.layout().top, Button::Right);
+    assert!(e.update(click.clone()).is_empty());
+    assert_eq!(e.doc().cursor, Pos::new(0, 4));
+    let [Effect::PasteMenu(target)] = e.update(click.clone())[..] else {
+        panic!()
+    };
+    assert!(e.menu.is_none());
+    e.paste_menu_ready(target, false);
+    assert!(e.menu.is_none());
+    assert_eq!(e.status, "Clipboard is empty");
+    e.update(Key::Focus(false));
+    e.paste_menu_ready(target, true);
+    assert!(e.menu.is_none());
+    e.update(Key::Focus(true));
+    e.update(Key::Ctrl('a'));
+    e.paste_menu_ready(target, true);
+    assert!(e.menu.is_none());
+    e.update(Key::Esc);
+    e.doc_mut().readonly = true;
+    assert!(e.update(click.clone()).is_empty());
+    assert!(e.menu.is_none());
+    e.doc_mut().readonly = false;
+    e.paste_menu_ready(target, true);
+    let items = &e.menu.as_ref().unwrap().items;
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].label, "Paste");
+    assert_eq!(e.update(Key::Enter), [Effect::Paste]);
+    e.update(Key::Char('z'));
+    e.paste_menu_ready(target, true);
+    assert!(e.menu.is_none());
+}
+
+#[test]
+fn shift_f10_tracks_the_actual_wrapped_caret_under_zoom() {
+    let mut e = zoomed_editor(&format!("{}\nhello", "word ".repeat(11)));
+    e.config.wrap = true;
+    e.doc_mut().select(Pos::ZERO, Pos::new(1, 2));
+    let l = e.layout();
+    assert_eq!(e.doc().row_at(e.doc().buffer.eol(0), l.view).segment, 1);
+    e.update(Key::Function(
+        10,
+        Mods {
+            shift: true,
+            ..Default::default()
+        },
+    ));
+    let m = e.menu.as_ref().unwrap();
+    assert_eq!(m.bar, None);
+    assert_eq!((m.x, m.y), (l.left + 4, l.top + 4));
+    e.update(Key::Esc);
+    e.update(Key::Esc);
+    e.update(Key::Function(
+        10,
+        Mods {
+            shift: true,
+            ..Default::default()
+        },
+    ));
+    assert_eq!(e.menu.as_ref().unwrap().bar, Some(0));
 }

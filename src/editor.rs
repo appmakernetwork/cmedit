@@ -25,6 +25,7 @@ mod lifecycle;
 mod location;
 mod menus;
 mod mouse;
+pub use mouse::PasteTarget;
 mod naming;
 mod navigation;
 mod pager;
@@ -88,6 +89,7 @@ pub enum Effect {
     ScanErrors,
     Copy,
     Paste,
+    PasteMenu(PasteTarget),
     Quit,
     QuitConfirmed,
     Terminal(crate::terminal::Request),

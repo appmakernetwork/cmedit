@@ -332,6 +332,26 @@ else:
         self.send(END+PASTE,"XYXY")
         self.exit(SAVE+QUIT)
 
+    def test_caret_paste_menu_uses_current_clipboard_and_keeps_empty_menu_closed(self):
+        clip = self.home/"scratch-clipboard"
+        clip.write_bytes(b"")
+        helper = self.home/"wl-paste"
+        helper.write_text('#!/bin/sh\nexec /bin/cat "$HOME/scratch-clipboard"\n')
+        helper.chmod(0o700)
+        self.file.write_text("abc")
+        self.s = s = Session(str(self.home), [self.file.name], extra_env={
+            "WAYLAND_DISPLAY": "isolated", "PATH": str(self.home)})
+        self.addCleanup(s.close)
+        self.expect("abc")
+        self.send(click(1,1,2), "Ln 1, Col 2")
+        self.send(click(1,1,2), "Clipboard is empty")
+        clip.write_text("old")
+        self.send(click(1,1,2), "Ctrl+V")
+        clip.write_text("最新")
+        self.send(ENTER, "a最新bc")
+        self.exit(SAVE+QUIT)
+        self.assertEqual(self.file.read_text(), "a最新bc")
+
     def test_definition_walk_and_return(self):
         p=self.home/"util.py"
         p.write_text("def helper(x):\n    return x\n\nhelper(1)\n")

@@ -126,6 +126,12 @@ list, use the arrows or repeat Ctrl+Space to cycle, and accept with
 Tab, Enter or a click. The wheel scrolls the list. Escape dismisses it.
 The search starts near the caret and can include other open text files.
 
+Right-click selected text or press Shift+F10 to see Cut, Copy and Paste.
+This also works when the selection contains a link. Read-only text
+offers Copy. Without a selection, right-click the caret to offer Paste
+when the clipboard contains text. An ordinary right-click elsewhere
+moves the caret, or opens a link if you click one.
+
 CMeDit keeps an internal clipboard. It can also use available desktop
 helpers. Copying can fall back to the terminal's OSC 52 on supported
 terminals. Pasting never asks a remote terminal to reveal its clipboard.

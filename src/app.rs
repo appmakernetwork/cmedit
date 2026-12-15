@@ -433,6 +433,15 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
                 }
             }
             Effect::Copy => crate::platform::copy(&e.clipboard, !e.caps.windowed()),
+            Effect::PasteMenu(target) => {
+                // Probe only on an explicit right-click. Choosing Paste
+                // reads the current clipboard again, just like Ctrl+V.
+                let available = !crate::platform::paste()
+                    .as_deref()
+                    .unwrap_or(&e.clipboard)
+                    .is_empty();
+                e.paste_menu_ready(target, available);
+            }
             Effect::Paste => {
                 if let Some(text) = crate::platform::paste() {
                     e.clipboard = text

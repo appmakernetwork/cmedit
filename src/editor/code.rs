@@ -205,6 +205,52 @@ impl Editor {
         d.update_desired(v);
         self.ensure_visible();
     }
+    /// Physical terminal cells above, below and at a text position.
+    /// Context menus and completion share the same zoom and pan mapping.
+    pub(super) fn text_anchor(
+        &self,
+        start: Pos,
+        l: super::Layout,
+    ) -> Option<(usize, usize, usize)> {
+        let d = self.doc();
+        Some(if let Some(v) = self.prose_view() {
+            let (cw, ch) = self.caps.cell_size()?;
+            let rows = v.visible();
+            let line = rows
+                .iter()
+                .find(|r| r.line == start.line && r.layout.row_at(start.col) == r.index)
+                .or_else(|| rows.first())?;
+            let x = (line.row().x(start.col) / crate::prose::SCALE).max(0) as usize;
+            let y = v.y.saturating_add_signed(line.y);
+            (
+                y / ch,
+                (y + line.layout.height).div_ceil(ch),
+                (v.left + x.saturating_sub(v.scroll_x())) / cw,
+            )
+        } else {
+            let v = l.view;
+            let target = d.row_at(start, v);
+            let mut current = d.top;
+            let mut y = l.top;
+            let bottom = l.top + self.text_row_count(l);
+            while current < target && y + 1 < bottom {
+                let next = d.step_row(current, 1, v);
+                if next == current {
+                    break;
+                }
+                current = next;
+                y += 1
+            }
+            let col = d.display(start, v.tab).saturating_sub(d.row_x(target, v));
+            if let Some((cw, ch, tw, th)) = self.strip_metrics() {
+                let top = (l.top * ch + (y - l.top) * th).saturating_sub(d.scroll_px.min(th - 1));
+                (top / ch, (top + th).div_ceil(ch), l.left + col * tw / cw)
+            } else {
+                (y, y + 1, l.left + col)
+            }
+        })
+    }
+
     /// The prefix, not the moving end of the typed word, anchors the
     /// popup. All front ends and mouse dispatch share the same rectangle.
     pub(crate) fn completion_rect(&self, cp: &Completion) -> Option<Rect> {
@@ -231,42 +277,7 @@ impl Editor {
             .saturating_add(2)
             .max(12)
             .min(l.cols.saturating_sub(2).max(3));
-        let start = cp.start;
-        let (above, below, col) = if let Some(v) = self.prose_view() {
-            let (cw, ch) = self.caps.cell_size()?;
-            let rows = v.visible();
-            let line = rows
-                .iter()
-                .find(|r| r.line == start.line && r.layout.row_at(start.col) == r.index)
-                .or_else(|| rows.first())?;
-            let x = (line.row().x(start.col) / crate::prose::SCALE).max(0) as usize;
-            let y = v.y.saturating_add_signed(line.y);
-            (
-                y / ch,
-                (y + line.layout.height).div_ceil(ch),
-                (v.left + x.saturating_sub(v.scroll_x())) / cw,
-            )
-        } else {
-            let v = l.view;
-            let target = d.row_at(start, v);
-            let mut current = d.top;
-            let mut y = l.top;
-            while current < target && y + 1 < l.top + v.height {
-                let next = d.step_row(current, 1, v);
-                if next == current {
-                    break;
-                }
-                current = next;
-                y += 1
-            }
-            let col = d.display(start, v.tab).saturating_sub(d.row_x(target, v));
-            if let Some((cw, ch, tw, th)) = self.strip_metrics() {
-                let top = (l.top * ch + (y - l.top) * th).saturating_sub(d.scroll_px.min(th - 1));
-                (top / ch, (top + th).div_ceil(ch), l.left + col * tw / cw)
-            } else {
-                (y, y + 1, l.left + col)
-            }
-        };
+        let (above, below, col) = self.text_anchor(cp.start, l)?;
         let y = if below + h <= l.top + l.body_height() {
             below
         } else {

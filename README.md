@@ -65,7 +65,8 @@ restores the original theme. Use Settings to keep a default.
 | Find or replace in this document | Ctrl+F, Ctrl+R, F3, Shift+F3 |
 | Find or replace across files | F4, F6, F7 for results, F11 or Shift+F11 to step |
 | Look up a declaration | F12 or Ctrl+click an identifier |
-| Open a web link | Ctrl+click or right-click an HTTP or HTTPS URL |
+| Text context menu | Right-click selected text or use Shift+F10. Right-click the caret for Paste if the clipboard has text |
+| Open a web link | Ctrl+click an HTTP or HTTPS URL or right-click an unselected link |
 | Move through diagnostics | F8, Shift+F8 |
 | Focus the terminal or return to the editor | Ctrl+backtick |
 | New terminal, terminal activity | Ctrl+Shift+backtick, Shift+F9 |
