@@ -6193,88 +6193,88 @@ id	source	rust	assertion
 6192	test/ImageEditSpec.hs	-	wheel: outside edit mode plain wheel zooms as before
 6193	test/ImageEditSpec.hs	-	hover: size 100 at high zoom (500 px display radius) renders clipped layers cleanly
 6194	test/ImageEditSpec.hs	-	hints: edit mode shows inert 'wheel Size' and '^wheel Zoom' and fits Done in 120 cols
-6195	test/ImageRetouchSpec.hs	-	retouch sourceOffset
-6196	test/ImageRetouchSpec.hs	-	retouch sourcePointForOffset
-6197	test/ImageRetouchSpec.hs	-	retouch sourcePointAt OpClone
-6198	test/ImageRetouchSpec.hs	-	retouch sourcePointAt OpHeal
-6199	test/ImageRetouchSpec.hs	-	retouch sourcePointAt OpSpot
-6200	test/ImageRetouchSpec.hs	-	retouch hard mask non-empty
-6201	test/ImageRetouchSpec.hs	-	retouch hard mask centre full
-6202	test/ImageRetouchSpec.hs	-	retouch hard mask inner ring full
-6203	test/ImageRetouchSpec.hs	-	retouch hard mask outside zero
-6204	test/ImageRetouchSpec.hs	-	retouch soft mask monotone falloff
-6205	test/ImageRetouchSpec.hs	-	retouch segment mask covers midpoint
-6206	test/ImageRetouchSpec.hs	-	retouch off-canvas mask is empty
-6207	test/ImageRetouchSpec.hs	-	retouch off-canvas patches are empty
-6208	test/ImageRetouchSpec.hs	-	retouch clone integer offset exact where cov=1
-6209	test/ImageRetouchSpec.hs	-	retouch clone untouched outside mask unchanged
-6210	test/ImageRetouchSpec.hs	-	retouch clonePreview matches OpClone
-6211	test/ImageRetouchSpec.hs	-	retouch clone samples original not in-progress stroke
-6212	test/ImageRetouchSpec.hs	-	retouch clone edge clamps to border pixel
-6213	test/ImageRetouchSpec.hs	-	retouch clone sub-pixel bilinear averages
-6214	test/ImageRetouchSpec.hs	-	retouch clone alpha-weighted RGB avoids dark fringe
-6215	test/ImageRetouchSpec.hs	-	retouch clone before-patch restores exact original
-6216	test/ImageRetouchSpec.hs	-	retouch clone after-patch reproduces exact result
-6217	test/ImageRetouchSpec.hs	-	retouch heal before-patch restores exact original
-6218	test/ImageRetouchSpec.hs	-	retouch heal after-patch reproduces exact result
-6219	test/ImageRetouchSpec.hs	-	retouch spot before-patch restores exact original
-6220	test/ImageRetouchSpec.hs	-	retouch spot after-patch reproduces exact result
-6221	test/ImageRetouchSpec.hs	-	retouch extractPatch + applyPatch is identity
-6222	test/ImageRetouchSpec.hs	-	retouch heal flat-to-flat matches destination colour
-6223	test/ImageRetouchSpec.hs	-	retouch heal continues linear gradient
-6224	test/ImageRetouchSpec.hs	-	retouch heal transfers texture shifted to dest mean
-6225	test/ImageRetouchSpec.hs	-	retouch heal preserves destination alpha
-6226	test/ImageRetouchSpec.hs	-	retouch soft-brush heal flat-to-flat seamless
-6227	test/ImageRetouchSpec.hs	-	retouch sub-pixel offset heal continues gradient
-6228	test/ImageRetouchSpec.hs	-	retouch heal at image border stays seamless
-6229	test/ImageRetouchSpec.hs	-	retouch spot heal removes blemish on smooth gradient
-6230	test/ImageRetouchSpec.hs	-	retouch spot heal removes blemish on textured image
-6231	test/ImageRetouchSpec.hs	-	retouch spotSourceOffset falls back when no candidate fits
-6232	test/ImageRetouchSpec.hs	-	retouch spot heal Laplace fallback fills cleanly
-6233	test/ImageRetouchSpec.hs	-	retouch rejects empty path in strokeMask
-6234	test/ImageRetouchSpec.hs	-	retouch rejects empty path in applyRetouch
-6235	test/ImageRetouchSpec.hs	-	retouch rejects NaN point
-6236	test/ImageRetouchSpec.hs	-	retouch rejects Infinite point
-6237	test/ImageRetouchSpec.hs	-	retouch rejects NaN offset
-6238	test/ImageRetouchSpec.hs	-	retouch rejects Infinite offset
-6239	test/ImageRetouchSpec.hs	-	retouch rejects zero radius
-6240	test/ImageRetouchSpec.hs	-	retouch rejects negative radius
-6241	test/ImageRetouchSpec.hs	-	retouch rejects huge radius
-6242	test/ImageRetouchSpec.hs	-	retouch rejects NaN radius
-6243	test/ImageRetouchSpec.hs	-	retouch rejects hardness > 1
-6244	test/ImageRetouchSpec.hs	-	retouch rejects hardness < 0
-6245	test/ImageRetouchSpec.hs	-	retouch rejects wrong image array length
-6246	test/ImageRetouchSpec.hs	-	retouch rejects zero image dimension
-6247	test/ImageRetouchSpec.hs	-	retouch rejects non-zero-indexed image array
-6248	test/ImageRetouchSpec.hs	-	retouch applyPatch rejects out-of-bounds patch
-6249	test/ImageRetouchSpec.hs	-	retouch applyPatch rejects mismatched patch buffer
-6250	test/ImageRetouchSpec.hs	-	retouch applyPatch rejects negative patch dims
-6251	test/ImageRetouchSpec.hs	-	retouch extreme coordinate safely off-canvas
-6252	test/ImageRetouchSpec.hs	-	retouch heal exceeding maxHealPixels returns Left
-6253	test/ImageRetouchSpec.hs	-	retouch OpClone deterministic
-6254	test/ImageRetouchSpec.hs	-	retouch OpHeal deterministic
-6255	test/ImageRetouchSpec.hs	-	retouch OpSpot deterministic
-6256	test/ImageRetouchSpec.hs	-	spot heal over the whole picture is a plain-language Left, not black
-6257	test/ImageRetouchSpec.hs	-	heal from a source over the whole picture still works
-6258	test/ImageRetouchSpec.hs	-	heal: the maximum heal brush's single click fits maxHealPixels
-6259	test/ImageRetouchSpec.hs	-	heal: a click with the maximum heal brush heals (spot and from source)
-6260	test/ImageRetouchSpec.hs	-	heal: a stroke past the cap is refused by strokeBoxFits and applyRetouch alike
-6261	test/ImageRetouchSpec.hs	-	heal: the refusal is plain language, not an internal name
-6262	test/ImageRetouchSpec.hs	-	clone: a stroke past maxRetouchPixels is refused before the work
-6263	test/ImageRetouchSpec.hs	-	clone: a stroke within the cap fits
-6264	test/ImageRetouchSpec.hs	-	live preview equals clonePreview (integer offset)
-6265	test/ImageRetouchSpec.hs	-	live preview equals clonePreview (sub-pixel offset)
-6266	test/ImageRetouchSpec.hs	-	live preview through sub-rectangle reads equals clonePreview
-6267	test/ImageRetouchSpec.hs	-	readWriteRect: OpClone integer offset is conservative
-6268	test/ImageRetouchSpec.hs	-	readWriteRect: OpClone fractional offset is conservative
-6269	test/ImageRetouchSpec.hs	-	readWriteRect: OpClone extreme offset clamps conservatively
-6270	test/ImageRetouchSpec.hs	-	readWriteRect: OpHeal integer offset includes 1 px solver boundary on dest & src
-6271	test/ImageRetouchSpec.hs	-	readWriteRect: OpHeal fractional offset is conservative
-6272	test/ImageRetouchSpec.hs	-	readWriteRect: OpSpot covers ring + search window + refinement margin
-6273	test/ImageRetouchSpec.hs	-	readWriteRect: OpSpot rect is strictly smaller than the whole image for a small dab
-6274	test/ImageRetouchSpec.hs	-	readWriteRect: off-image stroke returns Right Nothing
-6275	test/ImageRetouchSpec.hs	-	readWriteRect: invalid inputs return Left
-6276	test/ImageRetouchSpec.hs	-	applyPatch: full-image patch restores exact pixels
+6195	test/ImageRetouchSpec.hs	retouch	retouch sourceOffset
+6196	test/ImageRetouchSpec.hs	retouch	retouch sourcePointForOffset
+6197	test/ImageRetouchSpec.hs	retouch	retouch sourcePointAt OpClone
+6198	test/ImageRetouchSpec.hs	retouch	retouch sourcePointAt OpHeal
+6199	test/ImageRetouchSpec.hs	retouch	retouch sourcePointAt OpSpot
+6200	test/ImageRetouchSpec.hs	retouch	retouch hard mask non-empty
+6201	test/ImageRetouchSpec.hs	retouch	retouch hard mask centre full
+6202	test/ImageRetouchSpec.hs	retouch	retouch hard mask inner ring full
+6203	test/ImageRetouchSpec.hs	retouch	retouch hard mask outside zero
+6204	test/ImageRetouchSpec.hs	retouch	retouch soft mask monotone falloff
+6205	test/ImageRetouchSpec.hs	retouch	retouch segment mask covers midpoint
+6206	test/ImageRetouchSpec.hs	retouch	retouch off-canvas mask is empty
+6207	test/ImageRetouchSpec.hs	retouch	retouch off-canvas patches are empty
+6208	test/ImageRetouchSpec.hs	retouch	retouch clone integer offset exact where cov=1
+6209	test/ImageRetouchSpec.hs	retouch	retouch clone untouched outside mask unchanged
+6210	test/ImageRetouchSpec.hs	retouch	retouch clonePreview matches OpClone
+6211	test/ImageRetouchSpec.hs	retouch	retouch clone samples original not in-progress stroke
+6212	test/ImageRetouchSpec.hs	retouch	retouch clone edge clamps to border pixel
+6213	test/ImageRetouchSpec.hs	retouch	retouch clone sub-pixel bilinear averages
+6214	test/ImageRetouchSpec.hs	retouch	retouch clone alpha-weighted RGB avoids dark fringe
+6215	test/ImageRetouchSpec.hs	retouch	retouch clone before-patch restores exact original
+6216	test/ImageRetouchSpec.hs	retouch	retouch clone after-patch reproduces exact result
+6217	test/ImageRetouchSpec.hs	retouch	retouch heal before-patch restores exact original
+6218	test/ImageRetouchSpec.hs	retouch	retouch heal after-patch reproduces exact result
+6219	test/ImageRetouchSpec.hs	retouch	retouch spot before-patch restores exact original
+6220	test/ImageRetouchSpec.hs	retouch	retouch spot after-patch reproduces exact result
+6221	test/ImageRetouchSpec.hs	retouch	retouch extractPatch + applyPatch is identity
+6222	test/ImageRetouchSpec.hs	retouch	retouch heal flat-to-flat matches destination colour
+6223	test/ImageRetouchSpec.hs	retouch	retouch heal continues linear gradient
+6224	test/ImageRetouchSpec.hs	retouch	retouch heal transfers texture shifted to dest mean
+6225	test/ImageRetouchSpec.hs	retouch	retouch heal preserves destination alpha
+6226	test/ImageRetouchSpec.hs	retouch	retouch soft-brush heal flat-to-flat seamless
+6227	test/ImageRetouchSpec.hs	retouch	retouch sub-pixel offset heal continues gradient
+6228	test/ImageRetouchSpec.hs	retouch	retouch heal at image border stays seamless
+6229	test/ImageRetouchSpec.hs	retouch	retouch spot heal removes blemish on smooth gradient
+6230	test/ImageRetouchSpec.hs	retouch	retouch spot heal removes blemish on textured image
+6231	test/ImageRetouchSpec.hs	retouch	retouch spotSourceOffset falls back when no candidate fits
+6232	test/ImageRetouchSpec.hs	retouch	retouch spot heal Laplace fallback fills cleanly
+6233	test/ImageRetouchSpec.hs	retouch	retouch rejects empty path in strokeMask
+6234	test/ImageRetouchSpec.hs	retouch	retouch rejects empty path in applyRetouch
+6235	test/ImageRetouchSpec.hs	retouch	retouch rejects NaN point
+6236	test/ImageRetouchSpec.hs	retouch	retouch rejects Infinite point
+6237	test/ImageRetouchSpec.hs	retouch	retouch rejects NaN offset
+6238	test/ImageRetouchSpec.hs	retouch	retouch rejects Infinite offset
+6239	test/ImageRetouchSpec.hs	retouch	retouch rejects zero radius
+6240	test/ImageRetouchSpec.hs	retouch	retouch rejects negative radius
+6241	test/ImageRetouchSpec.hs	retouch	retouch rejects huge radius
+6242	test/ImageRetouchSpec.hs	retouch	retouch rejects NaN radius
+6243	test/ImageRetouchSpec.hs	retouch	retouch rejects hardness > 1
+6244	test/ImageRetouchSpec.hs	retouch	retouch rejects hardness < 0
+6245	test/ImageRetouchSpec.hs	retouch	retouch rejects wrong image array length
+6246	test/ImageRetouchSpec.hs	retouch	retouch rejects zero image dimension
+6247	test/ImageRetouchSpec.hs	retouch	retouch rejects non-zero-indexed image array
+6248	test/ImageRetouchSpec.hs	retouch	retouch applyPatch rejects out-of-bounds patch
+6249	test/ImageRetouchSpec.hs	retouch	retouch applyPatch rejects mismatched patch buffer
+6250	test/ImageRetouchSpec.hs	retouch	retouch applyPatch rejects negative patch dims
+6251	test/ImageRetouchSpec.hs	retouch	retouch extreme coordinate safely off-canvas
+6252	test/ImageRetouchSpec.hs	retouch	retouch heal exceeding maxHealPixels returns Left
+6253	test/ImageRetouchSpec.hs	retouch	retouch OpClone deterministic
+6254	test/ImageRetouchSpec.hs	retouch	retouch OpHeal deterministic
+6255	test/ImageRetouchSpec.hs	retouch	retouch OpSpot deterministic
+6256	test/ImageRetouchSpec.hs	retouch	spot heal over the whole picture is a plain-language Left, not black
+6257	test/ImageRetouchSpec.hs	retouch	heal from a source over the whole picture still works
+6258	test/ImageRetouchSpec.hs	retouch	heal: the maximum heal brush's single click fits maxHealPixels
+6259	test/ImageRetouchSpec.hs	retouch	heal: a click with the maximum heal brush heals (spot and from source)
+6260	test/ImageRetouchSpec.hs	retouch	heal: a stroke past the cap is refused by strokeBoxFits and applyRetouch alike
+6261	test/ImageRetouchSpec.hs	retouch	heal: the refusal is plain language, not an internal name
+6262	test/ImageRetouchSpec.hs	retouch	clone: a stroke past maxRetouchPixels is refused before the work
+6263	test/ImageRetouchSpec.hs	retouch	clone: a stroke within the cap fits
+6264	test/ImageRetouchSpec.hs	retouch	live preview equals clonePreview (integer offset)
+6265	test/ImageRetouchSpec.hs	retouch	live preview equals clonePreview (sub-pixel offset)
+6266	test/ImageRetouchSpec.hs	retouch	live preview through sub-rectangle reads equals clonePreview
+6267	test/ImageRetouchSpec.hs	retouch	readWriteRect: OpClone integer offset is conservative
+6268	test/ImageRetouchSpec.hs	retouch	readWriteRect: OpClone fractional offset is conservative
+6269	test/ImageRetouchSpec.hs	retouch	readWriteRect: OpClone extreme offset clamps conservatively
+6270	test/ImageRetouchSpec.hs	retouch	readWriteRect: OpHeal integer offset includes 1 px solver boundary on dest & src
+6271	test/ImageRetouchSpec.hs	retouch	readWriteRect: OpHeal fractional offset is conservative
+6272	test/ImageRetouchSpec.hs	retouch	readWriteRect: OpSpot covers ring + search window + refinement margin
+6273	test/ImageRetouchSpec.hs	retouch	readWriteRect: OpSpot rect is strictly smaller than the whole image for a small dab
+6274	test/ImageRetouchSpec.hs	retouch	readWriteRect: off-image stroke returns Right Nothing
+6275	test/ImageRetouchSpec.hs	retouch	readWriteRect: invalid inputs return Left
+6276	test/ImageRetouchSpec.hs	retouch	applyPatch: full-image patch restores exact pixels
 6277	test/ImageTransformSpec.hs	transform	turn 3x2 CW exact
 6278	test/ImageTransformSpec.hs	transform	turn 3x2 CCW exact
 6279	test/ImageTransformSpec.hs	transform	turn 3x2 180 exact

@@ -328,12 +328,14 @@ impl Picture {
         match (work, product.output) {
             (Work::Stroke, Output::Empty) => "Nothing to retouch".into(),
             (Work::Stroke, Output::Stroke(mut result)) => {
+                let label = result.tool.name();
+                let count = result.baked.len();
+                if let Err(msg) = result.edits.swap(img) {
+                    return msg.into();
+                }
                 if matches!(result.tool, Tool::Clone | Tool::Heal) && self.source.is_some() {
                     self.source_offset = result.offset;
                 }
-                let label = result.tool.name();
-                let count = result.baked.len();
-                result.edits.swap(img);
                 self.record(label, Change::Pixels(result.edits));
                 for i in result.baked.into_iter().rev() {
                     self.layers.remove(i);

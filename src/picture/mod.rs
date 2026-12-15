@@ -482,6 +482,16 @@ impl Picture {
             }
             .into();
         };
+        if let Change::Pixels(p) = &mut step.change
+            && let Err(msg) = p.swap(img)
+        {
+            if redo {
+                self.future.push(step)
+            } else {
+                self.history.push_back(step)
+            }
+            return msg.into();
+        }
         if !redo {
             self.retained -= step.bytes();
             self.snapshots -= usize::from(matches!(step.change, Change::Snapshot(_)))
@@ -490,12 +500,11 @@ impl Picture {
         std::mem::swap(&mut step.state, &mut self.state);
         match &mut step.change {
             Change::Snapshot(old) => std::mem::swap(old, img),
-            Change::Pixels(p) => p.swap(img),
             Change::Turn(t) => {
                 *img = prepared.unwrap_or_else(|| turn(img, *t));
                 *t = t.inverse()
             }
-            Change::Draw => {}
+            Change::Draw | Change::Pixels(_) => {}
         }
         let name = step.name;
         if redo {

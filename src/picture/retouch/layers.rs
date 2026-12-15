@@ -29,21 +29,35 @@ impl Edits {
     }
     /// Swap the very same bytes on apply, undo and redo. The history only
     /// needs the side that isn't currently in the picture.
-    pub(in crate::picture) fn swap(&mut self, img: &mut Image) {
+    pub(in crate::picture) fn swap(&mut self, img: &mut Image) -> Result<(), &'static str> {
         match self {
             Self::Rectangle(p) => {
+                // Reject the whole patch before swapping even one row.
+                if p.width == 0
+                    || p.data.is_empty()
+                    || !p.data.len().is_multiple_of(p.width)
+                    || p.width > img.width.saturating_sub(p.x)
+                    || p.data.len() / p.width > img.height.saturating_sub(p.y)
+                    || img.width.checked_mul(img.height) != Some(img.pixels.len())
+                {
+                    return Err("Retouch patch does not fit this picture");
+                }
                 for (j, row) in p.data.chunks_exact_mut(p.width).enumerate() {
                     let start = (p.y + j) * img.width + p.x;
                     img.pixels[start..start + p.width].swap_with_slice(row);
                 }
             }
             Self::Blocks(blocks) => {
+                if blocks.iter().any(|b| b.start >= img.pixels.len()) {
+                    return Err("Retouch blocks do not fit this picture");
+                }
                 for b in blocks {
                     let len = (img.pixels.len() - b.start).min(BLOCK);
                     img.pixels[b.start..b.start + len].swap_with_slice(&mut b.data[..len]);
                 }
             }
         }
+        Ok(())
     }
 }
 
@@ -265,7 +279,7 @@ impl Stroke {
     /// Separate source and destination windows avoid painting the entire
     /// rectangle between far-apart points. Include interpolation taps, the
     /// boundary of a heal and the full spot search and refinement radius.
-    fn reads(&self, r: Rect, dims: (usize, usize)) -> (Rect, Option<Rect>) {
+    pub(super) fn reads(&self, r: Rect, dims: (usize, usize)) -> (Rect, Option<Rect>) {
         if self.shape.tool == Tool::Heal && self.offset.is_none() {
             return (
                 expand(r, (2 * r.w).max(8) + 6, (2 * r.h).max(8) + 6, dims),

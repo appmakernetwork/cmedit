@@ -1,7 +1,7 @@
 //! A renderer-local, incremental brush preview. Keep only the visible
 //! document's stroke, never a reference to an old image or to its drawings.
 use super::{
-    Image, Mask, Picture, Pixel, Pixels, Point, Rect, Shape, Tool, area,
+    Image, Mask, Picture, Pixel, Pixels, Point, Rect, Shape, Tip, Tool, area,
     sample::{Offset, blend},
 };
 
@@ -10,7 +10,7 @@ type Tile = [[u8; 5]; SIDE * SIDE];
 
 struct Brush<'a> {
     shape: &'a Shape,
-    size: usize,
+    tip: Tip,
     offset: Option<Point>,
     id: u64,
 }
@@ -23,7 +23,7 @@ impl Picture {
         let brush = if let Some(s) = &self.draft {
             Brush {
                 shape: s,
-                size: self.brush,
+                tip: self.brush.into(),
                 offset: self.retouch_offset(s.a()),
                 id: self.stroke_id,
             }
@@ -32,7 +32,7 @@ impl Picture {
             let stroke = self.strokes.back().or(self.painting.as_deref())?;
             Brush {
                 shape: &stroke.shape,
-                size: stroke.size,
+                tip: stroke.tip,
                 offset: stroke.offset,
                 id: stroke.id,
             }
@@ -47,7 +47,7 @@ struct Key {
     generation: u64,
     id: u64,
     tool: Tool,
-    size: usize,
+    tip: Tip,
     offset: Option<Point>,
     dims: (usize, usize),
 }
@@ -75,7 +75,7 @@ impl Live {
             generation: p.generation,
             id: brush.id,
             tool: brush.shape.tool,
-            size: brush.size,
+            tip: brush.tip,
             offset: brush.offset,
             dims,
         };
@@ -96,7 +96,7 @@ impl Live {
                 Point::new(hi.x.max(p.x), hi.y.max(p.y)),
             )
         });
-        let Ok(Some(r)) = area(key.tool, key.size, dims, limits) else {
+        let Ok(Some(r)) = area(key.tool, key.tip, dims, limits) else {
             return;
         };
         let columns = img.width.div_ceil(SIDE);
@@ -124,7 +124,7 @@ impl Live {
             tail.len() > 1 && tail[tail.len() - 2].distance(tail[tail.len() - 1]) < 0.25;
         preview.used = points.len();
         let offset = brush.offset.map(Offset::new);
-        let mask = Mask::rasterize(r, brush.size, tail, &|| false).unwrap();
+        let mask = Mask::rasterize(r, brush.tip, tail, &|| false).unwrap();
         let view = offset.map(|d| {
             let src = d.shifted(r, dims);
             Pixels::presented(img, &p.layers, r, (src != r).then_some(src), &|| false).unwrap()

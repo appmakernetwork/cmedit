@@ -28,7 +28,7 @@ const HEAL_LIMIT: &str =
 pub(crate) struct Stroke {
     id: u64,
     shape: Shape,
-    size: usize,
+    tip: Tip,
     offset: Option<Point>,
 }
 
@@ -73,16 +73,36 @@ impl Picture {
         self.strokes.push_back(Stroke {
             id: self.stroke_id,
             shape,
-            size: self.brush.clamp(1, 250),
+            tip: self.brush.clamp(1, 250).into(),
             offset,
         });
         Ok(())
     }
 }
 
-fn radii(size: usize) -> (f64, f64) {
-    let r = (size as f64 * 0.5).max(1.);
-    (HARDNESS * (r - 0.5), r + HARDNESS * 0.5)
+/// Capture the brush falloff with each queued stroke. Preview, bounds
+/// and final rasterisation must use the same pair of radii.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Tip {
+    diameter: f64,
+    hardness: f64,
+}
+impl From<usize> for Tip {
+    fn from(size: usize) -> Self {
+        Self {
+            diameter: size as f64,
+            hardness: HARDNESS,
+        }
+    }
+}
+impl Tip {
+    fn radii(self) -> Result<(f64, f64), &'static str> {
+        if !(self.diameter > 0. && self.diameter <= 1024. && (0.0..=1.0).contains(&self.hardness)) {
+            return Err("Invalid brush size or hardness");
+        }
+        let r = (self.diameter * 0.5).max(1.);
+        Ok((self.hardness * (r - 0.5), r + self.hardness * 0.5))
+    }
 }
 
 fn expand(r: Rect, dx: usize, dy: usize, (w, h): (usize, usize)) -> Rect {
@@ -100,10 +120,11 @@ fn expand(r: Rect, dx: usize, dy: usize, (w, h): (usize, usize)) -> Rect {
 /// box is inclusive. Filters instead have exact rectangular edges.
 pub(crate) fn area(
     tool: Tool,
-    size: usize,
+    tip: impl Into<Tip>,
     dims: (usize, usize),
     (a, b): (Point, Point),
 ) -> Result<Option<Rect>, &'static str> {
+    let (_, r) = tip.into().radii()?;
     let filter = matches!(tool, Tool::Blur | Tool::Pixelate);
     let axis = |lo: f32, hi: f32, len: usize| {
         if filter {
@@ -112,7 +133,6 @@ pub(crate) fn area(
                 (hi.ceil() as usize).min(len),
             );
         }
-        let (_, r) = radii(size);
         let right = hi as f64 + r;
         let start = (lo as f64 - r).floor() as usize;
         let end = if right <= 0. {
@@ -166,7 +186,7 @@ impl Stroke {
         }
         area(
             self.shape.tool,
-            self.size,
+            self.tip,
             (base.width, base.height),
             self.shape.bounds(),
         )
@@ -174,9 +194,15 @@ impl Stroke {
 
     fn apply(&self, dest: &Pixels<'_>, rect: Rect, stop: Stop<'_>) -> Result<Patch, &'static str> {
         if matches!(self.shape.tool, Tool::Blur | Tool::Pixelate) {
-            return filter::patch(dest, rect, self.shape.tool, self.size, stop);
+            return filter::patch(
+                dest,
+                rect,
+                self.shape.tool,
+                self.tip.diameter as usize,
+                stop,
+            );
         }
-        let mask = Mask::rasterize(rect, self.size, &self.shape.points, stop)?;
+        let mask = Mask::rasterize(rect, self.tip, &self.shape.points, stop)?;
         let offset = self.offset.map(sample::Offset::new);
         match self.shape.tool {
             Tool::Clone => mask.clone_patch(dest, offset.ok_or("Alt+click sets the source")?, stop),
@@ -218,3 +244,7 @@ mod tests {
         assert_eq!(mask.at(1, 6), 0);
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/original/retouch.rs"]
+pub(crate) mod original_retouch;

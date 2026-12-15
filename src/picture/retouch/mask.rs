@@ -1,19 +1,22 @@
-use super::{Mask, Point, Rect, Stop, check, radii};
+use super::{Mask, Point, Rect, Stop, Tip, check};
 
 impl Mask {
     /// Maximum coverage of the swept discs. Paint a point once even when
     /// the path doubles back or the terminal reports every mouse move.
     pub(super) fn rasterize(
         rect: Rect,
-        size: usize,
+        tip: impl Into<Tip>,
         points: &[Point],
         stop: Stop<'_>,
     ) -> Result<Self, &'static str> {
+        let (core, rim) = tip.into().radii()?;
+        if points.is_empty() {
+            return Err("Invalid retouch stroke");
+        }
         let mut mask = Self {
             rect,
             coverage: vec![0; rect.w * rect.h],
         };
-        let (core, rim) = radii(size);
         let mut a = points[0];
         // Keep the last point, even if the final segment is very short.
         for (i, &b) in points
