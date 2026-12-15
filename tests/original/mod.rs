@@ -11,6 +11,7 @@ mod control;
 mod conversion;
 pub(crate) mod couple;
 mod csv;
+mod dir_view;
 pub(crate) mod editor;
 pub(crate) mod encode;
 mod files;
@@ -240,6 +241,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    dir_view::run(&mut t);
     crate::folder::location::original_dir_nav::run(&mut t);
     crate::folder::git::original_badges::run(&mut t);
     crate::app::original_badge_driver::run(&mut t);

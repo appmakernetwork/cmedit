@@ -341,6 +341,40 @@ id	reason	observed
 7938	The Rust cache helper also narrows an owner-controlled 0755 directory.	expected true, saw false
 7942	A regular file is refused but the operating-system error does not say it is not a directory.	expected true, saw false
 7947	The private writer refuses to replace a planted symlink. The victim remains untouched. The reference replaces the symlink.	expected true, saw false
+8943	A Refresh callback installs a different directory. Rust typically lists synchronously and does not check that path again in the editor.	expected "/w/proj", saw "/elsewhere"
+8948	The driver takes at most 20,000 entries. The model accepts a larger injected list and has no truncation notice.	expected true, saw false
+8963	The document label omits the folder's trailing slash.	expected "proj/", saw "proj"
+8964	Opening an already open folder with another document in front adds a second view.	expected true, saw false
+8970	The listing callback targets only the active document. A background folder misses the refresh.	expected true, saw false
+8986	The initial parent tile is excluded from the file clipboard. Copy does not supply the current folder path.	expected true, saw false
+8997	The background menu has Refresh but no Show Hidden Files item.	expected true, saw false
+9000	On a silent probe the folder stays closed, but its startup offer is retained for a later reply.	expected true, saw false
+9003	The newly created folder view is in front of the edited file.	expected true, saw false
+9012	The picker uses glyphs but the dropdown masks the covered tiles without painting fallback glyphs.	expected true, saw false
+9014	The window capability still plans folder tiles when the global graphics setting is off.	expected true, saw false
+9017	The status bar reads Folder in title case, versus the reference's uppercase FOLDER.	expected true, saw false
+9028	The cell screen still contains the Duplicate row and border underneath the planned pixel menu. Actual terminal occlusion is checked separately.	expected true, saw false
+9067	Tree reveal looks only through loaded rows and sends no request for a missing ancestor.	expected true, saw false
+9070	Moving into a child of an expanded folder does not request that directory in the active grid.	expected true, saw false
+9071	The grid has no in-flight directory visit or pending child selection for a second explorer move.	expected true, saw false
+9072	A listing refresh has no pending explorer child to select and returns focus to the grid.	expected true, saw false
+9075	Toggling down to one leaves a mark and focus on the toggled tile.	expected true, saw false
+9076	Ctrl-click on the parent moves focus even though the parent cannot be marked.	expected true, saw false
+9077	Shift navigation adds to the marked set without shrinking toward an anchor.	expected true, saw false
+9082	Refresh retains a lone mark instead of collapsing it to the active tile.	expected true, saw false
+9087	Copy Relative Path uses the workspace root and leaves absolute paths when the folder is opened outside it.	expected true, saw false
+9088	Open includes the marked directory along with the files.	expected [Open("/w/proj/main.hs"), Open("/w/proj/photo.JPG")], saw [Open("/w/proj/docs"), Open("/w/proj/main.hs"), Open("/w/proj/photo.JPG")]
+9090	Confirm sends the right snapshot but leaves the marks on the listing until it changes.	expected true, saw false
+9096	The single-directory prompt omits recursive wording. The Rust deletion operation only removes empty directories.	expected true, saw false
+9097	The multi-item prompt omits the one-folder warning. Directory deletion is non-recursive.	expected true, saw false
+9098	The multi-item prompt omits the two-folder warning. Directory deletion is non-recursive.	expected true, saw false
+9107	Refreshing a search restarts its walk and drops the marks on recursive hits.	expected true, saw false
+9110	Hiding one of two marked items leaves a lone mark instead of moving focus to the visible file.	expected true, saw false
+9113	Shift+Left adds to the range even when moving back toward the starting point.	expected true, saw false
+9114	Select All leaves a lone mark with the parent still selected in a one-file folder.	expected true, saw false
+9124	After Select All, Enter follows the current parent tile instead of opening the twenty files.	expected [Open("/w/many/f101.txt"), Open("/w/many/f102.txt"), Open("/w/many/f103.txt"), Open("/w/many/f104.txt"), Open("/w/many/f105.txt"), Open("/w/many/f106.txt"), Open("/w/many/f107.txt"), Open("/w/many/f10…, saw [Folder("/w", Push)]
+9125	Enter follows the parent and reports no twenty-file limit when twenty-one files are marked.	expected true, saw false
+9133	Files are removed. Directory deletion is deliberately non-recursive and refuses the non-empty test directory.	expected true, saw false
 9179	While a placeholder is active the status omits the position even when a real entry is selected.	expected true, saw false
 9180	The status hides the position for real entries after the placeholder as well.	expected true, saw false
 9199	Navigation cancels the field. Rust reports Name edit cancelled instead of Not renamed.	expected true, saw false

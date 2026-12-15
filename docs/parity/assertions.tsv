@@ -8937,103 +8937,103 @@ id	source	rust	assertion
 8936	test/QuickLookSpec.hs	-	ql pixels (kitty): closing frees the preview and places the one-row icons again
 8937	test/QuickLookSpec.hs	-	ql pixels (sixel): every grid box is damage when the list comes
 8938	test/QuickLookSpec.hs	-	ql pixels (sixel): over the list the rows go as damage, closing returns the preview's rect
-8939	test/DirViewSpec.hs	-	dirview: parent tile first, folders before files, names case-folded
-8940	test/DirViewSpec.hs	-	dirview: hidden files are listed but not shown until asked for
-8941	test/DirViewSpec.hs	-	dirview: kinds come from the icon classifier
-8942	test/DirViewSpec.hs	-	dirview: no parent tile at the filesystem root
-8943	test/DirViewSpec.hs	-	dirview: a listing for another folder is dropped
-8944	test/DirViewSpec.hs	-	dirview: a refresh keeps the selection on the same file
-8945	test/DirViewSpec.hs	-	dirview: coming up from a folder selects it
-8946	test/DirViewSpec.hs	-	dirview: type-ahead jumps to the next name with that letter (wrapping)
-8947	test/DirViewSpec.hs	-	dirview: zoom is clamped to the steps
-8948	test/DirViewSpec.hs	-	dirview: a huge folder is capped and says so
-8949	test/DirViewSpec.hs	-	grid: tiles share the width evenly and fit whole rows
-8950	test/DirViewSpec.hs	-	grid: the picture box covers the icon size at the cell size
-8951	test/DirViewSpec.hs	-	grid: hit-testing finds the tile whose box holds the cell
-8952	test/DirViewSpec.hs	-	grid: no tile past the last entry or above the grid
-8953	test/DirViewSpec.hs	-	grid: scrolling into view keeps the selection on screen
-8954	test/DirViewSpec.hs	-	grid: an unknown cell size still lays out
-8955	test/DirViewSpec.hs	-	header: crumbs, then the search field, then the zoom buttons
-8956	test/DirViewSpec.hs	-	header: a narrow window drops the zoom buttons and the field
-8957	test/DirViewSpec.hs	-	crumbs: home is ~ and each crumb goes to its folder
-8958	test/DirViewSpec.hs	-	crumbs: from the root outside home
-8959	test/DirViewSpec.hs	-	crumbs: a long path collapses its middle and keeps where you are
-8960	test/DirViewSpec.hs	-	crumbs: the ellipsis goes to the deepest folder it hides
-8961	test/DirViewSpec.hs	-	crumbs: hit-testing by column
-8962	test/DirViewSpec.hs	-	open: the folder view replaces a pristine buffer and asks for the listing
-8963	test/DirViewSpec.hs	-	open: the document is named after the folder
-8964	test/DirViewSpec.hs	-	open: opening the same folder again switches to its view
-8965	test/DirViewSpec.hs	-	enter: a folder tile moves the view there and asks for its listing
-8966	test/DirViewSpec.hs	-	enter: the explorer follows only when it is open
-8967	test/DirViewSpec.hs	-	enter: a file tile opens the file
-8968	test/DirViewSpec.hs	-	backspace: up to the parent, selecting the folder we left
-8969	test/DirViewSpec.hs	-	zipper: the view survives being switched away from and back
-8970	test/DirViewSpec.hs	-	zipper: a listing reaches a folder view that is not active
+8939	test/DirViewSpec.hs	dir_view	dirview: parent tile first, folders before files, names case-folded
+8940	test/DirViewSpec.hs	dir_view	dirview: hidden files are listed but not shown until asked for
+8941	test/DirViewSpec.hs	dir_view	dirview: kinds come from the icon classifier
+8942	test/DirViewSpec.hs	dir_view	dirview: no parent tile at the filesystem root
+8943	test/DirViewSpec.hs	dir_view	dirview: a listing for another folder is dropped
+8944	test/DirViewSpec.hs	dir_view	dirview: a refresh keeps the selection on the same file
+8945	test/DirViewSpec.hs	dir_view	dirview: coming up from a folder selects it
+8946	test/DirViewSpec.hs	dir_view	dirview: type-ahead jumps to the next name with that letter (wrapping)
+8947	test/DirViewSpec.hs	dir_view	dirview: zoom is clamped to the steps
+8948	test/DirViewSpec.hs	dir_view	dirview: a huge folder is capped and says so
+8949	test/DirViewSpec.hs	dir_view	grid: tiles share the width evenly and fit whole rows
+8950	test/DirViewSpec.hs	dir_view	grid: the picture box covers the icon size at the cell size
+8951	test/DirViewSpec.hs	dir_view	grid: hit-testing finds the tile whose box holds the cell
+8952	test/DirViewSpec.hs	dir_view	grid: no tile past the last entry or above the grid
+8953	test/DirViewSpec.hs	dir_view	grid: scrolling into view keeps the selection on screen
+8954	test/DirViewSpec.hs	dir_view	grid: an unknown cell size still lays out
+8955	test/DirViewSpec.hs	dir_view	header: crumbs, then the search field, then the zoom buttons
+8956	test/DirViewSpec.hs	dir_view	header: a narrow window drops the zoom buttons and the field
+8957	test/DirViewSpec.hs	dir_view	crumbs: home is ~ and each crumb goes to its folder
+8958	test/DirViewSpec.hs	dir_view	crumbs: from the root outside home
+8959	test/DirViewSpec.hs	dir_view	crumbs: a long path collapses its middle and keeps where you are
+8960	test/DirViewSpec.hs	dir_view	crumbs: the ellipsis goes to the deepest folder it hides
+8961	test/DirViewSpec.hs	dir_view	crumbs: hit-testing by column
+8962	test/DirViewSpec.hs	dir_view	open: the folder view replaces a pristine buffer and asks for the listing
+8963	test/DirViewSpec.hs	dir_view	open: the document is named after the folder
+8964	test/DirViewSpec.hs	dir_view	open: opening the same folder again switches to its view
+8965	test/DirViewSpec.hs	dir_view	enter: a folder tile moves the view there and asks for its listing
+8966	test/DirViewSpec.hs	dir_view	enter: the explorer follows only when it is open
+8967	test/DirViewSpec.hs	dir_view	enter: a file tile opens the file
+8968	test/DirViewSpec.hs	dir_view	backspace: up to the parent, selecting the folder we left
+8969	test/DirViewSpec.hs	dir_view	zipper: the view survives being switched away from and back
+8970	test/DirViewSpec.hs	dir_view	zipper: a listing reaches a folder view that is not active
 8971	test/DirViewSpec.hs	-	paths: the poll watches every open folder view
-8972	test/DirViewSpec.hs	-	keys: arrows move by one tile, Up/Down by a row
-8973	test/DirViewSpec.hs	-	keys: End and Home
-8974	test/DirViewSpec.hs	-	keys: '.' shows the hidden files
-8975	test/DirViewSpec.hs	-	keys: + and - zoom
-8976	test/DirViewSpec.hs	-	keys: letters jump by name (type-ahead)
-8977	test/DirViewSpec.hs	-	keys: typing never reaches the hidden buffer
-8978	test/DirViewSpec.hs	-	mouse: a single click on a folder tile only selects it
-8979	test/DirViewSpec.hs	-	mouse: a double click on the selected folder tile opens it
-8980	test/DirViewSpec.hs	-	mouse: the wheel scrolls (nothing to scroll in a small folder)
-8981	test/DirViewSpec.hs	-	mouse: a breadcrumb moves the view up, selecting the folder we came from
-8982	test/DirViewSpec.hs	-	cursor: no caret in the grid
-8983	test/DirViewSpec.hs	-	guards: save, undo, paste, line ops are refused (shortcuts too)
-8984	test/DirViewSpec.hs	-	guards: the menus leave out what the view refuses
-8985	test/DirViewSpec.hs	-	guards: View > Folder View only where pixels can be drawn
-8986	test/DirViewSpec.hs	-	guards: Copy copies the selected tile's path
-8987	test/DirViewSpec.hs	-	search: '/' opens the field and starts the walk at the folder
-8988	test/DirViewSpec.hs	-	search: typing ranks the walked files with the Ctrl+P matcher
-8989	test/DirViewSpec.hs	-	search: Enter opens the best hit
-8990	test/DirViewSpec.hs	-	search: files streaming in join the hits
+8972	test/DirViewSpec.hs	dir_view	keys: arrows move by one tile, Up/Down by a row
+8973	test/DirViewSpec.hs	dir_view	keys: End and Home
+8974	test/DirViewSpec.hs	dir_view	keys: '.' shows the hidden files
+8975	test/DirViewSpec.hs	dir_view	keys: + and - zoom
+8976	test/DirViewSpec.hs	dir_view	keys: letters jump by name (type-ahead)
+8977	test/DirViewSpec.hs	dir_view	keys: typing never reaches the hidden buffer
+8978	test/DirViewSpec.hs	dir_view	mouse: a single click on a folder tile only selects it
+8979	test/DirViewSpec.hs	dir_view	mouse: a double click on the selected folder tile opens it
+8980	test/DirViewSpec.hs	dir_view	mouse: the wheel scrolls (nothing to scroll in a small folder)
+8981	test/DirViewSpec.hs	dir_view	mouse: a breadcrumb moves the view up, selecting the folder we came from
+8982	test/DirViewSpec.hs	dir_view	cursor: no caret in the grid
+8983	test/DirViewSpec.hs	dir_view	guards: save, undo, paste, line ops are refused (shortcuts too)
+8984	test/DirViewSpec.hs	dir_view	guards: the menus leave out what the view refuses
+8985	test/DirViewSpec.hs	dir_view	guards: View > Folder View only where pixels can be drawn
+8986	test/DirViewSpec.hs	dir_view	guards: Copy copies the selected tile's path
+8987	test/DirViewSpec.hs	dir_view	search: '/' opens the field and starts the walk at the folder
+8988	test/DirViewSpec.hs	dir_view	search: typing ranks the walked files with the Ctrl+P matcher
+8989	test/DirViewSpec.hs	dir_view	search: Enter opens the best hit
+8990	test/DirViewSpec.hs	dir_view	search: files streaming in join the hits
 8991	test/DirViewSpec.hs	-	search: a stale walk's files are ignored
-8992	test/DirViewSpec.hs	-	search: Esc closes it and the folder shows again
-8993	test/DirViewSpec.hs	-	search: Ctrl+F opens the same field
-8994	test/DirViewSpec.hs	-	ctx: a right-click on a tile offers the explorer's file entries
-8995	test/DirViewSpec.hs	-	ctx: Rename edits the tile's name in place, the stem selected
-8996	test/DirViewSpec.hs	-	ctx: Delete confirms and deletes the tile's file (not the explorer's)
-8997	test/DirViewSpec.hs	-	ctx: a right-click on the empty grid offers the folder's own menu
-8998	test/DirViewSpec.hs	-	ctx: New File in the folder's menu names it in place and creates it on Enter
-8999	test/DirViewSpec.hs	-	fence: a pixel terminal gets the folder view of the startup folder
-9000	test/DirViewSpec.hs	-	fence: a terminal without pixels just drops the request
-9001	test/DirViewSpec.hs	-	fence: --gui DIR opens the folder view
-9002	test/DirViewSpec.hs	-	fence: folder-view = off keeps it closed
-9003	test/DirViewSpec.hs	-	fence: with files open the folder view is added first, the file stays in front
-9004	test/DirViewSpec.hs	-	render: the header shows the crumbs and the search field
-9005	test/DirViewSpec.hs	-	render: with folder-font = terminal the labels are cell text
-9006	test/DirViewSpec.hs	-	render: with folder-font = fine the labels are pictures, not cell text
-9007	test/DirViewSpec.hs	-	render: F10 alone (menu bar focused, no dropdown) leaves all tiles as pixels
-9008	test/DirViewSpec.hs	-	render: under a menu dropdown covered tiles fall back while uncovered stay pixel labels
-9009	test/DirViewSpec.hs	-	render: under a picker all labels go back to cell text
-9010	test/DirViewSpec.hs	-	render: the counts line
-9011	test/DirViewSpec.hs	-	render: picture boxes are blank cells while pixels cover them
-9012	test/DirViewSpec.hs	-	render: under a menu dropdown covered tiles fall back to glyphs; picker falls back whole grid
-9013	test/DirViewSpec.hs	-	render: a sixel terminal with no cell size shows glyphs (it could not place pixels)
-9014	test/DirViewSpec.hs	-	gui: graphics mode uses the folder overlay and Fine labels, cells remain available
-9015	test/DirViewSpec.hs	-	gui: Ctrl+F still searches in the graphical folder view
+8992	test/DirViewSpec.hs	dir_view	search: Esc closes it and the folder shows again
+8993	test/DirViewSpec.hs	dir_view	search: Ctrl+F opens the same field
+8994	test/DirViewSpec.hs	dir_view	ctx: a right-click on a tile offers the explorer's file entries
+8995	test/DirViewSpec.hs	dir_view	ctx: Rename edits the tile's name in place, the stem selected
+8996	test/DirViewSpec.hs	dir_view	ctx: Delete confirms and deletes the tile's file (not the explorer's)
+8997	test/DirViewSpec.hs	dir_view	ctx: a right-click on the empty grid offers the folder's own menu
+8998	test/DirViewSpec.hs	dir_view	ctx: New File in the folder's menu names it in place and creates it on Enter
+8999	test/DirViewSpec.hs	dir_view	fence: a pixel terminal gets the folder view of the startup folder
+9000	test/DirViewSpec.hs	dir_view	fence: a terminal without pixels just drops the request
+9001	test/DirViewSpec.hs	dir_view	fence: --gui DIR opens the folder view
+9002	test/DirViewSpec.hs	dir_view	fence: folder-view = off keeps it closed
+9003	test/DirViewSpec.hs	dir_view	fence: with files open the folder view is added first, the file stays in front
+9004	test/DirViewSpec.hs	dir_view	render: the header shows the crumbs and the search field
+9005	test/DirViewSpec.hs	dir_view	render: with folder-font = terminal the labels are cell text
+9006	test/DirViewSpec.hs	dir_view	render: with folder-font = fine the labels are pictures, not cell text
+9007	test/DirViewSpec.hs	dir_view	render: F10 alone (menu bar focused, no dropdown) leaves all tiles as pixels
+9008	test/DirViewSpec.hs	dir_view	render: under a menu dropdown covered tiles fall back while uncovered stay pixel labels
+9009	test/DirViewSpec.hs	dir_view	render: under a picker all labels go back to cell text
+9010	test/DirViewSpec.hs	dir_view	render: the counts line
+9011	test/DirViewSpec.hs	dir_view	render: picture boxes are blank cells while pixels cover them
+9012	test/DirViewSpec.hs	dir_view	render: under a menu dropdown covered tiles fall back to glyphs; picker falls back whole grid
+9013	test/DirViewSpec.hs	dir_view	render: a sixel terminal with no cell size shows glyphs (it could not place pixels)
+9014	test/DirViewSpec.hs	dir_view	gui: graphics mode uses the folder overlay and Fine labels, cells remain available
+9015	test/DirViewSpec.hs	dir_view	gui: Ctrl+F still searches in the graphical folder view
 9016	test/DirViewSpec.hs	-	labels: a folder's name is measured in the Bold face it is set in
-9017	test/DirViewSpec.hs	-	status: the folder view shows the tile and FOLDER, not Ln/Col
-9018	test/DirViewSpec.hs	-	status: a file tile shows its kind and position
-9019	test/DirViewSpec.hs	-	label: breaks after a hyphen, not mid-word
-9020	test/DirViewSpec.hs	-	label: breaks before the extension's dot
-9021	test/DirViewSpec.hs	-	label: no boundary in the second half falls back to cells
-9022	test/DirViewSpec.hs	-	label: a name that fits is one row
+9017	test/DirViewSpec.hs	dir_view	status: the folder view shows the tile and FOLDER, not Ln/Col
+9018	test/DirViewSpec.hs	dir_view	status: a file tile shows its kind and position
+9019	test/DirViewSpec.hs	dir_view	label: breaks after a hyphen, not mid-word
+9020	test/DirViewSpec.hs	dir_view	label: breaks before the extension's dot
+9021	test/DirViewSpec.hs	dir_view	label: no boundary in the second half falls back to cells
+9022	test/DirViewSpec.hs	dir_view	label: a name that fits is one row
 9023	test/DirViewSpec.hs	-	pad: centred in a transparent box
 9024	test/DirViewSpec.hs	-	pad: a picture already the box's size is returned as is
 9025	test/DirViewSpec.hs	-	pad: a larger picture is cropped to the box
-9026	test/DirViewSpec.hs	-	ctx-gfx: inactive with no context menu open
-9027	test/DirViewSpec.hs	-	ctx-gfx: pixel terminal keeps dirOverlayActive on while context menu is open
-9028	test/DirViewSpec.hs	-	ctx-gfx: tile boxes stay blank and cell menu is suppressed under graphical menu
-9029	test/DirViewSpec.hs	-	ctx-gfx: non-pixel terminal turns overlay off and draws cell context menu
-9030	test/DirViewSpec.hs	-	ctx-gfx: folder-font = terminal falls back to cell context menu with partial occlusion
-9031	test/DirViewSpec.hs	-	ctx-gfx: sixel with cell size keeps overlay on; without cell size turns off
+9026	test/DirViewSpec.hs	dir_view	ctx-gfx: inactive with no context menu open
+9027	test/DirViewSpec.hs	dir_view	ctx-gfx: pixel terminal keeps dirOverlayActive on while context menu is open
+9028	test/DirViewSpec.hs	dir_view	ctx-gfx: tile boxes stay blank and cell menu is suppressed under graphical menu
+9029	test/DirViewSpec.hs	dir_view	ctx-gfx: non-pixel terminal turns overlay off and draws cell context menu
+9030	test/DirViewSpec.hs	dir_view	ctx-gfx: folder-font = terminal falls back to cell context menu with partial occlusion
+9031	test/DirViewSpec.hs	dir_view	ctx-gfx: sixel with cell size keeps overlay on; without cell size turns off
 9032	test/DirViewSpec.hs	-	ctx-gfx: huge cell size falls back to cell menu with partial occlusion
 9033	test/DirViewSpec.hs	-	ctx-gfx: overflow-sized cell px falls back cleanly without wrapping
-9034	test/DirViewSpec.hs	-	ctx-gfx: explorer context menu next to folder view is cell-mode and keeps dirOverlayActive on
-9035	test/DirViewSpec.hs	-	ctx-gfx: terminal panel context menu after folder menu is cell-mode and keeps dirOverlayActive on
+9034	test/DirViewSpec.hs	dir_view	ctx-gfx: explorer context menu next to folder view is cell-mode and keeps dirOverlayActive on
+9035	test/DirViewSpec.hs	dir_view	ctx-gfx: terminal panel context menu after folder menu is cell-mode and keeps dirOverlayActive on
 9036	test/DirViewSpec.hs	-	ctx-gfx: termRGB uses OSC 4 palette and falls back per index
 9037	test/DirViewSpec.hs	-	ctx-gfx: ctxMenuSpec selection background follows OSC 4 ANSI blue
 9038	test/DirViewSpec.hs	-	ctx-gfx: rectChanged distinguishes untouched and repainted rects
@@ -9059,61 +9059,61 @@ id	source	rust	assertion
 9058	test/DirViewSpec.hs	-	occlusion: kitty Esc re-places covered tiles without re-uploading
 9059	test/DirViewSpec.hs	-	occlusion: sixel removes only covered tiles and returns damage for them
 9060	test/DirViewSpec.hs	-	occlusion: sixel Esc re-sends the uncovered tiles
-9061	test/DirViewSpec.hs	-	occlusion: menu-bar dropdown partially occludes only overlapping tiles
-9062	test/DirViewSpec.hs	-	occlusion: closing menu-bar dropdown restores occluded placements
-9063	test/DirViewSpec.hs	-	sync: folder-view single click selects entry in explorer without stealing focus
-9064	test/DirViewSpec.hs	-	sync: folder-view arrow selection selects entry in explorer without ping-pong
-9065	test/DirViewSpec.hs	-	sync: folder-view type-ahead selects entry in explorer
-9066	test/DirViewSpec.hs	-	sync: folder-view End selects last entry in explorer
-9067	test/DirViewSpec.hs	-	sync: search result selection emits EffExplorerReveal for unloaded ancestor
-9068	test/DirViewSpec.hs	-	sync: explorer arrow within same folder selects tile in folder view with zero listing effects
-9069	test/DirViewSpec.hs	-	sync: explorer folder row selects folder tile in parent without entering it
-9070	test/DirViewSpec.hs	-	sync: explorer entry in another folder triggers async listing with dvKeep and reveal=False
-9071	test/DirViewSpec.hs	-	sync: rapid explorer move in already-loading folder updates dvKeep without extra listing
-9072	test/DirViewSpec.hs	-	sync: listing arrival selects latest target from dvKeep
-9073	test/DirViewSpec.hs	-	sync: explorer does not drive a non-active folder view
-9074	test/DirViewSpec.hs	-	multiselect: Ctrl+click toggles marks and seeds from prior selection
-9075	test/DirViewSpec.hs	-	multiselect: Ctrl+click toggling down to 1 collapses marks and focuses remaining tile
-9076	test/DirViewSpec.hs	-	multiselect: Ctrl+click on '..' while marks exist is a no-op
-9077	test/DirViewSpec.hs	-	multiselect: Shift+arrows extend and shrink contiguous range
-9078	test/DirViewSpec.hs	-	multiselect: Shift+click selects range from anchor
-9079	test/DirViewSpec.hs	-	multiselect: Ctrl+A (key and MASelectAll) selects all except '..' and never touches hidden buffer
-9080	test/DirViewSpec.hs	-	multiselect: Esc clears marks first before closing search
-9081	test/DirViewSpec.hs	-	multiselect: plain click resets marks and selects clicked tile
-9082	test/DirViewSpec.hs	-	multiselect: marks survive re-list when >= 2 remain and collapse when 1 remains
-9083	test/DirViewSpec.hs	-	multiselect: status bar shows 'N selected' when N > 1 and normal status otherwise
-9084	test/DirViewSpec.hs	-	multiselect: right-click on marked tile keeps set; unmarked replaces it
-9085	test/DirViewSpec.hs	-	multiselect: multi ctx menu has Open/Delete/Copy Path/Copy Relative Path and hides Rename/Duplicate
-9086	test/DirViewSpec.hs	-	multiselect: Copy Path emits newline-separated paths
-9087	test/DirViewSpec.hs	-	multiselect: Copy Relative Path emits newline-separated relative paths
-9088	test/DirViewSpec.hs	-	multiselect: Open emits EffOpenMany for marked files and skips marked folders
-9089	test/DirViewSpec.hs	-	multiselect: Delete opens one confirmation dialog stating count and names
-9090	test/DirViewSpec.hs	-	multiselect: confirming Delete clears marks and emits EffDeletePaths for all marked paths
-9091	test/DirViewSpec.hs	-	delete snapshot: marks change between prompt and confirm -> only snapshot deleted
-9092	test/DirViewSpec.hs	-	delete snapshot: marks vanish -> unlisted dvSel is never deleted, snapshot used
-9093	test/DirViewSpec.hs	-	delete snapshot: cancelling dialog clears edDeleteTargets
-9094	test/DirViewSpec.hs	-	delete snapshot: single delete in folder view uses snapshot
-9095	test/DirViewSpec.hs	-	delete snapshot: single delete in explorer uses snapshot
-9096	test/DirViewSpec.hs	-	delete wording: single folder says 'and everything in it'
-9097	test/DirViewSpec.hs	-	delete wording: multi with 1 folder says 'including 1 folder and everything in it'
-9098	test/DirViewSpec.hs	-	delete wording: multi with 2 folders says 'including 2 folders and everything in them'
-9099	test/DirViewSpec.hs	-	delete wording: multi with 0 folders has no folder recursion clause
+9061	test/DirViewSpec.hs	dir_view	occlusion: menu-bar dropdown partially occludes only overlapping tiles
+9062	test/DirViewSpec.hs	dir_view	occlusion: closing menu-bar dropdown restores occluded placements
+9063	test/DirViewSpec.hs	dir_view	sync: folder-view single click selects entry in explorer without stealing focus
+9064	test/DirViewSpec.hs	dir_view	sync: folder-view arrow selection selects entry in explorer without ping-pong
+9065	test/DirViewSpec.hs	dir_view	sync: folder-view type-ahead selects entry in explorer
+9066	test/DirViewSpec.hs	dir_view	sync: folder-view End selects last entry in explorer
+9067	test/DirViewSpec.hs	dir_view	sync: search result selection emits EffExplorerReveal for unloaded ancestor
+9068	test/DirViewSpec.hs	dir_view	sync: explorer arrow within same folder selects tile in folder view with zero listing effects
+9069	test/DirViewSpec.hs	dir_view	sync: explorer folder row selects folder tile in parent without entering it
+9070	test/DirViewSpec.hs	dir_view	sync: explorer entry in another folder triggers async listing with dvKeep and reveal=False
+9071	test/DirViewSpec.hs	dir_view	sync: rapid explorer move in already-loading folder updates dvKeep without extra listing
+9072	test/DirViewSpec.hs	dir_view	sync: listing arrival selects latest target from dvKeep
+9073	test/DirViewSpec.hs	dir_view	sync: explorer does not drive a non-active folder view
+9074	test/DirViewSpec.hs	dir_view	multiselect: Ctrl+click toggles marks and seeds from prior selection
+9075	test/DirViewSpec.hs	dir_view	multiselect: Ctrl+click toggling down to 1 collapses marks and focuses remaining tile
+9076	test/DirViewSpec.hs	dir_view	multiselect: Ctrl+click on '..' while marks exist is a no-op
+9077	test/DirViewSpec.hs	dir_view	multiselect: Shift+arrows extend and shrink contiguous range
+9078	test/DirViewSpec.hs	dir_view	multiselect: Shift+click selects range from anchor
+9079	test/DirViewSpec.hs	dir_view	multiselect: Ctrl+A (key and MASelectAll) selects all except '..' and never touches hidden buffer
+9080	test/DirViewSpec.hs	dir_view	multiselect: Esc clears marks first before closing search
+9081	test/DirViewSpec.hs	dir_view	multiselect: plain click resets marks and selects clicked tile
+9082	test/DirViewSpec.hs	dir_view	multiselect: marks survive re-list when >= 2 remain and collapse when 1 remains
+9083	test/DirViewSpec.hs	dir_view	multiselect: status bar shows 'N selected' when N > 1 and normal status otherwise
+9084	test/DirViewSpec.hs	dir_view	multiselect: right-click on marked tile keeps set; unmarked replaces it
+9085	test/DirViewSpec.hs	dir_view	multiselect: multi ctx menu has Open/Delete/Copy Path/Copy Relative Path and hides Rename/Duplicate
+9086	test/DirViewSpec.hs	dir_view	multiselect: Copy Path emits newline-separated paths
+9087	test/DirViewSpec.hs	dir_view	multiselect: Copy Relative Path emits newline-separated relative paths
+9088	test/DirViewSpec.hs	dir_view	multiselect: Open emits EffOpenMany for marked files and skips marked folders
+9089	test/DirViewSpec.hs	dir_view	multiselect: Delete opens one confirmation dialog stating count and names
+9090	test/DirViewSpec.hs	dir_view	multiselect: confirming Delete clears marks and emits EffDeletePaths for all marked paths
+9091	test/DirViewSpec.hs	dir_view	delete snapshot: marks change between prompt and confirm -> only snapshot deleted
+9092	test/DirViewSpec.hs	dir_view	delete snapshot: marks vanish -> unlisted dvSel is never deleted, snapshot used
+9093	test/DirViewSpec.hs	dir_view	delete snapshot: cancelling dialog clears edDeleteTargets
+9094	test/DirViewSpec.hs	dir_view	delete snapshot: single delete in folder view uses snapshot
+9095	test/DirViewSpec.hs	dir_view	delete snapshot: single delete in explorer uses snapshot
+9096	test/DirViewSpec.hs	dir_view	delete wording: single folder says 'and everything in it'
+9097	test/DirViewSpec.hs	dir_view	delete wording: multi with 1 folder says 'including 1 folder and everything in it'
+9098	test/DirViewSpec.hs	dir_view	delete wording: multi with 2 folders says 'including 2 folders and everything in them'
+9099	test/DirViewSpec.hs	dir_view	delete wording: multi with 0 folders has no folder recursion clause
 9100	test/DirViewSpec.hs	-	delete search prune: removes deleted file and files under deleted dir, keeps sibling prefix
 9101	test/DirViewSpec.hs	-	delete report: single ok
 9102	test/DirViewSpec.hs	-	delete report: multi ok
 9103	test/DirViewSpec.hs	-	delete report: partial failure reports N of M and failing name/reason
 9104	test/DirViewSpec.hs	-	delete report: missing snapshot path is reported as no longer exists
-9105	test/DirViewSpec.hs	-	folder search follows the selected hit when better matches arrive
+9105	test/DirViewSpec.hs	dir_view	folder search follows the selected hit when better matches arrive
 9106	test/DirViewSpec.hs	-	interrupted search restarts once with the same query
-9107	test/DirViewSpec.hs	-	marks invariant: dirLoaded in search mode keeps subdirectory search marks
-9108	test/DirViewSpec.hs	-	marks invariant: search batch pushing marked hits past 256 drops invisible marks
-9109	test/DirViewSpec.hs	-	marks invariant: toggling hidden files off drops hidden mark and keeps visible marks
-9110	test/DirViewSpec.hs	-	marks invariant: hiding collapses 1 hidden + 1 visible mark onto the visible tile
-9111	test/DirViewSpec.hs	-	marks invariant: opening search clears marks
-9112	test/DirViewSpec.hs	-	marks invariant: navigating to another folder clears marks
-9113	test/DirViewSpec.hs	-	marks invariant: Shift+arrow shrinking to 1 collapses marks and resets anchor
-9114	test/DirViewSpec.hs	-	marks invariant: Ctrl+A on 1-item folder collapses marks and focuses that item
-9115	test/DirViewSpec.hs	-	marks invariant: F2 Rename refused with >= 2 marked
+9107	test/DirViewSpec.hs	dir_view	marks invariant: dirLoaded in search mode keeps subdirectory search marks
+9108	test/DirViewSpec.hs	dir_view	marks invariant: search batch pushing marked hits past 256 drops invisible marks
+9109	test/DirViewSpec.hs	dir_view	marks invariant: toggling hidden files off drops hidden mark and keeps visible marks
+9110	test/DirViewSpec.hs	dir_view	marks invariant: hiding collapses 1 hidden + 1 visible mark onto the visible tile
+9111	test/DirViewSpec.hs	dir_view	marks invariant: opening search clears marks
+9112	test/DirViewSpec.hs	dir_view	marks invariant: navigating to another folder clears marks
+9113	test/DirViewSpec.hs	dir_view	marks invariant: Shift+arrow shrinking to 1 collapses marks and resets anchor
+9114	test/DirViewSpec.hs	dir_view	marks invariant: Ctrl+A on 1-item folder collapses marks and focuses that item
+9115	test/DirViewSpec.hs	dir_view	marks invariant: F2 Rename refused with >= 2 marked
 9116	test/DirViewSpec.hs	-	listing gen: latest generation accepted, older stale generation dropped
 9117	test/DirViewSpec.hs	-	listing gen: sync refresh invalidates older in-flight generation
 9118	test/DirViewSpec.hs	-	listing reveal: reveals when explorer selection unchanged and dir active
@@ -9122,16 +9122,16 @@ id	source	rust	assertion
 9121	test/DirViewSpec.hs	-	listing reveal: skips reveal when folder view moved to another folder
 9122	test/DirViewSpec.hs	-	listing reload-on-switch: switching to unloaded folder view emits EffDirViewList
 9123	test/DirViewSpec.hs	-	listing reload-on-switch: switching to already-loaded folder view emits nothing
-9124	test/DirViewSpec.hs	-	multi-open: 20 files emits EffOpenMany with all 20 paths
-9125	test/DirViewSpec.hs	-	multi-open: > 20 files refused with count and limit in status, no effects
-9126	test/DirViewSpec.hs	-	multi-open: Esc while loading emits EffCancelOpenQueue
+9124	test/DirViewSpec.hs	dir_view	multi-open: 20 files emits EffOpenMany with all 20 paths
+9125	test/DirViewSpec.hs	dir_view	multi-open: > 20 files refused with count and limit in status, no effects
+9126	test/DirViewSpec.hs	dir_view	multi-open: Esc while loading emits EffCancelOpenQueue
 9127	test/DirViewSpec.hs	-	path helpers: isUnderDir checks strict containment without sibling false positives
 9128	test/DirViewSpec.hs	-	path helpers: ancestorDirs lists strict ancestors shallowest first
-9129	test/DirViewSpec.hs	-	delete symlink: symlink to dir is unlinked without touching target dir or contents
-9130	test/DirViewSpec.hs	-	delete symlink: symlink to file is unlinked without touching target file
-9131	test/DirViewSpec.hs	-	delete symlink: broken symlink is unlinked cleanly
-9132	test/DirViewSpec.hs	-	delete missing: nonexistent path returns DelMissing
-9133	test/DirViewSpec.hs	-	delete regular: regular file and real directory are removed
+9129	test/DirViewSpec.hs	dir_view	delete symlink: symlink to dir is unlinked without touching target dir or contents
+9130	test/DirViewSpec.hs	dir_view	delete symlink: symlink to file is unlinked without touching target file
+9131	test/DirViewSpec.hs	dir_view	delete symlink: broken symlink is unlinked cleanly
+9132	test/DirViewSpec.hs	dir_view	delete missing: nonexistent path returns DelMissing
+9133	test/DirViewSpec.hs	dir_view	delete regular: regular file and real directory are removed
 9134	test/FolderPolishSpec.hs	naming	inline field: the stem of report.final.txt is selected
 9135	test/FolderPolishSpec.hs	naming	inline field: typing replaces the selection
 9136	test/FolderPolishSpec.hs	naming	inline field: End drops the selection, caret at the end
