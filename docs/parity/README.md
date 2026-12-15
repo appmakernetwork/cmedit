@@ -356,12 +356,13 @@ the reference-dependent commands. Linux is the tested host.
 | Command | Evidence |
 | --- | --- |
 | `make lint windows-check test-full` | Formatting, Clippy with warnings denied, Windows cross-target type check, then 389 Rust tests in each of debug and release. The three reference-dependent tests run separately under their parity targets. |
-| `make pty` | 59 editor tests using a real pseudo-terminal. Includes signals, terminal restoration, screen reconstruction, mouse, clipboard stubs, config, recovery, concurrent instances, undo, workspace changes, mixed text/CSV session restart and a giant wrapped line. |
+| `make pty` | 62 editor tests using a real pseudo-terminal. Includes signals, terminal restoration, screen reconstruction, mouse, clipboard stubs, config, recovery, concurrent instances, undo, workspace changes, mixed text/CSV session restart and a giant wrapped line. |
 | `make formats images` | Seventeen file and conversion workflows, plus 86 lossless raster, 88 JPEG and 330 WebP comparisons with Pillow and 28 rejected truncated inputs. |
 | `make png-parity` | 356 synthetic PNGs from the original stress generator, compared with Haskell and on a single core. |
 | `make pty-jpeg jpeg-parity` | Six original large-photo scenarios, three additional PTY tests, 705 pixel checks from the upstream generator and 68 additional checks covering independent strips and turns. Run these targets serially as they share a photo fixture. |
 | `make jxl-parity jxl-large image-fuzz` | [JPEG XL fixtures and mutation tests](images.md) with an independent decoder and the reference editor. |
 | `make parity` | Builds [the Haskell driver](../../tools/Oracle.hs) against the reference sources, then replays identical raw key sessions through the two input decoders and pure editors. |
+| `python3 -B tools/input_parity.py` | 9,959 physical input events, including modified keys, extended keypads, every SGR button byte, focus, paste and terminal replies. Rust also decodes each packet one byte at a time. The check compares the event type for terminal replies, leaving the payload to the capability tests. |
 | `python3 tools/parity.py 5000` | 800,143 state comparisons across 5,008 sessions, using seed `0xc0ed17`. Checks buffer text, cursor, selection, modified and overwrite flags, both history depths, internal clipboard and preferred display column. |
 | `python3 tools/parity.py 1000 --clipboard` | 160,183 state comparisons in 1,012 sessions with extra whole-line and selection cut, copy, undo and redo cases. IO effects are excluded. The PTY tests exercise the system helpers. |
 | `python3 -B tools/viewport_parity.py 4000` | 194,170 comparisons across 4,005 sessions. Varies viewport size, tab stops, indentation, wrapping, gutters, scrollbars and comment syntax. Checks the top line, horizontal offset and viewport dimensions as well as the ordinary editing state. |
@@ -377,7 +378,7 @@ the reference-dependent commands. Linux is the tested host.
 | `make pty-terminal` | 19 panel, shell and editor-client cases and five nested graphics, cursor and mouse scenarios. The teardown check follows only the PID it started. |
 | `make check-artwork` | Original SVG and PNG bytes, embedded fonts, 433 filename results and 231 premultiplied RGBA comparisons across square and rectangular boxes. The badge check uses full SVG bounds as explained in the [asset notes](../../assets/README.md). |
 | `make terminal-artwork` | Live Kitty and Ghostty in private X11 sessions. Checks shared folder icons, both axes of scrolling in text and tables, grid changes and resize, tool palette visibility, popup stacking and real mouse report encoding. |
-| `make pty-folders` and `make pty-transfer` | 57 original folder scenarios, two recursive folder searches and ten transfer scenarios with isolated file trees and the original Kitty protocol peer. Transfer fixtures use the work volume because a RAM-backed temporary directory can finish the 4 GiB copy before the simulated cancellation. A separate Rust test cancels immediately after the last chunk. |
+| `make pty-folders` and `make pty-transfer` | 57 original folder scenarios, two recursive folder searches, two header zoom and layout tests and ten transfer scenarios with isolated file trees and the original Kitty protocol peer. Transfer fixtures use the work volume because a RAM-backed temporary directory can finish the 4 GiB copy before the simulated cancellation. A separate Rust test cancels immediately after the last chunk. |
 | `make pty-picture` | All 32 standard upstream image editor scenarios and a pixel comparison between live Clone and export. This adapter removes desktop display variables to protect the host clipboard. `make picture-memory` runs both optional large-image measurements on both executables. |
 | `make pty-transport` | Eight original transport scenarios plus [exact RGBA comparisons](#terminal-images-and-graphics-transport) for images and overlays. |
 | `make pty-strips` | Ten original text overlay scenarios, two original continuous PDF mode tests and one grid-to-text round trip covering graphical bars, placement ownership and mouse coordinate changes. |
@@ -398,11 +399,20 @@ The [PTY check](../../tools/pty_test.py) also drives Unicode cursor and
 mouse positioning through a file save, a positive REP response,
 a regional scroll in both directions and a URL click against an isolated
 opener. This checks the actual output stream on a Linux pseudo-terminal.
+One test splits legacy and SGR mouse reports across 80 ms delays and
+interrupts them with fresh reports. It checks the raw terminal flags,
+the saved file after a deliberate click and edit, and restoration of
+echo on exit. The input driver uses a separate deadline for partial
+packets so short polling intervals cannot expire a key early.
+Other cases exercise a pixel report preceding a mode acknowledgement,
+two clicks at different pixels in the same cell and an old X10 packet
+arriving while the editor expects pixels. They also check focus return
+in a silent terminal and one that acknowledges graphical mouse modes.
 
 The folder, transfer, terminal, text overlay and upstream test launchers
 remove inherited desktop display variables. A disposable HOME alone
 allows concurrent tests to exchange paths through X11. The path-field
-scenario caught this during parallel verification. All 59 folder
+scenario caught this during parallel verification. All 61 folder
 scenarios passed after isolation, including Ctrl+C and Ctrl+V in that
 field. Clipboard-specific tests use stub helpers or private displays.
 

@@ -498,7 +498,7 @@ pub fn run_display(
     if !display.resize(&mut e) {
         e.ensure_visible();
     }
-    let mut decoder = Decoder::default();
+    let mut reader = display::Reader::default();
     let mut data = [0u8; 32768];
     let mut repaint = true;
     let mut last_turn: Option<std::time::Instant> = None;
@@ -555,15 +555,11 @@ pub fn run_display(
             repaint = true;
             continue;
         }
-        let mut timeout = if decoder.waiting() && jobs.transfer.busy() {
-            if decoder.transfer_prefix() { 3000 } else { 250 }
-        } else if jobs.transfer.fast()
+        let mut timeout = if jobs.transfer.fast()
             || e.loading.is_some()
             || jobs.shells.pending() && e.saving.is_none()
         {
             1
-        } else if decoder.waiting() {
-            25
         } else if jobs.walk.running()
             || jobs.definitions.running()
             || jobs.file.running()
@@ -589,17 +585,19 @@ pub fn run_display(
         } else {
             100
         };
-        // A short frame wait must never expire a partial escape sequence.
-        let wait = animation.wait(&e);
-        if !decoder.waiting() {
-            timeout = timeout.min(wait);
-        }
+        timeout = timeout.min(animation.wait(&e));
         // Keep batches finite even with a writer continuously feeding input.
         for _ in 0..16 {
             if jobs.transfer.backpressure() {
                 break;
             }
-            let events = match display.read(&mut decoder, &mut data, timeout, &jobs.shells)? {
+            let events = match display.read(
+                &mut reader,
+                &mut data,
+                timeout,
+                &jobs.shells,
+                jobs.transfer.busy(),
+            )? {
                 Batch::Idle => break,
                 Batch::End => break 'driver,
                 Batch::Refresh => {
@@ -623,7 +621,7 @@ pub fn run_display(
                     jobs.transfer.reply(s);
                     continue;
                 }
-                if let Key::Mouse(m) = &key
+                if let Key::Mouse(m) | Key::CellMouse(m) = &key
                     && matches!(
                         m.button,
                         crate::input::Button::WheelUp | crate::input::Button::WheelDown
@@ -640,25 +638,27 @@ pub fn run_display(
                     }
                     last_turn = Some(std::time::Instant::now());
                 }
-                if let Key::Mouse(m) = &mut key
+                let cell = e.pixel_to_cell(&key);
+                if let Key::Mouse(m) | Key::CellMouse(m) = &mut key
                     && m.pressed
                     && !m.drag
                     && m.button == crate::input::Button::Left
                 {
+                    let spot = cell.unwrap_or((m.x, m.y));
                     let now = std::time::Instant::now();
                     if let Some((x, y, then, n)) = last_click
-                        && (x, y) == (m.x, m.y)
+                        && (x, y) == spot
                         && now.duration_since(then).as_millis() <= 400
                     {
                         m.clicks = n % 3 + 1;
                     }
-                    last_click = Some((m.x, m.y, now, m.clicks));
+                    last_click = Some((spot.0, spot.1, now, m.clicks));
                 }
                 if key == Key::Focus(true) {
                     if !native {
                         output.write_all(b"\x1b]11;?\x1b\\\x1b[16t")?;
                     }
-                    display.invalidate();
+                    display.refocus();
                     polling.focus();
                 }
                 let effects = e.update(key);

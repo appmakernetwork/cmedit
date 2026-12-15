@@ -336,6 +336,13 @@ impl Editor {
     }
 
     fn dispatch(&mut self, mut key: Key, shortcuts: bool) -> Vec<Effect> {
+        if matches!(key, Key::Unknown) {
+            return Vec::new();
+        }
+        let cell = self.pixel_to_cell(&key);
+        if let Key::CellMouse(m) = key {
+            key = Key::Mouse(m)
+        }
         if matches!(
             self.drag,
             mouse::Drag::Folder { .. } | mouse::Drag::Scroll(_)
@@ -358,17 +365,9 @@ impl Editor {
             self.hover_url = None
         }
         self.raw_pixel = None;
-        if let Key::Mouse(m) = &mut key
-            // A report outside the grid cannot be in cells. Some terminals
-            // switch to pixels before acknowledging the DECRQM fence.
-            && (self.caps.reports_pixels()
-                || (self.caps.pixel_mode == Some(false) && (m.x >= self.cols || m.y >= self.rows)
-                    && self.terminal_pixels()))
-            && let Some((cw, ch)) = self.caps.cell_size()
-        {
+        if let (Key::Mouse(m), Some(cell)) = (&mut key, cell) {
             self.raw_pixel = Some((m.x, m.y));
-            m.x /= cw;
-            m.y /= ch;
+            (m.x, m.y) = cell;
         }
         if let Key::Mouse(m) = key {
             self.terminal.pointer = Some((m.x, m.y));
@@ -408,7 +407,7 @@ impl Editor {
             }
             return self.child_focus(on);
         }
-        if matches!(key, Key::Reply(_) | Key::Unknown) {
+        if matches!(key, Key::Reply(_)) {
             return vec![];
         }
         if (self.picture_busy || self.loading.is_some())

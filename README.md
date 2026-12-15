@@ -402,8 +402,13 @@ windows up to 512 columns, 240 rows and 8,388,608 pixels, with cells
 apply. The child terminal keeps its own character grid.
 
 On leaving pixel mouse mode the editor restores SGR cell reporting
-before checking the new mode. This keeps mouse activity out of the
-document after editing an image or opening a menu.
+before checking the new mode. A bare Esc waits 25 ms under normal
+conditions. Once a mouse report has started, its bytes can arrive
+up to a second apart, even during a redraw or file load. Interrupted
+or oversized reports are discarded without typing their coordinates.
+The editor reasserts mouse and bracketed paste reporting on focus return.
+In graphical mode, two clicks in the same cell count as a double-click
+even when the pointer moves a few pixels.
 
 **View → Prose View** or `--prose` enables proportional text with measured
 line wrapping. In Markdown, move the cursor onto a line to see and edit

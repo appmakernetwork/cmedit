@@ -48,6 +48,36 @@ parse bytes = do
       chunk = atomicModifyIORef' ref (\b -> (BS.empty,b))
   nextKey (ByteSource pop (const pop) chunk (\s -> modifyIORef' ref (s <>)))
 
+-- Expose the parsed event before focus, menu or editor guards see it.
+-- Keep a shared wire representation for the two implementations.
+inputEvent :: Key -> String
+inputEvent k = case k of
+  KChar c -> ch "Char" c
+  KCtrlChar c -> ch "Ctrl" c
+  KCtrlShiftChar c -> ch "CtrlShift" c
+  KAltChar c -> ch "Alt" c
+  KFn n m -> nav ("F" ++ show n) m
+  KArrow d m -> nav (drop 1 (show d)) m
+  KHome m -> nav "Home" m
+  KEnd m -> nav "End" m
+  KPageUp m -> nav "PageUp" m
+  KPageDown m -> nav "PageDown" m
+  KInsert m -> nav "Insert" m
+  KDelete m -> nav "Delete" m
+  KFocus b -> "Focus " ++ flag b
+  KMouse e -> unwords ["Mouse", drop 2 (show (meButton e)), show (meCol e), show (meRow e),
+                       flag (mePressed e), flag (meDrag e), flags (meMods e)]
+  KPaste t -> unwords ("Paste" : map (show . ord) (T.unpack t))
+  KReply _ -> "Reply"
+  KUnknown [] -> error "unexpected EOF"
+  KUnknown _ -> "Unknown"
+  _ -> drop 1 (show k)
+  where
+    ch kind c = kind ++ " " ++ show (ord c)
+    nav kind m = kind ++ " " ++ flags m
+    flag = show . fromEnum
+    flags m = concatMap flag [modShift m, modAlt m, modCtrl m]
+
 initial :: Editor
 initial = newEditor (40,120) defaultConfig
 
@@ -87,6 +117,7 @@ main = do
   args <- getArgs
   input <- getContents
   case args of
+    ["input"] -> mapM_ (\line -> parse (map read (words line)) >>= putStrLn . inputEvent) (lines input)
     ["scope"] -> mapM_ (putStrLn . searchScope) (lines input)
     ["definition"] -> mapM_ (putStrLn . declaration) (lines input)
     ["quick"] -> void (foldM quickStep blankPicker (lines input))

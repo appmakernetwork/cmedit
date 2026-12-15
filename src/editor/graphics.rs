@@ -35,6 +35,45 @@ impl Editor {
             || self.explorer.modal.is_some()
             || self.completion.is_some()
     }
+    pub(crate) fn picture_mouse_active(&self) -> bool {
+        self.editing_picture()
+            && !self.has_modal()
+            && !self.terminal.focused
+            && self.menu.is_none()
+            && self
+                .overlay_image()
+                .and_then(|i| self.overlay_protocol(i))
+                .is_some()
+    }
+    pub(crate) fn wants_pixel_mouse(&self) -> bool {
+        self.caps.pixel_mode.is_some()
+            && self.caps.cell_size().is_some()
+            && (self.terminal_pixels()
+                || self.picture_mouse_active()
+                || self.strip_metrics().is_some()
+                    && self.menu.is_none()
+                    && self.dialog.is_none()
+                    && self.picker.is_none()
+                    && self.settings.is_none()
+                    && self.explorer.modal.is_none()
+                    && !self.terminal.focused
+                    && self.loading.is_none())
+    }
+    /// Keep events in the previous units until the DECRQM reply. A report
+    /// outside the grid cannot be in cells while enabling pixel mode.
+    /// X10 packets explicitly carry cells and never take this path.
+    pub(crate) fn pixel_to_cell(&self, key: &Key) -> Option<(usize, usize)> {
+        let Key::Mouse(m) = key else {
+            return None;
+        };
+        if self.caps.reports_pixels()
+            || (m.x >= self.cols || m.y >= self.rows) && self.wants_pixel_mouse()
+        {
+            let (w, h) = self.caps.cell_size()?;
+            return Some((m.x / w, m.y / h));
+        }
+        None
+    }
     pub fn strip_metrics(&self) -> Option<(usize, usize, usize, usize)> {
         if !self.graphics() {
             return None;

@@ -8,7 +8,10 @@ use crate::{
     },
     render::gui::Surface,
 };
-use std::io::{self, Write};
+use std::{
+    io::{self, Write},
+    time::{Duration, Instant},
+};
 
 pub(super) enum Display {
     Tty(Terminal, Box<Renderer>),
@@ -24,6 +27,40 @@ pub(super) enum Batch {
     Refresh,
     Idle,
     End,
+}
+
+/// A poll may end early for a frame, a child PTY or a worker wakeup.
+/// Only elapsed time since the last input can resolve an ambiguous key.
+#[derive(Default)]
+pub(super) struct Reader {
+    decoder: Decoder,
+    deadline: Option<Instant>,
+}
+
+impl Reader {
+    fn timeout(&self, budget: i32, now: Instant) -> i32 {
+        let Some(end) = self.deadline else {
+            return budget;
+        };
+        let ns = end.saturating_duration_since(now).as_nanos();
+        budget.min(ns.div_ceil(1_000_000) as i32)
+    }
+    fn bytes(&mut self, b: &[u8], transferring: bool, now: Instant) -> Batch {
+        let keys = self.decoder.feed(b, false);
+        self.deadline = self
+            .decoder
+            .delay_ms(transferring)
+            .map(|ms| now + Duration::from_millis(ms));
+        Batch::Keys(keys)
+    }
+    fn idle(&mut self, now: Instant) -> Batch {
+        if self.deadline.is_some_and(|end| now >= end) {
+            self.deadline = None;
+            Batch::Keys(self.decoder.feed(&[], true))
+        } else {
+            Batch::Idle
+        }
+    }
 }
 
 impl Display {
@@ -63,6 +100,12 @@ impl Display {
     pub fn invalidate(&mut self) {
         match self {
             Self::Tty(_, r) => r.invalidate(),
+            Self::Native { expose, .. } => *expose = true,
+        }
+    }
+    pub fn refocus(&mut self) {
+        match self {
+            Self::Tty(_, r) => r.refocus(),
             Self::Native { expose, .. } => *expose = true,
         }
     }
@@ -128,21 +171,23 @@ impl Display {
     }
     pub fn read(
         &mut self,
-        decoder: &mut Decoder,
+        reader: &mut Reader,
         data: &mut [u8],
         timeout: i32,
         shells: &Shells,
+        transferring: bool,
     ) -> io::Result<Batch> {
         match self {
-            Self::Tty(term, _) => Ok(match pty::wait(term, data, timeout, shells.streams())? {
-                Input::Child => Batch::Idle,
-                Input::Eof => Batch::End,
-                Input::Timeout if timeout > 0 && decoder.waiting() => {
-                    Batch::Keys(decoder.feed(&[], true))
-                }
-                Input::Timeout => Batch::Idle,
-                Input::Bytes(n) => Batch::Keys(decoder.feed(&data[..n], false)),
-            }),
+            Self::Tty(term, _) => {
+                // On expiry poll once without blocking. A continuation
+                // may already be queued after a slow frame.
+                let wait = reader.timeout(timeout, Instant::now());
+                Ok(match pty::wait(term, data, wait, shells.streams())? {
+                    Input::Eof => Batch::End,
+                    Input::Timeout | Input::Child => reader.idle(Instant::now()),
+                    Input::Bytes(n) => reader.bytes(&data[..n], transferring, Instant::now()),
+                })
+            }
             Self::Native {
                 window,
                 expose,
@@ -165,5 +210,48 @@ impl Display {
                 })
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repaint_budgets_do_not_expire_or_extend_the_escape_timer() {
+        let mut r = Reader::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        r.bytes(b"\x1b", false, start);
+        assert_eq!(r.timeout(1, start), 1);
+        for ms in 1..25 {
+            assert!(matches!(r.idle(at(ms)), Batch::Idle));
+            assert_eq!(r.timeout(100, at(ms)), 25 - ms as i32);
+        }
+        assert!(matches!(r.idle(at(25)), Batch::Keys(keys) if keys == [Key::Esc]));
+        assert_eq!(r.timeout(100, at(25)), 100);
+        assert!(matches!(r.idle(at(26)), Batch::Idle));
+    }
+
+    #[test]
+    fn mouse_and_transfer_deadlines_follow_input_progress() {
+        let mut r = Reader::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        r.bytes(b"\x1b[", false, start);
+        assert!(matches!(r.idle(at(200)), Batch::Idle));
+        r.bytes(b"<35;", false, at(200));
+        assert!(matches!(r.idle(at(980)), Batch::Idle));
+        assert!(matches!(r.bytes(b"2;3M", false, at(990)), Batch::Keys(keys)
+                         if matches!(&keys[..], [Key::Mouse(m)] if (m.x, m.y) == (1, 2))));
+        r.bytes(b"\x1b", true, at(1000));
+        assert_eq!(r.timeout(5000, at(1000)), 250);
+        r.bytes(b"]5113;", true, at(1200));
+        assert_eq!(r.timeout(5000, at(1200)), 3000);
+        assert!(matches!(r.idle(at(4199)), Batch::Idle));
+        assert!(matches!(r.idle(at(4200)), Batch::Keys(keys) if keys == [Key::Unknown]));
+        assert!(
+            matches!(r.bytes(b"q", false, at(4201)), Batch::Keys(keys) if keys == [Key::Char('q')])
+        );
     }
 }

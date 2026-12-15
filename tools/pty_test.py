@@ -515,6 +515,32 @@ else:
         self.assertIn(b"\x1b[?1049l", s.received)
         self.assertTrue(termios.tcgetattr(s.fd)[3] & termios.ECHO)
 
+    def test_split_mouse_reports_never_become_saved_text(self):
+        self.file.write_bytes(b"untouched")
+        s = self.start(self.file)
+        self.expect("untouched")
+        # A stall longer than the bare Escape delay used to turn the
+        # tail of each report into ordinary typing even in raw mode.
+        for intro, tail in ((b"\x1b[M", b"CF-"), (b"\x1b[<35;", b"28;18M"),
+                            (b"\x1b[", b"<35;32;4M")):
+            s.send(intro)
+            s.pump(.08)
+            self.assertFalse(termios.tcgetattr(s.fd)[3] &
+                             (termios.ECHO | termios.ICANON | termios.ISIG))
+            s.send(tail)
+            s.pump(.04)
+        # An interrupted report is followed by a fresh ESC, which
+        # must still introduce the next packet. Test both encodings.
+        s.send(b"\x1b[<35;1;" + mouse(32, 4, 35) + b"\x1b[MC" + mouse(32, 5, 35))
+        s.send(b"\x1b[<35;" + b"1" * 120 + b";32M")
+        # A real, delayed click should still position the caret.
+        s.send(b"\x1b[<0;")
+        s.pump(.08)
+        self.send(b"4;2M" + mouse(3, 1, 0, False) + b"!" + SAVE, "Saved")
+        self.exit()
+        self.assertEqual(self.file.read_bytes(), b"unt!ouched")
+        self.assertTrue(termios.tcgetattr(s.fd)[3] & termios.ECHO)
+
     def test_unicode_paste_and_round_trip(self):
         self.file.write_bytes(b"\xef\xbb\xbfhi\r\nsecond")
         self.start(self.file)
@@ -975,6 +1001,48 @@ else:
         self.send(mouse(13,3,64),"See "+url+".")
         self.assertIn(b"\x1b[3T",s.received[mark:])
         self.exit()
+
+    def test_pixel_mode_fence_and_double_click_use_terminal_cells(self):
+        self.file.write_bytes(b"alpha beta gamma")
+        s = self.start("--text-render=kitty", self.file, rows=24, cols=80)
+        self.send(b'\x1b_Gi=31;OK\x1b\\\x1b[6;16;8t\x1b[?1016;2$y')
+        self.assertTrue(s.until(lambda: b"\x1b[?1016h\x1b[?1016$p" in s.received, 4))
+        # A terminal can send its first pixel report before the query
+        # response. It cannot be a cell when the row exceeds the grid.
+        self.send(click(12 * 8, 26) + b"!")
+        self.send(b"\x1b[?1016;1$y")
+        # Two slightly different points in the same cell select one word.
+        self.send(click(7 * 8 + 1, 21) + click(7 * 8 + 3, 22) + b"B")
+        self.send(SAVE)
+        self.exit()
+        self.assertEqual(self.file.read_bytes(), b"alpha B g!amma")
+
+    def test_focus_reasserts_input_modes_and_legacy_clicks_stay_in_cells(self):
+        self.file.write_bytes(b"abcde")
+        s = self.start("--text-render=kitty", self.file, rows=24, cols=80)
+
+        def refocus(encoding):
+            mark = len(s.received)
+            self.send(b"\x1b[O\x1b[I")
+            self.assertTrue(s.until(lambda: encoding in s.received[mark:], 3))
+            s.pump(.1)
+            tail = s.received[mark:]
+            self.assertIn(b"\x1b[?2004h", tail)
+            self.assertIn(b"\x1b[?1002h", tail)
+            self.assertNotIn(b"\x1b[>1u", tail)  # do not push another keyboard mode
+            self.assertNotIn(b"\x1b[?1004h", tail)  # no focus-report feedback loop
+            self.assertEqual(tail.count(encoding), 1)
+
+        refocus(b"\x1b[?1006h")
+        self.send(b'\x1b_Gi=31;OK\x1b\\\x1b[6;16;8t\x1b[?1016;2$y')
+        self.assertTrue(s.until(lambda: b"\x1b[?1016h\x1b[?1016$p" in s.received, 4))
+        self.send(b"\x1b[?1016;1$y")
+        refocus(b"\x1b[?1016h\x1b[?1016$p")
+        # A queued X10 packet always encodes cells (column 3, row 1).
+        # Dividing those values by the pixel size would click the menu.
+        self.send(b'\x1b[M $"\x1b[M#$"!' + SAVE)
+        self.exit()
+        self.assertEqual(self.file.read_bytes(), b"abc!de")
 
     def test_pixel_geometry_after_terminal_font_zoom(self):
         """Font zoom can change the cell, the grid, or both, with no focus-in."""

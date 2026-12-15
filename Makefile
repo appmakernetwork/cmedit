@@ -69,6 +69,7 @@ oracle:
 
 parity: oracle
 	$(CARGO) build --release --example trace
+	python3 -B tools/input_parity.py
 	python3 tools/parity.py
 	python3 -B tools/viewport_parity.py
 

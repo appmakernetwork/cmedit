@@ -632,6 +632,7 @@ pub struct Renderer {
     pub(crate) highlight: Highlight,
     valid: bool,
     motion: bool,
+    refocused: bool,
     pointer: Option<String>,
     cursor_color: Option<[u8; 3]>,
     pixel_requested: bool,
@@ -670,6 +671,10 @@ impl Renderer {
     }
     pub fn invalidate(&mut self) {
         self.valid = false
+    }
+    pub(crate) fn refocus(&mut self) {
+        self.invalidate();
+        self.refocused = true;
     }
     pub fn frame(&mut self, editor: &Editor) -> &str {
         self.frame_with_local(editor, None)
@@ -834,19 +839,7 @@ impl Renderer {
         self.graphics_stats = tx.stats;
         // Reports already queued before the DECRQM reply still have the old
         // units. Only Caps::receive changes the coordinate decoder.
-        let edit = editor.editing_picture()
-            && next.is_some()
-            && !editor.has_modal()
-            && !editor.terminal.focused
-            && editor.menu.is_none();
-        let text_pixels = editor.strip_metrics().is_some()
-            && editor.menu.is_none()
-            && editor.dialog.is_none()
-            && editor.picker.is_none()
-            && editor.settings.is_none()
-            && editor.explorer.modal.is_none()
-            && !editor.terminal.focused
-            && editor.loading.is_none();
+        let edit = editor.picture_mouse_active();
         let pointer = editor
             .doc()
             .picture
@@ -896,9 +889,15 @@ impl Renderer {
             let _ = write!(self.out, "\x1b]12;rgb:{r:02x}/{g:02x}/{b:02x}\x07");
             self.cursor_color = Some(cursor);
         }
-        let pixels =
-            (edit || text_pixels || editor.terminal_pixels()) && editor.caps.pixel_mode.is_some();
-        if pixels != self.pixel_requested {
+        let pixels = editor.wants_pixel_mouse();
+        // A multiplexer can restore another pane's input modes on focus.
+        // Reassert just the modes we own. Enabling focus events again can
+        // produce another focus-in, and the keyboard protocol uses a stack.
+        let refocused = std::mem::take(&mut self.refocused);
+        if refocused {
+            self.out.push_str("\x1b[?2004h");
+        }
+        if pixels != self.pixel_requested || refocused && editor.caps.pixel_mode.is_some() {
             self.pixel_requested = pixels;
             // Kitty and Ghostty keep one coordinate encoding. Resetting
             // 1016 alone falls back to the three-byte X10 payload. Restore
@@ -908,6 +907,8 @@ impl Renderer {
             } else {
                 "\x1b[?1016l\x1b[?1006h\x1b[?1016$p"
             })
+        } else if refocused && !editor.caps.reports_pixels() {
+            self.out.push_str("\x1b[?1006h");
         }
         let motion = editor.caps.scroll
             || editor.terminal.visible
@@ -916,7 +917,7 @@ impl Renderer {
                 || editor.doc().showing_vector()
                 || editor.config.folder_git && editor.doc().folder.is_some())
                 && editor.caps.pixels().is_some();
-        if self.motion != motion {
+        if self.motion != motion || refocused {
             self.motion = motion;
             self.out.push_str(if self.motion {
                 "\x1b[?1003h"

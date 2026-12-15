@@ -72,6 +72,9 @@ pub enum Key {
     Backspace,
     Esc,
     Mouse(Mouse),
+    /// X10 has exactly three payload bytes and always reports cells,
+    /// even if the last SGR-Pixels acknowledgement still says "set".
+    CellMouse(Mouse),
     Paste(String),
     Truncated(String),
     Focus(bool),
@@ -81,21 +84,76 @@ pub enum Key {
 
 pub(crate) const CLIPBOARD_LIMIT: usize = 32 * 1024 * 1024;
 const PASTE_END: &[u8] = b"\x1b[201~";
+const TRANSFER: &[u8] = b"\x1b]5113;";
+const CSI_LIMIT: usize = 64;
+
+/// After rejecting a packet, consume its entire tail. In particular, the
+/// digits remaining in a long mouse report aren't ordinary text.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Discard {
+    Csi,
+    String,
+    Transfer,
+}
+
+impl Discard {
+    fn end(self, b: &[u8]) -> Option<usize> {
+        if self == Self::Csi {
+            // A new ESC ends a broken CSI and begins the next report.
+            let i = b.iter().position(csi_end)?;
+            Some(i + usize::from(b[i] != 27))
+        } else {
+            string_end(b)
+        }
+    }
+}
+
+#[derive(Default)]
+struct Control {
+    discard: Option<Discard>,
+    scanned: usize,
+}
 
 #[derive(Default)]
 pub struct Decoder {
     pending: Vec<u8>,
     paste: Option<Vec<u8>>,
     truncated: bool,
-    discarding: bool,
+    control: Control,
 }
 
 impl Decoder {
     pub fn transfer_prefix(&self) -> bool {
-        self.pending.starts_with(b"\x1b]5113;")
+        self.pending.starts_with(TRANSFER) || self.control.discard == Some(Discard::Transfer)
     }
     pub fn waiting(&self) -> bool {
-        !self.pending.is_empty() && self.paste.is_none()
+        self.control.discard.is_some() || !self.pending.is_empty() && self.paste.is_none()
+    }
+
+    /// Only a lone Escape needs the short key delay. Once a packet has
+    /// announced itself, give split reads and remote terminals time to
+    /// finish it. The driver measures this independently of repaint timers.
+    pub(crate) fn delay_ms(&self, transferring: bool) -> Option<u64> {
+        if !self.waiting() {
+            return None;
+        }
+        let b = self.pending.as_slice();
+        Some(if self.transfer_prefix() {
+            3000
+        } else if b.starts_with(b"\x1b[<") || b.starts_with(b"\x1b[M") {
+            1000
+        } else if transferring
+            || self.control.discard.is_some()
+            || b.len() > 2
+            || b.starts_with(b"\x1b[")
+            || b.starts_with(b"\x1bO")
+            || b.get(1).is_some_and(|c| !c.is_ascii())
+            || b.first() != Some(&27)
+        {
+            250
+        } else {
+            25
+        })
     }
 
     /// Drain every complete event in this batch, keeping only incomplete tails.
@@ -126,16 +184,13 @@ impl Decoder {
                 });
                 continue;
             }
-            if self.discarding {
-                if let Some(n) = string_end(b) {
+            if let Some(discard) = self.control.discard {
+                if let Some(n) = discard.end(b) {
                     pos += n;
-                    self.discarding = false;
+                    self.control.discard = None;
                     continue;
                 }
                 pos = self.pending.len() - usize::from(!timeout && b.ends_with(b"\x1b"));
-                if timeout {
-                    self.discarding = false
-                }
                 break;
             }
             if b.starts_with(b"\x1b[200~") {
@@ -143,27 +198,16 @@ impl Decoder {
                 self.paste = Some(Vec::new());
                 continue;
             }
-            let limit = if b.starts_with(b"\x1b]5113;") {
-                crate::transfer::MAX_PAYLOAD + 9
-            } else {
-                8192
-            };
-            if b.len() > limit
-                && b[0] == 27
-                && matches!(b[1], b']' | b'P' | b'_')
-                && string_end(&b[2..limit]).is_none()
-            {
-                self.discarding = true;
-                pos += 2;
-                continue;
-            }
-            let Some((key, n)) = decode(b, timeout) else {
+            let Some((key, n)) = decode(b, timeout, &mut self.control) else {
                 break;
             };
             pos += n;
             events.push(key);
         }
         self.pending.drain(..pos);
+        if timeout {
+            self.control = Control::default();
+        }
         events
     }
 }
@@ -203,11 +247,87 @@ fn string_end(b: &[u8]) -> Option<usize> {
     None
 }
 
-fn decode(b: &[u8], timeout: bool) -> Option<(Key, usize)> {
+fn csi_end(c: &u8) -> bool {
+    *c == 27 || (0x40..=0x7e).contains(c)
+}
+
+impl Control {
+    fn sequence(&mut self, b: &[u8], timeout: bool) -> Option<(Key, usize)> {
+        if let Some(i) = b[2..].iter().position(csi_end) {
+            let end = 2 + i;
+            if b[end] == 27 {
+                return Some((Key::Unknown, end));
+            }
+            let key = if i < CSI_LIMIT
+                && let Ok(s) = std::str::from_utf8(&b[2..end])
+            {
+                csi(s, b[end])
+            } else {
+                Key::Unknown
+            };
+            return Some((key, end + 1));
+        }
+        if b.len() >= CSI_LIMIT + 2 {
+            self.discard = Some(Discard::Csi);
+            return Some((Key::Unknown, b.len()));
+        }
+        timeout.then(|| incomplete(b))
+    }
+
+    fn string(&mut self, b: &[u8], timeout: bool) -> Option<(Key, usize)> {
+        let transfer = b.starts_with(TRANSFER);
+        let limit = if transfer {
+            TRANSFER.len() + crate::transfer::MAX_PAYLOAD
+        } else {
+            8192
+        };
+        // A 64 KiB reply can arrive a byte at a time. Only recheck a
+        // trailing ESC, which could be the first half of ST.
+        let start = std::mem::take(&mut self.scanned).max(2);
+        if let Some(n) = string_end(&b[start..]) {
+            let end = start + n;
+            let payload_end = end - if b[end - 1] == 7 { 1 } else { 2 };
+            let key = if payload_end <= limit {
+                Key::Reply(String::from_utf8_lossy(&b[1..end]).into_owned())
+            } else {
+                Key::Unknown
+            };
+            return Some((key, end));
+        }
+        if timeout {
+            return Some(incomplete(b));
+        }
+        let scanned = b.len() - usize::from(b.ends_with(b"\x1b"));
+        if scanned > limit {
+            self.discard = Some(if transfer {
+                Discard::Transfer
+            } else {
+                Discard::String
+            });
+            return Some((Key::Unknown, scanned));
+        }
+        self.scanned = scanned;
+        None
+    }
+}
+
+fn incomplete(b: &[u8]) -> (Key, usize) {
+    let key = if b.len() == 2 {
+        Key::Alt(b[1] as char)
+    } else {
+        Key::Unknown
+    };
+    (key, b.len())
+}
+
+fn decode(b: &[u8], timeout: bool, control: &mut Control) -> Option<(Key, usize)> {
     // An old-format mouse report may still be in flight when we restore
     // SGR. It has three raw bytes after the CSI final, even when those
     // bytes look like printable text. Never feed them to the document.
     if let Some(data) = b.strip_prefix(b"\x1b[M") {
+        if let Some(i) = data.iter().take(3).position(|&c| c == 27) {
+            return Some((Key::Unknown, i + 3));
+        }
         let &[code, x, y, ..] = data else {
             return timeout.then_some((Key::Unknown, b.len()));
         };
@@ -215,10 +335,8 @@ fn decode(b: &[u8], timeout: bool) -> Option<(Key, usize)> {
             return Some((Key::Unknown, 6));
         }
         let n = u32::from(code - 32);
-        return Some((
-            mouse(n, usize::from(x - 33), usize::from(y - 33), n & 0xe3 != 3),
-            6,
-        ));
+        let event = mouse(n, usize::from(x - 33), usize::from(y - 33), n & 0xe3 != 3);
+        return Some((Key::CellMouse(event), 6));
     }
     let key = match b[0] {
         0 => Key::Ctrl(' '),
@@ -233,47 +351,8 @@ fn decode(b: &[u8], timeout: bool) -> Option<(Key, usize)> {
             }
             match b[1] {
                 27 => Key::Esc,
-                b'[' | b'O' => {
-                    if let Some(i) = b[2..]
-                        .iter()
-                        .take(64)
-                        .position(|x| (0x40..=0x7e).contains(x))
-                    {
-                        let s = std::str::from_utf8(&b[2..2 + i]).unwrap_or("");
-                        return Some((csi(s, b[2 + i]), 3 + i));
-                    }
-                    if b.len() >= 66 || timeout {
-                        return Some((
-                            if b.len() == 2 {
-                                Key::Alt(b[1] as char)
-                            } else {
-                                Key::Unknown
-                            },
-                            b.len().min(66),
-                        ));
-                    }
-                    return None;
-                }
-                b']' | b'P' | b'_' => {
-                    if let Some(n) = string_end(&b[2..]) {
-                        return Some((
-                            Key::Reply(String::from_utf8_lossy(&b[1..2 + n]).into_owned()),
-                            n + 2,
-                        ));
-                    }
-                    return if timeout {
-                        Some((
-                            if b.len() == 2 {
-                                Key::Alt(b[1] as char)
-                            } else {
-                                Key::Unknown
-                            },
-                            b.len(),
-                        ))
-                    } else {
-                        None
-                    };
-                }
+                b'[' | b'O' => return control.sequence(b, timeout),
+                b']' | b'P' | b'_' => return control.string(b, timeout),
                 8 | 127 => return Some((Key::Alt('\x7f'), 2)),
                 1..=26 => return Some((Key::Alt((b[1] + 96) as char), 2)),
                 _ => {
@@ -292,16 +371,30 @@ fn decode(b: &[u8], timeout: bool) -> Option<(Key, usize)> {
 
 fn csi(s: &str, final_byte: u8) -> Key {
     use Nav::*;
+    if let Some(report) = s.strip_prefix('<') {
+        // A malformed SGR mouse report is never a navigation key.
+        let mut fields = report.split(';');
+        let mut next = || fields.next()?.parse::<u32>().ok();
+        let (Some(n @ 0..=255), Some(x), Some(y)) = (next(), next(), next()) else {
+            return Key::Unknown;
+        };
+        if !matches!(final_byte, b'M' | b'm') || x == 0 || y == 0 || fields.next().is_some() {
+            return Key::Unknown;
+        }
+        return Key::Mouse(mouse(n, x as usize - 1, y as usize - 1, final_byte == b'M'));
+    }
     if s.starts_with(['?', '>', '=']) || final_byte == b't' {
         return Key::Reply(format!("[{s}{}", final_byte as char));
     }
-    let mut parts = s.trim_start_matches('<').split(';');
+    let mut parts = s.split(';');
     let number = |part: Option<&str>| part?.split(':').next()?.parse::<u32>().ok();
     let n = number(parts.next()).unwrap_or(0);
     let second = parts.next();
     let arg = number(second).unwrap_or(1);
     let m = Mods::from_bits(arg.saturating_sub(1));
-    if final_byte == b'u' && second.is_some_and(|p| p.ends_with(":3")) {
+    // An inherited keyboard mode can also send releases for function,
+    // editing and navigation keys. Never execute them a second time.
+    if second.is_some_and(|p| p.split(':').nth(1) == Some("3")) {
         return Key::Unknown;
     }
     let third = number(parts.next()).unwrap_or(0);
@@ -330,27 +423,24 @@ fn csi(s: &str, final_byte: u8) -> Key {
             27 => modified(third, m),
             _ => Key::Unknown,
         },
-        b'M' | b'm' if s.starts_with('<') && arg > 0 && third > 0 => {
-            mouse(n, arg as usize - 1, third as usize - 1, final_byte == b'M')
-        }
         _ => Key::Unknown,
     }
 }
 
-fn mouse(n: u32, x: usize, y: usize, pressed: bool) -> Key {
+fn mouse(n: u32, x: usize, y: usize, pressed: bool) -> Mouse {
     let button = match n & 0xe3 {
         0 | 32 => Button::Left,
         1 | 33 => Button::Middle,
         2 | 34 => Button::Right,
-        64 => Button::WheelUp,
-        65 => Button::WheelDown,
-        66 => Button::WheelLeft,
-        67 => Button::WheelRight,
+        64 | 96 => Button::WheelUp,
+        65 | 97 => Button::WheelDown,
+        66 | 98 => Button::WheelLeft,
+        67 | 99 => Button::WheelRight,
         128 => Button::Back,
         129 => Button::Forward,
         _ => Button::None,
     };
-    Key::Mouse(Mouse {
+    Mouse {
         x,
         y,
         button,
@@ -358,7 +448,7 @@ fn mouse(n: u32, x: usize, y: usize, pressed: bool) -> Key {
         drag: n & 32 != 0,
         mods: Mods::from_bits(n >> 2),
         clicks: 1,
-    })
+    }
 }
 
 fn modified(mut n: u32, m: Mods) -> Key {
@@ -386,11 +476,8 @@ fn modified(mut n: u32, m: Mods) -> Key {
         27 => Key::Esc,
         8 | 127 if m.alt => Key::Alt('\x7f'),
         8 | 127 => Key::Backspace,
-        32..=126 if m.ctrl && m.shift => Key::CtrlShift(if c == '~' {
-            '`'
-        } else {
-            c.to_ascii_lowercase()
-        }),
+        96 | 126 if m.ctrl && m.shift => Key::CtrlShift('`'),
+        _ if m.ctrl && m.shift && c.is_ascii_alphabetic() => Key::CtrlShift(c.to_ascii_lowercase()),
         32..=126 if m.ctrl => Key::Ctrl(c.to_ascii_lowercase()),
         32..=126 if m.alt => Key::Alt(if m.shift { c.to_ascii_uppercase() } else { c }),
         32.. => Key::Char(c),
@@ -430,6 +517,14 @@ mod tests {
             ("\x1b[115;4u", Key::Alt('S')),
             ("\x1bS", Key::Alt('S')),
             ("\x1b[115;6u", Key::CtrlShift('s')),
+            ("\x1b[61;6u", Key::Ctrl('=')),
+            ("\x1b[27;6;43~", Key::Ctrl('+')),
+            ("\x1b[126;6u", Key::CtrlShift('`')),
+            ("\x1b[115:83;6:2u", Key::CtrlShift('s')),
+            ("\x1b[115:83;6:3u", Key::Unknown),
+            ("\x1b[1;5:3A", Key::Unknown),
+            ("\x1b[3;1:3~", Key::Unknown),
+            ("\x1b[1;4:3P", Key::Unknown),
             ("\x1b[57414u", Key::Enter),
             ("\x1b[57417;2u", Key::Nav(Nav::Left, shift)),
             ("\x1b[1114112u", Key::Unknown),
@@ -437,15 +532,100 @@ mod tests {
             assert_eq!(parse(s.as_bytes()), key, "{s:?}");
         }
     }
+
+    fn fragments(bytes: &[u8], expected: &[Key]) {
+        for width in [1, 2, 3, 5, 8, 16, 32, 63, 64, 512, 8192, bytes.len()] {
+            let mut d = Decoder::default();
+            let events: Vec<_> = bytes.chunks(width).flat_map(|s| d.feed(s, false)).collect();
+            assert_eq!(events, expected, "chunk {width}");
+            assert!(d.pending.is_empty() && !d.waiting() && d.paste.is_none());
+        }
+    }
+
+    #[test]
+    fn broken_reports_do_not_consume_the_next_escape_or_type_their_tail() {
+        let motion = b"\x1b[<35;38;24M";
+        let event = parse(motion);
+        for start in [
+            b"\x1b[<35;1;".as_slice(),
+            b"\x1b[M",
+            b"\x1b[MC",
+            b"\x1b[MCF",
+            format!("\x1b[<{}", "1".repeat(900)).as_bytes(),
+        ] {
+            fragments(
+                &[start, motion, b"!"].concat(),
+                &[Key::Unknown, event.clone(), Key::Char('!')],
+            );
+        }
+        for b in [
+            "\x1b[<0;2;3A",
+            "\x1b[<0;2M",
+            "\x1b[<;2;3M",
+            "\x1b[<35;0;2m",
+            "\x1b[<0;2;3;4M",
+            "\x1b[<9999999999;2;3M",
+            "\x1b[<4294967296;2;3m",
+        ] {
+            fragments(b.as_bytes(), &[Key::Unknown]);
+        }
+        let long = format!("\x1b[<35;{};12M?", "1".repeat(512));
+        fragments(long.as_bytes(), &[Key::Unknown, Key::Char('?')]);
+    }
+
+    #[test]
+    fn reply_limits_and_split_terminators_are_exact() {
+        for (intro, size) in [
+            ("\x1b]", 8190),
+            ("\x1b]5113;", crate::transfer::MAX_PAYLOAD),
+        ] {
+            let text = "q".repeat(size);
+            for end in ["\x07", "\x1b\\"] {
+                let good = format!("{intro}{text}{end}");
+                fragments(
+                    format!("a{good}b").as_bytes(),
+                    &[
+                        Key::Char('a'),
+                        Key::Reply(good[1..].to_owned()),
+                        Key::Char('b'),
+                    ],
+                );
+                let bad = format!("{intro}{text}x{end}c");
+                fragments(bad.as_bytes(), &[Key::Unknown, Key::Char('c')]);
+            }
+        }
+    }
+
+    #[test]
+    fn stalled_replies_bound_memory_and_expire_even_without_pending_bytes() {
+        let mut d = Decoder::default();
+        for intro in ["\x1b_", "\x1bP", "\x1b]5113;", "\x1b[<35;"] {
+            let input = format!("{intro}{}", "2".repeat(66000));
+            assert_eq!(d.feed(input.as_bytes(), false), [Key::Unknown]);
+            assert!(d.waiting());
+            for _ in 0..10 {
+                assert!(d.feed(&[b'0'; 8192], false).is_empty());
+                assert!(d.pending.is_empty());
+            }
+            assert!(d.feed(&[], true).is_empty());
+            assert!(!d.waiting());
+            assert_eq!(d.feed(b"x", false), [Key::Char('x')]);
+        }
+    }
     #[test]
     fn legacy_mouse_payload_is_not_document_text_at_any_chunk_boundary() {
         // Real Ghostty reports after exiting pixel mode, then a click
         // and release. Compare with normal SGR input in cell coordinates.
         let input = b"\x1b[MCF-\x1b[MCH-\x1b[M $!\x1b[M#$!\x1b[MC\xdf\x90z";
-        let expected = Decoder::default().feed(
+        let mut expected = Decoder::default().feed(
             b"\x1b[<35;38;13M\x1b[<35;40;13M\x1b[<0;4;1M\x1b[<3;4;1m\x1b[<35;191;112Mz",
             false,
         );
+        for key in &mut expected {
+            if let Key::Mouse(m) = *key {
+                *key = Key::CellMouse(m);
+            }
+        }
         for step in 1..=input.len() {
             let mut d = Decoder::default();
             let events: Vec<_> = input.chunks(step).flat_map(|b| d.feed(b, false)).collect();
