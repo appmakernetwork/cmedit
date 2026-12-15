@@ -8788,29 +8788,29 @@ id	source	rust	assertion
 8787	test/ThumbSpec.hs	thumb	thumb file: a FIFO is a Left, without blocking
 8788	test/ThumbSpec.hs	thumb	thumb file: a device is a Left, without reading it
 8789	test/ThumbSpec.hs	thumb	thumb file: a misnamed text file is a Left
-8790	test/QuickLookSpec.hs	-	ql kind: pictures (any case, SVG too)
-8791	test/QuickLookSpec.hs	-	ql kind: documents by extension
-8792	test/QuickLookSpec.hs	-	ql kind: text and code, and unknown names go to the bytes
-8793	test/QuickLookSpec.hs	-	ql kind: folders whatever their name; archives are other
+8790	test/QuickLookSpec.hs	quick_load	ql kind: pictures (any case, SVG too)
+8791	test/QuickLookSpec.hs	quick_load	ql kind: documents by extension
+8792	test/QuickLookSpec.hs	quick_load	ql kind: text and code, and unknown names go to the bytes
+8793	test/QuickLookSpec.hs	quick_load	ql kind: folders whatever their name; archives are other
 8794	test/QuickLookSpec.hs	quick_look	ql model: an answer for the current request lands
 8795	test/QuickLookSpec.hs	quick_look	ql model: an answer for another request is dropped
 8796	test/QuickLookSpec.hs	quick_look	ql model: pages turn within what the answer reported
-8797	test/QuickLookSpec.hs	-	ql model: shown only for the same file, generation and page, and while it fits
+8797	test/QuickLookSpec.hs	quick_look	ql model: shown only for the same file, generation and page, and while it fits
 8798	test/QuickLookSpec.hs	quick_look	ql model: retargeting starts from page 1 and keeps the session
 8799	test/QuickLookSpec.hs	quick_look	ql model: the cache key leaves out the kind and the icon
 8800	test/QuickLookSpec.hs	quick_look	ql geometry: the panel is every row under the header, a title and a footer around the body
-8801	test/QuickLookSpec.hs	-	ql geometry: the body in pixels, clamped per side and in all
+8801	test/QuickLookSpec.hs	quick_look	ql geometry: the body in pixels, clamped per side and in all
 8802	test/QuickLookSpec.hs	quick_look	ql geometry: a picture's cells are centred in the body
 8803	test/QuickLookSpec.hs	quick_look	ql geometry: an oversized picture never leaves the body
 8804	test/QuickLookSpec.hs	quick_look	ql geometry: a degenerate area is empty, not negative
-8805	test/QuickLookSpec.hs	-	ql geometry: a card's icon leaves room for its lines
-8806	test/QuickLookSpec.hs	-	ql geometry: a card's lines sit under its icon, centred
-8807	test/QuickLookSpec.hs	-	ql header: name, then size, date and facts once known
-8808	test/QuickLookSpec.hs	-	ql header: before the answer, the listed size and the kind
-8809	test/QuickLookSpec.hs	-	ql header: a folder has no size
-8810	test/QuickLookSpec.hs	-	ql footer: position, paging only with pages, the keys
-8811	test/QuickLookSpec.hs	-	ql header: before the answer, the listing's date in the status bar's format
-8812	test/QuickLookSpec.hs	-	ql footer: the grid names left/right, the details list up/down
+8805	test/QuickLookSpec.hs	quick_load	ql geometry: a card's icon leaves room for its lines
+8806	test/QuickLookSpec.hs	quick_look	ql geometry: a card's lines sit under its icon, centred
+8807	test/QuickLookSpec.hs	quick_look	ql header: name, then size, date and facts once known
+8808	test/QuickLookSpec.hs	quick_look	ql header: before the answer, the listed size and the kind
+8809	test/QuickLookSpec.hs	quick_look	ql header: a folder has no size
+8810	test/QuickLookSpec.hs	quick_look	ql footer: position, paging only with pages, the keys
+8811	test/QuickLookSpec.hs	quick_look	ql header: before the answer, the listing's date in the status bar's format
+8812	test/QuickLookSpec.hs	quick_look	ql footer: the grid names left/right, the details list up/down
 8813	test/QuickLookSpec.hs	quick_look	ql text: a NUL means binary
 8814	test/QuickLookSpec.hs	quick_look	ql text: BOM and CR go, controls show as U+FFFD, tabs stay, lines are capped
 8815	test/QuickLookSpec.hs	quick_look	ql text: invalid UTF-8 is U+FFFD, and a long line is cut
@@ -8820,8 +8820,8 @@ id	source	rust	assertion
 8819	test/QuickLookSpec.hs	quick_look	ql sizes: bytes, KB, MB, GB
 8820	test/QuickLookSpec.hs	quick_look	preview: a table's columns are aligned and cut
 8821	test/QuickLookSpec.hs	quick_look	preview: hard wrap cuts by cells
-8822	test/QuickLookSpec.hs	-	mini page: first rows, tabs as spaces, 80 characters, nothing for binary or blank
-8823	test/QuickLookSpec.hs	-	mini page: drawn at exactly the box, or not at all when tiny
+8822	test/QuickLookSpec.hs	quick_load	mini page: first rows, tabs as spaces, 80 characters, nothing for binary or blank
+8823	test/QuickLookSpec.hs	quick_load	mini page: drawn at exactly the box, or not at all when tiny
 8824	test/QuickLookSpec.hs	quick_look	ql hub: Space on a tile opens Quick Look on it
 8825	test/QuickLookSpec.hs	quick_look	ql hub: the request carries the body's cells and pixels
 8826	test/QuickLookSpec.hs	quick_look	ql hub: Space again closes it
@@ -8860,56 +8860,56 @@ id	source	rust	assertion
 8859	test/QuickLookSpec.hs	quick_look	ql render: a picture's cells are blank on a pixel terminal
 8860	test/QuickLookSpec.hs	quick_look	ql render: without pixels the picture is named in cells
 8861	test/QuickLookSpec.hs	quick_look	ql render: the tiles under the panel are occluded
-8862	test/QuickLookSpec.hs	-	ql overlay: an answer is cached under its request
-8863	test/QuickLookSpec.hs	-	ql overlay: kitty uploads and places the picture once
-8864	test/QuickLookSpec.hs	-	ql overlay: an unchanged frame sends nothing for it
-8865	test/QuickLookSpec.hs	-	ql overlay: closing frees the kitty image (no stray pixels)
-8866	test/QuickLookSpec.hs	-	ql overlay: leaving the folder view with Quick Look closed frees its image
-8867	test/QuickLookSpec.hs	-	thumb cache: failures are evicted by count, the oldest first
-8868	test/QuickLookSpec.hs	-	ql overlay: sixel paints the picture
-8869	test/QuickLookSpec.hs	-	ql overlay: closing on sixel returns its cells as damage
-8870	test/QuickLookSpec.hs	-	epub cover: EPUB 3's cover-image property first
-8871	test/QuickLookSpec.hs	-	epub cover: EPUB 2's meta name=cover
-8872	test/QuickLookSpec.hs	-	epub cover: an image whose id or href says cover
-8873	test/QuickLookSpec.hs	-	epub cover: a cover page that is not a picture does not count
-8874	test/QuickLookSpec.hs	-	epub cover: the first chapter's first local picture
-8875	test/QuickLookSpec.hs	-	package thumbnail: ODF's, then OOXML's, any case
-8876	test/QuickLookSpec.hs	-	doc thumbnails: which files have one
-8877	test/QuickLookSpec.hs	-	doc thumbnail: a text file's mini page
-8878	test/QuickLookSpec.hs	-	doc thumbnail: a binary .txt keeps its icon
-8879	test/QuickLookSpec.hs	-	doc thumbnail: a FIFO is not read (no hang)
-8880	test/QuickLookSpec.hs	-	doc thumbnail: a PDF's first page, page-shaped
-8881	test/QuickLookSpec.hs	-	doc thumbnail: a broken PDF fails soft
-8882	test/QuickLookSpec.hs	-	doc thumbnail: a Word document's first page
-8883	test/QuickLookSpec.hs	-	doc thumbnail: an e-book's cover
-8884	test/QuickLookSpec.hs	-	doc thumbnail: without a cover, the first chapter's picture
-8885	test/QuickLookSpec.hs	-	doc thumbnail: an ODF package's own thumbnail
-8886	test/QuickLookSpec.hs	-	doc thumbnail: a truncated archive fails soft
-8887	test/QuickLookSpec.hs	-	ql load: a text file's lines
-8888	test/QuickLookSpec.hs	-	ql load: code is highlighted
-8889	test/QuickLookSpec.hs	-	ql load: a binary file is a card, not text
-8890	test/QuickLookSpec.hs	-	ql load: a PDF's page as a picture with its page count
-8891	test/QuickLookSpec.hs	-	ql load: page 2
-8892	test/QuickLookSpec.hs	-	ql load: a broken PDF says why
-8893	test/QuickLookSpec.hs	-	ql load: a picture, fitted, with its size in the facts
-8894	test/QuickLookSpec.hs	-	ql load: a folder's summary
-8895	test/QuickLookSpec.hs	-	ql load: a FIFO is not read (no hang)
-8896	test/QuickLookSpec.hs	-	ql load: a Word document's first page
-8897	test/QuickLookSpec.hs	-	ql load: an ODF document's text
-8898	test/QuickLookSpec.hs	-	ql load: an e-book's cover
-8899	test/QuickLookSpec.hs	-	ql load: a file that went away says so, no exception
-8900	test/QuickLookSpec.hs	-	ql load: the error is friendly: no path, no raw exception
-8901	test/QuickLookSpec.hs	-	friendlyIOError: names the trouble, never the path
-8902	test/QuickLookSpec.hs	-	pdf limits: a thumbnail of a page past its command cap keeps the icon
-8903	test/QuickLookSpec.hs	-	pdf limits: a page cut short by the cap is too complex, not half a picture
-8904	test/QuickLookSpec.hs	-	pdf limits: a file over the byte cap is not read
-8905	test/QuickLookSpec.hs	-	pdf limits: Quick Look of a page past its cap says so
-8906	test/QuickLookSpec.hs	-	pdf limits: an ordinary page is well inside them
-8907	test/QuickLookSpec.hs	-	pdf keep: the session's document is kept
-8908	test/QuickLookSpec.hs	-	pdf keep: a page turn in the session uses the parsed document
-8909	test/QuickLookSpec.hs	-	pdf keep: another session reads the file again (and drops the old one)
-8910	test/QuickLookSpec.hs	-	ql session: the current session's answers and document stay, earlier ones go
-8911	test/QuickLookSpec.hs	-	ql session: closing the panel empties the cache and drops the document
+8862	test/QuickLookSpec.hs	quick_load	ql overlay: an answer is cached under its request
+8863	test/QuickLookSpec.hs	folder_pixels	ql overlay: kitty uploads and places the picture once
+8864	test/QuickLookSpec.hs	folder_pixels	ql overlay: an unchanged frame sends nothing for it
+8865	test/QuickLookSpec.hs	folder_pixels	ql overlay: closing frees the kitty image (no stray pixels)
+8866	test/QuickLookSpec.hs	folder_pixels	ql overlay: leaving the folder view with Quick Look closed frees its image
+8867	test/QuickLookSpec.hs	folder_pixels	thumb cache: failures are evicted by count, the oldest first
+8868	test/QuickLookSpec.hs	folder_pixels	ql overlay: sixel paints the picture
+8869	test/QuickLookSpec.hs	folder_pixels	ql overlay: closing on sixel returns its cells as damage
+8870	test/QuickLookSpec.hs	cover	epub cover: EPUB 3's cover-image property first
+8871	test/QuickLookSpec.hs	cover	epub cover: EPUB 2's meta name=cover
+8872	test/QuickLookSpec.hs	cover	epub cover: an image whose id or href says cover
+8873	test/QuickLookSpec.hs	cover	epub cover: a cover page that is not a picture does not count
+8874	test/QuickLookSpec.hs	cover	epub cover: the first chapter's first local picture
+8875	test/QuickLookSpec.hs	cover	package thumbnail: ODF's, then OOXML's, any case
+8876	test/QuickLookSpec.hs	quick_load	doc thumbnails: which files have one
+8877	test/QuickLookSpec.hs	quick_load	doc thumbnail: a text file's mini page
+8878	test/QuickLookSpec.hs	quick_load	doc thumbnail: a binary .txt keeps its icon
+8879	test/QuickLookSpec.hs	quick_load	doc thumbnail: a FIFO is not read (no hang)
+8880	test/QuickLookSpec.hs	quick_load	doc thumbnail: a PDF's first page, page-shaped
+8881	test/QuickLookSpec.hs	quick_load	doc thumbnail: a broken PDF fails soft
+8882	test/QuickLookSpec.hs	quick_load	doc thumbnail: a Word document's first page
+8883	test/QuickLookSpec.hs	quick_load	doc thumbnail: an e-book's cover
+8884	test/QuickLookSpec.hs	quick_load	doc thumbnail: without a cover, the first chapter's picture
+8885	test/QuickLookSpec.hs	quick_load	doc thumbnail: an ODF package's own thumbnail
+8886	test/QuickLookSpec.hs	quick_load	doc thumbnail: a truncated archive fails soft
+8887	test/QuickLookSpec.hs	quick_load	ql load: a text file's lines
+8888	test/QuickLookSpec.hs	quick_load	ql load: code is highlighted
+8889	test/QuickLookSpec.hs	quick_load	ql load: a binary file is a card, not text
+8890	test/QuickLookSpec.hs	quick_load	ql load: a PDF's page as a picture with its page count
+8891	test/QuickLookSpec.hs	quick_load	ql load: page 2
+8892	test/QuickLookSpec.hs	quick_load	ql load: a broken PDF says why
+8893	test/QuickLookSpec.hs	quick_load	ql load: a picture, fitted, with its size in the facts
+8894	test/QuickLookSpec.hs	quick_load	ql load: a folder's summary
+8895	test/QuickLookSpec.hs	quick_load	ql load: a FIFO is not read (no hang)
+8896	test/QuickLookSpec.hs	quick_load	ql load: a Word document's first page
+8897	test/QuickLookSpec.hs	quick_load	ql load: an ODF document's text
+8898	test/QuickLookSpec.hs	quick_load	ql load: an e-book's cover
+8899	test/QuickLookSpec.hs	quick_load	ql load: a file that went away says so, no exception
+8900	test/QuickLookSpec.hs	quick_load	ql load: the error is friendly: no path, no raw exception
+8901	test/QuickLookSpec.hs	quick_load	friendlyIOError: names the trouble, never the path
+8902	test/QuickLookSpec.hs	quick_load	pdf limits: a thumbnail of a page past its command cap keeps the icon
+8903	test/QuickLookSpec.hs	quick_load	pdf limits: a page cut short by the cap is too complex, not half a picture
+8904	test/QuickLookSpec.hs	quick_load	pdf limits: a file over the byte cap is not read
+8905	test/QuickLookSpec.hs	quick_load	pdf limits: Quick Look of a page past its cap says so
+8906	test/QuickLookSpec.hs	quick_load	pdf limits: an ordinary page is well inside them
+8907	test/QuickLookSpec.hs	quick_load	pdf keep: the session's document is kept
+8908	test/QuickLookSpec.hs	quick_load	pdf keep: a page turn in the session uses the parsed document
+8909	test/QuickLookSpec.hs	quick_load	pdf keep: another session reads the file again (and drops the old one)
+8910	test/QuickLookSpec.hs	quick_load	ql session: the current session's answers and document stay, earlier ones go
+8911	test/QuickLookSpec.hs	quick_load	ql session: closing the panel empties the cache and drops the document
 8912	test/QuickLookSpec.hs	quick_look	ql details: Ctrl+2, then Space previews the selected row
 8913	test/QuickLookSpec.hs	quick_look	ql details: Down and Up step one row and the preview follows
 8914	test/QuickLookSpec.hs	quick_look	ql details: the panel covers the column headers and every row
@@ -8925,18 +8925,18 @@ id	source	rust	assertion
 8924	test/QuickLookSpec.hs	quick_look	ql re-list: a new entry before it keeps the preview on its file
 8925	test/QuickLookSpec.hs	quick_look	ql re-list: when its file has gone the preview follows the selection
 8926	test/QuickLookSpec.hs	quick_look	ql hints: the details list names Up and Down, the grid Left and Right
-8927	test/QuickLookSpec.hs	-	ql hints: a 120-cell row shows Space QuickLook with A+S Sort and ^2 Details
+8927	test/QuickLookSpec.hs	quick_look	ql hints: a 120-cell row shows Space QuickLook with A+S Sort and ^2 Details
 8928	test/QuickLookSpec.hs	quick_look	ql footer: over the list it names the up and down arrows
-8929	test/QuickLookSpec.hs	-	ql status: the right-hand side is the same with Quick Look open
-8930	test/QuickLookSpec.hs	-	ql header: the listing's date before the answer
-8931	test/QuickLookSpec.hs	-	ql pixels: the grid asks for document thumbnails, the list for none
-8932	test/QuickLookSpec.hs	-	ql pixels (kitty): the list places only one-row icons
-8933	test/QuickLookSpec.hs	-	ql pixels (kitty): the grid shows document thumbnails, the list only icons
-8934	test/QuickLookSpec.hs	-	ql pixels (kitty): every grid placement the list does not reuse is deleted
-8935	test/QuickLookSpec.hs	-	ql pixels (kitty): over the list the rows are unplaced and the preview placed
-8936	test/QuickLookSpec.hs	-	ql pixels (kitty): closing frees the preview and places the one-row icons again
-8937	test/QuickLookSpec.hs	-	ql pixels (sixel): every grid box is damage when the list comes
-8938	test/QuickLookSpec.hs	-	ql pixels (sixel): over the list the rows go as damage, closing returns the preview's rect
+8929	test/QuickLookSpec.hs	quick_look	ql status: the right-hand side is the same with Quick Look open
+8930	test/QuickLookSpec.hs	quick_look	ql header: the listing's date before the answer
+8931	test/QuickLookSpec.hs	folder_pixels	ql pixels: the grid asks for document thumbnails, the list for none
+8932	test/QuickLookSpec.hs	folder_pixels	ql pixels (kitty): the list places only one-row icons
+8933	test/QuickLookSpec.hs	folder_pixels	ql pixels (kitty): the grid shows document thumbnails, the list only icons
+8934	test/QuickLookSpec.hs	folder_pixels	ql pixels (kitty): every grid placement the list does not reuse is deleted
+8935	test/QuickLookSpec.hs	folder_pixels	ql pixels (kitty): over the list the rows are unplaced and the preview placed
+8936	test/QuickLookSpec.hs	folder_pixels	ql pixels (kitty): closing frees the preview and places the one-row icons again
+8937	test/QuickLookSpec.hs	folder_pixels	ql pixels (sixel): every grid box is damage when the list comes
+8938	test/QuickLookSpec.hs	folder_pixels	ql pixels (sixel): over the list the rows go as damage, closing returns the preview's rect
 8939	test/DirViewSpec.hs	dir_view	dirview: parent tile first, folders before files, names case-folded
 8940	test/DirViewSpec.hs	dir_view	dirview: hidden files are listed but not shown until asked for
 8941	test/DirViewSpec.hs	dir_view	dirview: kinds come from the icon classifier

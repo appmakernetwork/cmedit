@@ -205,6 +205,16 @@ pub struct Pdf {
     pub(super) hidden: HashSet<usize>,
 }
 impl Pdf {
+    #[cfg(test)]
+    pub(crate) fn source_lease(&self) -> Option<std::sync::Weak<str>> {
+        // The catalog type name is owned by the parsed object table.
+        self.entries
+            .values()
+            .find_map(|entry| match entry.value.get("Type") {
+                Value::Name(name) if &**name == "Catalog" => Some(Arc::downgrade(name)),
+                _ => None,
+            })
+    }
     pub fn len(&self) -> usize {
         self.pages.len()
     }

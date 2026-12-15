@@ -209,3 +209,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/original/cover.rs"]
+pub(crate) mod original_cover;

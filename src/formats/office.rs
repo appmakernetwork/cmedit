@@ -90,6 +90,8 @@ pub(super) mod html;
 
 mod cover;
 pub(crate) use cover::embedded_picture;
+#[cfg(test)]
+pub(crate) use cover::original_cover;
 
 fn epub<R: Read + Seek>(zip: &mut Archive<R>, stop: &dyn Fn() -> bool) -> Result<Reader> {
     let cover::Package {

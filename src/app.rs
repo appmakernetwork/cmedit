@@ -47,7 +47,7 @@ mod picture;
 mod poll;
 mod preview;
 #[cfg(test)]
-pub(crate) use preview::original_thumb;
+pub(crate) use preview::{original_quick_load, original_thumb};
 mod problems;
 mod search;
 mod settings;

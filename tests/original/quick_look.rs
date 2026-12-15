@@ -466,4 +466,159 @@ pub(super) fn run(t: &mut Checks) {
     hub(t);
     chrome(t);
     details(t);
+    headers(t);
+}
+
+fn panel_size(e: &mut Editor, w: usize, h: usize) {
+    let before = body(e.layout());
+    e.rows = e.rows - before.h + h;
+    e.cols = e.cols - before.w + w;
+}
+fn title(e: &Editor) -> String {
+    screen(e)
+        .line_text(body(e.layout()).y - 1)
+        .split("[×]")
+        .next()
+        .unwrap()
+        .trim()
+        .to_string()
+}
+fn footer(e: &Editor) -> String {
+    let b = body(e.layout());
+    screen(e).line_text(b.y + b.h).trim().to_string()
+}
+fn headers(t: &mut Checks) {
+    let mut e = opened(PDF);
+    panel_size(&mut e, 80, 30);
+    assert_eq!(Request::current(&e).unwrap().pixels, (800, 600));
+    answer(
+        &mut e,
+        Preview {
+            pages: 3,
+            ..Preview::picture(blank(400, 500, "PDF"), String::new())
+        },
+    );
+    let shown = |e: &Editor| preview::shown(e).is_some();
+    let fresh = shown(&e);
+    let set = |e: &mut Editor, p| {
+        get(e).look.as_mut().unwrap().page = p;
+        shown(e)
+    };
+    let changed = set(&mut e, 1);
+    set(&mut e, 0);
+    panel_size(&mut e, 30, 30);
+    let small = shown(&e);
+    panel_size(&mut e, 100, 45);
+    t.eq(
+        8797,
+        [fresh, changed, small, shown(&e)],
+        [true, false, false, true],
+    );
+    panel_size(&mut e, 98, 26);
+    let dims = Request::current(&e).unwrap().pixels;
+    panel_size(&mut e, 998, 398);
+    e.caps.receive("[6;40;20t");
+    let (w, h) = Request::current(&e).unwrap().pixels;
+    t.ok(
+        8801,
+        dims == (980, 520) && w <= 4096 && h <= 4096 && w * h <= 12_000_000,
+    );
+
+    let mut e = opened("src");
+    panel_size(&mut e, 98, 26);
+    let mut card = Preview::picture(blank(192, 192, "Folder"), String::new());
+    card.card = true;
+    card.lines = vec!["Folder".into(), "3 folders".into()];
+    answer(&mut e, card);
+    let b = body(e.layout());
+    let mut upper = b;
+    upper.h -= 3;
+    let ir = center(
+        upper,
+        (10, 20),
+        preview::shown(&e).unwrap().image.as_ref().unwrap(),
+    );
+    let line = screen(&e).line_text(ir.y + ir.h + 1);
+    t.ok(
+        8806,
+        line.trim() == "Folder" && line.find("Folder").is_some_and(|x| x > b.x),
+    );
+    let mut e = view(vec![entry("p.jpg", false, 2048)]);
+    get(&mut e).reveal(&Path::new(ROOT).join("p.jpg"));
+    e.update(SPACE);
+    t.eq(8808, title(&e), "p.jpg · 2.0 KB · Image");
+    t.eq(8809, title(&opened("src")), "src · Folder");
+    let response = || Preview::picture(blank(1, 1, "JPEG"), "JPEG · 4000 × 3000".into());
+    let expected = "p.jpg · 2.0 KB · 2026-01-02 03:04 · JPEG · 4000 × 3000";
+    // The Rust panel gets metadata from the listing. Before its refresh,
+    // a preview cannot supply a more recent timestamp on its own.
+    let i = folder(&e).selected;
+    answer(&mut e, response());
+    t.eq(8807, title(&e), expected);
+    keys(&mut e, [Esc, SPACE]);
+    get(&mut e).entries[i].mtime = 1;
+    get(&mut e).entries[i].local = [2026, 1, 2, 4, 4];
+    let before = title(&e);
+    answer(&mut e, response());
+    t.eq(
+        8811,
+        (before.as_str(), title(&e).as_str()),
+        ("p.jpg · 2.0 KB · 2026-01-02 04:04 · Image", expected),
+    );
+    let mut e = view(
+        (0..8)
+            .map(|i| entry(&format!("{i}.pdf"), false, 10))
+            .collect(),
+    );
+    get(&mut e).reveal(&Path::new(ROOT).join("1.pdf"));
+    e.update(SPACE);
+    answer(
+        &mut e,
+        Preview {
+            pages: 4,
+            ..Default::default()
+        },
+    );
+    get(&mut e).turn_preview(1);
+    let foot = footer(&e);
+    t.ok(
+        8810,
+        foot.starts_with("3 of 9")
+            && foot.contains("page 2 of 4")
+            && foot.contains("Space Close")
+            && !footer(&opened(MAIN)).contains("PgUp"),
+    );
+    let mut grid = on(MAIN);
+    for entry in &mut get(&mut grid).entries {
+        if entry.name != ".." {
+            entry.local = [2026, 12, 5 + (entry.name.len() % 4) as i32, 10, 0];
+            entry.mtime = 1;
+        }
+    }
+    let hints = |e: &Editor| screen(e).line_text(e.rows - 1);
+    let g = hints(&grid);
+    grid.update(Ctrl('2'));
+    let d = hints(&grid);
+    t.ok(
+        8927,
+        [&g, &d]
+            .iter()
+            .all(|s| s.contains("Space QuickLook") && s.contains("A+S Sort"))
+            && g.contains("^2 Details")
+            && d.contains("^1 Grid"),
+    );
+    let status = |e: &Editor| screen(e).line_text(e.rows - 2);
+    let old = status(&grid);
+    grid.update(SPACE);
+    t.ok(
+        8812,
+        footer(&opened(MAIN)).contains("←→ Previous/Next")
+            && footer(&grid).contains("↑↓ Previous/Next"),
+    );
+    let facts = folder(&grid).facts(true);
+    t.ok(
+        8929,
+        facts.contains("2026-12") && old.contains(&facts) && status(&grid).contains(&facts),
+    );
+    t.ok(8930, title(&grid).contains("2026-12-"));
 }

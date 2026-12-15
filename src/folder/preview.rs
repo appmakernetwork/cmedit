@@ -17,6 +17,8 @@ pub struct Look {
 }
 #[derive(Debug, Default)]
 pub struct Preview {
+    #[cfg(test)]
+    pub(crate) pdf_source: Option<std::sync::Weak<str>>,
     pub card: bool,
     pub runs: Vec<Vec<crate::syntax::Run>>,
     pub image: Option<Arc<Image>>,

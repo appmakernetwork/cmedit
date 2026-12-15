@@ -161,29 +161,42 @@ fn blank(width: usize, height: usize) -> Image {
         zoom: 0,
     }
 }
-fn mini_page(lines: &[String]) -> Result<Image> {
-    if !lines.iter().take(20).any(|t| !t.trim().is_empty()) {
+fn mini_lines(lines: &[String]) -> Result<Vec<String>> {
+    let rows: Vec<_> = lines
+        .iter()
+        .take(20)
+        .map(|s| s.replace('\t', "    ").chars().take(80).collect::<String>())
+        .collect();
+    if !rows.iter().any(|t| !t.trim().is_empty()) {
         return Err("Blank text");
     }
-    let mut img = blank(72, SIDE);
+    Ok(rows)
+}
+fn mini_page(lines: &[String], width: usize, height: usize) -> Result<Image> {
+    if width < 8 || height < 8 || !image::fits_pixels(4096 * 4096, width, height) {
+        return Err("Invalid page dimensions");
+    }
+    let lines = mini_lines(lines)?;
+    let scale = (width as f32 / 72.).min(height as f32 / SIDE as f32);
+    let mut img = blank(width, height);
     img.pixels.fill([255; 4]);
     let mut canvas = Canvas::new(&mut img);
     let font = Font::face(false, false);
-    for (i, t) in lines.iter().take(20).enumerate() {
-        let mut x = 4.;
-        for c in t.replace('\t', "    ").chars().take(80) {
-            if x >= 66. {
+    for (i, t) in lines.iter().enumerate() {
+        let mut x = 4. * scale;
+        for c in t.chars() {
+            if x >= 66. * scale {
                 break;
             }
             font.glyph(
                 &mut canvas,
-                Point::new(x, 8. + i as f32 * 4.3),
+                Point::new(x, (8. + i as f32 * 4.3) * scale),
                 c,
-                3.8,
+                3.8 * scale,
                 false,
                 [36, 45, 60, 255],
             );
-            x += font.advance(None, c, 3.8, false).1;
+            x += font.advance(None, c, 3.8 * scale, false).1;
         }
     }
     Ok(img)
@@ -345,6 +358,9 @@ impl Options<'_> {
         })
     }
     fn load(&self, path: &Path, kind: Kind) -> Result<Preview> {
+        self.load_bounded(path, kind, 64 * MIB)
+    }
+    fn load_bounded(&self, path: &Path, kind: Kind, max_bytes: usize) -> Result<Preview> {
         if matches!(kind, Kind::Parent | Kind::Directory) {
             let icon = if kind == Kind::Parent {
                 Icon::FolderUp
@@ -354,8 +370,12 @@ impl Options<'_> {
             return self.directory(path, icon);
         }
         let ext = extension(path);
-        let mut input = preview_file(path).map_err(|_| "Not a readable regular file")?;
-        let cap: usize = if self.thumb { 4096 } else { 65536 };
+        let mut input = preview_file(path).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => "the file is no longer there",
+            std::io::ErrorKind::PermissionDenied => "permission denied",
+            _ => "Not a readable regular file",
+        })?;
+        let cap = max_bytes.min(if self.thumb { 4096 } else { 65536 });
         let mut data = Vec::with_capacity(4096);
         input
             .by_ref()
@@ -385,6 +405,7 @@ impl Options<'_> {
             } else {
                 64 * MIB
             };
+            let limit = limit.min(max_bytes);
             if input.metadata().is_ok_and(|m| m.len() > limit as u64) {
                 return Err("File exceeds preview size limit");
             }
@@ -414,6 +435,10 @@ impl Options<'_> {
                     if pdf.len() == 1 { "" } else { "s" }
                 ),
             );
+            #[cfg(test)]
+            {
+                answer.pdf_source = pdf.source_lease();
+            }
             answer.pages = pdf.len();
             return Ok(answer);
         }
@@ -497,7 +522,10 @@ impl Options<'_> {
             );
         };
         if self.thumb {
-            return Ok(Preview::picture(mini_page(&lines)?, String::new()));
+            return Ok(Preview::picture(
+                mini_page(&lines, 72, SIDE)?,
+                String::new(),
+            ));
         }
         let lang = Lang::path(Some(path));
         let mut answer = Preview::default();
@@ -571,7 +599,7 @@ mod tests {
             ["a   bbb", "cc  d"]
         );
         assert_eq!(preview::table(&["abcdef,x".into()], (4, 1)), ["abcd"]);
-        assert!(mini_page(&[" \t ".into()]).is_err());
+        assert!(mini_page(&[" \t ".into()], 72, SIDE).is_err());
     }
     #[test]
     fn constrained_loaders_handle_samples_and_skip_special_files() {
@@ -622,3 +650,7 @@ mod tests {
 #[cfg(test)]
 #[path = "../../tests/original/thumb.rs"]
 pub(crate) mod original_thumb;
+
+#[cfg(test)]
+#[path = "../../tests/original/quick_load.rs"]
+pub(crate) mod original_quick_load;

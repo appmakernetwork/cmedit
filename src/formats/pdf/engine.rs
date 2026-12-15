@@ -63,9 +63,25 @@ impl Pdf {
         stop: &dyn Fn() -> bool,
         thumb: bool,
     ) -> Result<Scene> {
+        self.preview_limited(
+            page,
+            fonts,
+            stop,
+            thumb,
+            if thumb { 40_000 } else { 150_000 },
+        )
+    }
+    pub(crate) fn preview_limited(
+        &self,
+        page: usize,
+        fonts: &font::Resolver<'_>,
+        stop: &dyn Fn() -> bool,
+        thumb: bool,
+        commands: usize,
+    ) -> Result<Scene> {
         let mut e = Engine::new(self, fonts, stop);
         e.streams = if thumb { 128 } else { 192 } * 1024 * 1024;
-        e.commands = if thumb { 40_000 } else { 150_000 };
+        e.commands = commands;
         e.tokens = if thumb { 3_000_000 } else { 4_000_000 };
         self.paint_page(page, &mut e, stop, true)
     }
