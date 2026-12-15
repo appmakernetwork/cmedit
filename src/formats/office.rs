@@ -1,8 +1,10 @@
 //! ZIP-based readers. Content is selected by archive members, never by a
 //! filename extension. Unsupported mappings fall back to a read-only listing.
 mod formula;
+pub(super) mod odt;
+mod prose;
 use super::{
-    Emphasis, Kind, Reader, Section, TextBuilder,
+    Kind, Reader, Section,
     xml::{self, Event::*},
     zip::{Archive, Result},
 };
@@ -42,7 +44,7 @@ pub(crate) fn read<R: Read + Seek>(
     } else if zip.has("xl/workbook.xml") {
         xlsx(&mut zip, stop)
     } else if zip.has("META-INF/container.xml") {
-        epub(&mut zip)
+        epub(&mut zip, stop)
     } else if zip.has("content.xml") {
         odf(&mut zip, stop)
     } else {
@@ -81,157 +83,83 @@ pub(crate) fn read<R: Read + Seek>(
 
 use super::docx::reflow as docx;
 
-fn resolve(base: &str, target: &str) -> Option<String> {
-    let mut parts = if target.starts_with('/') {
-        Vec::new()
-    } else {
-        base.split('/').collect::<Vec<_>>()
-    };
-    parts.pop();
-    let path = target.split('#').next()?;
-    if path.contains("://") || path.contains('\\') {
-        return None;
-    }
-    for segment in path.split('/') {
-        match segment {
-            "." | "" => {}
-            ".." => {
-                parts.pop()?;
-            }
-            s => parts.push(s),
-        }
-    }
-    Some(parts.join("/").replace("%20", " "))
-}
-
-fn markup(text: &str, odt: bool) -> Result<Section> {
-    let mut output = TextBuilder::default();
-    let mut ignore = 0usize;
-    let mut paragraph = 0usize;
-    let mut attrs = Emphasis::default();
-    let mut style_stack = Vec::new();
-    let mut pending = false;
-    for event in xml::parse(text) {
-        match event {
-            Start(t)
-                if matches!(
-                    t.name,
-                    "script" | "style" | "head" | "automatic-styles" | "tracked-changes"
-                ) =>
-            {
-                ignore += 1
-            }
-            End("script" | "style" | "head" | "automatic-styles" | "tracked-changes") => {
-                ignore = ignore.saturating_sub(1)
-            }
-            _ if ignore > 0 => continue,
-            Start(t) => {
-                style_stack.push(attrs);
-                match t.name {
-                    "p" | "h" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "li" | "pre" => {
-                        paragraph += 1;
-                        if t.name.starts_with('h') {
-                            attrs.bold = true
-                        }
-                    }
-                    "strong" | "b" => attrs.bold = true,
-                    "em" | "i" => attrs.italic = true,
-                    "u" => attrs.underline = true,
-                    "br" | "line-break" => {
-                        output.push('\n', attrs);
-                        pending = false
-                    }
-                    "tab" => output.push('\t', attrs),
-                    "s" if odt => {
-                        let n = t
-                            .attr("c")
-                            .and_then(|v| v.parse::<usize>().ok())
-                            .unwrap_or(1)
-                            .min(1024);
-                        for _ in 0..n {
-                            output.push(' ', attrs)
-                        }
-                    }
-                    _ => {}
-                }
-                if style_stack.len() > 128 {
-                    return Err("Markup nested too deeply");
-                }
-            }
-            End(name) => {
-                if matches!(
-                    name,
-                    "p" | "h"
-                        | "h1"
-                        | "h2"
-                        | "h3"
-                        | "h4"
-                        | "h5"
-                        | "h6"
-                        | "li"
-                        | "pre"
-                        | "tr"
-                        | "div"
-                ) {
-                    if name != "div" && name != "tr" {
-                        paragraph = paragraph.saturating_sub(1)
-                    }
-                    if !output.text.is_empty() && !output.text.ends_with('\n') {
-                        output.push('\n', Emphasis::default())
-                    }
-                    pending = false
-                }
-                attrs = style_stack.pop().unwrap_or_default()
-            }
-            Text(text) if paragraph > 0 || !odt => {
-                for c in text.chars() {
-                    if !odt && c.is_whitespace() {
-                        pending = true;
-                        continue;
-                    }
-                    if pending && !output.text.ends_with('\n') && !output.text.is_empty() {
-                        output.push(' ', attrs)
-                    }
-                    pending = false;
-                    output.push(c, attrs);
-                }
-            }
-            _ => {}
-        }
-    }
-    if output.text.is_empty() {
-        return Err("No readable document text");
-    }
-    Ok(output.finish("Document"))
-}
+use super::zip::member_path as resolve;
+pub(super) mod html;
 
 mod cover;
 pub(crate) use cover::embedded_picture;
 
-fn epub<R: Read + Seek>(zip: &mut Archive<R>) -> Result<Reader> {
+fn epub<R: Read + Seek>(zip: &mut Archive<R>, stop: &dyn Fn() -> bool) -> Result<Reader> {
     let cover::Package {
-        manifest, spine, ..
+        manifest,
+        spine,
+        title,
+        mut truncated,
+        ..
     } = cover::package(zip)?;
-    let mut parts = vec![];
-    let mut bytes = 0;
+    let mut parts = Vec::new();
+    let (mut bytes, mut chars, mut bad, mut runs, mut lines) = (0, 0, 0, 0, 0);
     for id in spine {
+        if stop() {
+            return Err("Reading cancelled");
+        }
         let Some(path) = manifest.get(&id) else {
             continue;
         };
-        let Ok(data) = zip.text(path) else { continue };
-        bytes += data.len();
-        if bytes > 32 * 1024 * 1024 {
+        if chars >= 16 * 1024 * 1024 || bytes >= 64 * 1024 * 1024 {
+            truncated = true;
             break;
         }
-        if let Ok(mut part) = markup(&data, false) {
-            part.title = path.clone();
-            parts.push(part)
+        let Ok(data) = zip.text(path) else {
+            bad += 1;
+            continue;
+        };
+        bytes += data.len();
+        match html::read(&data, stop) {
+            Ok(Some(mut part)) => {
+                chars += part.body.stream_len();
+                runs += part.spans.len();
+                lines += part.body.lines();
+                if runs > 400_000 || lines > 1_000_000 {
+                    truncated = true;
+                    break;
+                }
+                if part.title.is_empty() {
+                    part.title = path
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or(path)
+                        .chars()
+                        .take(60)
+                        .collect();
+                }
+                parts.push(part)
+            }
+            Ok(None) => {}
+            Err(_) => bad += 1,
         }
     }
     if parts.is_empty() {
         return Err("No readable EPUB chapters");
     }
-    Ok(Reader::new(Kind::Epub, parts))
+    let mut r = Reader::new(Kind::Epub, parts);
+    let mut notes = vec![];
+    if truncated || r.note.is_some() {
+        notes.push("Truncated — only part of the book is shown".to_string());
+    }
+    if bad > 0 {
+        notes.push(format!(
+            "{bad} chapter{} unreadable",
+            if bad == 1 { "" } else { "s" }
+        ));
+    }
+    if !title.is_empty() {
+        notes.push(title);
+    }
+    if !notes.is_empty() {
+        r.note = Some(notes.join(" · "));
+    }
+    Ok(r)
 }
 
 fn odf<R: Read + Seek>(zip: &mut Archive<R>, stop: &dyn Fn() -> bool) -> Result<Reader> {
@@ -242,7 +170,7 @@ fn odf<R: Read + Seek>(zip: &mut Archive<R>, stop: &dyn Fn() -> bool) -> Result<
         _ => None,
     });
     if body == Some("text") || body.is_none() && mime.trim().ends_with(".text") {
-        Ok(Reader::new(Kind::Odt, vec![markup(&content, true)?]))
+        Ok(Reader::new(Kind::Odt, vec![odt::read(&content, stop)?]))
     } else if body == Some("spreadsheet") || mime.trim().ends_with(".spreadsheet") {
         ods(&content, stop)
     } else {

@@ -10,50 +10,7 @@ use std::{
 const XML_LIMIT: usize = 64 * 1024 * 1024;
 const PARTS: usize = 256;
 
-fn unescape(name: &str) -> Option<String> {
-    let mut bytes = Vec::with_capacity(name.len());
-    let mut src = name.bytes();
-    while let Some(c) = src.next() {
-        if c == b'%' {
-            let a = (src.next()? as char).to_digit(16)?;
-            let b = (src.next()? as char).to_digit(16)?;
-            let v = (16 * a + b) as u8;
-            if matches!(v, b'/' | b'\\' | 0..=31) {
-                return None;
-            }
-            bytes.push(v)
-        } else {
-            bytes.push(c)
-        }
-    }
-    String::from_utf8(bytes).ok()
-}
-fn resolve(base: &str, target: &str) -> Option<String> {
-    let raw = target.split('#').next()?;
-    if raw.is_empty() || raw.len() > 4096 || raw.starts_with("//") {
-        return None;
-    }
-    let s = unescape(raw)?;
-    if s.contains([':', '\\', '?', '\0']) {
-        return None;
-    }
-    let mut path = vec![];
-    if !s.starts_with('/')
-        && let Some((parent, _)) = base.rsplit_once('/')
-    {
-        path.extend(parent.split('/'))
-    }
-    for part in s.split('/') {
-        match part {
-            "" | "." => (),
-            ".." => {
-                path.pop()?;
-            }
-            _ => path.push(part),
-        }
-    }
-    (!path.is_empty()).then(|| path.join("/"))
-}
+use crate::formats::zip::member_path as resolve;
 fn rel_name(base: &str) -> String {
     if base.is_empty() {
         return "_rels/.rels".into();
@@ -248,6 +205,17 @@ impl Package {
                 continue;
             }
             let Ok(data) = zip.member(name) else { continue };
+            let data = if *name == main || name.to_ascii_lowercase().ends_with(".xml") {
+                let Ok(decoded) = crate::formats::zip::member_text(data) else {
+                    continue;
+                };
+                decoded.into_bytes()
+            } else {
+                data
+            };
+            if data.len() > remaining {
+                continue;
+            }
             parts += 1;
             remaining -= data.len();
             package.files.insert(name.clone(), data.into());
@@ -261,6 +229,9 @@ impl Package {
                 continue;
             }
             let Ok(raw) = zip.text(rels) else { continue };
+            if raw.len() > remaining || raw.len() > 4 * 1024 * 1024 {
+                continue;
+            }
             parts += 1;
             remaining -= raw.len();
             let mut related = links(&raw, name);

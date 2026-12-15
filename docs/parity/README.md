@@ -264,6 +264,15 @@ the page and reflow toggle, including reopening page 12 in a 25-page
 fixture. Stored reading positions still accept the old `unit:line` form.
 Wrapped passages can store a source column and separator offset as well.
 
+OpenDocument adds 33 exports and 264 layouts. EPUB adds 36 chapter
+exports and 288 layouts. These exercise nested styles, note and ruby
+suppression, preformatted blocks, headings, lists, alignment, units,
+quoted passages, alternate text and tables. The EPUB editor combines
+spine members into one view while search retains chapter-local offsets.
+The PTY suite checks cross-chapter copying, an unreadable chapter,
+UTF-16 package members, encoded paths and export. These readers do
+not implement CSS or full word processor pagination.
+
 ## Terminal Activity
 
 `make parity-activity` compares the Markdown report and CSV byte for byte
@@ -389,6 +398,8 @@ for memory, undo depth and elapsed time with and without drawings.
 | Lint | 16 MiB input, 500 ms debounce, two-second rate floor, ten-second tool and twenty-second pass deadlines |
 | Terminal file transfers | 10,000 entries, 8 MiB of names, 256 dropped paths, 64 KiB protocol payloads |
 | ZIP | 64 MiB central directory, 16 MiB per decoded member, 128 MiB cumulative decoded data |
+| OpenDocument and Word reading views | 400,000 paragraphs, 8 Mi characters, a million hard lines. OpenDocument styles have a 16-level parent lookup. |
+| EPUB | 5,000 spine entries, 64 MiB chapter markup and 16 Mi characters checked between chapters, one million source lines and 400,000 styled spans |
 | PDF | 128 MiB input, 2,000 pages, 16 MiB extracted text |
 | SVG | 16 MiB source or expanded SVGZ, local resources restricted to the document tree |
 | DOCX | 256 XML parts with a 64 MiB XML budget, 96 MiB of page display lists |

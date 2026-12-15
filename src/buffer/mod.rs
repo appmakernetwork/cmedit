@@ -90,6 +90,19 @@ impl Builder {
 }
 
 impl Buffer {
+    /// Join independently searchable sections. Share their rope leaves,
+    /// copying only at a short boundary that can be coalesced.
+    pub(crate) fn sections<'a>(parts: impl IntoIterator<Item = &'a Self>) -> Self {
+        let mut parts = parts.into_iter();
+        let Some(first) = parts.next() else {
+            return Self::default();
+        };
+        let sep = Rope::new("\n");
+        let root = parts.fold(first.0.clone(), |a, b| {
+            Rope::join(Rope::join(a, sep.clone()), b.0.clone())
+        });
+        Self(root, Default::default())
+    }
     /// Internal text retains every newline. Use from_file for disk content.
     pub fn new(text: &str) -> Self {
         Self(Rope::new(&normalize(text)), Default::default())
@@ -104,6 +117,10 @@ impl Buffer {
 
     pub fn lines(&self) -> usize {
         self.0.size().breaks + 1
+    }
+    /// Characters in the searchable stream, including hard line breaks.
+    pub(crate) fn stream_len(&self) -> usize {
+        self.0.size().chars
     }
     pub fn chars(&self) -> usize {
         self.0.size().chars - self.0.size().breaks

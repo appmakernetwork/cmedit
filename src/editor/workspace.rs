@@ -361,7 +361,8 @@ impl Editor {
             d.anchor = None;
         } else {
             let pos = hit.pos;
-            let body = d.reader.as_ref().unwrap().body();
+            let reader = d.reader.as_ref().unwrap();
+            let body = &reader.parts[reader.current].body;
             if pos.line >= body.lines() || pos.col.saturating_add(hit.len) > body.len(pos.line) {
                 self.status = changed.into();
                 return;

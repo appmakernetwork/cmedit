@@ -352,6 +352,7 @@ impl Editor {
                 line: target.min(doc.buffer.lines() - 1),
                 segment: 0,
             };
+            doc.scrolled_reader();
         } else {
             doc.scroll_px = 0;
             self.scroll_to(target);

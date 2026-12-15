@@ -11,7 +11,8 @@ use crate::{
 use std::path::Path;
 
 impl Document {
-    pub fn reader(reader: Reader) -> Self {
+    pub fn reader(mut reader: Reader) -> Self {
+        reader.join_chapters();
         let mut d = Self::new(reader.body().clone(), Format::default());
         d.readonly = true;
         d.reader = Some(reader);
@@ -62,7 +63,7 @@ impl Document {
         if reader.show_listing {
             return None;
         }
-        reader.parts[reader.current].formatted.as_deref()
+        reader.view().formatted.as_deref()
     }
     pub(crate) fn laid_out(&self) -> bool {
         self.formatting().is_some_and(|f| f.ready())
@@ -98,9 +99,11 @@ impl Document {
     }
     pub(crate) fn select_reader(&mut self, start: usize, end: usize) {
         if let Some(layout) = self.formatting() {
+            let reader = self.reader.as_ref().unwrap();
+            let base = reader.start(reader.current).offset;
             self.select(
-                layout.position(&self.buffer, start),
-                layout.range_end(&self.buffer, end),
+                layout.position(&self.buffer, base + start),
+                layout.range_end(&self.buffer, base + end),
             );
         } else {
             self.select(self.buffer.pos(start), self.buffer.pos(end));
@@ -112,7 +115,7 @@ impl Document {
         let Some(reader) = self.reader.as_mut().filter(|r| !r.show_listing) else {
             return false;
         };
-        let part = &mut reader.parts[reader.current];
+        let part = reader.view_mut();
         let Some(layout) = part.formatted.as_deref_mut() else {
             return false;
         };
@@ -200,27 +203,63 @@ impl Document {
         result
     }
 
+    pub(crate) fn scrolled_reader(&mut self) {
+        if let Some(r) = self.reader.as_mut().filter(|r| r.continuous()) {
+            let off = r
+                .view()
+                .formatted
+                .as_ref()
+                .unwrap()
+                .offset(&self.buffer, Pos::start(self.top.line));
+            r.current = r.locate(off).0;
+        }
+    }
+    fn chapter_start(&self, index: usize) -> Pos {
+        let Some(r) = &self.reader else {
+            return Pos::ZERO;
+        };
+        self.display_pos(Pos::start(r.start(index).row))
+    }
     pub fn set_part(&mut self, index: usize) {
         let Some(reader) = &mut self.reader else {
             return;
         };
         let old = reader.current;
-        if let Some(layout) = reader.parts[old].formatted.as_mut() {
+        let index = index.min(reader.parts.len() - 1);
+        if reader.continuous()
+            && reader
+                .view()
+                .formatted
+                .as_ref()
+                .is_some_and(|f| !f.initial())
+        {
+            reader.current = index;
+            let p = self.chapter_start(index);
+            self.top.line = p.line;
+            self.top.segment = 0;
+            self.move_to(p, false);
+            self.desired = 0;
+            return;
+        }
+        if let Some(layout) = reader.view_mut().formatted.as_mut() {
             layout.reset();
         }
-        reader.current = index.min(reader.parts.len() - 1);
+        reader.current = index;
         self.buffer = reader.body().clone();
         let next = reader.sheet().then_some(reader.current);
         self.table = reader
             .sheets
             .as_mut()
             .and_then(|s| s.switch(old, self.table.take(), next, &self.buffer));
-        self.cursor = self
-            .table
-            .as_ref()
-            .map_or(Pos::ZERO, |t| t.text_position(&self.buffer));
+        self.cursor = self.table.as_ref().map_or_else(
+            || Pos::start(reader.start(index).row),
+            |t| t.text_position(&self.buffer),
+        );
         self.anchor = None;
         self.top = Default::default();
+        if reader.continuous() {
+            self.top.line = self.cursor.line;
+        }
         self.left = 0;
         self.desired = 0;
         self.revision += 1;
@@ -259,12 +298,21 @@ impl Document {
         let unit = self.reader.as_ref().map_or(0, |r| r.current);
         if let Some(layout) = self.formatting() {
             let p = self.paragraph_pos(Pos::start(self.top.line));
+            let base = self.reader.as_ref().unwrap().start(unit).row;
+            if p.line < base {
+                // A short final chapter can share the last screen with
+                // the previous chapter even after an explicit jump.
+                return Place {
+                    unit,
+                    ..Default::default()
+                };
+            }
             let (col, after) = layout
                 .restore
                 .unwrap_or_else(|| (p.col, layout.line(self.top.line).map_or(0, |l| l.after)));
             Place {
                 unit,
-                line: layout.origin(p.line),
+                line: layout.origin(p.line) - base,
                 col,
                 after,
             }
@@ -298,9 +346,15 @@ impl Document {
         }
         let mut pos = Pos::start(place.line);
         if let Some(r) = self.reader.as_mut().filter(|r| !r.show_listing) {
-            let part = &mut r.parts[r.current];
+            let base = r.start(r.current).row;
+            let line = if r.continuous() {
+                place.line.min(r.parts[r.current].body.lines() - 1)
+            } else {
+                place.line
+            };
+            let part = r.view_mut();
             if let Some(layout) = part.formatted.as_mut() {
-                let p = Pos::new(layout.source_row(place.line), place.col);
+                let p = Pos::new(base + layout.source_row(line), place.col);
                 pos = layout.after(
                     layout.position(&self.buffer, part.body.offset(p)),
                     place.after,
@@ -457,15 +511,24 @@ impl Editor {
                     d.set_part(i)
                 }
             }
-            Key::Char(c @ ('[' | ']')) if d.unit().is_some() => {
-                let i = if *c == ']' {
+            Key::Char(c @ ('[' | ']' | 'n' | 'p'))
+                if d.unit().is_some() && (matches!(c, '[' | ']') || r.kind == Kind::Epub) =>
+            {
+                let i = if matches!(c, ']' | 'n') {
                     (r.current + 1).min(r.parts.len() - 1)
+                } else if r.kind == Kind::Epub && d.top.line > d.chapter_start(r.current).line {
+                    r.current
                 } else {
                     r.current.saturating_sub(1)
                 };
                 self.push_navigation();
                 self.doc_mut().set_part(i);
-                self.status.clear();
+                let r = self.doc().reader.as_ref().unwrap();
+                self.status = if r.kind == Kind::Epub {
+                    r.parts[i].title.clone()
+                } else {
+                    String::new()
+                };
             }
             Key::Ctrl('g' | 'l') if d.unit().is_some() => {
                 let unit = d.unit().unwrap();

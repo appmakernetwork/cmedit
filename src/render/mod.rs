@@ -314,7 +314,7 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
             .reader
             .as_ref()
             .filter(|r| !r.show_listing)
-            .map_or(&[][..], |r| r.parts[r.current].spans.as_slice());
+            .map_or(&[][..], |r| r.view().spans.as_slice());
         let base = if let Some(line) = info {
             line.start as usize
         } else if spans.is_empty() {

@@ -1007,7 +1007,13 @@ impl Editor {
         if let Some(r) = &d.reader {
             let kind = if r.show_listing { "ZIP" } else { r.kind.name() };
             let unit = d.unit().map_or_else(String::new, |unit| {
-                format!("{unit} {} of {}   ", r.current + 1, r.parts.len())
+                let mut label = format!("{unit} {} of {}   ", r.current + 1, r.parts.len());
+                if r.kind == crate::formats::Kind::Epub && self.cols >= 90 && self.status.is_empty()
+                {
+                    label.push_str(crate::width::take_cells(&r.parts[r.current].title, 24));
+                    label.push_str("   ");
+                }
+                label
             });
             if let Some(t) = &d.table {
                 return format!(
@@ -1016,7 +1022,8 @@ impl Editor {
                     r.parts[r.current].title
                 );
             }
-            if let Some(layout) = r.parts[r.current]
+            if let Some(layout) = r
+                .view()
                 .formatted
                 .as_ref()
                 .filter(|l| l.ready() && !r.show_listing)

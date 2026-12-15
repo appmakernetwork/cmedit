@@ -383,6 +383,19 @@ Ctrl+C copies the displayed lines without alignment padding. Esc clears
 the selection. Changing the text width or tab size also clears it.
 Use `--convert` to export paragraphs without the display's soft breaks.
 
+### OpenDocument text and EPUB books
+
+The same scrolling and selection controls apply here. OpenDocument
+uses the automatic styles in the document. Paragraphs have a blank
+line between them. Lists and table rows use tighter spacing.
+
+In a book, use n or ] for the next chapter. Press p or [ to return to
+the start of the current chapter, then again to reach the previous one.
+Ctrl+G jumps by chapter number. Scrolling, dragging and Ctrl+A can cross
+chapter boundaries. Find and workspace search keep the chapter number.
+When a chapter could not be read, the opening message shows how many
+were skipped. Ctrl+Shift+S exports the readable chapters in order.
+
 ### Reading PDFs and Word documents
 
 Alt+T switches between laid-out pages and reflowed text. With automatic

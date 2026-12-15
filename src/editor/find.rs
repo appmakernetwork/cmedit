@@ -34,7 +34,12 @@ fn readable(r: &Reader) -> bool {
 }
 
 fn countable(reader: &Reader) -> bool {
-    reader.parts.iter().map(|p| p.body.chars()).sum::<usize>() <= LIVE_LIMIT
+    reader
+        .parts
+        .iter()
+        .map(|p| p.body.stream_len())
+        .sum::<usize>()
+        <= LIVE_LIMIT
 }
 
 struct ReaderHit {
@@ -52,7 +57,7 @@ fn reader_match(
     backward: bool,
     inclusive: bool,
 ) -> Option<ReaderHit> {
-    let at = (reader.current, reader.body().offset(from));
+    let at = reader.locate(reader.body().offset(from));
     let countable = countable(reader);
     let mut count = 0;
     let (mut preferred, mut wrapped) = (None, None);

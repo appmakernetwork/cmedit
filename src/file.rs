@@ -341,7 +341,7 @@ pub fn convert(path: &Path, sheet: usize) -> io::Result<Conversion> {
             }
             format!("{} text", reader.kind.name())
         };
-        if let Some(note) = reader.formula_note() {
+        if let Some(note) = reader.load_note() {
             info.push_str(" · ");
             info.push_str(&note);
         }

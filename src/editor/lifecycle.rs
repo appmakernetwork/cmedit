@@ -90,7 +90,7 @@ impl Editor {
         if doc.image.is_some() {
             self.status = photo_status(&doc);
         }
-        if let Some(note) = doc.reader.as_ref().and_then(|r| r.formula_note()) {
+        if let Some(note) = doc.reader.as_ref().and_then(|r| r.load_note()) {
             self.status = note;
         }
         doc.install_pages(&self.config, self.caps.pixels().is_some());
@@ -519,7 +519,10 @@ impl Editor {
                     self.doc_mut().desired = 0;
                     self.ensure_visible();
                 } else {
-                    d.note = "Enter a line number".into();
+                    d.note = match self.doc().unit() {
+                        Some(unit) => format!("Enter a {} number", unit.to_ascii_lowercase()),
+                        None => "Enter a line number".into(),
+                    };
                     self.dialog = Some(d);
                 }
             }

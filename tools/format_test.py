@@ -171,6 +171,78 @@ class Formats(unittest.TestCase):
         s.send(b"\x11")
         self.assertTrue(s.wait_exit(3))
 
+    def test_epub_continuous_drag_chapter_titles_and_encoded_paths(self):
+        import base64
+        path=self.archive("novel.epub",{
+            "META-INF/container.xml":'<rootfile full-path="OPS/Book%20one.opf"/>',
+            "OPS/Book one.opf":'<title>Book name</title><item id="a" href="text/one.xhtml"/>'
+                '<item id="b" href="text/%C3%A9%202.xhtml#start"/>'
+                '<item id="pic" href="image.jpg"/><item id="empty" href="cover.xhtml"/>'
+                '<item id="missing" href="lost.html"/>'
+                '<itemref idref="pic"/><itemref idref="empty"/><itemref idref="a"/>'
+                '<itemref idref="missing"/><itemref idref="b"/>',
+            "OPS/cover.xhtml":"<body><img src='cover.jpg'/></body>",
+            "OPS/text/one.xhtml":"<html><head><title>Early days</title></head><body>"
+                "<h2>First chapter</h2><p>café</p><p>Last words</p></body></html>",
+            "OPS/text/é 2.xhtml":("<html><head><title>第二 part</title></head><body>"
+                "<p>Begin here</p><ol><li>Point</li><li>Next</li></ol>"+
+                "".join(f"<p>Detail {i}</p>" for i in range(14))+"</body></html>").encode("utf-16")})
+        exported=("First chapter\n\ncafé\n\nLast words\n\nBegin here\n\n1. Point\n2. Next\n"+
+                  "".join(f"Detail {i}\n\n" for i in range(14)))
+        self.assertEqual(self.convert(path),exported)
+        original=path.read_bytes()
+        s=Session(str(self.home),[path.name],rows=14,cols=126)
+        self.addCleanup(s.close)
+        def expect(value):
+            self.assertTrue(s.wait_screen(value,5),f"Expected {value!r}\n{s.screen.text()}")
+        expect("1 chapter unreadable")
+        expect("Chapter 1 of 2")
+        expect("Last words")
+        expect("Begin here")
+        s.send(b"\x1b[<0;6;6M\x1b[<32;6;8M\x1b[<0;6;8m\x03")
+        clip=b"\x1b]52;c;"+base64.b64encode(b"words\n\nBegin")+b"\x07"
+        self.assertTrue(s.until(lambda:clip in s.received,3),s.screen.text())
+        s.send(b"n")
+        expect("Chapter 2 of 2")
+        expect("第二 part")
+        s.send(b"p")
+        expect("Early days")
+        s.send(b"\x07")
+        expect("Go to Chapter")
+        s.send(b"2\r")
+        expect("Chapter 2 of 2")
+        s.send(b"\x1b[115;6u")
+        expect("novel.txt")
+        s.send(b"export.txt\r")
+        expect("Exported")
+        self.assertEqual((self.home/"export.txt").read_text(),exported)
+        s.send(b"\x11")
+        self.assertTrue(s.wait_exit(3))
+        self.assertEqual(path.read_bytes(),original)
+
+    def test_utf16_office_members_and_odt_styles_in_terminal(self):
+        doc="<w:body><w:p><w:r><w:t>DOCX 漢🍒</w:t></w:r></w:p></w:body>"
+        self.assertEqual(self.convert(self.archive("word.docx",{
+            "word/document.xml":b"\xfe\xff"+doc.encode("utf-16be")})),"DOCX 漢🍒\n\n")
+        odt=('<office:document-content><office:automatic-styles>'
+             '<style:style style:name="base"><style:text-properties fo:font-weight="bold" '
+             'fo:color="#ed5577"/></style:style><style:style style:name="title" '
+             'style:parent-style-name="base"><style:paragraph-properties '
+             'fo:text-align="center"/></style:style></office:automatic-styles>'
+             '<office:body><office:text><text:p text:style-name="title">Book</text:p>'
+             '<text:list><text:list-item><text:p>Item<text:note>skip</text:note></text:p>'
+             '</text:list-item></text:list></office:text></office:body></office:document-content>')
+        path=self.archive("style.odt",{"META-INF/manifest.xml":"<manifest/>",
+                                      "content.xml":odt.encode("utf-16")})
+        self.assertEqual(self.convert(path),"Book\n\n• Item\n")
+        s=Session(str(self.home),[path.name],rows=16,cols=81)
+        self.addCleanup(s.close)
+        self.assertTrue(s.wait_screen("• Item",5),s.screen.text())
+        self.assertEqual(s.screen.grid[1].index("B"),38)
+        self.assertIn(b"38;2;237;85;119",s.received)
+        s.send(b"\x11")
+        self.assertTrue(s.wait_exit(3))
+
     def test_zip_listing_and_inflate(self):
         paragraphs=[f"Line {i:04}: café &amp; tea" for i in range(2000)]
         doc="<w:document><w:body>"+"".join(f"<w:p><w:r><w:t>{p}</w:t></w:r></w:p>" for p in paragraphs)+"</w:body></w:document>"
@@ -211,7 +283,7 @@ class Formats(unittest.TestCase):
     def test_odt_and_ods(self):
         doc=self.archive("note.odt",{"mimetype":"application/vnd.oasis.opendocument.text",
             "content.xml":"<body><text:p>First</text:p><text:p>Second &amp; final</text:p></body>"})
-        self.assertEqual(self.convert(doc),"First\nSecond & final\n")
+        self.assertEqual(self.convert(doc),"First\n\nSecond & final\n\n")
         sheet=self.archive("book.ods",{"mimetype":"application/vnd.oasis.opendocument.spreadsheet",
             "content.xml":"<table><table-row><table-cell><p>a,b</p></table-cell><table-cell value='42'/></table-row></table>"})
         self.assertEqual(self.convert(sheet),'"a,b",42')
@@ -306,7 +378,7 @@ class Formats(unittest.TestCase):
             "book/text/p.xhtml":"<html><body>"+"".join(f"<p>{s}</p>" for s in lines)+"</body></html>"})
         (self.home/"file.rtf").write_text(r"{\rtf1\ansi "+r"\par ".join(lines)+"}")
         for name in ["file.docx","file.rtf","file.epub"]:
-            spacing="\n\n" if name.endswith(".docx") else "\n"
+            spacing="\n" if name.endswith(".rtf") else "\n\n"
             self.assertEqual(self.convert(self.home/name),spacing.join(lines)+spacing)
             for attempt in range(2):
                 s=Session(str(self.home),[name])

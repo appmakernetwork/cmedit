@@ -198,10 +198,14 @@ impl Editor {
                 let (_, _, right) = self.status_bar();
                 let rx = l.cols.saturating_sub(width::cells(&right));
                 if let Some(relative) = m.x.checked_sub(rx) {
+                    if self.doc().reader.is_some() {
+                        return self.update(Key::Ctrl('g'));
+                    }
                     let zone = |text: &str| {
-                        right
-                            .find(text)
-                            .is_some_and(|a| (a..a + text.len()).contains(&relative))
+                        right.rfind(text).is_some_and(|at| {
+                            let a = width::cells(&right[..at]);
+                            (a..a + width::cells(text)).contains(&relative)
+                        })
                     };
                     if zone("INS") || zone("OVR") {
                         return self.update(Key::Nav(Nav::Insert, Default::default()));
@@ -318,6 +322,7 @@ impl Editor {
             segment: 0,
         };
         d.scroll(0, v);
+        d.scrolled_reader();
     }
 
     pub fn widest_visible(&self) -> usize {

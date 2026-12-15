@@ -120,6 +120,15 @@ impl Kind {
     }
 }
 
+#[derive(Default, Clone, Copy)]
+pub(crate) struct ChapterStart {
+    pub row: usize,
+    pub offset: usize,
+}
+struct Chapters {
+    starts: Box<[ChapterStart]>,
+    view: Section,
+}
 pub struct Reader {
     pub kind: Kind,
     pub parts: Vec<Section>,
@@ -128,13 +137,21 @@ pub struct Reader {
     pub show_listing: bool,
     /// Results computed here, and missing answers left blank.
     pub formula_counts: (usize, usize),
+    pub(crate) note: Option<String>,
+    chapters: Option<Box<Chapters>>,
     pub(crate) sheets: Option<Box<crate::csv::Sheets>>,
     pub pages: Option<std::sync::Arc<dyn crate::vector::pages::Source>>,
     pub markup: Option<Box<crate::document::Document>>,
 }
 impl Reader {
     pub fn new(kind: Kind, parts: Vec<Section>) -> Self {
+        let note = parts
+            .iter()
+            .any(|p| p.formatted.as_ref().is_some_and(|f| f.truncated))
+            .then(|| "Truncated — only part of the document is shown".into());
         Self {
+            note,
+            chapters: None,
             kind,
             parts,
             current: 0,
@@ -145,6 +162,9 @@ impl Reader {
             pages: None,
             markup: None,
         }
+    }
+    pub fn load_note(&self) -> Option<String> {
+        self.note.clone().or_else(|| self.formula_note())
     }
     pub fn formula_note(&self) -> Option<String> {
         match self.formula_counts {
@@ -160,7 +180,75 @@ impl Reader {
         {
             return list;
         }
-        &self.parts[self.current].body
+        &self.view().body
+    }
+    /// Only the editor needs a single continuous book. Search still
+    /// addresses an occurrence within its original spine member. Keep
+    /// those buffers shared and own just one set of styles and layout.
+    pub(crate) fn join_chapters(&mut self) {
+        if self.kind != Kind::Epub
+            || self.parts.len() < 2
+            || self.parts.iter().any(|p| p.formatted.is_none())
+        {
+            return;
+        }
+        let mut starts = Vec::with_capacity(self.parts.len());
+        let mut spans = Vec::new();
+        let mut pos = ChapterStart::default();
+        for part in &mut self.parts {
+            starts.push(pos);
+            for mut span in std::mem::take(&mut part.spans) {
+                span.start += pos.offset;
+                span.end += pos.offset;
+                spans.push(span);
+            }
+            pos.row += part.body.lines();
+            pos.offset += part.body.stream_len() + 1;
+        }
+        let view = Section {
+            body: Buffer::sections(self.parts.iter().map(|p| &p.body)),
+            spans,
+            formatted: Some(Box::new(rtf::Formatting::chapters(&mut self.parts))),
+            title: String::new(),
+        };
+        self.chapters = Some(Box::new(Chapters {
+            starts: starts.into_boxed_slice(),
+            view,
+        }));
+    }
+    pub(crate) fn continuous(&self) -> bool {
+        self.chapters.is_some() && !self.show_listing
+    }
+    pub(crate) fn start(&self, index: usize) -> ChapterStart {
+        self.chapters
+            .as_ref()
+            .filter(|_| !self.show_listing)
+            .map_or_else(ChapterStart::default, |c| c.starts[index])
+    }
+    pub(crate) fn locate(&self, offset: usize) -> (usize, usize) {
+        if let Some(chapters) = &self.chapters
+            && !self.show_listing
+        {
+            let i = chapters
+                .starts
+                .partition_point(|s| s.offset <= offset)
+                .saturating_sub(1);
+            (i, offset - chapters.starts[i].offset)
+        } else {
+            (self.current, offset)
+        }
+    }
+    pub(crate) fn view(&self) -> &Section {
+        self.chapters
+            .as_ref()
+            .map_or_else(|| &self.parts[self.current], |book| &book.view)
+    }
+    pub(crate) fn view_mut(&mut self) -> &mut Section {
+        if let Some(book) = &mut self.chapters {
+            &mut book.view
+        } else {
+            &mut self.parts[self.current]
+        }
     }
     pub fn sheet(&self) -> bool {
         self.kind.sheet() && !self.show_listing
@@ -168,13 +256,18 @@ impl Reader {
     pub fn export(&self) -> Buffer {
         if self.show_listing
             || self.sheet()
-            || self.parts.len() == 1
-                && !self.parts[0].formatted.as_ref().is_some_and(|f| f.spaced())
+            || (self.parts.len() == 1 || self.continuous())
+                && !self.view().formatted.as_ref().is_some_and(|f| f.spaced())
         {
             return self.body().clone();
         }
         let mut out = String::new();
-        for (i, part) in self.parts.iter().enumerate() {
+        let parts = if self.continuous() {
+            std::slice::from_ref(self.view())
+        } else {
+            &self.parts
+        };
+        for (i, part) in parts.iter().enumerate() {
             if i > 0 {
                 out.push_str(if part.formatted.is_some() {
                     "\n"

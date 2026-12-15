@@ -138,10 +138,11 @@ impl Editor {
             } else if d.table.is_none() && d.pager.is_none() {
                 d.anchor = stop
                     .anchor
-                    .map(|p| d.buffer.clamp(p))
+                    .map(|p| d.buffer.clamp(d.display_pos(p)))
                     .filter(|p| *p != d.cursor);
             }
             d.update_desired(v);
+            d.reveal_reader(v);
             self.ensure_visible();
             self.status.clear();
             return;

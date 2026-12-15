@@ -592,12 +592,16 @@ impl Document {
         }
     }
     pub fn scroll(&mut self, delta: isize, v: Viewport) {
+        let old = self.top;
         self.top = self.step_row(self.top, delta, v);
         if self.laid_out() {
             self.top.line = self
                 .top
                 .line
                 .min(self.buffer.lines().saturating_sub(v.height));
+            if old != self.top && delta != 0 {
+                self.scrolled_reader();
+            }
             return;
         }
         let row = self.row_at(self.cursor, v);

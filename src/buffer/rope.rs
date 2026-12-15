@@ -191,7 +191,7 @@ impl Rope {
         }
     }
 
-    fn join(a: Self, b: Self) -> Self {
+    pub(super) fn join(a: Self, b: Self) -> Self {
         if a.size().bytes == 0 {
             return b;
         }

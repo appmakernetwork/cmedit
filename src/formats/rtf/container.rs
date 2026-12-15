@@ -83,10 +83,29 @@ impl Content {
             p.page_after = true;
         }
     }
+    pub fn rule(&mut self) {
+        debug_assert!(!self.pending());
+        if self.lines.len() >= MAX_HARD_LINES
+            || self.count >= MAX_PARAGRAPHS
+            || self.out.count >= MAX_CHARS
+            || self.out.text.len() >= 16 * 1024 * 1024
+        {
+            self.cut = true;
+            return;
+        }
+        self.lines.push(Paragraph {
+            page_after: true,
+            ..Default::default()
+        });
+        self.out.push('\n', Emphasis::default());
+        self.first = self.out.count;
+        self.count += 1;
+    }
     pub fn finish(self, title: &str) -> Section {
         debug_assert!(!self.pending());
         let mut part = self.out.finish(title);
         let mut layout = Formatting::new(self.lines, self.count);
+        layout.truncated = self.cut;
         layout.origins = self.origins.into_boxed_slice();
         part.formatted = Some(Box::new(layout));
         part

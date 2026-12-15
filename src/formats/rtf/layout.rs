@@ -22,6 +22,7 @@ pub(crate) struct Line {
 pub(crate) struct Formatting {
     paragraphs: Box<[Paragraph]>,
     pub(crate) count: usize,
+    pub(crate) truncated: bool,
     pub(super) origins: Box<[u32]>,
     spaced: bool,
     pub(crate) restore: Option<(usize, u8)>,
@@ -29,6 +30,20 @@ pub(crate) struct Formatting {
     lines: Box<[Line]>,
 }
 impl Formatting {
+    pub(crate) fn chapters(parts: &mut [crate::formats::Section]) -> Self {
+        let mut pars = Vec::new();
+        let mut count = 0;
+        let mut truncated = false;
+        for part in parts {
+            let flow = part.formatted.take().expect("formatted chapter");
+            count += flow.count;
+            truncated |= flow.truncated;
+            pars.extend(flow.paragraphs.into_vec());
+        }
+        let mut flow = Self::new(pars, count);
+        flow.truncated = truncated;
+        flow
+    }
     pub(super) fn new(paragraphs: Vec<Paragraph>, count: usize) -> Self {
         Self {
             spaced: paragraphs.iter().any(|p| p.page_after || p.space_after),
@@ -36,6 +51,7 @@ impl Formatting {
             restore: None,
             paragraphs: paragraphs.into_boxed_slice(),
             count,
+            truncated: false,
             key: None,
             lines: Box::default(),
         }

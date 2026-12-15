@@ -256,7 +256,7 @@ impl<R: Read + Seek> Archive<R> {
     }
 
     pub fn text(&mut self, name: &str) -> Result<String> {
-        String::from_utf8(self.member(name)?).map_err(|_| "Archive member is not UTF-8")
+        member_text(self.member(name)?)
     }
     pub fn listing(&self) -> String {
         self.listing_named("ZIP", &|| false)
@@ -267,6 +267,82 @@ impl<R: Read + Seek> Archive<R> {
     }
 }
 
+/// XML in an office package can carry a UTF-16 byte order mark. Check
+/// the converted size as well as the inflated size before retaining it.
+pub(crate) fn member_text(mut bytes: Vec<u8>) -> Result<String> {
+    let little = bytes.starts_with(&[255, 254]);
+    if little || bytes.starts_with(&[254, 255]) {
+        let (pairs, tail) = bytes[2..].as_chunks::<2>();
+        if !tail.is_empty() {
+            return Err("Truncated UTF-16 archive member");
+        }
+        let words = pairs.iter().map(|p| {
+            if little {
+                u16::from_le_bytes(*p)
+            } else {
+                u16::from_be_bytes(*p)
+            }
+        });
+        let mut text = String::with_capacity(pairs.len());
+        for value in char::decode_utf16(words) {
+            let ch = value.map_err(|_| "Invalid UTF-16 archive member")?;
+            if text.len() + ch.len_utf8() > MEMBER_LIMIT {
+                return Err("Decoded archive member exceeds 16 MiB");
+            }
+            text.push(ch);
+        }
+        return Ok(text);
+    }
+    if bytes.starts_with(b"\xef\xbb\xbf") {
+        bytes.drain(..3);
+    }
+    String::from_utf8(bytes).map_err(|_| "Archive member is not UTF-8")
+}
+
+fn unescape(name: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(name.len());
+    let mut src = name.bytes();
+    while let Some(c) = src.next() {
+        if c == b'%' {
+            let a = (src.next()? as char).to_digit(16)?;
+            let b = (src.next()? as char).to_digit(16)?;
+            let v = (16 * a + b) as u8;
+            if matches!(v, b'/' | b'\\' | 0..=31) {
+                return None;
+            }
+            bytes.push(v)
+        } else {
+            bytes.push(c)
+        }
+    }
+    String::from_utf8(bytes).ok()
+}
+pub(crate) fn member_path(base: &str, target: &str) -> Option<String> {
+    let raw = target.split('#').next()?;
+    if raw.is_empty() || raw.len() > 4096 || raw.starts_with("//") {
+        return None;
+    }
+    let s = unescape(raw)?;
+    if s.contains([':', '\\', '?', '\0']) {
+        return None;
+    }
+    let mut path = vec![];
+    if !s.starts_with('/')
+        && let Some((parent, _)) = base.rsplit_once('/')
+    {
+        path.extend(parent.split('/'))
+    }
+    for part in s.split('/') {
+        match part {
+            "" | "." => (),
+            ".." => {
+                path.pop()?;
+            }
+            _ => path.push(part),
+        }
+    }
+    (!path.is_empty()).then(|| path.join("/"))
+}
 fn cp437(name: &[u8]) -> String {
     const HIGH: &str = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ ";
     static CHARS: std::sync::LazyLock<Vec<char>> =
@@ -280,4 +356,42 @@ fn cp437(name: &[u8]) -> String {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod text_tests {
+    use super::*;
+    #[test]
+    fn archive_xml_text_honours_bom_and_rejects_invalid_surrogates() {
+        let s = "<t>🍒語</t>";
+        assert_eq!(member_text(format!("\u{feff}{s}").into_bytes()).unwrap(), s);
+        for convert in [u16::to_le_bytes, u16::to_be_bytes] {
+            let bytes = format!("\u{feff}{s}")
+                .encode_utf16()
+                .flat_map(convert)
+                .collect();
+            assert_eq!(member_text(bytes).unwrap(), s);
+        }
+        for bytes in [
+            vec![255, 254, 0],
+            vec![0xfe, 0xff, 0xd8, 0x10],
+            vec![0xff, 0xfe, 0x10, 0xdc],
+        ] {
+            assert!(member_text(bytes).is_err());
+        }
+        assert_eq!(
+            member_path("OPS/package.opf", "text/%C3%A9%201.xhtml#section").as_deref(),
+            Some("OPS/text/é 1.xhtml")
+        );
+        for raw in [
+            "%2froot",
+            "../../escape",
+            "https://elsewhere",
+            "//elsewhere",
+            "%5c",
+            "%00",
+        ] {
+            assert!(member_path("OPS/package.opf", raw).is_none());
+        }
+    }
 }

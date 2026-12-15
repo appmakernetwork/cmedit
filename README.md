@@ -282,8 +282,13 @@ the listing and Ctrl+Shift+S exports it as text.
 [Archive checks](docs/parity/README.md#archive-listings) compare the
 generated text with CMeDit.
 
-**Other documents.** OpenDocument, EPUB and Excel support bounded text,
-chapter or sheet views. Alt+T toggles the archive listing where available.
+**Other documents.** OpenDocument text supports inherited automatic
+styles, lists, explicit spaces, line breaks and tab-separated table rows.
+An EPUB scrolls as one book. Use `n` or `]` to advance a chapter and
+`p` or `[` to return to the chapter start or the preceding chapter.
+Ctrl+G jumps by chapter number. Selection can cross a chapter boundary.
+Unreadable chapters are reported when the book opens. Alt+T toggles
+the archive listing where available.
 In RTF it toggles between the formatted reader and editable markup,
 including unsaved edits. Undo, Redo, Save, Save As, Save All and crash
 recovery use the original markup. Use `+LINE` when opening a file to

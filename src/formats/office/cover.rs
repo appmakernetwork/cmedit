@@ -7,7 +7,8 @@ use xml::Event::*;
 pub(super) struct Package {
     pub manifest: HashMap<String, String>,
     pub spine: Vec<String>,
-    title: String,
+    pub title: String,
+    pub truncated: bool,
     cover: Option<String>,
 }
 pub(super) fn package<R: Read + Seek>(zip: &mut Archive<R>) -> Result<Package> {
@@ -18,12 +19,14 @@ pub(super) fn package<R: Read + Seek>(zip: &mut Archive<R>) -> Result<Package> {
             _ => None,
         })
         .ok_or("EPUB root package missing")?;
+    let name = resolve("", &name).ok_or("Invalid EPUB package path")?;
     manifest(&name, &zip.text(&name)?)
 }
 fn manifest(name: &str, source: &str) -> Result<Package> {
     let mut pkg = Package::default();
     let mut meta = None;
     let mut images = Vec::new();
+    let mut documents = std::collections::HashSet::new();
     let mut title = false;
     let mut room = 16 * 1024 * 1024usize;
     if name.len() > 4096 {
@@ -39,9 +42,14 @@ fn manifest(name: &str, source: &str) -> Result<Package> {
             Start(t) if t.name == "meta" && t.attr("name").as_deref() == Some("cover") => {
                 meta = t.attr("content").map(|s| s.into_owned())
             }
-            Start(t) if t.name == "itemref" && pkg.spine.len() < 512 => {
-                if let Some(id) = t.attr("idref") {
-                    pkg.spine.push(id.into_owned())
+            Start(t) if t.name == "itemref" => {
+                if pkg.spine.len() >= 5000 {
+                    pkg.truncated = true;
+                } else if let Some(id) = t.attr("idref") {
+                    room = room
+                        .checked_sub(id.len() + 1)
+                        .ok_or("EPUB manifest too large")?;
+                    pkg.spine.push(id.into_owned());
                 }
             }
             Start(t) if t.name == "item" && pkg.manifest.len() < 16384 => {
@@ -55,6 +63,20 @@ fn manifest(name: &str, source: &str) -> Result<Package> {
                     .checked_sub(path.len() + id.len() + 1)
                     .ok_or("EPUB manifest too large")?;
                 let lower = path.to_ascii_lowercase();
+                if matches!(
+                    t.attr("media-type").as_deref(),
+                    Some(
+                        "application/xhtml+xml"
+                            | "text/html"
+                            | "application/x-dtbook+xml"
+                            | "text/x-oeb1-document"
+                    )
+                ) || lower
+                    .rsplit_once('.')
+                    .is_some_and(|(_, s)| matches!(s, "xhtml" | "htm" | "html" | "xml"))
+                {
+                    documents.insert(id.to_string());
+                }
                 if t.attr("media-type")
                     .is_some_and(|s| s.starts_with("image/"))
                     || lower.rsplit_once('.').is_some_and(|(_, s)| {
@@ -76,6 +98,7 @@ fn manifest(name: &str, source: &str) -> Result<Package> {
             _ => {}
         }
     }
+    pkg.spine.retain(|id| documents.contains(id));
     let rank = |(id, preferred, named): &(String, bool, bool)| {
         if *preferred {
             0

@@ -53,7 +53,7 @@ fn soft_break_bias_does_not_extend_matches_to_the_next_line() {
     assert_eq!(layout.position(&shown, 3), Pos::start(1));
     assert_eq!(layout.range_end(&shown, 3), shown.eol(0));
     assert_eq!(layout.range_end(&shown, 10), Pos::start(3));
-    for i in 0..=d.body.chars() {
+    for i in 0..=d.body.stream_len() {
         assert_eq!(layout.offset(&shown, layout.position(&shown, i)), i);
         assert_eq!(layout.offset(&shown, layout.range_end(&shown, i)), i);
     }
@@ -261,5 +261,87 @@ fn reference_layout_docx() {
     }
     compare("docx", &samples, |s| {
         crate::formats::docx::reflow(s, &|| false).unwrap()
+    });
+}
+
+#[test]
+#[ignore = "make parity-rtf builds the Haskell reference"]
+fn reference_layout_odt() {
+    let mut samples = Vec::new();
+    let mut add = |styles: &str, body: &str| {
+        samples.push(format!("<office:document-content><office:automatic-styles>{styles}</office:automatic-styles><office:body><office:text>{body}</office:text></office:body></office:document-content>"))
+    };
+    let base = r##"<style:style style:name="T1"><style:text-properties fo:font-weight="bold"/></style:style><style:style style:name="T2" style:parent-style-name="T1"><style:text-properties fo:font-style="italic" fo:color="#cc0066"/></style:style><style:style style:name="T3"><style:text-properties style:text-underline-style="solid" style:text-line-through-style="solid" fo:font-size="14pt"/></style:style><style:style style:name="plain" style:parent-style-name="T2"><style:text-properties fo:font-weight="normal" fo:font-style="normal" fo:color="automatic"/></style:style>"##;
+    add(
+        base,
+        r#"<text:p>a<text:span text:style-name="T2">b<text:span text:style-name="plain">c</text:span>e</text:span>f</text:p><text:p text:style-name="T1">The <text:a>inner</text:a> <text:span text:style-name="T3">style</text:span>.</text:p>"#,
+    );
+    add(
+        "",
+        r#"<text:p>one</text:p><text:p/><text:p>two<text:s text:c="4"/>spaces<text:tab/>tab<text:line-break/>line</text:p><text:h text:outline-level="3">Heading</text:h>"#,
+    );
+    add(
+        "",
+        "<text:p>a\n   b &amp; c<office:annotation><text:p>unwanted</text:p></office:annotation><text:note>noise</text:note></text:p>",
+    );
+    add(
+        "",
+        r#"<text:list><text:list-item><text:p>First</text:p></text:list-item><text:list-item><text:p>Another item in the last paragraph</text:p></text:list-item></text:list>"#,
+    );
+    add(
+        "",
+        r#"<table:table><table:table-row><table:table-cell><text:p>abc</text:p></table:table-cell><table:table-cell><text:p>xyz</text:p></table:table-cell></table:table-row></table:table>"#,
+    );
+    for align in ["center", "left", "end", "justify"] {
+        for len in ["0.5in", "1cm", "15mm", "36pt", "3pc", "48px", "0"] {
+            add(
+                &format!(
+                    r#"{base}<style:style style:name="P" style:parent-style-name="T2"><style:paragraph-properties fo:text-align="{align}" fo:margin-left="{len}" fo:text-indent="-0.25in"/></style:style>"#
+                ),
+                r#"<text:p text:style-name="P">Some <text:span text:style-name="T3">accented</text:span> words, café or tea。<text:line-break/>One more line.</text:p><text:p>normal</text:p>"#,
+            );
+        }
+    }
+    compare("odt", &samples, |s| {
+        crate::formats::office::odt::read(s, &|| false).unwrap()
+    });
+}
+
+#[test]
+#[ignore = "make parity-rtf builds the Haskell reference"]
+fn reference_layout_epub() {
+    let mut samples = Vec::new();
+    let mut add = |body: &str| {
+        samples.push(format!(
+            "<html><head><title>T</title><style>hidden</style></head><body>{body}</body></html>"
+        ))
+    };
+    for body in [
+        "<p>one</p><p>two</p>",
+        "<p>\n   one    two\n</p><p><em>a</em> <em>b</em></p>",
+        "<pre>  a   b\n    one\ttwo\n</pre>",
+        "<p><b>a<i>b</i>c</b> <u>under</u> <del>was</del> <ins>now</ins></p>",
+        "<ul><li>a</li></ul><ol><li>x</li><li>y</li></ol>",
+        "<p>keep</p><script>hidden</script><style>p{}</style><p><img src='abc' alt='a cat'/></p>",
+        "<p>a<br/>b</p><hr/><p>after</p>",
+        "<div><div></div><p>only</p><div/></div>",
+        "<table><tr><th>name</th><th>price</th></tr><tr><td>test</td><td>5.40</td></tr></table>",
+        "<blockquote><p>outer</p><blockquote><p>inner</p></blockquote></blockquote>",
+        "<p>漢<rt>omit</rt>字<rp>noise</rp> still visible.</p>",
+        "<p>Start &amp; the <var>variable</var>, <dfn>definition</dfn> and a <cite>reference</cite>.</p>",
+    ] {
+        add(body);
+    }
+    for level in 1..=6 {
+        for align in ["left", "center", "right", "justify"] {
+            add(&format!(
+                r#"<h{level} align="{align}">Heading {level}</h{level}><blockquote><p align="{align}">A <strong>second</strong> paragraph with <em>mixed</em> text.</p></blockquote><aside>Foot.</aside>"#
+            ));
+        }
+    }
+    compare("epub", &samples, |s| {
+        crate::formats::office::html::read(s, &|| false)
+            .unwrap()
+            .unwrap()
     });
 }
