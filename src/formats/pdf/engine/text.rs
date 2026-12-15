@@ -1,5 +1,7 @@
 use super::*;
 mod cmap;
+#[cfg(test)]
+pub(crate) use cmap::original_intervals;
 mod metrics;
 pub(super) use cmap::Map;
 mod font;

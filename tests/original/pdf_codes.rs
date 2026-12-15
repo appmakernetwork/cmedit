@@ -49,3 +49,7 @@ pub(crate) fn run(t: &mut Checks) {
         [None, None],
     );
 }
+
+pub(in crate::formats::pdf) fn symbolic(f: &super::PdfFont) -> bool {
+    f.symbolic
+}

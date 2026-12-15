@@ -351,6 +351,20 @@ id	reason	observed
 5260	Only pages visible in the last strip were cached, so switching to fit-page on the next page needs another render.	expected true, saw false
 5265	The no-pixel composite draws the page gap with an opaque background, leaving no row of default blank cells.	expected true, saw false
 5269	The selection box is visible during dragging. Its text is resolved on release only.	expected true, saw false
+5304	The CID width decisions match. Export omits the two trailing newlines.	expected Ok("ABC Da\nbcE\n\n"), saw Ok("ABC Da\nbcE")
+5311	The upper CID 4000000000 exceeds Value::int's signed limit. Rust advances by the default width to x=200, expected 100.	expected true, saw false
+5312	Clip depth is bounded at 32 but Rust silently skips additional clipping paths.	expected Some((true, true)), saw Some((false, true))
+5344	The fixture has a lone > before /FontFile2. Rust rejects that descriptor and horizontally scales a substitute.	expected true, saw false
+5350	A stray > before /FontFile2 invalidates the descriptor for Rust, so it asks for a substitute.	expected 0, saw 1
+5351	When the resolver has no match Rust draws the bundled fallback without a note.	expected (0, true), saw (2, false)
+5354	The malformed descriptor loses the embedded CID font. The substitute has no mappings for the two codes.	expected 2, saw 0
+5355	No CID glyphs are painted after rejecting the descriptor with the stray >. The valid descriptor gives both expected positions.	expected [Point { x: 20.0, y: 50.0 }, Point { x: 24.0, y: 50.0 }], saw []
+5356	The stray > drops the embedded font in Identity-V. The same document with a valid descriptor produces both expected vertical origins.	expected true, saw false
+5384	Each /F Do consumes three fuel units including the value parser's name charge. The cached subscene is shared.	expected 4, saw 6
+5388	The OFF list is respected, but the AllOn membership dictionary still paints its blue square.	expected [[255, 255, 255, 255], [0, 255, 0, 255]], saw [[255, 255, 255, 255], [0, 255, 0, 255], [0, 0, 255, 255]]
+5391	The Rust renderer always processes visible annotations, with no switch for omitting them.	expected 0, saw 1
+5394	Rust deduplicates the JPEG 2000 warning without including the number of skipped images.	expected true, saw false
+5396	The 129th nested q exhausts the command budget. The path after the flood is never painted.	expected true, saw false
 5427	The graphics encoder emits dynamic blocks when it accepts data. The streaming fallback for tiny or noisy inputs can use stored or fixed blocks.	expected [5, 5, 5, 5], saw [1, 2, 5, 0]
 5439	The input layer emits Reply for a complete APC. The Kitty capability parser discards this unrecognized ID later.	expected true, saw false
 5440	The input layer emits Reply for a complete APC. The Kitty capability parser discards this unrecognized ID later.	expected true, saw false

@@ -5299,103 +5299,103 @@ id	source	rust	assertion
 5298	test/PageStripSpec.hs	page_strip	pdf-fit and pdf-drag default to page and zoom
 5299	test/PageStripSpec.hs	page_strip	pdf-fit round-trips through the writer
 5300	test/PageStripSpec.hs	page_strip	Settings rows 16 and 17 set the layout and the drag
-5301	test/PdfRenderSpec.hs	-	intervals: lookups equal the expanded map
-5302	test/PdfRenderSpec.hs	-	intervals: the covered count is the expanded map's size
-5303	test/PdfRenderSpec.hs	-	intervals: a wide range is one entry
-5304	test/PdfRenderSpec.hs	-	reflow: text from an ordinary CID font is unchanged
-5305	test/PdfRenderSpec.hs	-	reflow: /W ranges over millions of CIDs open in bounded memory
-5306	test/PdfRenderSpec.hs	-	pdfrender: a form bomb stops quickly as too complex
-5307	test/PdfRenderSpec.hs	-	pdfrender: a form bomb's expanded walk is bounded
-5308	test/PdfRenderSpec.hs	-	pdfrender: a Type 3 bomb stops quickly as too complex
-5309	test/PdfRenderSpec.hs	-	pdfrender: a Type 3 bomb's expanded walk is bounded
-5310	test/PdfRenderSpec.hs	-	pdfrender: an ordinary shared form is not truncated
-5311	test/PdfRenderSpec.hs	-	pdfrender: /W ranges are intervals (fast, and still honoured)
-5312	test/PdfRenderSpec.hs	-	pdfrender: a clip chain is capped and fast
-5313	test/PdfRenderSpec.hs	-	pdfrender: soft masks differing in /BC get different keys
-5314	test/PdfRenderSpec.hs	-	pdfrender: a form without resources is not reused under other resources
-5315	test/PdfRenderSpec.hs	-	pdfrender: forms in an uncoloured pattern keep the pattern's colour
-5316	test/PdfRenderSpec.hs	-	pdfrender: inline fonts do not collide in form memo keys
-5317	test/PdfRenderSpec.hs	-	pdfrender: a mesh of thousands of patches is bounded
-5318	test/PdfRenderSpec.hs	-	pdfrender: crop box sets the scene bounds
-5319	test/PdfRenderSpec.hs	-	pdfrender: first command is the paper
-5320	test/PdfRenderSpec.hs	-	pdfrender: content is clipped to the page
-5321	test/PdfRenderSpec.hs	-	pdfrender: rotate 0 maps y down
-5322	test/PdfRenderSpec.hs	-	pdfrender: rotate 90 swaps the bounds
-5323	test/PdfRenderSpec.hs	-	pdfrender: rotate 90 places content clockwise
-5324	test/PdfRenderSpec.hs	-	pdfrender: rotate 180
-5325	test/PdfRenderSpec.hs	-	pdfrender: rotate 270
-5326	test/PdfRenderSpec.hs	-	pdfrender: a rotation that is not a multiple of 90 is ignored
-5327	test/PdfRenderSpec.hs	-	pdfrender: Tj positions
-5328	test/PdfRenderSpec.hs	-	pdfrender: Tc adds per glyph
-5329	test/PdfRenderSpec.hs	-	pdfrender: Tw applies to code 32 only
-5330	test/PdfRenderSpec.hs	-	pdfrender: Tz scales the advance
-5331	test/PdfRenderSpec.hs	-	pdfrender: TJ adjustments are thousandths of the font size
-5332	test/PdfRenderSpec.hs	-	pdfrender: TJ adjustment scales with Tz
-5333	test/PdfRenderSpec.hs	-	pdfrender: T* and Ts move the baseline
-5334	test/PdfRenderSpec.hs	-	pdfrender: Tm sets the matrix
-5335	test/PdfRenderSpec.hs	-	pdfrender: ' and " show on the next line
-5336	test/PdfRenderSpec.hs	-	pdfrender: Type 3 glyph transform includes size and FontMatrix
-5337	test/PdfRenderSpec.hs	-	pdfrender: d1 glyph uses the fill colour, d0 its own
-5338	test/PdfRenderSpec.hs	-	pdfrender: Type 3 procedures are interpreted once per glyph
-5339	test/PdfRenderSpec.hs	-	pdfrender: Type 3 copies share one sub-scene
-5340	test/PdfRenderSpec.hs	-	pdfrender: Tr 3 and 7 draw nothing for Type 3 glyphs
-5341	test/PdfRenderSpec.hs	-	pdfrender: embedded TrueType draws every glyph
-5342	test/PdfRenderSpec.hs	-	pdfrender: glyph positions follow /Widths
-5343	test/PdfRenderSpec.hs	-	pdfrender: glyph keys are per (font, GID)
-5344	test/PdfRenderSpec.hs	-	pdfrender: glyph matrix is size x font matrix, y flipped
-5345	test/PdfRenderSpec.hs	-	pdfrender: symbolic TrueType goes through (3,0)
-5346	test/PdfRenderSpec.hs	-	pdfrender: pageFontNeeds lists the unembedded font
-5347	test/PdfRenderSpec.hs	-	pdfrender: font request carries the descriptor flags
-5348	test/PdfRenderSpec.hs	-	pdfrender: a substitute draws the text
-5349	test/PdfRenderSpec.hs	-	pdfrender: substitute glyphs are stretched to the PDF width
-5350	test/PdfRenderSpec.hs	-	pdfrender: an embedded font needs no substitute
-5351	test/PdfRenderSpec.hs	-	pdfrender: no substitute: text skipped with a note
-5352	test/PdfRenderSpec.hs	-	pdfrender: an unreadable embedded font is a need
-5353	test/PdfRenderSpec.hs	-	pdfrender: an unreadable embedded font is substituted
-5354	test/PdfRenderSpec.hs	-	pdfrender: CID font through Identity-H and CIDToGIDMap
-5355	test/PdfRenderSpec.hs	-	pdfrender: CID widths from /W
-5356	test/PdfRenderSpec.hs	-	pdfrender: vertical writing (Identity-V, default DW2)
-5357	test/PdfRenderSpec.hs	-	pdfrender: CMap codespace splits mixed 1/2-byte codes
-5358	test/PdfRenderSpec.hs	-	pdfrender: CMap cidrange and cidchar
-5359	test/PdfRenderSpec.hs	-	pdfrender: unmapped code reads as CID 0
-5360	test/PdfRenderSpec.hs	-	pdfrender: consecutive objects share a clip
-5361	test/PdfRenderSpec.hs	-	pdfrender: ca folds into a solid colour
-5362	test/PdfRenderSpec.hs	-	pdfrender: a blend mode is a one-leaf group
-5363	test/PdfRenderSpec.hs	-	pdfrender: Multiply needs no page group
-5364	test/PdfRenderSpec.hs	-	pdfrender: a page that blends against the paper is isolated
-5365	test/PdfRenderSpec.hs	-	pdfrender: B is a fill and a stroke
-5366	test/PdfRenderSpec.hs	-	pdfrender: soft mask is luminosity with its backdrop
-5367	test/PdfRenderSpec.hs	-	pdfrender: an image mask is a stencil in the fill colour
-5368	test/PdfRenderSpec.hs	-	pdfrender: image space is flipped into the unit square
-5369	test/PdfRenderSpec.hs	-	pdfrender: an image is reduced to 600 dpi of its placement
-5370	test/PdfRenderSpec.hs	-	pdfrender: an image is never enlarged
-5371	test/PdfRenderSpec.hs	-	pdfrender: a stencil is reduced the same way
-5372	test/PdfRenderSpec.hs	-	pdfrender: a larger second use decodes again
-5373	test/PdfRenderSpec.hs	-	pdfrender: reduction averages the pixels
-5374	test/PdfRenderSpec.hs	-	pdfrender: Extend [true false] is SpreadPadStart
-5375	test/PdfRenderSpec.hs	-	pdfrender: Extend [false true] is SpreadPadEnd
-5376	test/PdfRenderSpec.hs	-	pdfrender: no Extend is SpreadNone
-5377	test/PdfRenderSpec.hs	-	pdfrender: a linear function needs two stops
-5378	test/PdfRenderSpec.hs	-	pdfrender: radial shading
-5379	test/PdfRenderSpec.hs	-	pdfrender: type 4 mesh is a Gouraud triangle
-5380	test/PdfRenderSpec.hs	-	pdfrender: pattern matrix ignores the CTM
-5381	test/PdfRenderSpec.hs	-	pdfrender: forms are CTransforms
-5382	test/PdfRenderSpec.hs	-	pdfrender: a form is clipped to its BBox
-5383	test/PdfRenderSpec.hs	-	pdfrender: repeated forms share their content
-5384	test/PdfRenderSpec.hs	-	pdfrender: a form is interpreted once
-5385	test/PdfRenderSpec.hs	-	pdfrender: a self-referencing form terminates
-5386	test/PdfRenderSpec.hs	-	pdfrender: a transparency group is a CGroup
-5387	test/PdfRenderSpec.hs	-	pdfrender: a group's content starts with reset alpha
-5388	test/PdfRenderSpec.hs	-	pdfrender: optional content that is off is not drawn
-5389	test/PdfRenderSpec.hs	-	pdfrender: annotation appearance fitted into its Rect
-5390	test/PdfRenderSpec.hs	-	pdfrender: hidden annotations and missing states are skipped
-5391	test/PdfRenderSpec.hs	-	pdfrender: annotations can be turned off
-5392	test/PdfRenderSpec.hs	-	pdfrender: link borders are drawn from /Border and /C
-5393	test/PdfRenderSpec.hs	-	pdfrender: JPEG 2000 images are placeholders
-5394	test/PdfRenderSpec.hs	-	pdfrender: placeholders are counted in one note
-5395	test/PdfRenderSpec.hs	-	pdfrender: fuel exhaustion stops the page with a note
-5396	test/PdfRenderSpec.hs	-	pdfrender: q/Q floods are bounded
-5397	test/PdfRenderSpec.hs	-	pdfrender: fuzzed documents never throw
+5301	test/PdfRenderSpec.hs	intervals	intervals: lookups equal the expanded map
+5302	test/PdfRenderSpec.hs	intervals	intervals: the covered count is the expanded map's size
+5303	test/PdfRenderSpec.hs	intervals	intervals: a wide range is one entry
+5304	test/PdfRenderSpec.hs	pdf_bounds	reflow: text from an ordinary CID font is unchanged
+5305	test/PdfRenderSpec.hs	pdf_bounds	reflow: /W ranges over millions of CIDs open in bounded memory
+5306	test/PdfRenderSpec.hs	pdf_bounds	pdfrender: a form bomb stops quickly as too complex
+5307	test/PdfRenderSpec.hs	pdf_bounds	pdfrender: a form bomb's expanded walk is bounded
+5308	test/PdfRenderSpec.hs	pdf_bounds	pdfrender: a Type 3 bomb stops quickly as too complex
+5309	test/PdfRenderSpec.hs	pdf_bounds	pdfrender: a Type 3 bomb's expanded walk is bounded
+5310	test/PdfRenderSpec.hs	pdf_bounds	pdfrender: an ordinary shared form is not truncated
+5311	test/PdfRenderSpec.hs	pdf_bounds	pdfrender: /W ranges are intervals (fast, and still honoured)
+5312	test/PdfRenderSpec.hs	pdf_bounds	pdfrender: a clip chain is capped and fast
+5313	test/PdfRenderSpec.hs	pdf_bounds	pdfrender: soft masks differing in /BC get different keys
+5314	test/PdfRenderSpec.hs	pdf_bounds	pdfrender: a form without resources is not reused under other resources
+5315	test/PdfRenderSpec.hs	pdf_bounds	pdfrender: forms in an uncoloured pattern keep the pattern's colour
+5316	test/PdfRenderSpec.hs	pdf_bounds	pdfrender: inline fonts do not collide in form memo keys
+5317	test/PdfRenderSpec.hs	pdf_bounds	pdfrender: a mesh of thousands of patches is bounded
+5318	test/PdfRenderSpec.hs	pdf_render	pdfrender: crop box sets the scene bounds
+5319	test/PdfRenderSpec.hs	pdf_render	pdfrender: first command is the paper
+5320	test/PdfRenderSpec.hs	pdf_render	pdfrender: content is clipped to the page
+5321	test/PdfRenderSpec.hs	pdf_render	pdfrender: rotate 0 maps y down
+5322	test/PdfRenderSpec.hs	pdf_render	pdfrender: rotate 90 swaps the bounds
+5323	test/PdfRenderSpec.hs	pdf_render	pdfrender: rotate 90 places content clockwise
+5324	test/PdfRenderSpec.hs	pdf_render	pdfrender: rotate 180
+5325	test/PdfRenderSpec.hs	pdf_render	pdfrender: rotate 270
+5326	test/PdfRenderSpec.hs	pdf_render	pdfrender: a rotation that is not a multiple of 90 is ignored
+5327	test/PdfRenderSpec.hs	pdf_render	pdfrender: Tj positions
+5328	test/PdfRenderSpec.hs	pdf_render	pdfrender: Tc adds per glyph
+5329	test/PdfRenderSpec.hs	pdf_render	pdfrender: Tw applies to code 32 only
+5330	test/PdfRenderSpec.hs	pdf_render	pdfrender: Tz scales the advance
+5331	test/PdfRenderSpec.hs	pdf_render	pdfrender: TJ adjustments are thousandths of the font size
+5332	test/PdfRenderSpec.hs	pdf_render	pdfrender: TJ adjustment scales with Tz
+5333	test/PdfRenderSpec.hs	pdf_render	pdfrender: T* and Ts move the baseline
+5334	test/PdfRenderSpec.hs	pdf_render	pdfrender: Tm sets the matrix
+5335	test/PdfRenderSpec.hs	pdf_render	pdfrender: ' and " show on the next line
+5336	test/PdfRenderSpec.hs	pdf_render	pdfrender: Type 3 glyph transform includes size and FontMatrix
+5337	test/PdfRenderSpec.hs	pdf_render	pdfrender: d1 glyph uses the fill colour, d0 its own
+5338	test/PdfRenderSpec.hs	pdf_render	pdfrender: Type 3 procedures are interpreted once per glyph
+5339	test/PdfRenderSpec.hs	pdf_render	pdfrender: Type 3 copies share one sub-scene
+5340	test/PdfRenderSpec.hs	pdf_render	pdfrender: Tr 3 and 7 draw nothing for Type 3 glyphs
+5341	test/PdfRenderSpec.hs	pdf_render	pdfrender: embedded TrueType draws every glyph
+5342	test/PdfRenderSpec.hs	pdf_render	pdfrender: glyph positions follow /Widths
+5343	test/PdfRenderSpec.hs	pdf_render	pdfrender: glyph keys are per (font, GID)
+5344	test/PdfRenderSpec.hs	pdf_render	pdfrender: glyph matrix is size x font matrix, y flipped
+5345	test/PdfRenderSpec.hs	pdf_render	pdfrender: symbolic TrueType goes through (3,0)
+5346	test/PdfRenderSpec.hs	pdf_render	pdfrender: pageFontNeeds lists the unembedded font
+5347	test/PdfRenderSpec.hs	pdf_render	pdfrender: font request carries the descriptor flags
+5348	test/PdfRenderSpec.hs	pdf_render	pdfrender: a substitute draws the text
+5349	test/PdfRenderSpec.hs	pdf_render	pdfrender: substitute glyphs are stretched to the PDF width
+5350	test/PdfRenderSpec.hs	pdf_render	pdfrender: an embedded font needs no substitute
+5351	test/PdfRenderSpec.hs	pdf_render	pdfrender: no substitute: text skipped with a note
+5352	test/PdfRenderSpec.hs	pdf_render	pdfrender: an unreadable embedded font is a need
+5353	test/PdfRenderSpec.hs	pdf_render	pdfrender: an unreadable embedded font is substituted
+5354	test/PdfRenderSpec.hs	pdf_render	pdfrender: CID font through Identity-H and CIDToGIDMap
+5355	test/PdfRenderSpec.hs	pdf_render	pdfrender: CID widths from /W
+5356	test/PdfRenderSpec.hs	pdf_render	pdfrender: vertical writing (Identity-V, default DW2)
+5357	test/PdfRenderSpec.hs	intervals	pdfrender: CMap codespace splits mixed 1/2-byte codes
+5358	test/PdfRenderSpec.hs	intervals	pdfrender: CMap cidrange and cidchar
+5359	test/PdfRenderSpec.hs	intervals	pdfrender: unmapped code reads as CID 0
+5360	test/PdfRenderSpec.hs	pdf_graphics	pdfrender: consecutive objects share a clip
+5361	test/PdfRenderSpec.hs	pdf_graphics	pdfrender: ca folds into a solid colour
+5362	test/PdfRenderSpec.hs	pdf_graphics	pdfrender: a blend mode is a one-leaf group
+5363	test/PdfRenderSpec.hs	pdf_graphics	pdfrender: Multiply needs no page group
+5364	test/PdfRenderSpec.hs	pdf_graphics	pdfrender: a page that blends against the paper is isolated
+5365	test/PdfRenderSpec.hs	pdf_graphics	pdfrender: B is a fill and a stroke
+5366	test/PdfRenderSpec.hs	pdf_graphics	pdfrender: soft mask is luminosity with its backdrop
+5367	test/PdfRenderSpec.hs	pdf_graphics	pdfrender: an image mask is a stencil in the fill colour
+5368	test/PdfRenderSpec.hs	pdf_graphics	pdfrender: image space is flipped into the unit square
+5369	test/PdfRenderSpec.hs	pdf_graphics	pdfrender: an image is reduced to 600 dpi of its placement
+5370	test/PdfRenderSpec.hs	pdf_graphics	pdfrender: an image is never enlarged
+5371	test/PdfRenderSpec.hs	pdf_graphics	pdfrender: a stencil is reduced the same way
+5372	test/PdfRenderSpec.hs	pdf_graphics	pdfrender: a larger second use decodes again
+5373	test/PdfRenderSpec.hs	pdf_graphics	pdfrender: reduction averages the pixels
+5374	test/PdfRenderSpec.hs	pdf_graphics	pdfrender: Extend [true false] is SpreadPadStart
+5375	test/PdfRenderSpec.hs	pdf_graphics	pdfrender: Extend [false true] is SpreadPadEnd
+5376	test/PdfRenderSpec.hs	pdf_graphics	pdfrender: no Extend is SpreadNone
+5377	test/PdfRenderSpec.hs	pdf_graphics	pdfrender: a linear function needs two stops
+5378	test/PdfRenderSpec.hs	pdf_graphics	pdfrender: radial shading
+5379	test/PdfRenderSpec.hs	pdf_graphics	pdfrender: type 4 mesh is a Gouraud triangle
+5380	test/PdfRenderSpec.hs	pdf_graphics	pdfrender: pattern matrix ignores the CTM
+5381	test/PdfRenderSpec.hs	pdf_render	pdfrender: forms are CTransforms
+5382	test/PdfRenderSpec.hs	pdf_render	pdfrender: a form is clipped to its BBox
+5383	test/PdfRenderSpec.hs	pdf_render	pdfrender: repeated forms share their content
+5384	test/PdfRenderSpec.hs	pdf_render	pdfrender: a form is interpreted once
+5385	test/PdfRenderSpec.hs	pdf_render	pdfrender: a self-referencing form terminates
+5386	test/PdfRenderSpec.hs	pdf_render	pdfrender: a transparency group is a CGroup
+5387	test/PdfRenderSpec.hs	pdf_render	pdfrender: a group's content starts with reset alpha
+5388	test/PdfRenderSpec.hs	pdf_render	pdfrender: optional content that is off is not drawn
+5389	test/PdfRenderSpec.hs	pdf_render	pdfrender: annotation appearance fitted into its Rect
+5390	test/PdfRenderSpec.hs	pdf_render	pdfrender: hidden annotations and missing states are skipped
+5391	test/PdfRenderSpec.hs	pdf_render	pdfrender: annotations can be turned off
+5392	test/PdfRenderSpec.hs	pdf_render	pdfrender: link borders are drawn from /Border and /C
+5393	test/PdfRenderSpec.hs	pdf_render	pdfrender: JPEG 2000 images are placeholders
+5394	test/PdfRenderSpec.hs	pdf_render	pdfrender: placeholders are counted in one note
+5395	test/PdfRenderSpec.hs	pdf_bounds	pdfrender: fuel exhaustion stops the page with a note
+5396	test/PdfRenderSpec.hs	pdf_bounds	pdfrender: q/Q floods are bounded
+5397	test/PdfRenderSpec.hs	pdf_bounds	pdfrender: fuzzed documents never throw
 5398	test/GfxTransportSpec.hs	inflate	adler32 empty == 1
 5399	test/GfxTransportSpec.hs	inflate	adler32 "Wikipedia" == 0x11E60398
 5400	test/GfxTransportSpec.hs	inflate	adler32 "a" == 0x00620062

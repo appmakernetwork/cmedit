@@ -17,7 +17,7 @@ pub(crate) use images::original_pdf_images;
 pub(super) use state::{Frame, Paint, Space, State};
 use text::PdfFont;
 #[cfg(test)]
-pub(crate) use text::original_pdf_codes;
+pub(crate) use text::{original_intervals, original_pdf_codes};
 
 pub(super) const BLACK: Pixel = [0, 0, 0, 255];
 pub(super) const WHITE: Pixel = [255; 4];
@@ -300,3 +300,7 @@ impl<'a> Engine<'a> {
         Some(())
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/original/pdf_render.rs"]
+pub(crate) mod original_pdf_render;

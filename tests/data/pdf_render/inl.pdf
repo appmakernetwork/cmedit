@@ -1,0 +1,37 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R  >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << /XObject << /F 10 0 R >> /Font << /I1 << /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /a 11 0 R >> /Encoding << /Differences [65 /a] >> /FirstChar 65 /LastChar 65 /Widths [1000] >> /I2 << /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /a 12 0 R >> /Encoding << /Differences [65 /a] >> /FirstChar 65 /LastChar 65 /Widths [1000] >> >> >> /Contents 4 0 R  >>
+endobj
+4 0 obj
+<<  /Length 43 >>
+stream
+BT /I1 10 Tf ET /F Do BT /I2 10 Tf ET /F Do
+endstream
+endobj
+10 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 100 100] /Resources << >> /Length 12 >>
+stream
+BT (A) Tj ET
+endstream
+endobj
+11 0 obj
+<<  /Length 26 >>
+stream
+1000 0 d0 0 0 100 100 re f
+endstream
+endobj
+12 0 obj
+<<  /Length 26 >>
+stream
+1000 0 d0 0 0 900 900 re f
+endstream
+endobj
+trailer
+<< /Root 1 0 R >>
+%%EOF

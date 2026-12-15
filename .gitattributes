@@ -3,6 +3,7 @@ tests/fixtures/vt/* binary
 tests/fixtures/images/* binary
 tests/data/font/* binary
 tests/data/pdf_image/* binary
+tests/data/pdf_render/* binary
 assets/*.ttf binary
 
 # These files are embedded verbatim and sourced by POSIX shells.

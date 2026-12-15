@@ -6,7 +6,9 @@ mod color;
 pub(crate) use color::original_pdf_color;
 mod engine;
 #[cfg(test)]
-pub(crate) use engine::{original_pdf_codes, original_pdf_images};
+pub(crate) use engine::{
+    original_intervals, original_pdf_codes, original_pdf_images, original_pdf_render,
+};
 mod fax;
 #[cfg(test)]
 pub(crate) use fax::original_pdf_fax;

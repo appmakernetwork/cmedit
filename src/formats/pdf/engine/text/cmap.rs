@@ -234,3 +234,7 @@ mod tests {
         )
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/original/intervals.rs"]
+pub(crate) mod original_intervals;
