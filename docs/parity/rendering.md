@@ -10,10 +10,20 @@ tests also compare layout data.
 | --- | --- | ---: |
 | [17 SVG fixtures](svg.tsv) | All within 1% | 0.545% on text along a path |
 | 2,404 SVG icons under `/usr/share/icons` | All within 1% at 256 × 256 | 0.62% |
-| [13 PDF fixtures](pdf.tsv) | All within 1% | 0.981% on meshes |
+| [13 PDF fixtures](pdf.tsv) | All within 1% | 0.581% on images |
 | [37 DOCX fixtures](docx.tsv) | All 98 pages matched in size and met the pixel threshold | 0.6479% on a line chart |
 
 ## What the numbers mean
+
+- Rust integrates mesh coverage over pixel edges and composites adjacent
+  triangles together. The mesh page had 0.081% above threshold. The two
+  renderers can still choose different colours on a partially covered edge
+  when no triangle contains its centre. Rust takes colour from a triangle
+  covering part of that pixel. Haskell also considers neighbouring
+  triangles whose padded bounding boxes overlap it.
+- PDF meshes with a colour function interpolate their input parameter
+  before consulting a 256-entry ramp. Extra tests exercise reversed
+  intervals, curved patches, translucent shared edges and raster budgets.
 
 - For SVG and PDF fixtures, ImageMagick counts different pixels with
   `-fuzz 15% -metric AE`. The icon and DOCX checks use the equivalent

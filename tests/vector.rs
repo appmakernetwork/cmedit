@@ -203,3 +203,82 @@ fn cropped_nearly_quadratic_cubic_keeps_its_apex() {
     let p = cmedit_rs::formats::svg::path::data("M11.88 2.081 c2.771-2.773 7.267-2.773 10.041 0");
     assert!(p.bounds().unwrap().y.abs() < 0.01);
 }
+
+#[test]
+fn mesh_fractional_edges_and_shared_diagonals_composite_once() {
+    let rect = |a, b, c, d| {
+        // Deliberately use opposite winding and a shared diagonal.
+        Node::new(Kind::Mesh(
+            vec![
+                Triangle {
+                    points: [a, b, c],
+                    colors: [BLACK; 3],
+                },
+                Triangle {
+                    points: [c, d, b],
+                    colors: [BLACK; 3],
+                },
+            ]
+            .into(),
+        ))
+        .alpha(0.5)
+    };
+    let frac = paint(
+        2,
+        2,
+        vec![rect(
+            Point::new(0.25, 0.25),
+            Point::new(1.75, 0.25),
+            Point::new(0.25, 1.75),
+            Point::new(1.75, 1.75),
+        )],
+    );
+    assert!(frac.pixels.iter().all(|p| p[3] == 72));
+    // Span a band boundary with a diagonal that crosses pixel centres.
+    let full = paint(
+        512,
+        512,
+        vec![rect(
+            Point::new(0., 0.),
+            Point::new(512., 0.),
+            Point::new(0., 512.),
+            Point::new(512., 512.),
+        )],
+    );
+    assert!(full.pixels.iter().all(|p| p[3] == 128));
+}
+
+#[test]
+fn thin_mesh_triangle_preserves_coverage_without_a_center_sample() {
+    let tri = Triangle {
+        points: [Point::new(0., 0.), Point::new(4., 0.), Point::new(0., 0.25)],
+        colors: [BLACK; 3],
+    };
+    let image = paint(4, 1, vec![Node::new(Kind::Mesh(vec![tri].into()))]);
+    assert!((area(&image) - 0.5).abs() < 0.004);
+    assert_eq!(
+        image.pixels.iter().map(|p| p[3]).collect::<Vec<_>>(),
+        [56, 40, 24, 8]
+    );
+}
+
+#[test]
+fn fractional_mesh_grid_keeps_the_area_of_its_union() {
+    let mut grid = vec![];
+    for i in 0..20 {
+        for j in 0..20 {
+            let x = 2. * i as f32 + 0.3;
+            let y = 2. * j as f32 + 0.7;
+            let [a, b, c, d] = Rect::new(x, y, 2., 2.).corners();
+            for points in [[a, b, d], [b, c, d]] {
+                grid.push(Triangle {
+                    points,
+                    colors: [BLACK; 3],
+                });
+            }
+        }
+    }
+    let image = paint(44, 44, vec![Node::new(Kind::Mesh(grid.into()))]);
+    assert!((area(&image) - 1600.).abs() < 0.5);
+    assert_eq!(alpha(&image, 20, 20), 255);
+}

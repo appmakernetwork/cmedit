@@ -289,6 +289,10 @@ fn ink_bounds(nodes: &[Node], m: Matrix, left: &mut usize, depth: usize) -> Opti
                 *left = left.checked_sub(tg.len())?;
                 node.bounds()?.map(m)
             }
+            Kind::RampMesh(tg, _) => {
+                *left = left.checked_sub(tg.len())?;
+                node.bounds()?.map(m)
+            }
             Kind::Image(..) => Rect::new(0., 0., 1., 1.).map(t),
             Kind::Fill(p, ..) | Kind::Stroke(p, ..) => {
                 *left = left.checked_sub(p.0.len())?;
@@ -437,12 +441,16 @@ impl Context<'_> {
                         return false;
                     }
                 }
-                Kind::Mesh(tris) => {
+                Kind::Mesh(_) | Kind::RampMesh(..) => {
+                    if !super::mesh::fits_row(img.width, self.room) {
+                        self.skipped += 1;
+                        continue;
+                    }
                     let mut budget = Budget {
                         fuel: &mut self.fuel,
                         stop: self.stop,
                     };
-                    if !super::mesh::draw(tris, m, img, node, &mut budget) {
+                    if !super::mesh::draw(m, img, node, self.room, &mut budget) {
                         return false;
                     }
                 }

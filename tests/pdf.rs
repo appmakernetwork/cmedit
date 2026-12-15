@@ -388,3 +388,86 @@ fn rotated_selection_uses_glyph_centres_and_deduplicates_shadows() {
     );
     assert_eq!(vector::selection::text_in(&s.glyphs, r).0, "A");
 }
+
+fn shading(kind: usize, params: &str, data: &[u8]) -> Scene {
+    let extra = format!(
+        "/ShadingType {kind} /ColorSpace /DeviceGray /BitsPerCoordinate 8 /BitsPerComponent 8 {params}"
+    );
+    page(document(
+        "/M sh",
+        "/Shading << /M 5 0 R >>",
+        "",
+        &[stream(data, &extra)],
+    ))
+}
+
+#[test]
+fn nonlinear_mesh_function_applies_to_the_interpolated_parameter() {
+    let free = [0, 0, 0, 0, 0, 200, 0, 255, 0, 0, 100, 0, 1, 200, 100, 255];
+    let grid = [0, 0, 0, 200, 0, 255, 0, 100, 0, 200, 100, 255];
+    for (ty, extra, data) in [
+        (4, "/BitsPerFlag 8", &free[..]),
+        (5, "/VerticesPerRow 2", &grid[..]),
+    ] {
+        for (range, reverse) in [("0 1", false), ("1 0", true)] {
+            let scene = shading(
+                ty,
+                &format!(
+                    "{extra} /Decode [0 255 0 255 {range}] /Function << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 2 >>"
+                ),
+                data,
+            );
+            let pixels = render(&scene);
+            assert!(scene.warnings.is_empty(), "{:?}", scene.warnings);
+            assert!(scene.retained_bytes() >= 256 * 4);
+            for x in [0, 24, 49, 99, 100, 160, 199] {
+                let t = (x as f32 + 0.5) / 200.;
+                let expected = (255. * (if reverse { 1. - t } else { t }).powi(2)).round() as u8;
+                for y in [0, 40, 99] {
+                    let got = pixels[y * 200 + x];
+                    assert!(
+                        got[0].abs_diff(expected) <= 1,
+                        "{ty} {range} at {x},{y}: {got:?}, expected {expected}"
+                    );
+                    assert_eq!(got, [got[0], got[0], got[0], 255]);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn patch_mesh_reuses_the_edge_and_discards_an_incomplete_final_patch() {
+    let params = "/BitsPerFlag 8 /Decode [0 255 0 255 0 1]";
+    let boundary = [
+        0, 0, 0, 0, 20, 0, 40, 0, 60, 20, 60, 40, 60, 60, 60, 60, 40, 60, 20, 60, 0, 40, 0, 20, 0,
+    ];
+    let shared = [
+        1, 60, 70, 60, 80, 60, 90, 40, 90, 20, 90, 0, 90, 0, 80, 0, 70,
+    ];
+    let mut data = boundary.to_vec();
+    data.extend([0, 0, 255, 255]);
+    let single = render(&shading(6, params, &data));
+    data.extend(shared);
+    data.push(255);
+    assert_eq!(render(&shading(6, params, &data)), single);
+    data.push(0);
+    let pair = render(&shading(6, params, &data));
+    for x in 0..60 {
+        let expected = (255. * (x as f32 + 0.5) / 60.).round() as u8;
+        for y in [0, 30, 59, 60, 70, 89] {
+            assert!(
+                pair[(99 - y) * 200 + x][0].abs_diff(expected) <= 1,
+                "at {x},{y}"
+            );
+        }
+    }
+    let mut tensor = boundary.to_vec();
+    tensor.extend([20, 20, 20, 40, 40, 40, 40, 20, 0, 0, 255, 255]);
+    assert_eq!(render(&shading(7, params, &tensor)), single);
+    assert!(
+        render(&shading(6, params, &[&shared[..], &[255, 0]].concat()))
+            .iter()
+            .all(|p| *p == [255; 4])
+    );
+}

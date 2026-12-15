@@ -79,6 +79,8 @@ pub struct Group {
 #[derive(Clone, Debug)]
 pub enum Kind {
     Mesh(Arc<[Triangle]>),
+    /// Interpolate the parameter at each pixel before applying a PDF colour function.
+    RampMesh(Arc<[Triangle<f32>]>, Arc<[Pixel; 256]>),
     Fill(Arc<Path>, Brush, Rule),
     Stroke(Arc<Path>, Brush, Arc<Pen>),
     Image(Arc<Image>, bool),
@@ -160,6 +162,7 @@ impl Node {
                 .filter_map(Self::bounds)
                 .reduce(Rect::union),
             Kind::Mesh(tris) => Rect::points(tris.iter().flat_map(|t| t.points)),
+            Kind::RampMesh(tris, _) => Rect::points(tris.iter().flat_map(|t| t.points)),
             Kind::Image(..) => Some(Rect::new(0., 0., 1., 1.)),
         }
         .map(|r| r.map(self.m))
@@ -276,6 +279,10 @@ impl Scene {
                 }
                 match &item.op {
                     Kind::Mesh(m) => *total += std::mem::size_of_val(m.as_ref()),
+                    Kind::RampMesh(m, ramp) => {
+                        *total +=
+                            std::mem::size_of_val(m.as_ref()) + std::mem::size_of_val(ramp.as_ref())
+                    }
                     Kind::Image(i, _) => *total += i.pixels.capacity() * 4,
                     Kind::Stroke(path, brush, _) | Kind::Fill(path, brush, _) => {
                         *total += path.0.capacity() * size_of::<Verb>() + 32;
