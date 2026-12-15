@@ -1459,26 +1459,26 @@ id	source	rust	assertion
 1458	test/Spec.hs	conversion	a directory refuses
 1459	test/Spec.hs	readers	the document exports as unwrapped paragraphs
 1460	test/Spec.hs	readers	an empty document exports as nothing
-1461	test/Spec.hs	-	a .csv opens in the table view
-1462	test/Spec.hs	-	find moves the cell cursor to the matching cell
-1463	test/Spec.hs	-	and says which cell, and which match
-1464	test/Spec.hs	-	find next advances to the next matching cell
-1465	test/Spec.hs	-	and counts up
-1466	test/Spec.hs	-	find next wraps at the end
-1467	test/Spec.hs	-	find previous goes back
-1468	test/Spec.hs	-	find previous wraps at the start
-1469	test/Spec.hs	-	a substring matches
-1470	test/Spec.hs	-	a miss says so and moves nothing
-1471	test/Spec.hs	-	find is case-insensitive by default
-1472	test/Spec.hs	-	and case-sensitive when asked
-1473	test/Spec.hs	-	the dialog shows a live count of matching cells
-1474	test/Spec.hs	-	and says so in the singular
-1475	test/Spec.hs	-	and reports no matches
-1476	test/Spec.hs	-	matching cells are lit while the Find dialog is open
-1477	test/Spec.hs	-	a grid with no matches lights nothing
-1478	test/Spec.hs	-	and nothing is lit with no dialog open
-1479	test/Spec.hs	-	a grid past the live-count bound shows no count
-1480	test/Spec.hs	-	but still finds, and still says where
+1461	test/Spec.hs	csv	a .csv opens in the table view
+1462	test/Spec.hs	csv	find moves the cell cursor to the matching cell
+1463	test/Spec.hs	csv	and says which cell, and which match
+1464	test/Spec.hs	csv	find next advances to the next matching cell
+1465	test/Spec.hs	csv	and counts up
+1466	test/Spec.hs	csv	find next wraps at the end
+1467	test/Spec.hs	csv	find previous goes back
+1468	test/Spec.hs	csv	find previous wraps at the start
+1469	test/Spec.hs	csv	a substring matches
+1470	test/Spec.hs	csv	a miss says so and moves nothing
+1471	test/Spec.hs	csv	find is case-insensitive by default
+1472	test/Spec.hs	csv	and case-sensitive when asked
+1473	test/Spec.hs	csv	the dialog shows a live count of matching cells
+1474	test/Spec.hs	csv	and says so in the singular
+1475	test/Spec.hs	csv	and reports no matches
+1476	test/Spec.hs	csv	matching cells are lit while the Find dialog is open
+1477	test/Spec.hs	csv	a grid with no matches lights nothing
+1478	test/Spec.hs	csv	and nothing is lit with no dialog open
+1479	test/Spec.hs	csv	a grid past the live-count bound shows no count
+1480	test/Spec.hs	csv	but still finds, and still says where
 1481	test/Spec.hs	files	save lf, final nl: byte count matches
 1482	test/Spec.hs	files	save lf, final nl: BOM
 1483	test/Spec.hs	files	reload lf, final nl: encoding

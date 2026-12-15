@@ -262,6 +262,7 @@ pub(super) fn run(t: &mut Checks) {
     wide_rows(t);
     basics(t);
     newline_edit(t);
+    find_cells(t);
 }
 
 use crate::{
@@ -917,4 +918,73 @@ fn newline_edit(t: &mut Checks) {
     structure(e.doc_mut(), 0, 0, Row(true));
     t.eq(3183, newlines(tab(e.doc())), [(0, 1)]);
     t.eq(3184, position(e.doc_mut(), 2, 0).line, 3)
+}
+
+fn find_cells(t: &mut Checks) {
+    const TEXT: &str = "name,city,note\nAlice,Paris,red\nBob,Rome,green\nCarol,Paris,blue\n";
+    let find = |term: &str, case| {
+        let mut e = editor(TEXT);
+        e.search.term = term.into();
+        e.search.case = case;
+        e.find(false, true);
+        e
+    };
+    let cell = |e: &Editor| tab(e.doc()).current;
+    let open = |e: &mut Editor, term: &str| {
+        e.search.term = term.into();
+        e.open_find(false);
+        e.dialog.as_ref().unwrap().note.clone()
+    };
+    let lit = |e: &Editor| {
+        draw(e)
+            .cells
+            .iter()
+            .filter(|c| c.style == render::Style::Find)
+            .count()
+    };
+    t.ok(1461, editor(TEXT).doc().table.is_some());
+    let mut e = find("Paris", false);
+    t.eq(1462, cell(&e), Cell::new(1, 1));
+    t.eq(1463, e.status.as_str(), "Match 1 of 2 in B2");
+    e.find(false, false);
+    t.eq(1464, cell(&e), Cell::new(3, 1));
+    t.eq(1465, e.status.as_str(), "Match 2 of 2 in B4");
+    e.find(false, false);
+    t.eq(1466, cell(&e), Cell::new(1, 1));
+    e.find(false, false);
+    e.find(true, false);
+    t.eq(1467, cell(&e), Cell::new(1, 1));
+    e.find(true, false);
+    t.eq(1468, cell(&e), Cell::new(3, 1));
+    t.eq(1469, cell(&find("rol", false)), Cell::new(3, 0));
+    let miss = find("zzz", false);
+    t.eq(
+        1470,
+        (cell(&miss), miss.status.starts_with("Not found")),
+        (Cell::new(0, 0), true),
+    );
+    t.eq(1471, cell(&find("paris", false)), Cell::new(1, 1));
+    t.ok(1472, find("paris", true).status.starts_with("Not found"));
+    let mut e = editor(TEXT);
+    t.eq(1478, lit(&e), 0);
+    t.eq(1473, open(&mut e, "Paris"), "2 matching cells");
+    t.ok(1476, lit(&e) >= 10);
+    t.eq(1474, open(&mut e, "Rome"), "1 matching cell");
+    t.eq(1475, open(&mut e, "zzz"), "No matches");
+    t.eq(1477, lit(&e), 0);
+    let grid = (0..=2000)
+        .map(|r| {
+            (0..20)
+                .map(|c| (r * c).to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut e = editor(&grid);
+    t.eq(1479, open(&mut e, "1"), "");
+    e.update(Key::Esc);
+    e.search.term = "3999".into();
+    e.find(false, true);
+    t.ok(1480, e.status.starts_with("Found in "));
 }
