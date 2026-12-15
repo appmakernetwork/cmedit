@@ -204,6 +204,7 @@ pub(crate) fn run(t: &mut Checks) {
     kinds(t);
     pointers(t);
     ids(t);
+    terminal_palette(t);
 }
 
 fn event(x: usize, y: usize, button: Button, ctrl: bool) -> Key {
@@ -708,5 +709,20 @@ fn ids(t: &mut Checks) {
         intervals
             .iter()
             .all(|r| r.start > 0 && r.start < r.end && r.end <= end),
+    );
+}
+
+fn terminal_palette(t: &mut Checks) {
+    t.ok(
+        6528,
+        ["cherry-blossom", "flashbang", "midnight", "graphite"]
+            .iter()
+            .all(|name| {
+                let mut e = editor("");
+                e.config.theme = (*name).into();
+                let (fg, bg) = Theme::resolve(&e).rgb(Style::Text);
+                let pack = |[r, g, b]: [u8; 3]| u32::from_be_bytes([0, r, g, b]);
+                super::terminal_colors(&e) == (pack(fg), pack(bg))
+            }),
     );
 }

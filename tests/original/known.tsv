@@ -276,6 +276,15 @@ id	reason	observed
 6367	The resize worker permits a height increase past 8×.	expected false, saw true
 6369	The resize worker permits a reduction past 256×.	expected true, saw false
 6370	Rust enforces different side and area limits and allows a 20,001-pixel strip.	expected true, saw false
+6494	The panel checks the current job state and closes idle tabs directly. There is no separate PTY busy query on Close.	expected true, saw false
+6523	Tab numbers use spaces where Haskell places colons.	expected true, saw false
+6551	OSC 9 updates the status even when the receiving terminal has keyboard focus.	expected true, saw false
+6552	The notification retains the OSC 777 semicolon between the title and body.	expected [("Tests: All passed", true)], saw [("Tests;All passed", true)]
+6553	The driver passes through the emulator's longer notification without the 200-character trim and empty-message checks.	expected true, saw false
+6554	There is no per-terminal one-second notification cooldown in the driver.	expected true, saw false
+6555	The child emulator discards OSC 52 at the parser. The clipboard and screen stay untouched.	expected (1, 0, "keep-me", false), saw (0, 0, "keep-me", false)
+6593	Completion is clipped to the document area. The last row of the shorter popup remains clickable.	expected true, saw false
+6609	Rust lists individual tabs without a next-tab accelerator and hides command actions until authenticated integration.	expected [[Some("Ctrl+PgDn"), Some("")], [Some("Ctrl+Shift+↑"), Some("")]], saw [[Some(""), Some("")], [None, None]]
 7233	Vt::line reads the active alternate grid instead of the retained primary grid.	expected Some("prompt$"), saw Some("line")
 7254	SGR 58 is consumed without retaining the child terminal's underline colour.	expected ["\u{1b}[0;4:3;58:2::9:8:7m", "\u{1b}[0;58:5:4m", "\u{1b}[0;4m", "\u{1b}[0m", "\u{1b}[0;4m", "\u{1b}[0;4m"], saw ["\u{1b}[0;4:3m", "\u{1b}[0m", "\u{1b}[0;4m", "\u{1b}[0m", "\u{1b}[0;4m", "\u{1b}[0;4m"]
 7257	The emulator retains hidden glyphs in cell and line text with SGR 8.	expected true, saw false

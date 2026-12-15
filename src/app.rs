@@ -45,6 +45,8 @@ mod store;
 #[cfg(test)]
 pub(crate) use store::original_session;
 mod terminal;
+#[cfg(test)]
+pub(crate) use terminal::original_terminal_io;
 mod transfer;
 mod vector;
 mod walk;

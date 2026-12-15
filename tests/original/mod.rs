@@ -19,6 +19,7 @@ mod images;
 mod input;
 mod jpeg;
 mod lines;
+pub(crate) mod panel;
 mod search;
 mod sixel;
 mod syntax;
@@ -235,6 +236,8 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    crate::app::original_terminal_io::run(&mut t);
+    panel::run(&mut t);
     crate::vt::graphics::original_vt_graphics::run(&mut t);
     crate::render::original_wire::run(&mut t);
     crate::app::original_graphics_io::run(&mut t);

@@ -629,8 +629,9 @@ terminal-key = ctrl+`
 terminal-notify-after = 10
 ```
 
-An empty terminal-shell uses your shell. Use a full path for a custom
-shell. Examples of terminal keys include Alt plus backtick,
+An empty terminal-shell uses your shell. To choose a different shell,
+use its full path, for example `terminal-shell = /bin/sh`.
+Examples of terminal keys include Alt plus backtick,
 `ctrl+shift+t`, `f12` and `shift+f5`. Notification time is in seconds.
 Zero disables it.
 

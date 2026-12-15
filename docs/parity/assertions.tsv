@@ -6459,166 +6459,166 @@ id	source	rust	assertion
 6458	test/HintBarSpec.hs	-	drag: the pointer over the bar mid-stroke is not a hand
 6459	test/HintBarSpec.hs	-	drag: a zoom box released over ^W Close zooms and closes nothing
 6460	test/HintBarSpec.hs	-	drag: a text selection released over ^V Paste ends, pasting nothing
-6461	test/TermPanelSpec.hs	-	term: no panel, no rows
-6462	test/TermPanelSpec.hs	-	term: the panel sits between the document and the status bar
-6463	test/TermPanelSpec.hs	-	term: the document gives up the panel's rows
-6464	test/TermPanelSpec.hs	-	term: the grid is the panel under its header
-6465	test/TermPanelSpec.hs	-	term: default height
-6466	test/TermPanelSpec.hs	-	term: maximise leaves the document its minimum
-6467	test/TermPanelSpec.hs	-	term: restore
-6468	test/TermPanelSpec.hs	-	term: a small window keeps the document's minimum
-6469	test/TermPanelSpec.hs	-	term: no room, no panel, no focus
+6461	test/TermPanelSpec.hs	panel	term: no panel, no rows
+6462	test/TermPanelSpec.hs	panel	term: the panel sits between the document and the status bar
+6463	test/TermPanelSpec.hs	panel	term: the document gives up the panel's rows
+6464	test/TermPanelSpec.hs	panel	term: the grid is the panel under its header
+6465	test/TermPanelSpec.hs	panel	term: default height
+6466	test/TermPanelSpec.hs	panel	term: maximise leaves the document its minimum
+6467	test/TermPanelSpec.hs	panel	term: restore
+6468	test/TermPanelSpec.hs	panel	term: a small window keeps the document's minimum
+6469	test/TermPanelSpec.hs	panel	term: no room, no panel, no focus
 6470	test/TermPanelSpec.hs	-	term: unsupported says so and starts nothing
-6471	test/TermPanelSpec.hs	-	term: the toggle starts a shell in the panel's grid
-6472	test/TermPanelSpec.hs	-	term: the toggle focuses the panel
-6473	test/TermPanelSpec.hs	-	term: toggled again, the document has the keys and the panel stays
-6474	test/TermPanelSpec.hs	-	term: and back to the panel without a second shell
-6475	test/TermPanelSpec.hs	-	term: NUL toggles while the panel shows
-6476	test/TermPanelSpec.hs	-	term: NUL is not the toggle while the panel is hidden
-6477	test/TermPanelSpec.hs	-	term: NUL is not the toggle with the kitty protocol
-6478	test/TermPanelSpec.hs	-	term: hide gives the document the keys
-6479	test/TermPanelSpec.hs	-	term: Ctrl+Shift+` opens a second terminal, active
-6480	test/TermPanelSpec.hs	-	term: Ctrl+PgUp / Ctrl+PgDn cycle
-6481	test/TermPanelSpec.hs	-	term: F10 opens the menu, Esc comes back to the panel
-6482	test/TermPanelSpec.hs	-	term: View > Terminal focuses the showing panel
-6483	test/TermPanelSpec.hs	-	term: typing goes to the child, not the document
-6484	test/TermPanelSpec.hs	-	term: Enter, Backspace, arrows, Ctrl+letters
-6485	test/TermPanelSpec.hs	-	term: a paste goes to the child
-6486	test/TermPanelSpec.hs	-	term: Shift+PgUp scrolls back
-6487	test/TermPanelSpec.hs	-	term: Shift+PgUp sends nothing
-6488	test/TermPanelSpec.hs	-	term: typing snaps to the live screen
-6489	test/TermPanelSpec.hs	-	term: Shift+Home / Shift+End
-6490	test/TermPanelSpec.hs	-	term: an exit shows its status
-6491	test/TermPanelSpec.hs	-	term: Enter restarts
-6492	test/TermPanelSpec.hs	-	term: a restart closes the old pty first
-6493	test/TermPanelSpec.hs	-	term: Ctrl+D closes the last terminal and the panel
-6494	test/TermPanelSpec.hs	-	term: close asks first
-6495	test/TermPanelSpec.hs	-	term: an idle terminal closes
-6496	test/TermPanelSpec.hs	-	term: a busy one asks
-6497	test/TermPanelSpec.hs	-	term: quit asks the driver with live terminals
-6498	test/TermPanelSpec.hs	-	term: emulator replies are written back
-6499	test/TermPanelSpec.hs	-	term: the header hit-test matches its segments
-6500	test/TermPanelSpec.hs	-	term: the header has every button
-6501	test/TermPanelSpec.hs	-	term: a press on the header grabs the edge
-6502	test/TermPanelSpec.hs	-	term: dragging the edge up makes the panel taller
-6503	test/TermPanelSpec.hs	-	term: the drag keeps the document's minimum
-6504	test/TermPanelSpec.hs	-	term: the drag keeps the panel's minimum
-6505	test/TermPanelSpec.hs	-	term: release ends the drag, the height stays
-6506	test/TermPanelSpec.hs	-	term: a double click on the header maximises
-6507	test/TermPanelSpec.hs	-	term: + opens a terminal
-6508	test/TermPanelSpec.hs	-	term: the maximise button
-6509	test/TermPanelSpec.hs	-	term: the hide button
-6510	test/TermPanelSpec.hs	-	term: a click in the document focuses it
-6511	test/TermPanelSpec.hs	-	term: a click in the grid focuses the panel
-6512	test/TermPanelSpec.hs	-	term: a double click selects the word
-6513	test/TermPanelSpec.hs	-	term: Ctrl+C with a selection copies
-6514	test/TermPanelSpec.hs	-	term: a triple click selects the line
-6515	test/TermPanelSpec.hs	-	term: a drag selects
-6516	test/TermPanelSpec.hs	-	term: the wheel scrolls back
-6517	test/TermPanelSpec.hs	-	term: the header shows the key and the buttons
-6518	test/TermPanelSpec.hs	-	term: the header names the shell
-6519	test/TermPanelSpec.hs	-	term: the grid shows the output
-6520	test/TermPanelSpec.hs	-	term: the cursor is the shell's while it has the keys
-6521	test/TermPanelSpec.hs	-	term: the cursor is the document's otherwise
-6522	test/TermPanelSpec.hs	-	term: the status bar stays
-6523	test/TermPanelSpec.hs	-	term: two tabs are numbered
-6524	test/TermPanelSpec.hs	-	term: the View menu lists the terminal
-6525	test/TermPanelSpec.hs	-	panel offers pictures on a kitty terminal
-6526	test/TermPanelSpec.hs	-	panel never offers pictures in the --gui window
-6527	test/TermPanelSpec.hs	-	the --gui window still tells the panel its cell size
-6528	test/TermPanelSpec.hs	-	wire: themeTermColors matches Render thText for forced themes
-6529	test/TermPanelSpec.hs	-	wire: new terminal inherits resolved theme bg (OSC 11)
-6530	test/TermPanelSpec.hs	-	wire: new terminal inherits resolved theme fg (OSC 10)
-6531	test/TermPanelSpec.hs	-	wire: applyTheme updates existing terminal OSC 11 reply
-6532	test/TermPanelSpec.hs	-	wire: auto theme starts dark and updates on setDetectedDark False
-6533	test/TermPanelSpec.hs	-	wire: Settings row 3 updates terminal colours live and reverts
-6534	test/TermPanelSpec.hs	-	wire: DKTheme live preview updates terminal OSC 11 and Esc restores
-6535	test/TermPanelSpec.hs	-	wire: ?2026 hold keeps rendering the pre-hold screen
-6536	test/TermPanelSpec.hs	-	wire: releasing ?2026 switches back to the live screen
-6537	test/TermPanelSpec.hs	-	wire: ?2026 stays held before 150 ms and expires after 150 ms even while still set
-6538	test/TermPanelSpec.hs	-	wire: ?2026 expires on output past 150 ms and stays live until released
-6539	test/TermPanelSpec.hs	-	wire: no focus reports when ?1004 is off
-6540	test/TermPanelSpec.hs	-	wire: leaving/entering FTerm sends ESC[O / ESC[I when ?1004 is on
-6541	test/TermPanelSpec.hs	-	wire: F10 menu / Esc sends ESC[O / ESC[I
-6542	test/TermPanelSpec.hs	-	wire: tab switch while focused sends old tab out and new tab in
-6543	test/TermPanelSpec.hs	-	wire: KFocus sends ESC[O/ESC[I only while panel has focus
-6544	test/TermPanelSpec.hs	-	wire: OSC 0 title shows in tab header and never emits EffSetTitle or changes windowTitle
-6545	test/TermPanelSpec.hs	-	wire: OSC 2 updates tab title
-6546	test/TermPanelSpec.hs	-	wire: empty OSC 0 restores default shell tab label
-6547	test/TermPanelSpec.hs	-	wire: sanitizeTitle strips C0/DEL/C1/bidi controls
-6548	test/TermPanelSpec.hs	-	wire: control-only title falls back to default shell label
-6549	test/TermPanelSpec.hs	-	wire: long title cut by cells and wide chars measured accurately
-6550	test/TermPanelSpec.hs	-	wire: OSC 9 out of sight sets status bar and emits EffTermNotify True
-6551	test/TermPanelSpec.hs	-	wire: OSC 9 in sight leaves status bar alone and emits EffTermNotify False
-6552	test/TermPanelSpec.hs	-	wire: OSC 777 combines title and body
-6553	test/TermPanelSpec.hs	-	wire: sanitizeNotify strips controls, caps at 200 chars, drops empty
-6554	test/TermPanelSpec.hs	-	wire: VtNotify rate-limits to at most one per terminal per second
-6555	test/TermPanelSpec.hs	-	wire: OSC 52 emits VtClipboard in emulator but is completely dropped by hub
-6556	test/TermPanelSpec.hs	-	uifix: a drag on the alternate screen selects what it shows
-6557	test/TermPanelSpec.hs	-	uifix: and Ctrl+C copies that, not the shell's line behind it
-6558	test/TermPanelSpec.hs	-	uifix: a double click there selects the shown word
-6559	test/TermPanelSpec.hs	-	uifix: a triple click there selects the shown row
-6560	test/TermPanelSpec.hs	-	uifix: rows of the alternate screen are lines
-6561	test/TermPanelSpec.hs	-	uifix: wide glyphs once, a combining mark with its glyph
-6562	test/TermPanelSpec.hs	-	uifix: Open Selection as Document takes the shown text too
-6563	test/TermPanelSpec.hs	-	uifix: back on the primary screen the same cells are the shell's
-6564	test/TermPanelSpec.hs	-	uifix: a double click after a combining mark selects the whole word
-6565	test/TermPanelSpec.hs	-	uifix: and on its last cell
-6566	test/TermPanelSpec.hs	-	uifix: the marked word keeps its mark
-6567	test/TermPanelSpec.hs	-	uifix: a wide glyph still takes two cells
-6568	test/TermPanelSpec.hs	-	uifix: typing reaches the shell while a document loads
-6569	test/TermPanelSpec.hs	-	uifix: and while a picture is being written
-6570	test/TermPanelSpec.hs	-	uifix: the document's keys stay held
-6571	test/TermPanelSpec.hs	-	uifix: the toggle moves between them under the hold
-6572	test/TermPanelSpec.hs	-	uifix: a click in the grid gives the panel the keys under the hold
-6573	test/TermPanelSpec.hs	-	uifix: nothing opens under the hold (F10, the report, the header's buttons)
-6574	test/TermPanelSpec.hs	-	uifix: the wheel scrolls the terminal under the hold
-6575	test/TermPanelSpec.hs	-	uifix: with one terminal Ctrl+PgUp/PgDn are the child's
-6576	test/TermPanelSpec.hs	-	uifix: with two they switch
-6577	test/TermPanelSpec.hs	-	uifix: Ctrl+Shift+Up jumps to a command at the shell
-6578	test/TermPanelSpec.hs	-	uifix: and is the child's on the alternate screen
-6579	test/TermPanelSpec.hs	-	uifix: F10 at the shell is the menu bar
-6580	test/TermPanelSpec.hs	-	uifix: F10 on the alternate screen is the child's (mc, htop)
-6581	test/TermPanelSpec.hs	-	uifix: Shift+F10 stays the header's menu there
-6582	test/TermPanelSpec.hs	-	uifix: the hint bar offers F10 only where it is the menu's
-6583	test/TermPanelSpec.hs	-	uifix: every hint of the focused panel is a key the panel takes
-6584	test/TermPanelSpec.hs	-	uifix: the manual's config example has every terminal key
-6585	test/TermPanelSpec.hs	-	uifix: the manual no longer says the toggle is the only key kept
-6586	test/TermPanelSpec.hs	-	uifix: the press goes to the child
-6587	test/TermPanelSpec.hs	-	uifix: the drag over the document is still the child's, clamped to the grid
-6588	test/TermPanelSpec.hs	-	uifix: and so is the release
-6589	test/TermPanelSpec.hs	-	uifix: after it the mouse over the document is the document's again
-6590	test/TermPanelSpec.hs	-	uifix: a press with no child listening is not owed a release
-6591	test/TermPanelSpec.hs	-	uifix: a release far outside is clamped too
-6592	test/TermPanelSpec.hs	-	uifix: a terminal that went away is owed nothing
-6593	test/TermPanelSpec.hs	-	uifix: the popup reaches over the maximised panel
-6594	test/TermPanelSpec.hs	-	uifix: a click on a row over the panel picks that word
-6595	test/TermPanelSpec.hs	-	uifix: the menus plan 0046 added to are there
-6596	test/TermPanelSpec.hs	-	uifix: unique menu letters, no panel
-6597	test/TermPanelSpec.hs	-	uifix: unique menu letters, panel
-6598	test/TermPanelSpec.hs	-	uifix: unique menu letters, document
-6599	test/TermPanelSpec.hs	-	uifix: unique menu letters, maximised
-6600	test/TermPanelSpec.hs	-	uifix: unique menu letters, selection
-6601	test/TermPanelSpec.hs	-	uifix: unique menu letters, two
-6602	test/TermPanelSpec.hs	-	uifix: unique menu letters, blocks
-6603	test/TermPanelSpec.hs	-	uifix: unique menu letters, running
-6604	test/TermPanelSpec.hs	-	uifix: unique menu letters, alt
-6605	test/TermPanelSpec.hs	-	uifix: unique menu letters, hidden
-6606	test/TermPanelSpec.hs	-	uifix: unique menu letters, maximised selection
-6607	test/TermPanelSpec.hs	-	uifix: unique menu letters, kitty
-6608	test/TermPanelSpec.hs	-	uifix: the report's key as it works where the menu was opened
-6609	test/TermPanelSpec.hs	-	uifix: tab and command keys are shown only where the panel takes them
-6610	test/TermPanelSpec.hs	-	menubar: no Terminal menu before a terminal exists
-6611	test/TermPanelSpec.hs	-	menubar: the Terminal menu appears with a terminal
-6612	test/TermPanelSpec.hs	-	menubar: Alt+R opens nothing without a terminal, the Terminal menu with one
-6613	test/TermPanelSpec.hs	-	menubar: Right from Window skips the hidden menu
-6614	test/TermPanelSpec.hs	-	menubar: a click where Help is drawn opens Help
-6615	test/TermPanelSpec.hs	-	menubar: File offers Open Terminal Panel with the terminal key
-6616	test/TermPanelSpec.hs	-	menubar: Open Terminal Panel shows the panel and starts a shell
-6617	test/TermPanelSpec.hs	-	menubar: Open Terminal Panel keeps the keys in a focused panel
-6618	test/TermPanelSpec.hs	-	menubar: Open Terminal Panel focuses a showing panel
-6619	test/TermPanelSpec.hs	-	menubar: Open Terminal Panel brings a hidden panel back
-6620	test/TermPanelSpec.hs	-	menubar: a hidden panel's terminal keeps the menu on the bar
+6471	test/TermPanelSpec.hs	panel	term: the toggle starts a shell in the panel's grid
+6472	test/TermPanelSpec.hs	panel	term: the toggle focuses the panel
+6473	test/TermPanelSpec.hs	panel	term: toggled again, the document has the keys and the panel stays
+6474	test/TermPanelSpec.hs	panel	term: and back to the panel without a second shell
+6475	test/TermPanelSpec.hs	panel	term: NUL toggles while the panel shows
+6476	test/TermPanelSpec.hs	panel	term: NUL is not the toggle while the panel is hidden
+6477	test/TermPanelSpec.hs	panel	term: NUL is not the toggle with the kitty protocol
+6478	test/TermPanelSpec.hs	panel	term: hide gives the document the keys
+6479	test/TermPanelSpec.hs	panel	term: Ctrl+Shift+` opens a second terminal, active
+6480	test/TermPanelSpec.hs	panel	term: Ctrl+PgUp / Ctrl+PgDn cycle
+6481	test/TermPanelSpec.hs	panel	term: F10 opens the menu, Esc comes back to the panel
+6482	test/TermPanelSpec.hs	panel	term: View > Terminal focuses the showing panel
+6483	test/TermPanelSpec.hs	panel	term: typing goes to the child, not the document
+6484	test/TermPanelSpec.hs	panel	term: Enter, Backspace, arrows, Ctrl+letters
+6485	test/TermPanelSpec.hs	panel	term: a paste goes to the child
+6486	test/TermPanelSpec.hs	panel	term: Shift+PgUp scrolls back
+6487	test/TermPanelSpec.hs	panel	term: Shift+PgUp sends nothing
+6488	test/TermPanelSpec.hs	panel	term: typing snaps to the live screen
+6489	test/TermPanelSpec.hs	panel	term: Shift+Home / Shift+End
+6490	test/TermPanelSpec.hs	panel	term: an exit shows its status
+6491	test/TermPanelSpec.hs	panel	term: Enter restarts
+6492	test/TermPanelSpec.hs	panel	term: a restart closes the old pty first
+6493	test/TermPanelSpec.hs	panel	term: Ctrl+D closes the last terminal and the panel
+6494	test/TermPanelSpec.hs	panel	term: close asks first
+6495	test/TermPanelSpec.hs	panel	term: an idle terminal closes
+6496	test/TermPanelSpec.hs	panel	term: a busy one asks
+6497	test/TermPanelSpec.hs	panel	term: quit asks the driver with live terminals
+6498	test/TermPanelSpec.hs	panel	term: emulator replies are written back
+6499	test/TermPanelSpec.hs	panel	term: the header hit-test matches its segments
+6500	test/TermPanelSpec.hs	panel	term: the header has every button
+6501	test/TermPanelSpec.hs	panel	term: a press on the header grabs the edge
+6502	test/TermPanelSpec.hs	panel	term: dragging the edge up makes the panel taller
+6503	test/TermPanelSpec.hs	panel	term: the drag keeps the document's minimum
+6504	test/TermPanelSpec.hs	panel	term: the drag keeps the panel's minimum
+6505	test/TermPanelSpec.hs	panel	term: release ends the drag, the height stays
+6506	test/TermPanelSpec.hs	panel	term: a double click on the header maximises
+6507	test/TermPanelSpec.hs	panel	term: + opens a terminal
+6508	test/TermPanelSpec.hs	panel	term: the maximise button
+6509	test/TermPanelSpec.hs	panel	term: the hide button
+6510	test/TermPanelSpec.hs	panel	term: a click in the document focuses it
+6511	test/TermPanelSpec.hs	panel	term: a click in the grid focuses the panel
+6512	test/TermPanelSpec.hs	panel	term: a double click selects the word
+6513	test/TermPanelSpec.hs	panel	term: Ctrl+C with a selection copies
+6514	test/TermPanelSpec.hs	panel	term: a triple click selects the line
+6515	test/TermPanelSpec.hs	panel	term: a drag selects
+6516	test/TermPanelSpec.hs	panel	term: the wheel scrolls back
+6517	test/TermPanelSpec.hs	panel	term: the header shows the key and the buttons
+6518	test/TermPanelSpec.hs	panel	term: the header names the shell
+6519	test/TermPanelSpec.hs	panel	term: the grid shows the output
+6520	test/TermPanelSpec.hs	panel	term: the cursor is the shell's while it has the keys
+6521	test/TermPanelSpec.hs	panel	term: the cursor is the document's otherwise
+6522	test/TermPanelSpec.hs	panel	term: the status bar stays
+6523	test/TermPanelSpec.hs	panel	term: two tabs are numbered
+6524	test/TermPanelSpec.hs	panel	term: the View menu lists the terminal
+6525	test/TermPanelSpec.hs	panel	panel offers pictures on a kitty terminal
+6526	test/TermPanelSpec.hs	panel	panel never offers pictures in the --gui window
+6527	test/TermPanelSpec.hs	panel	the --gui window still tells the panel its cell size
+6528	test/TermPanelSpec.hs	frames	wire: themeTermColors matches Render thText for forced themes
+6529	test/TermPanelSpec.hs	panel	wire: new terminal inherits resolved theme bg (OSC 11)
+6530	test/TermPanelSpec.hs	panel	wire: new terminal inherits resolved theme fg (OSC 10)
+6531	test/TermPanelSpec.hs	panel	wire: applyTheme updates existing terminal OSC 11 reply
+6532	test/TermPanelSpec.hs	panel	wire: auto theme starts dark and updates on setDetectedDark False
+6533	test/TermPanelSpec.hs	panel	wire: Settings row 3 updates terminal colours live and reverts
+6534	test/TermPanelSpec.hs	panel	wire: DKTheme live preview updates terminal OSC 11 and Esc restores
+6535	test/TermPanelSpec.hs	terminal_io	wire: ?2026 hold keeps rendering the pre-hold screen
+6536	test/TermPanelSpec.hs	terminal_io	wire: releasing ?2026 switches back to the live screen
+6537	test/TermPanelSpec.hs	terminal_io	wire: ?2026 stays held before 150 ms and expires after 150 ms even while still set
+6538	test/TermPanelSpec.hs	terminal_io	wire: ?2026 expires on output past 150 ms and stays live until released
+6539	test/TermPanelSpec.hs	panel	wire: no focus reports when ?1004 is off
+6540	test/TermPanelSpec.hs	panel	wire: leaving/entering FTerm sends ESC[O / ESC[I when ?1004 is on
+6541	test/TermPanelSpec.hs	panel	wire: F10 menu / Esc sends ESC[O / ESC[I
+6542	test/TermPanelSpec.hs	panel	wire: tab switch while focused sends old tab out and new tab in
+6543	test/TermPanelSpec.hs	panel	wire: KFocus sends ESC[O/ESC[I only while panel has focus
+6544	test/TermPanelSpec.hs	panel	wire: OSC 0 title shows in tab header and never emits EffSetTitle or changes windowTitle
+6545	test/TermPanelSpec.hs	panel	wire: OSC 2 updates tab title
+6546	test/TermPanelSpec.hs	panel	wire: empty OSC 0 restores default shell tab label
+6547	test/TermPanelSpec.hs	panel	wire: sanitizeTitle strips C0/DEL/C1/bidi controls
+6548	test/TermPanelSpec.hs	panel	wire: control-only title falls back to default shell label
+6549	test/TermPanelSpec.hs	panel	wire: long title cut by cells and wide chars measured accurately
+6550	test/TermPanelSpec.hs	terminal_io	wire: OSC 9 out of sight sets status bar and emits EffTermNotify True
+6551	test/TermPanelSpec.hs	terminal_io	wire: OSC 9 in sight leaves status bar alone and emits EffTermNotify False
+6552	test/TermPanelSpec.hs	terminal_io	wire: OSC 777 combines title and body
+6553	test/TermPanelSpec.hs	terminal_io	wire: sanitizeNotify strips controls, caps at 200 chars, drops empty
+6554	test/TermPanelSpec.hs	terminal_io	wire: VtNotify rate-limits to at most one per terminal per second
+6555	test/TermPanelSpec.hs	panel	wire: OSC 52 emits VtClipboard in emulator but is completely dropped by hub
+6556	test/TermPanelSpec.hs	panel	uifix: a drag on the alternate screen selects what it shows
+6557	test/TermPanelSpec.hs	panel	uifix: and Ctrl+C copies that, not the shell's line behind it
+6558	test/TermPanelSpec.hs	panel	uifix: a double click there selects the shown word
+6559	test/TermPanelSpec.hs	panel	uifix: a triple click there selects the shown row
+6560	test/TermPanelSpec.hs	panel	uifix: rows of the alternate screen are lines
+6561	test/TermPanelSpec.hs	panel	uifix: wide glyphs once, a combining mark with its glyph
+6562	test/TermPanelSpec.hs	panel	uifix: Open Selection as Document takes the shown text too
+6563	test/TermPanelSpec.hs	panel	uifix: back on the primary screen the same cells are the shell's
+6564	test/TermPanelSpec.hs	panel	uifix: a double click after a combining mark selects the whole word
+6565	test/TermPanelSpec.hs	panel	uifix: and on its last cell
+6566	test/TermPanelSpec.hs	panel	uifix: the marked word keeps its mark
+6567	test/TermPanelSpec.hs	panel	uifix: a wide glyph still takes two cells
+6568	test/TermPanelSpec.hs	panel	uifix: typing reaches the shell while a document loads
+6569	test/TermPanelSpec.hs	panel	uifix: and while a picture is being written
+6570	test/TermPanelSpec.hs	panel	uifix: the document's keys stay held
+6571	test/TermPanelSpec.hs	panel	uifix: the toggle moves between them under the hold
+6572	test/TermPanelSpec.hs	panel	uifix: a click in the grid gives the panel the keys under the hold
+6573	test/TermPanelSpec.hs	panel	uifix: nothing opens under the hold (F10, the report, the header's buttons)
+6574	test/TermPanelSpec.hs	panel	uifix: the wheel scrolls the terminal under the hold
+6575	test/TermPanelSpec.hs	panel	uifix: with one terminal Ctrl+PgUp/PgDn are the child's
+6576	test/TermPanelSpec.hs	panel	uifix: with two they switch
+6577	test/TermPanelSpec.hs	panel	uifix: Ctrl+Shift+Up jumps to a command at the shell
+6578	test/TermPanelSpec.hs	panel	uifix: and is the child's on the alternate screen
+6579	test/TermPanelSpec.hs	panel	uifix: F10 at the shell is the menu bar
+6580	test/TermPanelSpec.hs	panel	uifix: F10 on the alternate screen is the child's (mc, htop)
+6581	test/TermPanelSpec.hs	panel	uifix: Shift+F10 stays the header's menu there
+6582	test/TermPanelSpec.hs	panel	uifix: the hint bar offers F10 only where it is the menu's
+6583	test/TermPanelSpec.hs	panel	uifix: every hint of the focused panel is a key the panel takes
+6584	test/TermPanelSpec.hs	panel	uifix: the manual's config example has every terminal key
+6585	test/TermPanelSpec.hs	panel	uifix: the manual no longer says the toggle is the only key kept
+6586	test/TermPanelSpec.hs	panel	uifix: the press goes to the child
+6587	test/TermPanelSpec.hs	panel	uifix: the drag over the document is still the child's, clamped to the grid
+6588	test/TermPanelSpec.hs	panel	uifix: and so is the release
+6589	test/TermPanelSpec.hs	panel	uifix: after it the mouse over the document is the document's again
+6590	test/TermPanelSpec.hs	panel	uifix: a press with no child listening is not owed a release
+6591	test/TermPanelSpec.hs	panel	uifix: a release far outside is clamped too
+6592	test/TermPanelSpec.hs	panel	uifix: a terminal that went away is owed nothing
+6593	test/TermPanelSpec.hs	panel	uifix: the popup reaches over the maximised panel
+6594	test/TermPanelSpec.hs	panel	uifix: a click on a row over the panel picks that word
+6595	test/TermPanelSpec.hs	panel	uifix: the menus plan 0046 added to are there
+6596	test/TermPanelSpec.hs	panel	uifix: unique menu letters, no panel
+6597	test/TermPanelSpec.hs	panel	uifix: unique menu letters, panel
+6598	test/TermPanelSpec.hs	panel	uifix: unique menu letters, document
+6599	test/TermPanelSpec.hs	panel	uifix: unique menu letters, maximised
+6600	test/TermPanelSpec.hs	panel	uifix: unique menu letters, selection
+6601	test/TermPanelSpec.hs	panel	uifix: unique menu letters, two
+6602	test/TermPanelSpec.hs	panel	uifix: unique menu letters, blocks
+6603	test/TermPanelSpec.hs	panel	uifix: unique menu letters, running
+6604	test/TermPanelSpec.hs	panel	uifix: unique menu letters, alt
+6605	test/TermPanelSpec.hs	panel	uifix: unique menu letters, hidden
+6606	test/TermPanelSpec.hs	panel	uifix: unique menu letters, maximised selection
+6607	test/TermPanelSpec.hs	panel	uifix: unique menu letters, kitty
+6608	test/TermPanelSpec.hs	panel	uifix: the report's key as it works where the menu was opened
+6609	test/TermPanelSpec.hs	panel	uifix: tab and command keys are shown only where the panel takes them
+6610	test/TermPanelSpec.hs	panel	menubar: no Terminal menu before a terminal exists
+6611	test/TermPanelSpec.hs	panel	menubar: the Terminal menu appears with a terminal
+6612	test/TermPanelSpec.hs	panel	menubar: Alt+R opens nothing without a terminal, the Terminal menu with one
+6613	test/TermPanelSpec.hs	panel	menubar: Right from Window skips the hidden menu
+6614	test/TermPanelSpec.hs	panel	menubar: a click where Help is drawn opens Help
+6615	test/TermPanelSpec.hs	panel	menubar: File offers Open Terminal Panel with the terminal key
+6616	test/TermPanelSpec.hs	panel	menubar: Open Terminal Panel shows the panel and starts a shell
+6617	test/TermPanelSpec.hs	panel	menubar: Open Terminal Panel keeps the keys in a focused panel
+6618	test/TermPanelSpec.hs	panel	menubar: Open Terminal Panel focuses a showing panel
+6619	test/TermPanelSpec.hs	panel	menubar: Open Terminal Panel brings a hidden panel back
+6620	test/TermPanelSpec.hs	panel	menubar: a hidden panel's terminal keeps the menu on the bar
 6621	test/TermPanelSpec.hs	-	menubar: without ptys the Terminal menu stays for the host split
 6622	test/TermActivitySpec.hs	-	act: the sampler is told about the live terminal
 6623	test/TermActivitySpec.hs	-	act: no terminal, nothing to sample

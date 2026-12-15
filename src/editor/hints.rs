@@ -78,6 +78,17 @@ fn nav(k: &'static str, label: &'static str, n: Nav) -> Hint {
     key(k, label, Key::Nav(n, Mods::default()))
 }
 
+#[cfg(test)]
+pub(crate) fn test_hints(e: &Editor) -> Vec<(String, String, Option<Key>)> {
+    let mut hints = items(e);
+    if hints.is_empty() {
+        hints.extend(plain())
+    }
+    hints
+        .into_iter()
+        .map(|h| (h.key.into_owned(), h.label.into_owned(), h.action))
+        .collect()
+}
 fn items(e: &Editor) -> Vec<Hint> {
     use Key::{Alt, Char, Ctrl, CtrlShift, Enter, Esc, Tab};
     if let Some(st) = &e.settings {

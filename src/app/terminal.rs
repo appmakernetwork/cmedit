@@ -30,6 +30,29 @@ struct Reading {
     ms: u64,
     data: procstat::Snapshot,
 }
+fn notification(t: &mut Tab, focused: bool, status: &mut String, message: String) {
+    *status = message;
+    t.attention = !focused;
+}
+
+fn redraw(
+    t: &mut Tab,
+    since: &mut Option<Instant>,
+    changed: bool,
+    clock: impl FnOnce() -> Instant,
+) -> bool {
+    let held = t.vt.modes.sync;
+    if held {
+        let now = clock();
+        if now.duration_since(*since.get_or_insert(now)) < SYNC {
+            return false;
+        }
+        t.vt.modes.sync = false;
+    }
+    *since = None;
+    changed || held
+}
+
 fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -188,10 +211,7 @@ impl Live {
                     Event::Reply(bytes) => {
                         self.enqueue(&bytes);
                     }
-                    Event::Notify(s) => {
-                        *status = s;
-                        t.attention = !visible
-                    }
+                    Event::Notify(s) => notification(t, visible, status, s),
                     Event::Bell if !visible => {
                         t.attention = true;
                         *status = format!("Terminal {} rang the bell", t.id)
@@ -210,16 +230,7 @@ impl Live {
             t.paused = false;
             return Ok(true);
         }
-        let mut changed = read > 0;
-        if t.vt.modes.sync {
-            if self.sync.get_or_insert_with(Instant::now).elapsed() < SYNC {
-                return Ok(false);
-            }
-            t.vt.modes.sync = false;
-            changed = true;
-        }
-        self.sync = None;
-        Ok(changed)
+        Ok(redraw(t, &mut self.sync, read > 0, Instant::now))
     }
     fn clock(&self) -> Clock {
         Clock {
@@ -560,3 +571,7 @@ impl Shells {
         self.refresh_report(e) || repaint
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/terminal_io.rs"]
+pub(crate) mod original_terminal_io;

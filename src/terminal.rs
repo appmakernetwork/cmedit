@@ -27,6 +27,23 @@ pub use stats::{Clock, Run, Stats};
 use std::path::PathBuf;
 
 pub const MAX_TABS: usize = 9;
+
+/// Keep the emulator's full title separate from the bounded, printable
+/// label in the tab bar. A bidi override must not reorder other controls.
+pub(crate) fn tab_title(text: &str) -> std::borrow::Cow<'_, str> {
+    let safe =
+        |c: char| !c.is_control() && !width::invisible(c) && !matches!(c, '\u{2066}'..='\u{2069}');
+    if text.chars().all(safe) {
+        return width::take_cells(text.trim_start_matches(' '), 28)
+            .trim_end_matches(' ')
+            .into();
+    }
+    let clean: String = text.chars().filter(|&c| safe(c)).collect();
+    width::take_cells(clean.trim_start_matches(' '), 28)
+        .trim_end_matches(' ')
+        .to_owned()
+        .into()
+}
 pub type Point = (usize, usize);
 
 #[derive(Debug, PartialEq, Eq)]
@@ -323,11 +340,8 @@ impl Panel {
         let n = self.tabs.len();
         let short = right.saturating_sub(1) / n.max(1) < 8;
         for (i, t) in self.tabs.iter().enumerate() {
-            let label = if !t.vt.title.is_empty() {
-                &t.vt.title
-            } else {
-                &t.shell
-            };
+            let title = tab_title(&t.vt.title);
+            let label: &str = if title.is_empty() { &t.shell } else { &title };
             let space = right.saturating_sub(x + 3 * (n - i - 1));
             let mut text = format!("{}{} ", if t.attention { '!' } else { ' ' }, i + 1);
             if !short && space > 5 {
