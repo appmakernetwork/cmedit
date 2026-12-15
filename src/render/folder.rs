@@ -329,7 +329,9 @@ pub(super) fn draw(
         } else if g.details {
             for (field, col) in &cols {
                 let value = match field {
-                    Order::Name => file.name.clone(),
+                    Order::Name => {
+                        crate::folder::details::ellipsize(&file.name, col.w.saturating_sub(1))
+                    }
                     Order::Date if file.kind == Kind::Parent => String::new(),
                     Order::Date => file.date(Some(f.today)),
                     Order::Size if file.dir() => String::new(),

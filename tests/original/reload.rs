@@ -225,6 +225,7 @@ pub(crate) fn run(t: &mut Checks) {
     loader.cancel(&mut e);
     t.ok(309, e.loading.is_none());
     menu_stat(t);
+    folder_poll(t);
 }
 
 fn menu_stat(t: &mut Checks) {
@@ -254,5 +255,22 @@ fn menu_stat(t: &mut Checks) {
     assert_eq!(
         request(true, Key::Alt('f')).as_deref(),
         Some(Path::new("a.txt"))
+    );
+}
+
+fn folder_poll(t: &mut Checks) {
+    let temp = Scratch::new();
+    let mut e = crate::folder::original_dir_sort::gfx(40, 120);
+    e.folder_ready(temp.0.clone(), vec![], crate::folder::Visit::Open);
+    e.loaded(replacement("other"));
+    let mut p = Poll::default();
+    p.tick(&mut e);
+    t.ok(
+        8971,
+        e.doc().folder.is_none()
+            && e.docs
+                .iter()
+                .any(|d| d.folder.as_ref().is_some_and(|f| f.dir == temp.0))
+            && p.watching(&temp.0),
     );
 }

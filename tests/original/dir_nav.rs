@@ -379,6 +379,7 @@ pub(crate) fn run(t: &mut Checks) {
     crumbs(t);
     fields(t);
     follow(t);
+    extra_history(t);
 }
 
 fn requested(fx: &[Effect], s: &str) -> bool {
@@ -953,5 +954,38 @@ fn follow(t: &mut Checks) {
             && local("box.lan", "box")
             && !local("box", "remote.example")
             && !local("", "box"),
+    );
+}
+
+fn extra_history(t: &mut Checks) {
+    use crate::{
+        browser::Operation,
+        folder::{child_toward, remember},
+    };
+    let mut e = start();
+    let mut queue = std::collections::VecDeque::new();
+    let mut push = |f: &Folder| remember(&mut queue, (f.dir.clone(), f.active_path()));
+    push(folder(&e));
+    get(&mut e).reveal(Path::new(DOCS));
+    push(folder(&e));
+    t.ok(9504, queue.len() == 1 && queue[0].1 == Path::new(DOCS));
+    let mut e = enter();
+    e.file_op_done(
+        Operation::Rename(ROOT.into(), "/w/proj2".into()),
+        "/w/proj2".into(),
+    );
+    t.eq(
+        9510,
+        folder(&e)
+            .back
+            .front()
+            .map(|(dir, sel)| (dir.as_path(), sel.as_path())),
+        Some((Path::new("/w/proj2"), Path::new("/w/proj2/main.hs"))),
+    );
+    t.eq(
+        9570,
+        [("/w", DOCS), ("/", "/w"), (ROOT, ROOT), ("/x", ROOT)]
+            .map(|(a, b)| child_toward(Path::new(a), Path::new(b))),
+        [Some(ROOT.into()), Some("/w".into()), None, None],
     );
 }

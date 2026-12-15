@@ -1071,6 +1071,13 @@ fn sync(t: &mut Checks) {
     let fx = e.update(Nav(N::Down, NONE));
     let guide = Path::new(DOCS).join("guide.md");
     t.ok(
+        9508,
+        fx.iter()
+            .any(|f| matches!(f,Effect::Folder(p,_) if p==Path::new(DOCS)))
+            && folder(&e).dir == Path::new(DOCS)
+            && !e.folder_history().0,
+    );
+    t.ok(
         9070,
         e.explorer.focused
             && selected(&e) == guide

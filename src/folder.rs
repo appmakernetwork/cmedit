@@ -282,7 +282,17 @@ pub struct Folder {
     pub counts: (usize, usize),
     pub revision: u64,
 }
+fn child_toward(dir: &Path, target: &Path) -> Option<PathBuf> {
+    let path = target.strip_prefix(dir).ok()?;
+    Some(dir.join(path.iter().next()?))
+}
 fn remember(h: &mut VecDeque<(PathBuf, PathBuf)>, item: (PathBuf, PathBuf)) {
+    if let Some(last) = h.front_mut()
+        && last.0 == item.0
+    {
+        last.1 = item.1;
+        return;
+    }
     h.truncate(99);
     h.push_front(item)
 }
@@ -407,11 +417,7 @@ impl Folder {
                 } else {
                     // A breadcrumb can skip several directory levels.
                     // Reveal the child on the old path in the new view.
-                    self.dir
-                        .strip_prefix(&dir)
-                        .ok()
-                        .and_then(|path| path.iter().next())
-                        .map(|child| dir.join(child))
+                    child_toward(&dir, &self.dir)
                 };
                 if self.dir != dir {
                     remember(&mut self.back, previous);

@@ -163,3 +163,7 @@ impl Thumbs {
         refresh
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/folder_io.rs"]
+pub(crate) mod original_folder_io;

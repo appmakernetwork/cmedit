@@ -33,6 +33,11 @@ pub(super) struct Poll {
 
 impl Poll {
     #[cfg(test)]
+    pub(super) fn watching(&self, path: &std::path::Path) -> bool {
+        self.dirs.contains_key(path)
+    }
+
+    #[cfg(test)]
     pub(super) fn reading(&self) -> bool {
         self.reader.running()
     }

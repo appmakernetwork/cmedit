@@ -10,6 +10,8 @@ use std::path::PathBuf;
 #[derive(Default)]
 pub(super) struct Walk {
     job: Worker<Discovery>,
+    #[cfg(test)]
+    starts: usize,
     folder: Option<(u64, u64)>,
 }
 
@@ -22,6 +24,10 @@ impl Walk {
         self.start(root);
     }
     fn start(&mut self, root: PathBuf) {
+        #[cfg(test)]
+        {
+            self.starts += 1;
+        }
         self.job
             .start(move |stop, tx| workspace::collect(root, stop, tx));
     }

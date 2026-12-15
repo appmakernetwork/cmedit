@@ -489,6 +489,7 @@ pub(crate) fn run(t: &mut Checks) {
     menus(t);
     facts(t);
     config(t);
+    edge_cases(t);
 }
 
 fn hub(t: &mut Checks) {
@@ -935,5 +936,90 @@ fn config(t: &mut Checks) {
             .map(|r| r.current(&c))
             .collect::<Vec<_>>(),
         [1, 1, 1, 0],
+    );
+}
+
+// local_parts consults the process timezone. Use child processes so
+// parallel Cargo tests and the invoking terminal keep their own timezone.
+#[test]
+fn timezone_case() {
+    let Ok(zone) = std::env::var("CMEDIT_TEST_OFFSET") else {
+        return;
+    };
+    let (sec, expected) = match zone.as_str() {
+        "XXX-10" => (1_796_328_000, "2026-12-04"),
+        "XXX1" => (1_796_256_000, "2026-12-02 23:00"),
+        _ => panic!("unknown test offset"),
+    };
+    let mut f = entry("test.txt", false, 0);
+    f.local = crate::platform::local_parts(sec);
+    assert_eq!(
+        f.date((zone == "XXX-10").then_some([2026, 12, 10, 0, 0])),
+        expected
+    );
+}
+fn edge_cases(t: &mut Checks) {
+    let mut large = Folder::new("/b".into());
+    large.order = Size;
+    let list = (1..=20005)
+        .map(|i| Entry::new(format!("/b/f{i}").into(), false, i, 0))
+        .collect();
+    large.install("/b".into(), list, Visit::Open);
+    t.eq(
+        9646,
+        (
+            large.entries.len(),
+            large.entries.iter().map(|e| e.bytes).max(),
+        ),
+        (20001, Some(20000)),
+    );
+    let orders = [Name, Size, Date, Type].map(|o| {
+        let mut e = details();
+        let col = columns(0, 120)
+            .into_iter()
+            .find(|(k, _)| *k == o)
+            .unwrap()
+            .1;
+        e.update(Key::Mouse(press(col.x, col.y, 1)));
+        folder(&e).order
+    });
+    let mut search = details();
+    keys(&mut search, [Key::Char('/'), Key::Char('a')]);
+    let s = screen(&search).line_text(3);
+    let unchanged = (folder(&search).order, folder(&search).reverse);
+    let x = s.find("Folder").unwrap_or(60);
+    search.update(Key::Mouse(press(x, 3, 1)));
+    t.ok(
+        9661,
+        orders == [Name, Size, Date, Type]
+            && unchanged == (folder(&search).order, folder(&search).reverse),
+    );
+    let run = |zone: &str| {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "folder::original_dir_sort::timezone_case",
+                "--nocapture",
+            ])
+            .env("TZ", zone)
+            .env("CMEDIT_TEST_OFFSET", zone)
+            .output()
+            .unwrap();
+        if !output.status.success() {
+            eprintln!("{}", String::from_utf8_lossy(&output.stderr));
+        }
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed")
+    };
+    t.ok(9664, run("XXX-10") && run("XXX1"));
+    use super::details::ellipsize;
+    t.eq(
+        9666,
+        [
+            ellipsize("日本語のファイル.txt", 7),
+            ellipsize("short", 20),
+            ellipsize("abc", 1),
+            ellipsize("abc", 0),
+        ],
+        ["日本語…", "short", "…", ""],
     );
 }

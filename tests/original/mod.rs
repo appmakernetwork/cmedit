@@ -249,6 +249,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    crate::app::original_folder_io::run(&mut t);
     folder_pixels::run(&mut t);
     crate::app::original_quick_load::run(&mut t);
     crate::formats::office::original_cover::run(&mut t);

@@ -138,6 +138,7 @@ pub(crate) fn run(t: &mut Checks) {
         }
     }
     commands(t);
+    folder_walk(t);
 }
 
 fn commands(t: &mut Checks) {
@@ -182,4 +183,63 @@ fn commands(t: &mut Checks) {
     let mut e = cmd();
     e.update(Key::Backspace);
     t.ok(3724, e.picker.as_ref().is_none_or(|p| !p.command_mode()));
+}
+
+fn folder_walk(t: &mut Checks) {
+    use crate::folder::{
+        Visit,
+        original_dir_sort::{folder, get, gfx, names},
+    };
+    use crate::original::{Scratch, editor::keys};
+    let root = Scratch::new();
+    let mut e = gfx(40, 120);
+    e.folder_ready(root.0.clone(), vec![], Visit::Open);
+    e.update(Key::Char('/'));
+    let batch = |names: &[&str]| Discovery::Files(names.iter().map(|s| root.0.join(s)).collect());
+    get(&mut e).search_batch(batch(&["src/Main.hs", "docs/manual.md", "src/Util.hs"]));
+    keys(&mut e, "util".chars().map(Key::Char));
+    let generation = |e: &Editor| folder(e).search.as_ref().unwrap().generation;
+    let old = (e.doc().id, generation(&e) - 1);
+    let mut walk = Walk {
+        folder: Some(old),
+        ..Default::default()
+    };
+    let late = batch(&["zzz/util.c"]);
+    let (tx, rx) = mpsc::channel();
+    walk.job.start(move |_, send| {
+        send.send(late).unwrap();
+        tx.send(()).unwrap();
+    });
+    rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    // The stale packet is already queued when ownership changes.
+    walk.tick(&mut e);
+    t.ok(
+        8991,
+        walk.folder != Some(old) && names(folder(&e)) == ["Util.hs"],
+    );
+    e.update(Key::Esc);
+    walk.tick(&mut e);
+    e.update(Key::Char('/'));
+    get(&mut e).search_batch(batch(&["sub/one.hs", "sub/two.hs", "sub/three.hs"]));
+    e.update(Key::Char('s'));
+    e.update(Key::Nav(crate::input::Nav::Down, Default::default()));
+    // Replacing the listing by hits has moved the folder revision
+    // one past the original walk (gen+1 in the reference).
+    let old = generation(&e);
+    let interrupted = folder(&e).revision;
+    let before = walk.starts;
+    get(&mut e).park_search();
+    walk.tick(&mut e);
+    walk.tick(&mut e);
+    let s = folder(&e).search.as_ref().unwrap();
+    t.eq(
+        9106,
+        (
+            interrupted - old,
+            generation(&e) - old,
+            s.picker.field.text.as_str(),
+            walk.starts - before,
+        ),
+        (1, 2, "s", 1),
+    );
 }

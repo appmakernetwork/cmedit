@@ -1,6 +1,16 @@
 //! Shared details-list columns, sort semantics and constant-time status facts.
 use super::{Entry, Folder, Kind, Order};
 use crate::dialog::Rect;
+pub(crate) fn ellipsize(s: &str, width: usize) -> String {
+    use crate::width::take_cells;
+    if width == 0 {
+        return String::new();
+    }
+    if take_cells(s, width).len() == s.len() {
+        return s.to_owned();
+    }
+    format!("{}…", take_cells(s, width - 1))
+}
 pub fn size(n: u64) -> String {
     let (shift, unit) = match n {
         0..1024 => return format!("{n} B"),

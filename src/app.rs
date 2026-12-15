@@ -9,7 +9,7 @@ mod display;
 mod filter;
 mod folder;
 #[cfg(test)]
-pub(crate) use folder::Thumbs;
+pub(crate) use folder::{Thumbs, original_folder_io};
 mod follow;
 mod fonts;
 #[cfg(test)]
@@ -149,6 +149,45 @@ enum FileEvent {
     Done(Vec<FileResult>, bool),
 }
 type FileResult = (crate::browser::Operation, io::Result<PathBuf>);
+
+fn delete_report(results: &[FileResult]) -> Option<Result<String, String>> {
+    use crate::browser::Operation;
+    let mut failure = None;
+    let mut deleted = 0;
+    for (op, result) in results {
+        let Operation::Delete(path) = op else {
+            return None;
+        };
+        match result {
+            Ok(_) => deleted += 1,
+            Err(err) if failure.is_none() => failure = Some((path, err)),
+            Err(_) => {}
+        }
+    }
+    let name = |p: &Path| {
+        p.file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    };
+    if let Some((path, err)) = failure {
+        let why = match err.kind() {
+            io::ErrorKind::NotFound => "no longer exists".to_owned(),
+            io::ErrorKind::PermissionDenied => "permission denied".to_owned(),
+            _ => err.to_string(),
+        };
+        return Some(Err(format!(
+            "Deleted {deleted} of {}; could not delete {}: {why}",
+            results.len(),
+            name(path)
+        )));
+    }
+    match results {
+        [] => None,
+        [(Operation::Delete(path), _)] => Some(Ok(format!("Deleted {}", name(path)))),
+        _ => Some(Ok(format!("Deleted {deleted} items"))),
+    }
+}
 #[derive(Default)]
 pub struct Jobs {
     journals: journal::Journals,
@@ -809,7 +848,7 @@ pub fn run_display(
             let mut refresh = vec![];
             let mut last = None;
             let mut error = None;
-            let total = results.len();
+            let deletion = delete_report(&results);
             let mut done = 0;
             let mut verb = "Updated";
             for (op, result) in results {
@@ -890,14 +929,13 @@ pub fn run_display(
                 e.status = "Cancelled".into()
             } else if let Some(note) = name_status {
                 e.status = note;
-            } else if let Some(err) = error {
-                if verb == "Deleted" && err.kind() == io::ErrorKind::NotFound {
-                    e.error(format!(
-                        "Deleted {done} of {total} — a file no longer exists"
-                    ))
-                } else {
-                    e.error(format!("File operation failed: {err}"))
+            } else if let Some(report) = deletion {
+                match report {
+                    Ok(message) => e.status = message,
+                    Err(message) => e.error(message),
                 }
+            } else if let Some(err) = error {
+                e.error(format!("File operation failed: {err}"))
             } else if e.doc().folder.is_some() {
                 e.status = format!("{verb} {done} item(s)")
             }

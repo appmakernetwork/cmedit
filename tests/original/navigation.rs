@@ -107,6 +107,7 @@ pub(crate) fn run(t: &mut Checks) {
     e.update(Key::Nav(Nav::Left, Mods { shift: true, ..alt }));
     t.ok(3524, e.doc().modified());
     bounded(t);
+    folder_back(t);
 }
 
 fn trail(mods: Mods) -> usize {
@@ -139,5 +140,45 @@ fn ctrl_home_and_end_fill_the_native_navigation_bound() {
             ..Default::default()
         }),
         200
+    );
+}
+
+fn folder_back(t: &mut Checks) {
+    use crate::{
+        editor::test_hints,
+        folder::{
+            Visit,
+            original_dir_sort::{ROOT, entry, get, view},
+        },
+    };
+    let dead = |row| {
+        let mut e = editor("one\ntwo\nthree\nfour");
+        e.doc_mut().cursor = Pos { line: row, col: 0 };
+        e.doc_mut().path = None;
+        let stop = e.location();
+        e.folder_ready(ROOT.into(), vec![entry("docs", true, 0)], Visit::Open);
+        e.navigation.back.clear();
+        e.navigation.back.push_back(stop);
+        e
+    };
+    let mut e = dead(3);
+    e.navigate_history(true);
+    t.ok(
+        9511,
+        e.status == "No earlier location" && e.doc().folder.is_some(),
+    );
+    let mut reached = view(vec![entry("docs", true, 0)]);
+    get(&mut reached).reveal(&Path::new(ROOT).join("docs"));
+    reached.folder_ready(Path::new(ROOT).join("docs"), vec![], Visit::Push);
+    let info = |e: &Editor| {
+        (
+            e.folder_history().0,
+            test_hints(e).iter().any(|(_, label, _)| label == "Back"),
+        )
+    };
+    t.eq(
+        9607,
+        [info(&dead(0)), info(&reached)],
+        [(false, false), (true, true)],
     );
 }

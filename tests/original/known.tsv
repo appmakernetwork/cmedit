@@ -811,6 +811,7 @@ id	reason	observed
 8963	The document label omits the folder's trailing slash.	expected "proj/", saw "proj"
 8964	Opening an already open folder with another document in front adds a second view.	expected true, saw false
 8970	The listing callback targets only the active document. A background folder misses the refresh.	expected true, saw false
+8971	Directory polling watches the explorer root and expanded nodes. A parked folder tab alone is not watched.	expected true, saw false
 8986	The initial parent tile is excluded from the file clipboard. Copy does not supply the current folder path.	expected true, saw false
 8997	The background menu has Refresh but no Show Hidden Files item.	expected true, saw false
 9000	On a silent probe the folder stays closed, but its startup offer is retained for a later reply.	expected true, saw false
@@ -833,12 +834,20 @@ id	reason	observed
 9096	The single-directory prompt omits recursive wording. The Rust deletion operation only removes empty directories.	expected true, saw false
 9097	The multi-item prompt omits the one-folder warning. Directory deletion is non-recursive.	expected true, saw false
 9098	The multi-item prompt omits the two-folder warning. Directory deletion is non-recursive.	expected true, saw false
+9100	Completing a delete does not immediately prune recursive hits. The driver refreshes the folder and restarts its walk afterwards.	expected ["/w/proj/sub2/c.hs"], saw ["/w/proj/main.hs", "/w/proj/sub/a.hs", "/w/proj/sub/b.hs", "/w/proj/sub2/c.hs"]
 9107	Refreshing a search restarts its walk and drops the marks on recursive hits.	expected true, saw false
 9110	Hiding one of two marked items leaves a lone mark instead of moving focus to the visible file.	expected true, saw false
 9113	Shift+Left adds to the range even when moving back toward the starting point.	expected true, saw false
 9114	Select All leaves a lone mark with the parent still selected in a one-file folder.	expected true, saw false
+9116	The listing driver is synchronous. Its install callback does not reject older results or an unrelated path when replayed directly.	expected [true, false, false, true, false], saw [true, true, true, true, true]
+9117	A synchronous refresh has no generation gate for an earlier listing replayed afterwards.	expected (true, false), saw (true, true)
+9119	The synchronous install callback reveals its folder even if the explorer selection moved.	expected true, saw false
+9120	A refresh installs and reveals the folder without a separate no-reveal flag.	expected true, saw false
+9121	An old listing replayed directly after navigation can replace the current directory and reveal the previous one.	expected true, saw false
+9122	Switching back to an unpopulated folder tab does not request a listing. Normal folder opens are synchronous.	expected [true, true, true, true], saw [true, false, false, false]
 9124	After Select All, Enter follows the current parent tile instead of opening the twenty files.	expected [Open("/w/many/f101.txt"), Open("/w/many/f102.txt"), Open("/w/many/f103.txt"), Open("/w/many/f104.txt"), Open("/w/many/f105.txt"), Open("/w/many/f106.txt"), Open("/w/many/f107.txt"), Open("/w/many/f10…, saw [Folder("/w", Push)]
 9125	Enter follows the parent and reports no twenty-file limit when twenty-one files are marked.	expected true, saw false
+9128	Installing a nested folder expands the immediate directory only and skips intermediate ancestors.	expected ([], ["/w/proj/sub", "/w/proj/sub/deep"]), saw ([], ["/w/proj/sub/deep"])
 9133	Files are removed. Directory deletion is deliberately non-recursive and refuses the non-empty test directory.	expected true, saw false
 9179	While a placeholder is active the status omits the position even when a real entry is selected.	expected true, saw false
 9180	The status hides the position for real entries after the placeholder as well.	expected true, saw false
@@ -849,7 +858,9 @@ id	reason	observed
 9314	The isolated naming footer uses the word Enter for the accept key. The reference draws ↵.	expected true, saw false
 9497	Opening the first folder reuses the pristine untitled tab’s document ID.	expected true, saw false
 9505	Rust records the previous location on successful load. Haskell records it at the open request.	expected true, saw false
+9508	Moving down to the newly expanded child does not visit the child's folder from the explorer.	expected true, saw false
 9509	Closing the folder removes its navigation stop, so Back cannot reopen that folder.	expected true, saw false
+9511	Rust follows an untitled text stop by document index even when Back starts in a folder.	expected true, saw false
 9554	The separator requests the right listing and sets drop_pending, without a temporary Reading… menu.	expected true, saw false
 9564	An empty listing puts No subfolders in the status line instead of an empty menu row.	expected true, saw false
 9566	The menu keeps the entire label. Clipping at render time does not bound its stored cell width.	expected true, saw false
@@ -859,7 +870,12 @@ id	reason	observed
 9598	Computing a fresh completion loses the initial case fold. The editor retains its candidates and passes the two-Tab check.	expected true, saw false
 9601	Choosing the highlighted breadcrumb requests another listing of the current folder.	expected true, saw false
 9602	View always requests Visit::Open for the current folder, including when it is already visible.	expected true, saw false
+9604	Back leaves a vanished directory in history and reports the IO error without trying an earlier stop.	expected (true, true, true, true), saw (false, false, false, false)
+9605	At the start of history Rust keeps the missing stop even though the current folder stays open.	expected (true, 0, 0), saw (true, 1, 0)
+9606	A failed folder visit leaves the previous directory active and reports the platform error.	expected (true, true), saw (false, false)
+9607	A text navigation entry with no path still enables Back and its hint in the folder view.	expected [(false, false), (true, true)], saw [(true, true), (true, true)]
 9608	Rust requires an exact case-insensitive hostname. It does not equate a short host name with its qualified name.	expected true, saw false
+9646	The directory reader limits inputs to 20,000 entries. The pure folder model does not truncate an oversized listing before sorting.	expected (20001, Some(20000)), saw (20006, Some(20005))
 9654	The Rust column thresholds leave a size column at 25 cells.	expected true, saw false
 9655	Some narrow details layouts give the name fewer than 14 usable cells.	expected true, saw false
 9656	The Rust details renderer uses a single separating cell. The reference reserves two.	expected true, saw false
