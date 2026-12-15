@@ -1,0 +1,84 @@
+"""Negative checks for the published assertion counts and trace comparison."""
+
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase, main
+from unittest.mock import patch
+
+import original_summary as summary
+
+
+class ReportTests(TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.multiple(summary, PARITY=self.root, TESTS=self.root))
+        (self.root / "a.rs").write_text("t.ok(1, cond);\nt.ok(2, flag);\n")
+        (self.root / "assertions.tsv").write_text(
+            "id\tsource\trust\tassertion\n1\tSpec.hs\ta\trepeated\n2\tSpec.hs\ta\trepeated\n"
+        )
+        (self.root / "known.tsv").write_text("id\treason\tobserved\n2\tgap\tmismatch\n")
+        self.report = self.root / "results.tsv"
+        self.report.write_text(
+            "id\tsource\trust\tstatus\tassertion\tdifference\treason\n"
+            "1\tSpec.hs\ta.rs:1\tpass\trepeated\t\t\n"
+            "2\tSpec.hs\ta.rs:2\tknown failure\trepeated\tmismatch\tgap\n"
+        )
+        self.trace = self.root / "trace.tsv"
+        self.trace.write_text(
+            "run_id\tsource\tassertion\n1\tSpec.hs\trepeated\n2\tSpec.hs\trepeated\n"
+        )
+
+    def test_repeated_checks_have_independent_results(self):
+        counts = summary.summarize(self.report, trace=self.trace)
+        self.assertEqual(counts["Spec.hs"], {"pass": 1, "known failure": 1})
+
+    def test_invalid_results_cannot_be_published(self):
+        header, one, two = self.report.read_text().splitlines()
+        for case in (
+            [one],
+            [two, one],
+            [one, two, two],
+            [one, two.replace("2\tSpec", "3\tSpec")],
+            [one.replace("pass", "pending"), two],
+            [one.replace("pass", "unavailable"), two],
+            [one, two.replace("known failure", "pass")],
+            [one, two.replace("mismatch", "other failure")],
+            [one, two.replace("gap", "different")],
+            [one.replace("a.rs:1", "a.rs:0"), two],
+            [one.replace("a.rs:1", "a.rs:3"), two],
+            [one.replace("a.rs", "b.rs"), two],
+            [one, two.replace("repeated", "different")],
+        ):
+            with self.subTest(rows=case):
+                self.report.write_text("\n".join([header, *case]) + "\n")
+                with self.assertRaises(ValueError):
+                    summary.summarize(self.report)
+
+    def test_trace_source_and_name_are_checked_independently(self):
+        trace = self.trace.read_text()
+        for changed in (
+            trace.replace("Spec.hs", "X.hs"),
+            trace.replace("repeated", "other"),
+        ):
+            self.trace.write_text(changed)
+            with self.assertRaises(ValueError):
+                summary.summarize(self.report, fresh_trace=self.trace)
+
+    def test_allow_renumbered_measurements_only_in_a_fresh_trace(self):
+        label = "check under 50 ms (took 12 ms)"
+        checks = {4858: ["Spec.hs", "a", label]}
+        changed = label.replace("12 ms", "9 ms")
+        self.trace.write_text(f"run_id\tsource\tassertion\n4858\tSpec.hs\t{changed}\n")
+        summary.check_trace(checks, self.trace, fresh=True)
+        with self.assertRaises(ValueError):
+            summary.check_trace(checks, self.trace, fresh=False)
+        self.assertFalse(summary.same_label(4858, label, label.replace("50", "10")))
+        self.assertFalse(summary.same_label(4857, label, changed))
+        self.assertFalse(
+            summary.same_label(2476, "JS ratio 2x for 4x", "JS ratio 5x for 8x")
+        )
+        self.assertFalse(summary.same_label(7385, "a 1 MiB OSC 52", "a 2 MiB OSC 52"))
+
+
+if __name__ == "__main__":
+    main()

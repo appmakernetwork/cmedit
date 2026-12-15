@@ -152,9 +152,9 @@ def parser_source(spec, math):
     return source + "  getArgs >>= mapM_ saveReflow\n"
 
 
-def compile_source(ref, source):
-    TARGET.mkdir(exist_ok=True, parents=True)
-    main, exe = TARGET / "Main.hs", TARGET / "export"
+def compile_source(ref, source, target=TARGET):
+    target.mkdir(exist_ok=True, parents=True)
+    main, exe = target / "Main.hs", target / "export"
     main.write_text(source)
     subprocess.run(
         [
@@ -164,7 +164,7 @@ def compile_source(ref, source):
             "-threaded",
             "-j4",
             "-outputdir",
-            TARGET,
+            target,
             "-o",
             exe,
             f"-i{ref}/src",
