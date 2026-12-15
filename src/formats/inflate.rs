@@ -6,6 +6,9 @@ use std::borrow::Cow;
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 mod checksum;
 #[cfg(test)]
+#[path = "../../tests/original/inflate.rs"]
+pub(crate) mod original;
+#[cfg(test)]
 mod parity;
 
 /// A consumer borrows chunks of an in-memory file or receives one

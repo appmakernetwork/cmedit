@@ -220,6 +220,7 @@ fn reference_assertions() {
     search::run(&mut t);
     jpeg::run(&mut t);
     images::run(&mut t);
+    crate::formats::inflate::original::run(&mut t);
     csv::run(&mut t);
     syntax::run(&mut t);
     vt_screen::run(&mut t);

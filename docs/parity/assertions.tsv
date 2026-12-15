@@ -376,8 +376,8 @@ id	source	rust	assertion
 375	test/Spec.hs	images	webp ALPH filter 2 alpha
 376	test/Spec.hs	images	webp ALPH filter 3 alpha
 377	test/Spec.hs	images	cyclic GIF LZW chain decodes without an exception
-378	test/Spec.hs	-	truncated DEFLATE terminates (dynamic)
-379	test/Spec.hs	-	truncated DEFLATE terminates (known size)
+378	test/Spec.hs	inflate	truncated DEFLATE terminates (dynamic)
+379	test/Spec.hs	inflate	truncated DEFLATE terminates (known size)
 380	test/Spec.hs	images	corrupt PNG -> error
 381	test/Spec.hs	images	png ct0-bd1-adam1: dimensions
 382	test/Spec.hs	images	png ct0-bd1-adam1: all RGBA bytes
@@ -411,75 +411,75 @@ id	source	rust	assertion
 410	test/Spec.hs	images	png ct6-bd8-adam1: all RGBA bytes
 411	test/Spec.hs	images	png ct6-bd16-adam1: dimensions
 412	test/Spec.hs	images	png ct6-bd16-adam1: all RGBA bytes
-413	test/Spec.hs	-	inflate fixed stored limit 1
-414	test/Spec.hs	-	inflate dynamic stored limit 1
-415	test/Spec.hs	-	inflate fixed stored limit 31
-416	test/Spec.hs	-	inflate dynamic stored limit 31
-417	test/Spec.hs	-	inflate fixed stored limit 4095
-418	test/Spec.hs	-	inflate dynamic stored limit 4095
-419	test/Spec.hs	-	inflate fixed stored limit 4097
-420	test/Spec.hs	-	inflate dynamic stored limit 4097
-421	test/Spec.hs	-	inflate fixed stored limit 63
-422	test/Spec.hs	-	inflate dynamic stored limit 63
-423	test/Spec.hs	-	inflate fixed stored limit 64
-424	test/Spec.hs	-	inflate dynamic stored limit 64
-425	test/Spec.hs	-	inflate fixed stored limit 71
-426	test/Spec.hs	-	inflate dynamic stored limit 71
-427	test/Spec.hs	-	inflate dynamic stored zero limit
-428	test/Spec.hs	-	inflate stored nonzero start
-429	test/Spec.hs	-	inflate fixed long codes limit 1
-430	test/Spec.hs	-	inflate dynamic long codes limit 1
-431	test/Spec.hs	-	inflate fixed long codes limit 31
-432	test/Spec.hs	-	inflate dynamic long codes limit 31
-433	test/Spec.hs	-	inflate fixed long codes limit 4095
-434	test/Spec.hs	-	inflate dynamic long codes limit 4095
-435	test/Spec.hs	-	inflate fixed long codes limit 4097
-436	test/Spec.hs	-	inflate dynamic long codes limit 4097
-437	test/Spec.hs	-	inflate fixed long codes limit 14
-438	test/Spec.hs	-	inflate dynamic long codes limit 14
-439	test/Spec.hs	-	inflate fixed long codes limit 15
-440	test/Spec.hs	-	inflate dynamic long codes limit 15
-441	test/Spec.hs	-	inflate fixed long codes limit 22
-442	test/Spec.hs	-	inflate dynamic long codes limit 22
-443	test/Spec.hs	-	inflate dynamic long codes zero limit
-444	test/Spec.hs	-	inflate long codes nonzero start
-445	test/Spec.hs	-	inflate fixed fixed limit 1
-446	test/Spec.hs	-	inflate dynamic fixed limit 1
-447	test/Spec.hs	-	inflate fixed fixed limit 31
-448	test/Spec.hs	-	inflate dynamic fixed limit 31
-449	test/Spec.hs	-	inflate fixed fixed limit 4095
-450	test/Spec.hs	-	inflate dynamic fixed limit 4095
-451	test/Spec.hs	-	inflate fixed fixed limit 4097
-452	test/Spec.hs	-	inflate dynamic fixed limit 4097
-453	test/Spec.hs	-	inflate fixed fixed limit 13499
-454	test/Spec.hs	-	inflate dynamic fixed limit 13499
-455	test/Spec.hs	-	inflate fixed fixed limit 13500
-456	test/Spec.hs	-	inflate dynamic fixed limit 13500
-457	test/Spec.hs	-	inflate fixed fixed limit 13507
-458	test/Spec.hs	-	inflate dynamic fixed limit 13507
-459	test/Spec.hs	-	inflate dynamic fixed zero limit
-460	test/Spec.hs	-	inflate fixed nonzero start
-461	test/Spec.hs	-	inflate fixed dynamic limit 1
-462	test/Spec.hs	-	inflate dynamic dynamic limit 1
-463	test/Spec.hs	-	inflate fixed dynamic limit 31
-464	test/Spec.hs	-	inflate dynamic dynamic limit 31
-465	test/Spec.hs	-	inflate fixed dynamic limit 4095
-466	test/Spec.hs	-	inflate dynamic dynamic limit 4095
-467	test/Spec.hs	-	inflate fixed dynamic limit 4097
-468	test/Spec.hs	-	inflate dynamic dynamic limit 4097
-469	test/Spec.hs	-	inflate fixed dynamic limit 13499
-470	test/Spec.hs	-	inflate dynamic dynamic limit 13499
-471	test/Spec.hs	-	inflate fixed dynamic limit 13500
-472	test/Spec.hs	-	inflate dynamic dynamic limit 13500
-473	test/Spec.hs	-	inflate fixed dynamic limit 13507
-474	test/Spec.hs	-	inflate dynamic dynamic limit 13507
-475	test/Spec.hs	-	inflate dynamic dynamic zero limit
-476	test/Spec.hs	-	inflate dynamic nonzero start
-477	test/Spec.hs	-	inflate rejects reserved block type
-478	test/Spec.hs	-	inflate dynamic rejects reserved block type
-479	test/Spec.hs	-	inflate truncated stored block keeps zero padding
-480	test/Spec.hs	-	inflateIntoSegs matches inflateInto across splits, truncations and corruptions
-481	test/Spec.hs	-	fixed-then-stored decodes exact bytes across 1-byte segments
+413	test/Spec.hs	inflate	inflate fixed stored limit 1
+414	test/Spec.hs	inflate	inflate dynamic stored limit 1
+415	test/Spec.hs	inflate	inflate fixed stored limit 31
+416	test/Spec.hs	inflate	inflate dynamic stored limit 31
+417	test/Spec.hs	inflate	inflate fixed stored limit 4095
+418	test/Spec.hs	inflate	inflate dynamic stored limit 4095
+419	test/Spec.hs	inflate	inflate fixed stored limit 4097
+420	test/Spec.hs	inflate	inflate dynamic stored limit 4097
+421	test/Spec.hs	inflate	inflate fixed stored limit 63
+422	test/Spec.hs	inflate	inflate dynamic stored limit 63
+423	test/Spec.hs	inflate	inflate fixed stored limit 64
+424	test/Spec.hs	inflate	inflate dynamic stored limit 64
+425	test/Spec.hs	inflate	inflate fixed stored limit 71
+426	test/Spec.hs	inflate	inflate dynamic stored limit 71
+427	test/Spec.hs	inflate	inflate dynamic stored zero limit
+428	test/Spec.hs	inflate	inflate stored nonzero start
+429	test/Spec.hs	inflate	inflate fixed long codes limit 1
+430	test/Spec.hs	inflate	inflate dynamic long codes limit 1
+431	test/Spec.hs	inflate	inflate fixed long codes limit 31
+432	test/Spec.hs	inflate	inflate dynamic long codes limit 31
+433	test/Spec.hs	inflate	inflate fixed long codes limit 4095
+434	test/Spec.hs	inflate	inflate dynamic long codes limit 4095
+435	test/Spec.hs	inflate	inflate fixed long codes limit 4097
+436	test/Spec.hs	inflate	inflate dynamic long codes limit 4097
+437	test/Spec.hs	inflate	inflate fixed long codes limit 14
+438	test/Spec.hs	inflate	inflate dynamic long codes limit 14
+439	test/Spec.hs	inflate	inflate fixed long codes limit 15
+440	test/Spec.hs	inflate	inflate dynamic long codes limit 15
+441	test/Spec.hs	inflate	inflate fixed long codes limit 22
+442	test/Spec.hs	inflate	inflate dynamic long codes limit 22
+443	test/Spec.hs	inflate	inflate dynamic long codes zero limit
+444	test/Spec.hs	inflate	inflate long codes nonzero start
+445	test/Spec.hs	inflate	inflate fixed fixed limit 1
+446	test/Spec.hs	inflate	inflate dynamic fixed limit 1
+447	test/Spec.hs	inflate	inflate fixed fixed limit 31
+448	test/Spec.hs	inflate	inflate dynamic fixed limit 31
+449	test/Spec.hs	inflate	inflate fixed fixed limit 4095
+450	test/Spec.hs	inflate	inflate dynamic fixed limit 4095
+451	test/Spec.hs	inflate	inflate fixed fixed limit 4097
+452	test/Spec.hs	inflate	inflate dynamic fixed limit 4097
+453	test/Spec.hs	inflate	inflate fixed fixed limit 13499
+454	test/Spec.hs	inflate	inflate dynamic fixed limit 13499
+455	test/Spec.hs	inflate	inflate fixed fixed limit 13500
+456	test/Spec.hs	inflate	inflate dynamic fixed limit 13500
+457	test/Spec.hs	inflate	inflate fixed fixed limit 13507
+458	test/Spec.hs	inflate	inflate dynamic fixed limit 13507
+459	test/Spec.hs	inflate	inflate dynamic fixed zero limit
+460	test/Spec.hs	inflate	inflate fixed nonzero start
+461	test/Spec.hs	inflate	inflate fixed dynamic limit 1
+462	test/Spec.hs	inflate	inflate dynamic dynamic limit 1
+463	test/Spec.hs	inflate	inflate fixed dynamic limit 31
+464	test/Spec.hs	inflate	inflate dynamic dynamic limit 31
+465	test/Spec.hs	inflate	inflate fixed dynamic limit 4095
+466	test/Spec.hs	inflate	inflate dynamic dynamic limit 4095
+467	test/Spec.hs	inflate	inflate fixed dynamic limit 4097
+468	test/Spec.hs	inflate	inflate dynamic dynamic limit 4097
+469	test/Spec.hs	inflate	inflate fixed dynamic limit 13499
+470	test/Spec.hs	inflate	inflate dynamic dynamic limit 13499
+471	test/Spec.hs	inflate	inflate fixed dynamic limit 13500
+472	test/Spec.hs	inflate	inflate dynamic dynamic limit 13500
+473	test/Spec.hs	inflate	inflate fixed dynamic limit 13507
+474	test/Spec.hs	inflate	inflate dynamic dynamic limit 13507
+475	test/Spec.hs	inflate	inflate dynamic dynamic zero limit
+476	test/Spec.hs	inflate	inflate dynamic nonzero start
+477	test/Spec.hs	inflate	inflate rejects reserved block type
+478	test/Spec.hs	inflate	inflate dynamic rejects reserved block type
+479	test/Spec.hs	inflate	inflate truncated stored block keeps zero padding
+480	test/Spec.hs	inflate	inflateIntoSegs matches inflateInto across splits, truncations and corruptions
+481	test/Spec.hs	inflate	fixed-then-stored decodes exact bytes across 1-byte segments
 482	test/Spec.hs	-	inflateIntoSegsW: every window size decodes as the contiguous stream
 483	test/Spec.hs	-	resumable windowed inflateStep matches inflateInto across step sizes, splits, truncations and corruptions
 484	test/Spec.hs	-	fixed 60k literals decode through 4 KB windows
