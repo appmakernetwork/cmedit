@@ -231,7 +231,7 @@ impl Editor {
             search: Search::default(),
             issues: Default::default(),
             filters: Default::default(),
-            terminal: Default::default(),
+            terminal: crate::terminal::Panel::for_host(),
             panel: Default::default(),
             after: After::Stay,
             clipboard: String::new(),

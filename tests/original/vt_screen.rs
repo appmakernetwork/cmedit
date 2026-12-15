@@ -800,7 +800,15 @@ fn events(t: &mut Checks) {
             vec![Notify("T;B;c".into())],
         ],
     );
-    // No child clipboard event in Rust yet (7288). 7289 only needs counts.
+    // The panel discards OSC 52 in both editors. This is the lower-level
+    // parser test: Haskell emits a typed clipboard event before that point.
+    // Compare event names and payloads without assuming that variant exists.
+    t.eq(
+        7288,
+        ["c;aGVsbG8=", ";w6k=", "c;?", "c;@@@"]
+            .map(|p| format!("{:?}", ev(&format!("\x1b]52;{p}\x07")))),
+        ["[Clipboard(\"hello\")]", "[Clipboard(\"é\")]", "[]", "[]"],
+    );
     let big = "A".repeat(70000);
     let osc = format!("\x1b]2;{big}\x07");
     t.ok(

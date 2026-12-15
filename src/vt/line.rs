@@ -101,6 +101,16 @@ impl Row {
         // Clear split wide glyphs before two unrelated halves can meet.
         if !right {
             self.erase(x, x + n, paint);
+        } else if n > 0 {
+            // Moving whole cells preserves every pair except those at
+            // the insertion point and the right-hand truncation. Scanning
+            // the row per character makes REP in insert mode quadratic.
+            for edge in [x, self.cells.len() - n] {
+                if edge > 0 && self.cells[edge].ch == '\0' {
+                    self.cells[edge - 1] = Glyph::blank(paint);
+                    self.cells[edge] = Glyph::blank(paint);
+                }
+            }
         }
         let slice = &mut self.cells[x..];
         if right {
@@ -111,7 +121,9 @@ impl Row {
             slice.rotate_left(n);
             slice[cut..].fill(Glyph::blank(paint));
         }
-        self.repair(paint);
+        if !right {
+            self.repair(paint);
+        }
         self.wrapped &= right && self.cells.last().is_some_and(|g| g.ch != ' ');
     }
 }
@@ -209,4 +221,56 @@ pub fn text(cells: &[Glyph]) -> String {
     }
     s.truncate(s.trim_end_matches(' ').len());
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inserting_preserves_every_intact_wide_pair() {
+        // Compare every insertion in small mixed-width rows against
+        // rotating first and repairing the entire row as a reference.
+        let paint = Paint {
+            bg: 5,
+            ..Paint::default()
+        };
+        let link = Some(Arc::from("http://example.org"));
+        for width in 1..=8 {
+            for pattern in 0..1usize << width {
+                let mut row = Row::new(width, Paint::default());
+                let mut x = 0;
+                while x < width {
+                    if x + 1 < width && pattern & (1 << x) != 0 {
+                        row.cells[x] = Glyph::new('中', Default::default(), &link);
+                        row.cells[x + 1] = Glyph::new('\0', Default::default(), &link);
+                        x += 2;
+                    } else {
+                        row.cells[x] = Glyph::new('a', Default::default(), &link);
+                        row.cells[x].mark('\u{301}');
+                        x += 1;
+                    }
+                }
+                for x in 0..width {
+                    for n in 1..=width + 2 {
+                        let mut shifted = Row {
+                            cells: row.cells.clone(),
+                            wrapped: true,
+                        };
+                        shifted.shift(x, n, true, paint);
+                        let mut reference = Row {
+                            cells: row.cells.clone(),
+                            wrapped: true,
+                        };
+                        let n = n.min(width - x);
+                        reference.cells[x..].rotate_right(n);
+                        reference.cells[x..x + n].fill(Glyph::blank(paint));
+                        reference.repair(paint);
+                        assert_eq!(shifted.cells, reference.cells);
+                        assert_eq!(shifted.wrapped, reference.cells[width - 1].ch != ' ');
+                    }
+                }
+            }
+        }
+    }
 }

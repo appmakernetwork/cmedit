@@ -273,7 +273,7 @@ fn iso(unix: u64) -> String {
     format!("{year:04}-{m:02}-{d:02}T{}Z", clock(unix, 0))
 }
 impl Report {
-    fn push(&mut self, s: impl AsRef<str>) {
+    pub(super) fn push(&mut self, s: impl AsRef<str>) {
         self.lines.push(self.target);
         if self.target.run != 0 {
             self.target.offset += 1;

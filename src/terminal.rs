@@ -89,6 +89,7 @@ pub enum Action {
 
 #[derive(Default)]
 pub struct Panel {
+    pub(crate) unsupported: bool,
     pub tabs: Vec<Tab>,
     pub(crate) closed: std::collections::VecDeque<Closed>,
     pub active: usize,
@@ -224,6 +225,12 @@ impl Tab {
     }
 }
 impl Panel {
+    pub(crate) fn for_host() -> Self {
+        Self {
+            unsupported: cfg!(windows),
+            ..Self::default()
+        }
+    }
     pub fn tab(&self) -> Option<&Tab> {
         self.tabs.get(self.active)
     }

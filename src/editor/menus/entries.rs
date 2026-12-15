@@ -33,6 +33,7 @@ impl Editor {
         let mut items = menu::base_items(0);
         items.retain_mut(|item| {
             match item.action {
+                Action::Terminal(Terminal::Open) if self.terminal.unsupported => return false,
                 Action::Terminal(Terminal::Open) => {
                     item.hint = self.config.terminal_key.label(false)
                 }

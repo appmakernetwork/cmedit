@@ -16,7 +16,7 @@ pub(crate) fn tree(_: u32, _: &dyn Fn() -> bool) -> Snapshot {
 #[cfg(target_os = "linux")]
 pub(crate) use linux::tree;
 #[cfg(all(test, target_os = "linux"))]
-pub(crate) use linux::{io_fields, stat, status_fields, ticks};
+pub(crate) use linux::{io_fields, stat, status_fields, ticks, tree_from, walk};
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
@@ -104,7 +104,6 @@ mod linux {
                 }
             }
         }
-        result.sort_unstable();
         result
     }
     pub(crate) fn ticks() -> u64 {
@@ -124,6 +123,13 @@ mod linux {
         proc.written = field(s, "write_bytes:");
     }
     pub(crate) fn tree(shell: u32, stop: &dyn Fn() -> bool) -> Snapshot {
+        tree_from(shell, stop, children)
+    }
+    pub(crate) fn tree_from(
+        shell: u32,
+        stop: &dyn Fn() -> bool,
+        children: impl Fn(u32, u32, &mut Vec<u8>, &mut usize) -> Vec<u32>,
+    ) -> Snapshot {
         let hz = ticks();
         let mut buf = Vec::with_capacity(8192);
         let uptime = read("/proc/uptime", &mut buf, 128)
@@ -134,12 +140,60 @@ mod linux {
             .and_then(|s| field(&s, "MemTotal:"))
             .unwrap_or(0)
             .saturating_mul(1024);
-        let mut sample = Sample {
-            shell,
-            memory,
-            processes: vec![],
-        };
         let cwd = fs::read_link(format!("/proc/{shell}/cwd")).ok();
+        let processes = walk(
+            shell,
+            stop,
+            &mut buf,
+            |pid, parent, buf| {
+                let (ppid, mut proc) = read(&format!("/proc/{pid}/stat"), buf, 4096)
+                    .and_then(|s| stat(&s, hz, uptime))?;
+                if proc.pid != pid || parent.is_some_and(|expected| ppid != expected) {
+                    return None;
+                }
+                if let Some(s) = read(&format!("/proc/{pid}/status"), buf, 8192) {
+                    status_fields(&mut proc, &s);
+                }
+                if pid != shell {
+                    if let Some(s) = read(&format!("/proc/{pid}/io"), buf, 1024) {
+                        io_fields(&mut proc, &s);
+                    }
+                    if pid == proc.group
+                        && let Some(s) = read(&format!("/proc/{pid}/cmdline"), buf, 4096)
+                    {
+                        proc.command = s
+                            .trim_end_matches('\0')
+                            .replace('\0', " ")
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(512)
+                            .collect();
+                    }
+                }
+                Some(proc)
+            },
+            children,
+        );
+        Snapshot {
+            sample: Sample {
+                shell,
+                memory,
+                processes,
+            },
+            cwd,
+        }
+    }
+
+    // Separate the bounded traversal from /proc access. Parent IDs must
+    // still agree when a child is loaded, since a PID may have been reused.
+    pub(crate) fn walk(
+        shell: u32,
+        stop: &dyn Fn() -> bool,
+        buf: &mut Vec<u8>,
+        mut load: impl FnMut(u32, Option<u32>, &mut Vec<u8>) -> Option<Process>,
+        children: impl Fn(u32, u32, &mut Vec<u8>, &mut usize) -> Vec<u32>,
+    ) -> Vec<Process> {
+        let mut found = vec![];
         let mut pending = vec![(shell, 0, 0u8)];
         let mut seen = HashSet::new();
         let mut left = PROCESSES - 1;
@@ -150,41 +204,18 @@ mod linux {
             if !seen.insert(pid) {
                 continue;
             }
-            let Some((ppid, mut proc)) = read(&format!("/proc/{pid}/stat"), &mut buf, 4096)
-                .and_then(|s| stat(&s, hz, uptime))
-            else {
+            let Some(mut proc) = load(pid, (depth > 0).then_some(parent), buf) else {
                 continue;
             };
-            if proc.pid != pid || (depth > 0 && ppid != parent) {
-                continue;
-            }
             proc.depth = depth;
-            if let Some(s) = read(&format!("/proc/{pid}/status"), &mut buf, 8192) {
-                status_fields(&mut proc, &s);
-            }
-            if pid != shell {
-                if let Some(s) = read(&format!("/proc/{pid}/io"), &mut buf, 1024) {
-                    io_fields(&mut proc, &s);
-                }
-                if pid == proc.group
-                    && let Some(s) = read(&format!("/proc/{pid}/cmdline"), &mut buf, 4096)
-                {
-                    proc.command = s
-                        .trim_end_matches('\0')
-                        .replace('\0', " ")
-                        .chars()
-                        .filter(|c| !c.is_control())
-                        .take(512)
-                        .collect();
-                }
-            }
             if depth < DEPTH && left > 0 {
-                let kids = children(pid, proc.threads, &mut buf, &mut left);
+                let mut kids = children(pid, proc.threads, buf, &mut left);
+                kids.sort_unstable();
                 pending.extend(kids.into_iter().rev().map(|id| (id, pid, depth + 1)));
             }
-            sample.processes.push(proc);
+            found.push(proc);
         }
-        Snapshot { sample, cwd }
+        found
     }
 
     #[cfg(test)]

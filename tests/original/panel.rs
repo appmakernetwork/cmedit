@@ -100,7 +100,18 @@ fn layout(t: &mut Checks) {
     );
     let tiny = opened(Editor::new(8, 40, Default::default()), b"$ ");
     t.ok(6469, height(&tiny) == 0 && !tiny.terminal.focused);
-    // 6470 uses a runtime PTY availability flag that Rust does not have.
+    let mut unsupported = editor("");
+    unsupported.terminal.unsupported = true;
+    let fx = unsupported.update(TOGGLE);
+    t.ok(6470, fx.is_empty() && unsupported.status == "The terminal panel needs a pseudo-terminal, which this platform does not have yet" && height(&unsupported)==0);
+    t.ok(
+        6621,
+        unsupported.menu_count() == 7
+            && !unsupported
+                .menu_items(0)
+                .iter()
+                .any(|item| item.action == menu::Action::Terminal(Action::Open)),
+    );
     let mut f = editor("");
     let spawn = f.update(TOGGLE);
     t.ok(

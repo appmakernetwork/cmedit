@@ -215,6 +215,12 @@ impl Editor {
         use Action::*;
         let p = &mut self.terminal;
         p.drag = Drag::None;
+        if p.unsupported && !matches!(a, Activity) {
+            self.status =
+                "The terminal panel needs a pseudo-terminal, which this platform does not have yet"
+                    .into();
+            return vec![];
+        }
         match a {
             Toggle if p.focused => {
                 self.terminal.focused = false;

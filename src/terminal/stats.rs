@@ -220,6 +220,9 @@ impl Stats {
         self.tracked = Default::default();
     }
     fn finish(&mut self, exit: Option<i32>) {
+        self.finish_with_limit(exit, HISTORY);
+    }
+    fn finish_with_limit(&mut self, exit: Option<i32>, limit: usize) {
         let Some(mut run) = self.job.take() else {
             return;
         };
@@ -233,8 +236,10 @@ impl Stats {
         });
         self.summarise(&run, end);
         self.finished += 1;
-        self.history.truncate(HISTORY - 1);
-        self.history.push_front(run);
+        self.history.truncate(limit.saturating_sub(1));
+        if limit > 0 {
+            self.history.push_front(run);
+        }
     }
     fn summarise(&mut self, run: &Run, end: u64) {
         // Multiple processes of the same program count once per command.

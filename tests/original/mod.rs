@@ -31,6 +31,7 @@ mod sixel;
 mod syntax;
 mod tree;
 mod vt_keys;
+mod vt_memory;
 mod vt_screen;
 mod width;
 mod xfer;
@@ -155,7 +156,7 @@ impl Checks {
             let platform_skip = crate::vector::font::original_fonts::absent(id)
                 || (!cfg!(unix) && matches!(id, 9129..=9131))
                 || !cfg!(target_os = "linux")
-                    && matches!(id,5462..=5469|6796..=6830|7677..=7699|7811..=7812|7814..=7815|7844..=7845|7865..=7882|7910..=7913|7921..=7960|9203..=9206);
+                    && matches!(id,5462..=5469|6796..=6830|7601..=7602|7677..=7699|7811..=7812|7814..=7815|7844..=7845|7865..=7882|7910..=7913|7921..=7960|9203..=9206);
             let module = if platform_skip {
                 old
             } else {
@@ -247,6 +248,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    vt_memory::run(&mut t);
     crate::file::original_stream_png::run(&mut t);
     crate::formats::image::original_bands::run(&mut t);
     crate::picture::retouch::original_retouch::run(&mut t);

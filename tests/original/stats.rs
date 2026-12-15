@@ -404,8 +404,70 @@ fn cpu(t: &mut Checks) {
         vec![process(700, 700, "b", "b", 20, 20500, 1)],
     );
     t.eq(7600, s.sample.processes[1].cpu, 20.);
-    // 7601/2 require a raw parent graph. Linux already traversed the
-    // process tree by the time its entries reach the Rust Stats API.
+    // Rust determines order in the process walker before observing a
+    // sample. Supply the parent graph in the original enumeration order.
+    #[cfg(target_os = "linux")]
+    {
+        let tree = |entries: &[(u32, u32, u32, &str)], ms| {
+            let ps = crate::platform::procstat::walk(
+                100,
+                &|| false,
+                &mut Vec::new(),
+                |pid, parent, _| {
+                    if pid == 100 {
+                        return Some(process(pid, 100, "bash", "bash", 0, 0, 5));
+                    }
+                    let &(_, pp, g, name) = entries.iter().find(|e| e.0 == pid)?;
+                    (parent == Some(pp)).then(|| process(pid, g, name, name, 0, 1000, 1))
+                },
+                |pid, _, _, left| {
+                    let v = entries
+                        .iter()
+                        .filter(|e| e.1 == pid)
+                        .map(|e| e.0)
+                        .take(*left)
+                        .collect::<Vec<_>>();
+                    *left -= v.len();
+                    v
+                },
+            );
+            let mut s = born();
+            s.observe(
+                ms,
+                Sample {
+                    shell: 100,
+                    processes: ps,
+                    memory: 1024 * M,
+                },
+            );
+            s.sample
+                .processes
+                .into_iter()
+                .filter(|p| p.pid != 100)
+                .map(|p| (p.pid, p.depth - 1))
+                .collect::<Vec<_>>()
+        };
+        t.eq(
+            7601,
+            tree(
+                &[
+                    (30, 12, 12, "c"),
+                    (12, 100, 12, "a"),
+                    (11, 100, 11, "b"),
+                    (13, 12, 12, "d"),
+                    (40, 30, 12, "e"),
+                ],
+                30000,
+            ),
+            [(11, 0), (12, 0), (13, 1), (30, 1), (40, 2)],
+        );
+        let mut looped = tree(&[(50, 51, 50, "x"), (51, 50, 50, "y")], 31000)
+            .into_iter()
+            .map(|e| e.0)
+            .collect::<Vec<_>>();
+        looped.sort_unstable();
+        t.eq(7602, looped, [50, 51]);
+    }
 }
 fn heuristics(t: &mut Checks) {
     let mut s = born();
@@ -554,7 +616,13 @@ fn limits(t: &mut Checks) {
     );
     t.eq(7626, s.finished, 10_000);
     t.eq(7627, s.programs.len(), 512);
-    // 7628 requires a configurable zero-length history.
+    let mut zero = Stats::default();
+    for i in 1..=5 {
+        start(&mut zero, i * 1000, i as usize, &format!("cmd{i}"));
+        zero.tick(clock(i * 1000 + 500));
+        zero.finish_with_limit(Some(0), 0);
+    }
+    t.ok(7628, zero.history.is_empty() && zero.finished == 5);
     let mut s = born();
     start(&mut s, 100_000, 1, "make -j3");
     for i in 0..1000 {
@@ -1082,7 +1150,42 @@ fn reports(t: &mut Checks) {
             .filter(|(_, l)| l.starts_with(['#', '>', ' ', '-', '`', '*']))
             .all(|(i, _)| !rep.lines[i].run_header()),
     );
-    // 7657 parses hand-written Markdown ids. Rust stores line metadata.
+    // Feed untagged report lines. In Rust the stored target is
+    // authoritative even if the line looks like a command heading.
+    let rows = [
+        "✓  #14  09:00:00",
+        "#7",
+        "| #12 | x",
+        "⚡ #130  x",
+        "# Terminal Activity",
+        "#12abc",
+        "   #12 indented",
+        "",
+        "#99999999999999999999",
+    ];
+    let mut manual = crate::terminal::report::Report::default();
+    for row in rows {
+        manual.push(row);
+    }
+    t.eq(
+        7657,
+        manual
+            .lines
+            .iter()
+            .map(|line| line.run_header().then_some(line.run))
+            .collect::<Vec<_>>(),
+        [
+            Some(14),
+            Some(7),
+            Some(12),
+            Some(130),
+            None,
+            None,
+            None,
+            None,
+            None,
+        ],
+    );
     t.ok(7658, target(0) == (0, 0) && target(2) == (0, 0));
     t.eq(7659, line("✗  #3 "), (1, 3));
     t.eq(

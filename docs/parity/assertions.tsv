@@ -6468,7 +6468,7 @@ id	source	rust	assertion
 6467	test/TermPanelSpec.hs	panel	term: restore
 6468	test/TermPanelSpec.hs	panel	term: a small window keeps the document's minimum
 6469	test/TermPanelSpec.hs	panel	term: no room, no panel, no focus
-6470	test/TermPanelSpec.hs	-	term: unsupported says so and starts nothing
+6470	test/TermPanelSpec.hs	panel	term: unsupported says so and starts nothing
 6471	test/TermPanelSpec.hs	panel	term: the toggle starts a shell in the panel's grid
 6472	test/TermPanelSpec.hs	panel	term: the toggle focuses the panel
 6473	test/TermPanelSpec.hs	panel	term: toggled again, the document has the keys and the panel stays
@@ -6619,7 +6619,7 @@ id	source	rust	assertion
 6618	test/TermPanelSpec.hs	panel	menubar: Open Terminal Panel focuses a showing panel
 6619	test/TermPanelSpec.hs	panel	menubar: Open Terminal Panel brings a hidden panel back
 6620	test/TermPanelSpec.hs	panel	menubar: a hidden panel's terminal keeps the menu on the bar
-6621	test/TermPanelSpec.hs	-	menubar: without ptys the Terminal menu stays for the host split
+6621	test/TermPanelSpec.hs	panel	menubar: without ptys the Terminal menu stays for the host split
 6622	test/TermActivitySpec.hs	-	act: the sampler is told about the live terminal
 6623	test/TermActivitySpec.hs	activity	act: no terminal, nothing to sample
 6624	test/TermActivitySpec.hs	activity	act: an idle sample starts nothing
@@ -6827,7 +6827,7 @@ id	source	rust	assertion
 6826	test/PtySpec.hs	shell	ctl: ctlConnect to missing socket returns Left
 6827	test/PtySpec.hs	shell	ctl: ctlListen refuses existing regular file without unlinking it
 6828	test/PtySpec.hs	pty	procstat: sampleTree finds shell and sleep child with sane RSS
-6829	test/PtySpec.hs	-	procstat: sampleTreeScan fallback finds shell and sleep child
+6829	test/PtySpec.hs	pty	procstat: sampleTreeScan fallback finds shell and sleep child
 6830	test/PtySpec.hs	pty	procstat: sampleTree on missing pid returns empty list
 6831	test/VtKeysSpec.hs	vt_keys	vtkeys: char ascii a
 6832	test/VtKeysSpec.hs	vt_keys	vtkeys: char space
@@ -7286,7 +7286,7 @@ id	source	rust	assertion
 7285	test/VtSpec.hs	vt_screen	vt: a reset (RIS) keeps the nonce
 7286	test/VtSpec.hs	vt_screen	vt: 133;B gives the column typing starts at
 7287	test/VtSpec.hs	vt_screen	vt: OSC 9 and OSC 777 notifications
-7288	test/VtSpec.hs	-	vt: OSC 52 clipboard write
+7288	test/VtSpec.hs	vt_screen	vt: OSC 52 clipboard write
 7289	test/VtSpec.hs	vt_screen	vt: OSC 52 may be long, other OSC strings are capped
 7290	test/VtSpec.hs	vt_screen	vt: OSC 8 links go on the cells
 7291	test/VtSpec.hs	vt_screen	vt: OSC 8 refuses other schemes
@@ -7343,9 +7343,9 @@ id	source	rust	assertion
 7342	test/VtSpec.hs	vt_screen	vt: top: quitting shows the cursor on the last row
 7343	test/VtSpec.hs	vt_screen	vt: bash: a character inserted mid-line by readline
 7344	test/VtSpec.hs	vt_screen	vt: bash: bracketed paste toggled around the command
-7345	test/VtSpec.hs	-	vt: 10 000 lines of scrollback in 1.17 MiB (< 3)
+7345	test/VtSpec.hs	vt_memory	vt: 10 000 lines of scrollback in 1.17 MiB (< 3)
 7346	test/VtSpec.hs	vt_screen	vt: REP in insert or link mode matches printing glyph by glyph
-7347	test/VtSpec.hs	-	vt: REP under IRM costs about what plain REP does (25 ms vs 12 ms)
+7347	test/VtSpec.hs	vt_memory	vt: REP under IRM costs about what plain REP does (25 ms vs 12 ms)
 7348	test/VtSpec.hs	vt_screen	vt: DECAWM off keeps a pending wrap for when ?7h returns (xterm)
 7349	test/VtSpec.hs	vt_screen	vt: toggling DECAWM keeps a pending wrap (xterm)
 7350	test/VtSpec.hs	vt_screen	vt: DECAWM off: a combining mark after the last column joins it
@@ -7375,15 +7375,15 @@ id	source	rust	assertion
 7374	test/VtSpec.hs	vt_screen	vt: OSC 7 refuses control characters in the path
 7375	test/VtSpec.hs	vt_screen	vt: 1049 set on the alternate screen clears it (xterm)
 7376	test/VtSpec.hs	vt_screen	vt: DECSTBM without parameters does not home on a one-row screen (xterm)
-7377	test/VtSpec.hs	-	vt: OSC 8 links do not keep their OSC body (200 lines with a 60 KB id: 5.0e-2 MiB)
-7378	test/VtSpec.hs	-	vt: link runs in the scrollback are strict (500 lines x 40 links: 2.43 MiB)
-7379	test/VtSpec.hs	-	vt: 100 000 kitty pushes keep the stack bounded (0.0 MiB)
-7380	test/VtSpec.hs	-	vt: 2000 title pushes keep the stack bounded (1.0e-2 MiB)
-7381	test/VtSpec.hs	-	vt: 40 000 resizes leave no thunks on the saved cursors (0.0 MiB)
-7382	test/VtSpec.hs	-	vt: an OSC cut by a chunk end does not pin the chunk (32 x 64 KiB: 4.0e-2 MiB)
-7383	test/VtSpec.hs	-	vt: an OSC fed a byte at a time stays compact (100 000 bytes: 0.1 MiB)
-7384	test/VtSpec.hs	-	vt: and still decodes
-7385	test/VtSpec.hs	-	vt: a 1 MiB OSC 52 allocates 2.48 MiB (< 16 + 8 x 0.0 MiB for the scan)
+7377	test/VtSpec.hs	vt_memory	vt: OSC 8 links do not keep their OSC body (200 lines with a 60 KB id: 5.0e-2 MiB)
+7378	test/VtSpec.hs	vt_memory	vt: link runs in the scrollback are strict (500 lines x 40 links: 2.43 MiB)
+7379	test/VtSpec.hs	vt_memory	vt: 100 000 kitty pushes keep the stack bounded (0.0 MiB)
+7380	test/VtSpec.hs	vt_memory	vt: 2000 title pushes keep the stack bounded (1.0e-2 MiB)
+7381	test/VtSpec.hs	vt_memory	vt: 40 000 resizes leave no thunks on the saved cursors (0.0 MiB)
+7382	test/VtSpec.hs	vt_memory	vt: an OSC cut by a chunk end does not pin the chunk (32 x 64 KiB: 4.0e-2 MiB)
+7383	test/VtSpec.hs	vt_memory	vt: an OSC fed a byte at a time stays compact (100 000 bytes: 0.1 MiB)
+7384	test/VtSpec.hs	vt_memory	vt: and still decodes
+7385	test/VtSpec.hs	vt_memory	vt: a 1 MiB OSC 52 allocates 2.48 MiB (< 16 + 8 x 0.0 MiB for the scan)
 7386	test/VtGfxSpec.hs	vt_graphics	vtgfx: a DCS string is collected
 7387	test/VtGfxSpec.hs	vt_graphics	vtgfx: an APC string is collected
 7388	test/VtGfxSpec.hs	vt_graphics	vtgfx: a DCS split across chunks is the same string
@@ -7599,8 +7599,8 @@ id	source	rust	assertion
 7598	test/TermStatsSpec.hs	stats	a process's age comes from its start time
 7599	test/TermStatsSpec.hs	stats	the shell is reported apart
 7600	test/TermStatsSpec.hs	stats	a reused pid does not give a negative or stale delta
-7601	test/TermStatsSpec.hs	-	tree order is depth first, by pid within a parent
-7602	test/TermStatsSpec.hs	-	a parent loop still lists every process once
+7601	test/TermStatsSpec.hs	stats	tree order is depth first, by pid within a parent
+7602	test/TermStatsSpec.hs	stats	a parent loop still lists every process once
 7603	test/TermStatsSpec.hs	stats	the shell in the foreground is not a command
 7604	test/TermStatsSpec.hs	stats	another foreground group starts one
 7605	test/TermStatsSpec.hs	stats	its command is the group leader's
@@ -7626,7 +7626,7 @@ id	source	rust	assertion
 7625	test/TermStatsSpec.hs	stats	the newest are kept, newest first
 7626	test/TermStatsSpec.hs	stats	the count of finished commands is not capped
 7627	test/TermStatsSpec.hs	stats	the program aggregate is capped
-7628	test/TermStatsSpec.hs	-	a cap of zero keeps nothing
+7628	test/TermStatsSpec.hs	stats	a cap of zero keeps nothing
 7629	test/TermStatsSpec.hs	stats	a sparkline keeps the last 120 samples
 7630	test/TermStatsSpec.hs	stats	a command lists at most 32 processes, the largest first
 7631	test/TermStatsSpec.hs	stats	1000 samples counted
@@ -7655,7 +7655,7 @@ id	source	rust	assertion
 7654	test/TermStatsSpec.hs	stats	every finished command has a line that reads back to its id
 7655	test/TermStatsSpec.hs	stats	the running command reads back too
 7656	test/TermStatsSpec.hs	stats	headings, table titles and program rows are no command
-7657	test/TermStatsSpec.hs	-	reportRunAt: forms
+7657	test/TermStatsSpec.hs	stats	reportRunAt: forms
 7658	test/TermStatsSpec.hs	stats	reportLocate: above the first terminal is nothing
 7659	test/TermStatsSpec.hs	stats	reportLocate: a recent command's line
 7660	test/TermStatsSpec.hs	stats	reportLocate: a process row belongs to the running command

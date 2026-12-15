@@ -265,7 +265,17 @@ fn process_tree(t: &mut Checks, tmp: &Scratch) {
             && ticks() > 0
             && thread::available_parallelism().is_ok(),
     );
-    // #6829 requires a full /proc scan fallback, absent in the bounded Rust walker.
+    // Simulate a Linux host with no task/children listings. The shell and
+    // child are still real, and both appeared in the preceding snapshot.
+    let fallback = crate::platform::procstat::tree_from(pid, &|| false, |_, _, _, _| vec![]).sample;
+    t.ok(
+        6829,
+        fallback.processes.iter().any(|c| c.pid == pid && c.rss > 0)
+            && fallback
+                .processes
+                .iter()
+                .any(|c| c.name == "sleep" && c.rss > 0 && c.command.contains("sleep")),
+    );
     t.ok(6830, tree(999999999, &|| false).sample.processes.is_empty());
 }
 pub(crate) fn run(t: &mut Checks) {
