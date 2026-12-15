@@ -466,7 +466,10 @@ impl Editor {
                 self.doc_mut().scroll(v.height as isize, v);
                 return Some(vec![]);
             }
-            Key::Ctrl('c') if d.laid_out() && d.selection().is_none() => {
+            Key::Ctrl('c')
+                if (d.laid_out() || r.kind == Kind::Pdf && !r.show_listing)
+                    && d.selection().is_none() =>
+            {
                 self.status = "Nothing selected — drag over the text to select it".into();
                 return Some(vec![]);
             }
@@ -516,7 +519,9 @@ impl Editor {
             {
                 let i = if matches!(c, ']' | 'n') {
                     (r.current + 1).min(r.parts.len() - 1)
-                } else if r.kind == Kind::Epub && d.top.line > d.chapter_start(r.current).line {
+                } else if (r.kind == Kind::Epub && d.top.line > d.chapter_start(r.current).line)
+                    || (r.kind == Kind::Pdf && d.top != Default::default())
+                {
                     r.current
                 } else {
                     r.current.saturating_sub(1)

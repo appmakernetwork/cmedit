@@ -75,6 +75,16 @@ id	reason	observed
 889	The checksum-corrected PNG predictor fixture still ends in a short row that Rust rejects.	expected ["Filtered text, and par(en)s AB\\ <ok>", "Filtered text, and par(en)s AB\\ <ok>"], saw ["[No extractable text on this page]", "[No extractable text on this page]"]
 890	The predictor requests 100000 columns. Rust caps this field at 65536 even after correcting the checksum.	expected ["Filtered text, and par(en)s AB\\ <ok>", "Filtered text, and par(en)s AB\\ <ok>"], saw ["[No extractable text on this page]", "[No extractable text on this page]"]
 891	The checksum-corrected TIFF predictor fixture still ends in a short row that Rust rejects.	expected ["Filtered text, and par(en)s AB\\ <ok>", "Filtered text, and par(en)s AB\\ <ok>"], saw ["[No extractable text on this page]", "[No extractable text on this page]"]
+919	PDF text can scroll its last wrapped row to the top, beyond the final full viewport.	expected true, saw false
+931	Home stays on the current page in the Rust PDF text view, so revisiting the open document still shows page 2.	expected Place { unit: 0, line: 0, col: 0, after: 0 }, saw Place { unit: 1, line: 0, col: 0, after: 0 }
+933	Reading history uses 200 files and per-file bookmark caps. Haskell has 100 positions and a separate 256-bookmark list.	expected (100, 256), saw (200, 200)
+940	Ctrl+A selects the current PDF page, not all three pages.	expected true, saw false
+949	The Rust text PDF has no selection caret.	expected true, saw false
+952	PDF text navigation clears the selected passage on Down.	expected "Pa", saw ""
+953	The Down key moves within the page without advancing the viewport by a line.	expected Row { line: 0, segment: 2 }, saw Row { line: 0, segment: 0 }
+969	Rust retains the source selection across PDF text rewraps.	expected None, saw Some((Pos { line: 0, col: 0 }, Pos { line: 0, col: 1529 }))
+970	The PDF text scrollbar uses the current page's unwrapped line count, missing the multi-page track.	expected Some(60), saw None
+971	No PDF text scrollbar is available for the bottom click on this wrapped fixture.	expected true, saw false
 1006	The XML parser requires quoted attribute values.	expected ["+a b=x", "-a"], saw ["+a", "-a"]
 1007	The XML parser ignores attributes with no value.	expected ["+a hidden=", "-a"], saw ["+a", "-a"]
 1016	Closing characters of the internal DOCTYPE subset leak into the text.	expected "hi", saw "]>hi"

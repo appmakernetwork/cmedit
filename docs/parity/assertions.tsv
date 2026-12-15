@@ -895,81 +895,81 @@ id	source	rust	assertion
 894	test/Spec.hs	pdf	pdf survives 200 000 nested dictionaries
 895	test/Spec.hs	pdf	pdf survives a megabyte string and no font
 896	test/Spec.hs	pdf	pdf survives a megabyte hex string
-897	test/Spec.hs	-	pdf counts every page
-898	test/Spec.hs	-	pdf layout fits width 20
-899	test/Spec.hs	-	pdf layout spans in range 20
-900	test/Spec.hs	-	pdf layout records one start per page at width 20
-901	test/Spec.hs	-	pdf page starts are ordered and in range at width 20
-902	test/Spec.hs	-	pdf layout fits width 40
-903	test/Spec.hs	-	pdf layout spans in range 40
-904	test/Spec.hs	-	pdf layout records one start per page at width 40
-905	test/Spec.hs	-	pdf page starts are ordered and in range at width 40
-906	test/Spec.hs	-	pdf layout fits width 80
-907	test/Spec.hs	-	pdf layout spans in range 80
-908	test/Spec.hs	-	pdf layout records one start per page at width 80
-909	test/Spec.hs	-	pdf page starts are ordered and in range at width 80
-910	test/Spec.hs	-	pdf narrower wraps to more lines
-911	test/Spec.hs	-	pdf starts on page 1
-912	test/Spec.hs	-	pdf ] turns the page
-913	test/Spec.hs	-	pdf [ turns back
-914	test/Spec.hs	-	pdf go-to-page clamps above the last page
-915	test/Spec.hs	-	pdf go-to-page clamps below the first
-916	test/Spec.hs	-	pdf scrolling within a page stays on it
-917	test/Spec.hs	-	pdf [ from mid-page returns to that page's top
-918	test/Spec.hs	-	pdf scroll clamps at the top
-919	test/Spec.hs	-	pdf scroll clamps at the bottom
-920	test/Spec.hs	-	pdf relayout at the same width is a no-op
-921	test/Spec.hs	-	pdf opens in the reading view
-922	test/Spec.hs	-	pdf document is read-only
-923	test/Spec.hs	-	pdf view has no buffer
-924	test/Spec.hs	-	pdf view shows no cursor
-925	test/Spec.hs	-	pdf typing does not modify anything
-926	test/Spec.hs	-	pdf typing leaves the page where it was
-927	test/Spec.hs	-	pdf ] turns to page 2 in the editor
-928	test/Spec.hs	-	pdf [ turns back in the editor
-929	test/Spec.hs	-	bookmark returns to the same PDF position
-930	test/Spec.hs	-	reading file restores the PDF on first visit
-931	test/Spec.hs	-	restoring a position is one-shot
-932	test/Spec.hs	-	toggling the same bookmark removes it
-933	test/Spec.hs	-	reader history and bookmarks are structurally bounded
-934	test/Spec.hs	-	malformed or negative reading coordinates are ignored
-935	test/Spec.hs	-	pdf Ctrl+G opens Go to Page
-936	test/Spec.hs	-	pdf go-to-page jumps
-937	test/Spec.hs	-	pdf refuses to save
-938	test/Spec.hs	-	pdf refuses KCtrlChar 'v'
-939	test/Spec.hs	-	pdf refuses KCtrlChar 'x'
-940	test/Spec.hs	-	pdf select all covers the document
-941	test/Spec.hs	-	pdf select-all text starts with the first line
-942	test/Spec.hs	-	pdf copy emits a clipboard effect
-943	test/Spec.hs	-	pdf copy fills the clipboard with the selection
-944	test/Spec.hs	-	pdf copy leaves the document alone
-945	test/Spec.hs	-	pdf copy with no selection copies nothing
-946	test/Spec.hs	-	pdf copy with no selection says so
-947	test/Spec.hs	-	pdf shows no cursor without a selection
-948	test/Spec.hs	-	pdf Esc drops the selection
-949	test/Spec.hs	-	pdf shows a cursor while selecting
-950	test/Spec.hs	-	pdf shows no cursor for an off-screen caret
-951	test/Spec.hs	-	pdf shift+right selects two characters
-952	test/Spec.hs	-	pdf plain scrolling keeps the selection
-953	test/Spec.hs	-	pdf plain scrolling still scrolls
-954	test/Spec.hs	-	pdf mouse drag selects what it crossed
-955	test/Spec.hs	-	pdf a plain click selects nothing
-956	test/Spec.hs	-	pdf double-click takes a word
-957	test/Spec.hs	-	pdf Ctrl+F opens the Find dialog
-958	test/Spec.hs	-	pdf find selects the match
-959	test/Spec.hs	-	pdf find reports which match it is
-960	test/Spec.hs	-	pdf find next advances
-961	test/Spec.hs	-	pdf find next still selects the term
-962	test/Spec.hs	-	pdf find previous goes back
-963	test/Spec.hs	-	pdf find reports a miss
-964	test/Spec.hs	-	pdf a missed find selects nothing
-965	test/Spec.hs	-	pdf find scrolls the hit into view
-966	test/Spec.hs	-	pdf paints the selected cells
-967	test/Spec.hs	-	pdf leaves unselected cells alone
-968	test/Spec.hs	-	pdf highlights live find matches
-969	test/Spec.hs	-	pdf a re-wrap drops the selection
-970	test/Spec.hs	-	pdf scrollbar measures laid-out rows
-971	test/Spec.hs	-	pdf scrollbar click scrolls the view
+897	test/Spec.hs	pdf	pdf counts every page
+898	test/Spec.hs	pdf	pdf layout fits width 20
+899	test/Spec.hs	pdf	pdf layout spans in range 20
+900	test/Spec.hs	pdf	pdf layout records one start per page at width 20
+901	test/Spec.hs	pdf	pdf page starts are ordered and in range at width 20
+902	test/Spec.hs	pdf	pdf layout fits width 40
+903	test/Spec.hs	pdf	pdf layout spans in range 40
+904	test/Spec.hs	pdf	pdf layout records one start per page at width 40
+905	test/Spec.hs	pdf	pdf page starts are ordered and in range at width 40
+906	test/Spec.hs	pdf	pdf layout fits width 80
+907	test/Spec.hs	pdf	pdf layout spans in range 80
+908	test/Spec.hs	pdf	pdf layout records one start per page at width 80
+909	test/Spec.hs	pdf	pdf page starts are ordered and in range at width 80
+910	test/Spec.hs	pdf	pdf narrower wraps to more lines
+911	test/Spec.hs	pdf	pdf starts on page 1
+912	test/Spec.hs	pdf	pdf ] turns the page
+913	test/Spec.hs	pdf	pdf [ turns back
+914	test/Spec.hs	pdf	pdf go-to-page clamps above the last page
+915	test/Spec.hs	pdf	pdf go-to-page clamps below the first
+916	test/Spec.hs	pdf	pdf scrolling within a page stays on it
+917	test/Spec.hs	pdf	pdf [ from mid-page returns to that page's top
+918	test/Spec.hs	pdf	pdf scroll clamps at the top
+919	test/Spec.hs	pdf	pdf scroll clamps at the bottom
+920	test/Spec.hs	pdf	pdf relayout at the same width is a no-op
+921	test/Spec.hs	pdf	pdf opens in the reading view
+922	test/Spec.hs	pdf	pdf document is read-only
+923	test/Spec.hs	pdf	pdf view has no buffer
+924	test/Spec.hs	pdf	pdf view shows no cursor
+925	test/Spec.hs	pdf	pdf typing does not modify anything
+926	test/Spec.hs	pdf	pdf typing leaves the page where it was
+927	test/Spec.hs	pdf	pdf ] turns to page 2 in the editor
+928	test/Spec.hs	pdf	pdf [ turns back in the editor
+929	test/Spec.hs	pdf	bookmark returns to the same PDF position
+930	test/Spec.hs	pdf	reading file restores the PDF on first visit
+931	test/Spec.hs	pdf	restoring a position is one-shot
+932	test/Spec.hs	pdf	toggling the same bookmark removes it
+933	test/Spec.hs	session	reader history and bookmarks are structurally bounded
+934	test/Spec.hs	session	malformed or negative reading coordinates are ignored
+935	test/Spec.hs	pdf	pdf Ctrl+G opens Go to Page
+936	test/Spec.hs	pdf	pdf go-to-page jumps
+937	test/Spec.hs	pdf	pdf refuses to save
+938	test/Spec.hs	pdf	pdf refuses KCtrlChar 'v'
+939	test/Spec.hs	pdf	pdf refuses KCtrlChar 'x'
+940	test/Spec.hs	pdf	pdf select all covers the document
+941	test/Spec.hs	pdf	pdf select-all text starts with the first line
+942	test/Spec.hs	pdf	pdf copy emits a clipboard effect
+943	test/Spec.hs	pdf	pdf copy fills the clipboard with the selection
+944	test/Spec.hs	pdf	pdf copy leaves the document alone
+945	test/Spec.hs	pdf	pdf copy with no selection copies nothing
+946	test/Spec.hs	pdf	pdf copy with no selection says so
+947	test/Spec.hs	pdf	pdf shows no cursor without a selection
+948	test/Spec.hs	pdf	pdf Esc drops the selection
+949	test/Spec.hs	pdf	pdf shows a cursor while selecting
+950	test/Spec.hs	pdf	pdf shows no cursor for an off-screen caret
+951	test/Spec.hs	pdf	pdf shift+right selects two characters
+952	test/Spec.hs	pdf	pdf plain scrolling keeps the selection
+953	test/Spec.hs	pdf	pdf plain scrolling still scrolls
+954	test/Spec.hs	pdf	pdf mouse drag selects what it crossed
+955	test/Spec.hs	pdf	pdf a plain click selects nothing
+956	test/Spec.hs	pdf	pdf double-click takes a word
+957	test/Spec.hs	pdf	pdf Ctrl+F opens the Find dialog
+958	test/Spec.hs	pdf	pdf find selects the match
+959	test/Spec.hs	pdf	pdf find reports which match it is
+960	test/Spec.hs	pdf	pdf find next advances
+961	test/Spec.hs	pdf	pdf find next still selects the term
+962	test/Spec.hs	pdf	pdf find previous goes back
+963	test/Spec.hs	pdf	pdf find reports a miss
+964	test/Spec.hs	pdf	pdf a missed find selects nothing
+965	test/Spec.hs	pdf	pdf find scrolls the hit into view
+966	test/Spec.hs	pdf	pdf paints the selected cells
+967	test/Spec.hs	pdf	pdf leaves unselected cells alone
+968	test/Spec.hs	pdf	pdf highlights live find matches
+969	test/Spec.hs	pdf	pdf a re-wrap drops the selection
+970	test/Spec.hs	pdf	pdf scrollbar measures laid-out rows
+971	test/Spec.hs	pdf	pdf scrollbar click scrolls the view
 972	test/Spec.hs	archive	zip magic recognises a local header
 973	test/Spec.hs	archive	zip magic rejects text
 974	test/Spec.hs	archive	zip magic rejects a short file

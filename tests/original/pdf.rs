@@ -243,6 +243,8 @@ fn basic(t: &mut Checks) {
 pub(crate) fn run(t: &mut Checks) {
     basic(t);
     budgets(t);
+    layout(t);
+    interaction(t);
 }
 
 #[rustfmt::skip]
@@ -407,4 +409,345 @@ fn budgets(t: &mut Checks) {
             (vec![String::from("X"); 10], String::new()),
         )
     }
+}
+
+use crate::{
+    app,
+    buffer::Pos,
+    document::{Document, Row, Viewport},
+    editor::{Editor, Effect},
+    formats::Kind,
+    input::{Button, Key, Mods, Mouse, Nav},
+    original::{
+        Scratch,
+        editor::{editor, keys, screen},
+    },
+    render::Style,
+    width,
+};
+use std::sync::OnceLock;
+pub(crate) fn many_pages() -> &'static [u8] {
+    static DATA: OnceLock<Vec<u8>> = OnceLock::new();
+    DATA.get_or_init(||{
+        let mut items=vec![
+            (1,CATALOG.into()),(2,b"<< /Type /Pages /Count 3 /Kids [10 0 R 11 0 R 12 0 R ] >>".to_vec()),(5,FONT.into())
+        ];
+        for k in 0..3{
+            items.push((10+k,page(RES,&format!("{} 0 R",20+k),"")));
+            let body=(0..20).map(|i|format!("BT /F1 11 Tf 1 0 0 1 72 {} Tm (Page {} line {i} with several more words on it so that the line is a long one.) Tj ET\n",700-14*i,k+1)).collect::<String>();
+            items.push((20+k,stream("",body)));
+        }
+        pdf(items)
+    })
+}
+fn opened() -> Editor {
+    let mut e = editor("");
+    e.config.tab_width = 8;
+    let mut d = Document::reader(read(many_pages()).unwrap());
+    d.path = Some("paper.pdf".into());
+    e.loaded(d);
+    e.status.clear();
+    e
+}
+fn current(e: &Editor) -> usize {
+    e.doc().reader.as_ref().unwrap().current + 1
+}
+fn sel(e: &Editor) -> String {
+    e.doc()
+        .selection()
+        .map_or_else(String::new, |_| e.doc().clipboard_text())
+}
+fn view(width: usize) -> Viewport {
+    Viewport {
+        width,
+        height: 10,
+        tab: 8,
+        wrap: true,
+    }
+}
+fn rows(d: &Document, v: Viewport) -> Vec<Row> {
+    let mut list = vec![];
+    let mut r = Row::default();
+    loop {
+        list.push(r);
+        let next = d.step_row(r, 1, v);
+        if next == r {
+            break;
+        }
+        assert!(next > r);
+        r = next;
+    }
+    list
+}
+fn layout(t: &mut Checks) {
+    let mut e = opened();
+    let n = e.doc().reader.as_ref().unwrap().parts.len();
+    t.eq(897, n, 3);
+    for (id, w) in [(898, 20), (902, 40), (906, 80)] {
+        let v = view(w);
+        let mut starts = vec![];
+        let (mut fits, mut ranges, mut total) = (true, true, 0);
+        for j in 0..n {
+            e.doc_mut().set_part(j);
+            let d = e.doc();
+            let r = d.reader.as_ref().unwrap();
+            let lines = rows(d, v);
+            if !lines.is_empty() && r.current == j {
+                starts.push(total)
+            }
+            total += lines.len();
+            for row in lines {
+                let (lo, hi) = d.row_bounds(row, v);
+                let a = Pos::new(row.line, lo);
+                let b = Pos::new(row.line, hi);
+                let s = d.buffer.range(a, b);
+                fits &= width::cells(&s) <= w;
+                ranges &= lo <= hi && hi <= d.buffer.len(row.line);
+            }
+            ranges &= r
+                .view()
+                .spans
+                .iter()
+                .all(|s| s.start <= s.end && s.end <= d.buffer.stream_len());
+        }
+        t.ok(id, fits);
+        t.ok(id + 1, ranges);
+        t.eq(id + 2, starts.len(), 3);
+        t.ok(
+            id + 3,
+            starts.windows(2).all(|a| a[0] < a[1]) && starts.iter().all(|&n| n < total),
+        );
+    }
+    let mut narrow = 0;
+    let mut wide = 0;
+    for i in 0..n {
+        e.doc_mut().set_part(i);
+        narrow += rows(e.doc(), view(30)).len();
+        wide += rows(e.doc(), view(80)).len();
+    }
+    t.ok(910, narrow >= wide);
+    let mut e = opened();
+    e.resize(13, 61);
+    e.ensure_visible();
+    let v = e.layout().view;
+    t.eq(911, current(&e), 1);
+    e.update(Key::Char(']'));
+    t.eq(912, current(&e), 2);
+    e.update(Key::Char('['));
+    t.eq(913, current(&e), 1);
+    e.doc_mut().set_part(98);
+    t.eq(914, current(&e), 3);
+    keys(&mut e, (0..6).map(|_| Key::Char('[')));
+    t.eq(915, current(&e), 1);
+    e.doc_mut().set_part(1);
+    let start = e.doc().top;
+    e.doc_mut().scroll(1, v);
+    t.eq(916, current(&e), 2);
+    e.update(Key::Char('['));
+    t.eq(917, (current(&e), e.doc().top), (2, start));
+    e.doc_mut().set_part(0);
+    e.doc_mut().scroll(-99, v);
+    t.eq(918, e.doc().top, Row::default());
+    e.doc_mut().scroll(999, v);
+    let lines = rows(e.doc(), v);
+    t.ok(
+        919,
+        lines
+            .iter()
+            .position(|&p| p == e.doc().top)
+            .is_some_and(|k| k <= lines.len().saturating_sub(v.height)),
+    );
+    e.doc_mut().scroll(-999, v);
+    e.doc_mut().scroll(3, v);
+    let old = e.doc().top;
+    e.resize(13, 61);
+    t.eq(920, e.doc().top, old);
+    e.doc_mut().select_all();
+    e.resize(13, 42);
+    e.ensure_visible();
+    t.eq(969, e.doc().selection(), None);
+}
+fn click(x: usize, y: usize, pressed: bool, drag: bool, clicks: u8) -> Key {
+    Key::Mouse(Mouse {
+        x,
+        y,
+        pressed,
+        drag,
+        clicks,
+        mods: Mods::default(),
+        button: Button::Left,
+    })
+}
+fn interaction(t: &mut Checks) {
+    let mut e = opened();
+    let shift = Mods {
+        shift: true,
+        ..Default::default()
+    };
+    let normal = Mods::default();
+    let nav = |n| Key::Nav(n, normal);
+    t.ok(
+        921,
+        e.doc().reader.as_ref().is_some_and(|r| r.kind == Kind::Pdf) && !e.doc().showing_vector(),
+    );
+    t.ok(922, e.doc().readonly);
+    t.ok(923, e.doc().buffer.lines() <= 1);
+    t.ok(924, screen(&e).cursor.is_none());
+    let top = e.doc().top;
+    e.update(Key::Char('X'));
+    t.ok(925, !e.doc().modified());
+    t.eq(926, e.doc().top, top);
+    e.update(Key::Char(']'));
+    t.eq(927, current(&e), 2);
+    let place = e.doc().reading_position();
+    e.update(Key::Char('['));
+    t.eq(928, current(&e), 1);
+    keys(&mut e, [Key::Char(']'), Key::Function(2, normal)]);
+    let _state = app::original_session::isolate();
+    let tmp = Scratch::new();
+    let path = tmp.file("paper.pdf", many_pages());
+    e.doc_mut().path = Some(path.clone());
+    app::original_session::save_reading(&e);
+    let mut resumed = editor("");
+    app::load(&mut resumed, &path);
+    t.eq(930, resumed.doc().reading_position(), place);
+    resumed.update(nav(Nav::Home));
+    app::load(&mut resumed, &path);
+    t.eq(
+        931,
+        resumed.doc().reading_position(),
+        opened().doc().reading_position(),
+    );
+    keys(&mut e, [nav(Nav::Home), Key::Function(2, shift)]);
+    t.eq(929, e.doc().reading_position(), place);
+    e.update(Key::Function(2, normal));
+    t.ok(932, e.doc().bookmarks.is_empty());
+    let mut e = opened();
+    e.update(Key::Ctrl('g'));
+    t.eq(
+        935,
+        e.dialog.as_ref().map(|d| d.title.as_str()),
+        Some("Go to Page"),
+    );
+    keys(&mut e, [Key::Char('2'), Key::Enter]);
+    t.eq(936, current(&e), 2);
+    let mut e = opened();
+    e.update(Key::Ctrl('s'));
+    t.ok(937, !e.status.is_empty());
+    for (id, key) in [(938, 'v'), (939, 'x')] {
+        let mut e = opened();
+        let before = rows(e.doc(), e.layout().view).len();
+        e.update(Key::Ctrl(key));
+        t.eq(id, rows(e.doc(), e.layout().view).len(), before)
+    }
+    let mut e = opened();
+    let first = e.doc().buffer.line(0).into_owned();
+    e.update(Key::Ctrl('a'));
+    // Haskell selects all three pages. Matching only the active page
+    // is insufficient even if the two ends span its entire local buffer.
+    t.ok(
+        940,
+        e.doc()
+            .selection()
+            .is_some_and(|(a, b)| a == Pos::ZERO && b == e.doc().buffer.end())
+            && sel(&e).contains("Page 3 line 19"),
+    );
+    t.ok(941, sel(&e).starts_with(&first));
+    t.ok(950, screen(&e).cursor.is_none());
+    let fx = e.update(Key::Ctrl('c'));
+    t.ok(942, fx.iter().any(|x| matches!(x, Effect::Copy)));
+    t.eq(943, &e.clipboard, &sel(&e));
+    t.ok(944, !e.doc().modified());
+    e.update(Key::Esc);
+    t.eq(948, e.doc().selection(), None);
+    let mut e = opened();
+    t.ok(945, e.update(Key::Ctrl('c')).is_empty());
+    t.ok(946, !e.status.is_empty());
+    t.ok(947, screen(&opened()).cursor.is_none());
+    let mut e = opened();
+    keys(
+        &mut e,
+        [Key::Nav(Nav::Right, shift), Key::Nav(Nav::Right, shift)],
+    );
+    let s = screen(&e);
+    t.ok(949, s.cursor.is_some());
+    t.eq(951, sel(&e).chars().count(), 2);
+    let l = e.layout();
+    let style = |i: usize| s.cells[l.top * s.cols + l.left + i].style;
+    t.ok(966, (0..2).all(|i| style(i) == Style::Selected));
+    t.ok(967, style(2) != Style::Selected);
+    let before = sel(&e);
+    keys(&mut e, [nav(Nav::Down), nav(Nav::Down)]);
+    t.eq(952, sel(&e), before);
+    t.eq(
+        953,
+        e.doc().top,
+        e.doc().step_row(Row::default(), 2, l.view),
+    );
+    let mut e = opened();
+    keys(
+        &mut e,
+        [
+            click(0, 1, true, false, 1),
+            click(12, 1, true, true, 1),
+            click(12, 1, false, false, 1),
+        ],
+    );
+    t.eq(954, sel(&e), first.chars().take(12).collect::<String>());
+    let mut e = opened();
+    keys(
+        &mut e,
+        [click(5, 1, true, false, 1), click(5, 1, false, false, 1)],
+    );
+    t.eq(955, e.doc().selection(), None);
+    e.update(click(2, 1, true, false, 2));
+    t.ok(956, !sel(&e).is_empty() && !sel(&e).contains(' '));
+    let open = |s: &str| {
+        let mut e = opened();
+        e.update(Key::Ctrl('f'));
+        keys(&mut e, s.chars().map(Key::Char));
+        e
+    };
+    let mut e = open("Page");
+    t.ok(957, e.dialog.is_some());
+    t.ok(968, screen(&e).cells.iter().any(|c| c.style == Style::Find));
+    e.update(Key::Enter);
+    t.eq(958, sel(&e), "Page");
+    t.ok(959, e.status.starts_with("Match 1 of "));
+    let p = e.doc().cursor;
+    e.update(Key::Function(3, normal));
+    t.ok(960, e.doc().cursor != p);
+    t.eq(961, sel(&e), "Page");
+    e.update(Key::Function(3, shift));
+    t.eq(962, e.doc().cursor, p);
+    let mut miss = open("zqx");
+    miss.update(Key::Enter);
+    t.ok(963, miss.status.starts_with("Not found"));
+    t.eq(964, miss.doc().selection(), None);
+    let mut far = open("Second");
+    far.update(Key::Enter);
+    let d = far.doc();
+    let v = far.layout().view;
+    t.ok(
+        965,
+        rows(d, v)
+            .iter()
+            .skip_while(|&&r| r != d.top)
+            .take(v.height)
+            .any(|&r| r == d.row_at(d.cursor, v)),
+    );
+    let mut e = opened();
+    let l = e.layout();
+    let bar = e.vertical_bar(l);
+    let mut total = 0;
+    for i in 0..3 {
+        e.doc_mut().set_part(i);
+        total += rows(e.doc(), l.view).len()
+    }
+    e.doc_mut().set_part(0);
+    t.eq(970, bar.as_ref().map(|b| b.total), Some(total));
+    if let Some(b) = bar {
+        e.update(click(b.rect.x, b.rect.y + b.rect.h - 1, true, false, 1));
+    }
+    t.ok(971, e.doc().top != Row::default());
 }

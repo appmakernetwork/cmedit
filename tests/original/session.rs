@@ -299,6 +299,7 @@ pub(crate) fn run(t: &mut Checks) {
     menus(t);
     snapshots(t);
     installed(t);
+    reading_limits(t);
 }
 
 fn history(t: &mut Checks) {
@@ -814,4 +815,54 @@ fn installed(t: &mut Checks) {
     let mut e = bare();
     keys(&mut e, [Key::Tab, Key::Enter]);
     t.ok(4135, e.dialog.is_none() && !e.doc().modified());
+}
+
+pub(crate) fn save_reading(e: &Editor) {
+    let cfg = config_dir().unwrap();
+    super::private_dir(&cfg).unwrap();
+    super::save_positions(e, &cfg).unwrap();
+}
+
+fn reading_limits(t: &mut Checks) {
+    use crate::{
+        document::{Document, Place},
+        formats::{Kind, Reader, Section},
+    };
+    let _scope = isolate();
+    let mut e = editor("");
+    e.docs.clear();
+    for n in 1..=400 {
+        let mut d = Document::reader(Reader::new(Kind::Pdf, vec![Section::text("Page", "x")]));
+        d.path = Some(n.to_string().into());
+        d.bookmarks.insert(Place {
+            unit: n,
+            ..Default::default()
+        });
+        e.docs.push(d)
+    }
+    save_reading(&e);
+    let path = config_dir().unwrap().join("reading");
+    let s = fs::read_to_string(&path).unwrap();
+    t.eq(
+        933,
+        (
+            s.lines().count(),
+            s.lines()
+                .map(|r| r.split_whitespace().count().saturating_sub(2))
+                .sum::<usize>(),
+        ),
+        (100, 256),
+    );
+    let d = e.doc_mut();
+    let key = super::path_key(d.path.as_ref().unwrap());
+    fs::write(
+        path,
+        format!("CMeDit reading 1\nPEntry \"file\" (Page (-1))\nBbroken\n{key} -1:0 -1:1 broken\n"),
+    )
+    .unwrap();
+    super::load_position(d);
+    t.ok(
+        934,
+        d.reading_position() == Place::default() && d.bookmarks.is_empty(),
+    );
 }
