@@ -20,6 +20,7 @@ use crate::{
 };
 pub use blocks::{Block, Blocks};
 pub use links::Link;
+pub(crate) use links::alternatives;
 #[cfg(target_os = "linux")]
 pub(crate) use stats::Process;
 pub(crate) use stats::Sample;
@@ -29,6 +30,13 @@ pub use stats::{Clock, Run, Stats};
 use std::path::PathBuf;
 
 pub const MAX_TABS: usize = 9;
+
+/// Text sent as keystrokes must not contain terminal controls.
+pub(crate) fn typeable(s: &str, keep: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_control() || keep.contains(*c))
+        .collect()
+}
 
 /// Keep the emulator's full title separate from the bounded, printable
 /// label in the tab bar. A bidi override must not reorder other controls.

@@ -209,11 +209,7 @@ impl Editor {
                         } else {
                             "Typed, not run: without shell integration the command line is an estimate — check it, then Enter"
                         }.into();
-                        r.name
-                            .chars()
-                            .filter(|c| !c.is_control())
-                            .collect::<String>()
-                            .into_bytes()
+                        crate::terminal::typeable(&r.name, "").into_bytes()
                     };
                     if verified {
                         bytes.push(b'\r');

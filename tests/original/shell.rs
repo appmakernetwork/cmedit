@@ -65,6 +65,16 @@ fn sockets(t: &mut Checks, tmp: &Scratch) {
 pub(crate) fn run(t: &mut Checks) {
     let tmp = Scratch::new();
     sockets(t, &tmp);
+    t.eq(
+        7777,
+        super::editor_command("/usr/bin/cmedit"),
+        "/usr/bin/cmedit --wait",
+    );
+    t.eq(
+        7778,
+        super::editor_command("/opt/my apps/cm'edit"),
+        "'/opt/my apps/cm'\\''edit' --wait",
+    );
     t.ok(
         7677,
         [
@@ -256,6 +266,7 @@ pub(crate) fn run(t: &mut Checks) {
         (2, 2, 2),
     );
     frames(t);
+    queue(t);
     modes(t);
 }
 
@@ -338,6 +349,17 @@ fn modes(t: &mut Checks) {
     let set = |m| fs::set_permissions(&d, fs::Permissions::from_mode(m)).unwrap();
     set(0o700);
     t.ok(7926, private(&d, false).is_ok());
+    let other = fs::metadata(&d).unwrap().uid().wrapping_add(1);
+    t.ok(7928, super::private_as(&d, false, other).is_err());
+    t.ok(
+        7934,
+        super::private_as(&d, true, other).is_err() && mode(&d) == 0o700,
+    );
+    set(0o777);
+    t.ok(
+        7936,
+        super::private_as(&d, true, other).is_err() && mode(&d) == 0o777,
+    );
     set(0o750);
     t.ok(7927, private(&d, false).is_err());
     let link = tmp.0.join("link");
@@ -389,4 +411,100 @@ fn modes(t: &mut Checks) {
     t.ok(7947, ok && unchanged && !b.is_symlink());
     t.ok(7948, dir.write("../x", "no").is_err());
     t.ok(7949, !tmp.0.join("x").exists());
+}
+
+// The Rust driver keeps incomplete frames in the server until a document
+// is free. Exercise its budget with actual frame headers, peer buffers,
+// Unix sockets and response codes. No connection leaves the test directory.
+pub(crate) fn connect(server: &super::Server) -> UnixStream {
+    let c = UnixStream::connect(server.dir.0.join("ctl")).unwrap();
+    c.set_nonblocking(true).unwrap();
+    c
+}
+fn queue(t: &mut Checks) {
+    use super::{MAX_PENDING, Peer};
+    use crate::control::{Content, ERROR, HEADER, MAX_TEXT, Request};
+    let tmp = Scratch::new();
+    let refused = |c: &mut UnixStream| {
+        let mut buf = [0; HEADER];
+        c.read_exact(&mut buf).is_ok() && buf[1] == ERROR
+    };
+    let path = |name: &str| {
+        Request {
+            content: Content::Open(name.into(), None),
+            wait: false,
+        }
+        .encode()
+        .unwrap()
+    };
+    {
+        let (mut s, first) = local(&tmp);
+        let mut peers = vec![first];
+        // Leave requests one byte short so every peer keeps its slot.
+        let b = path("/w/q");
+        for i in 0..128 {
+            if i > 0 {
+                peers.push(connect(&s));
+            }
+            peers[i].write_all(&b[..b.len() - 1]).unwrap();
+            assert!(s.receive().is_none());
+        }
+        let mut next = connect(&s);
+        next.write_all(&b).unwrap();
+        assert!(s.receive().is_none());
+        t.ok(7871, refused(&mut next));
+    }
+    let (mut server, unused) = local(&tmp);
+    drop(unused);
+    assert!(server.receive().is_none());
+    let mut frame = Request {
+        content: Content::Text(String::new(), "x".repeat(MAX_TEXT)),
+        wait: false,
+    }
+    .encode()
+    .unwrap();
+    frame.pop(); // the unreceived wait flag keeps it pending
+    let stage = |s: &mut super::Server| {
+        let (mut c, stream) = UnixStream::pair().unwrap();
+        stream.set_nonblocking(true).unwrap();
+        c.set_nonblocking(true).unwrap();
+        let held = s.peers.iter().map(|peer| peer.data.len()).sum::<usize>();
+        // Only inject the prefix that fits. Deliver the crossing bytes
+        // through read(2), where the real driver enforces the cap.
+        let n = frame.len().min(MAX_PENDING.saturating_sub(held));
+        s.peers.push(Peer {
+            stream,
+            data: frame[..n].to_vec(),
+            since: std::time::Instant::now(),
+            wait: None,
+        });
+        c.write_all(&frame[n..]).unwrap();
+        assert!(s.receive().is_none());
+        c
+    };
+    let mut clients = vec![];
+    for _ in 0..3 {
+        clients.push(stage(&mut server));
+    }
+    assert_eq!(server.peers.len(), 3);
+    let mut small = connect(&server);
+    small.write_all(&path("/w/small")).unwrap();
+    let accepted = server.receive();
+    if let Some((i, _)) = &accepted {
+        server.respond(*i, Ok(None));
+    }
+    t.ok(
+        7876,
+        accepted.is_some() && response(&mut small, crate::control::OK),
+    );
+    clients.push(stage(&mut server));
+    t.eq(7872, server.peers.len(), 4);
+    let mut last = stage(&mut server);
+    t.ok(7873, refused(&mut last));
+    t.eq(7874, server.peers.len(), 4);
+    t.eq(
+        7875,
+        (server.peers[0].data.len(), MAX_PENDING),
+        (16 * 1024 * 1024, 64 * 1024 * 1024),
+    );
 }

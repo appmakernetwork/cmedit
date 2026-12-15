@@ -55,12 +55,14 @@ impl Scans {
                     return false;
                 }
                 let found = paths.entry(p.path.clone()).or_insert_with(|| {
-                    let full = if p.path.starts_with("~") {
-                        super::expand(&p.path)
-                    } else {
-                        cwd.join(&p.path)
-                    };
-                    full.canonicalize().ok().filter(|p| p.is_file())
+                    crate::terminal::alternatives(&p.path).find_map(|candidate| {
+                        let full = if candidate.starts_with("~") {
+                            super::expand(candidate)
+                        } else {
+                            cwd.join(candidate)
+                        };
+                        full.canonicalize().ok().filter(|p| p.is_file())
+                    })
                 });
                 if let Some(path) = found {
                     p.path = path.clone();

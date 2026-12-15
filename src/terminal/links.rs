@@ -4,6 +4,16 @@ pub enum Link {
     Url(String),
     File(String, Pos),
 }
+/// Diff paths are ambiguous. Prefer a literal match before trying
+/// the path without Git's old/new side prefix.
+pub(crate) fn alternatives(path: &std::path::Path) -> impl Iterator<Item = &std::path::Path> {
+    std::iter::once(path).chain(
+        path.strip_prefix("a")
+            .or_else(|_| path.strip_prefix("b"))
+            .ok()
+            .filter(|rest| !rest.as_os_str().is_empty()),
+    )
+}
 impl Link {
     pub fn label(&self) -> String {
         match self {

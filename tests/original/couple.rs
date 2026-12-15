@@ -256,6 +256,11 @@ fn links(t: &mut Checks) {
     );
 }
 fn client(t: &mut Checks) {
+    t.eq(
+        7766,
+        crate::terminal::alternatives(Path::new("a/src/x.hs")).collect::<Vec<_>>(),
+        [Path::new("a/src/x.hs"), Path::new("src/x.hs")],
+    );
     use Item::{File, Stdin};
     let args = |a: &[&str]| client_args(a.iter().map(|s| s.to_string()));
     t.eq(
@@ -547,6 +552,11 @@ fn filter(t: &mut Checks) {
     let (mut e, f) = base();
     e.filter_done(f, Err("boom".into()));
     t.eq(7828, e.status, "boom");
+    let (mut e, f) = base();
+    let original = e.doc().buffer.clone();
+    e.doc_mut().revision += 1;
+    e.filter_done(f, Ok("q".into()));
+    t.ok(7829, e.doc().buffer == original);
 }
 fn pointer(t: &mut Checks) {
     let mut e = sh();
@@ -572,6 +582,15 @@ fn pointer(t: &mut Checks) {
     t.ok(7838, e.status.contains("x.c:3:5"));
     let s = screen(&e);
     t.ok(7839,matches!(s.cells[y*e.cols+5+g].style,crate::render::Style::Terminal(p) if p.flags&crate::vt::UNDERLINE!=0));
+    let tmp = super::Scratch::new();
+    let saved = std::mem::replace(&mut active(&mut e).cwd, tmp.0.clone());
+    e.status.clear();
+    e.update(hover(0, 6));
+    t.ok(
+        7840,
+        !tmp.0.join("x.c").exists() && !e.status.contains("x.c:3:5"),
+    );
+    active(&mut e).cwd = saved;
     e.update(hover(1, 2));
     t.ok(7841, e.status.contains("https://example.org/a"));
     let s = screen(&e);
@@ -585,6 +604,16 @@ fn pointer(t: &mut Checks) {
 }
 
 fn trust(t: &mut Checks) {
+    t.eq(
+        7855,
+        crate::terminal::typeable("a\x1b[31mb\x7fc\u{9b}2Jd\x07e", ""),
+        "a[31mbc2Jde",
+    );
+    t.eq(
+        7856,
+        crate::terminal::typeable("a\tb\nc\r", "\n\t"),
+        "a\tb\nc",
+    );
     let made = |cmd: &str, s: &str| {
         let mut e = sh();
         load(&mut e, "/w/a.py", "x");

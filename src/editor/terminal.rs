@@ -235,7 +235,7 @@ impl Editor {
                 if let Some((a, b)) = self.doc().selection()
                     && self.doc().table.is_none()
                 {
-                    let text = self.doc().buffer.range(a, b).into_owned();
+                    let text = crate::terminal::typeable(&self.doc().buffer.range(a, b), "\n\t");
                     if let Some(t) = self.terminal.tab()
                         && t.exit.is_none()
                     {

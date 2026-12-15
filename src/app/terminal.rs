@@ -82,6 +82,31 @@ fn redraw(
     changed || held
 }
 
+fn private_note(home: Option<&Path>, why: &str) -> String {
+    use crate::width::{cells, suffix, take_cells};
+    let mut msg = String::new();
+    for word in why.split_whitespace() {
+        let short = home
+            .and_then(|h| h.to_str())
+            .filter(|h| !h.is_empty())
+            .and_then(|h| word.strip_prefix(h))
+            .filter(|s| s.is_empty() || s.starts_with('/'))
+            .map(|tail| format!("~{tail}"));
+        let part = short.as_deref().unwrap_or(word);
+        if !msg.is_empty() {
+            msg.push(' ');
+        }
+        if cells(part) > 32 {
+            msg.push_str(take_cells(part, 12));
+            msg.push('…');
+            msg.push_str(suffix(part, 19));
+        } else {
+            msg.push_str(part);
+        }
+    }
+    msg.push_str(" — no shell integration or control socket");
+    msg
+}
 fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -179,17 +204,24 @@ impl Live {
         }
     }
     fn enqueue(&mut self, bytes: &[u8]) -> bool {
-        if self.pending.len() + bytes.len() > MAX_QUEUE {
+        self.enqueue_up_to(bytes, MAX_QUEUE)
+    }
+    fn enqueue_up_to(&mut self, bytes: &[u8], limit: usize) -> bool {
+        if self.pending.len() + bytes.len() > limit {
             return false;
         }
         self.pending.extend(bytes);
         true
     }
+    fn front(pending: &VecDeque<u8>, max: usize) -> &[u8] {
+        let bytes = pending.as_slices().0;
+        &bytes[..max.min(bytes.len())]
+    }
     fn write(&mut self) -> io::Result<()> {
         let mut left = BATCH;
         while left > 0 && !self.pending.is_empty() {
-            let slice = self.pending.as_slices().0;
-            match self.pty.write(&slice[..left.min(slice.len())]) {
+            let slice = Self::front(&self.pending, left);
+            match self.pty.write(slice) {
                 Ok(0) => break,
                 Ok(n) => {
                     self.pending.drain(..n);
@@ -335,7 +367,7 @@ impl Shells {
                 if self.server.is_none() {
                     match Server::open(super::store::cache_dir()) {
                         Ok(server) => self.server = Some(server),
-                        Err(err) => e.status = format!("No control socket: {err}"),
+                        Err(err) => e.status = private_note(e.home.as_deref(), &err.to_string()),
                     }
                 }
                 match Live::spawn(t, &e.config, self.server.as_ref()) {

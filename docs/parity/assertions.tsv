@@ -7764,7 +7764,7 @@ id	source	rust	assertion
 7763	test/TermCoupleSpec.hs	couple	links: cell to char past wide glyphs
 7764	test/TermCoupleSpec.hs	couple	links: no candidate over a wide glyph
 7765	test/TermCoupleSpec.hs	couple	links: numbers alone are not paths
-7766	test/TermCoupleSpec.hs	-	links: git prefixes
+7766	test/TermCoupleSpec.hs	couple	links: git prefixes
 7767	test/TermCoupleSpec.hs	couple	client: files
 7768	test/TermCoupleSpec.hs	couple	client: --wait and +N
 7769	test/TermCoupleSpec.hs	couple	client: stdin
@@ -7775,8 +7775,8 @@ id	source	rust	assertion
 7774	test/TermCoupleSpec.hs	couple	client: path:line
 7775	test/TermCoupleSpec.hs	couple	client: path:line:col
 7776	test/TermCoupleSpec.hs	couple	client: no suffix
-7777	test/TermCoupleSpec.hs	-	client: EDITOR plain
-7778	test/TermCoupleSpec.hs	-	client: EDITOR quoted
+7777	test/TermCoupleSpec.hs	shell	client: EDITOR plain
+7778	test/TermCoupleSpec.hs	shell	client: EDITOR quoted
 7779	test/TermCoupleSpec.hs	couple	sniff: csv
 7780	test/TermCoupleSpec.hs	couple	sniff: tsv
 7781	test/TermCoupleSpec.hs	couple	sniff: prose
@@ -7827,7 +7827,7 @@ id	source	rust	assertion
 7826	test/TermCoupleSpec.hs	couple	filter: one undo brings it back
 7827	test/TermCoupleSpec.hs	couple	filter: an edit meanwhile keeps the document
 7828	test/TermCoupleSpec.hs	couple	filter: a failure says why
-7829	test/TermCoupleSpec.hs	-	filter: a stale generation is dropped
+7829	test/TermCoupleSpec.hs	couple	filter: a stale generation is dropped
 7830	test/TermCoupleSpec.hs	couple_io	couple: openTextDoc from a pager clears edPager
 7831	test/TermCoupleSpec.hs	couple_io	couple: CtlText from a pager clears edPager and enters table for CSV
 7832	test/TermCoupleSpec.hs	couple_io	couple: H2 pseudo-path docs have no Revert and refuse in-place Save
@@ -7838,7 +7838,7 @@ id	source	rust	assertion
 7837	test/TermCoupleSpec.hs	couple	links: a path under the pointer is asked about
 7838	test/TermCoupleSpec.hs	couple	links: once found, the hint
 7839	test/TermCoupleSpec.hs	couple	links: and the underline
-7840	test/TermCoupleSpec.hs	-	links: not found, no hint
+7840	test/TermCoupleSpec.hs	couple	links: not found, no hint
 7841	test/TermCoupleSpec.hs	couple	links: an OSC 8 target is a link
 7842	test/TermCoupleSpec.hs	couple	links: the child's OSC 8 target never reaches the real terminal
 7843	test/TermCoupleSpec.hs	couple	links: Ctrl+Click opens it
@@ -7853,8 +7853,8 @@ id	source	rust	assertion
 7852	test/TermCoupleSpec.hs	couple	rerun: text at the prompt is never run over
 7853	test/TermCoupleSpec.hs	couple	rerun: nor text after the cursor
 7854	test/TermCoupleSpec.hs	couple	rerun: a long command line is shown cut, with an ellipsis
-7855	test/TermCoupleSpec.hs	-	typeable: C0, DEL and C1 go
-7856	test/TermCoupleSpec.hs	-	typeable: what is kept stays
+7855	test/TermCoupleSpec.hs	couple	typeable: C0, DEL and C1 go
+7856	test/TermCoupleSpec.hs	couple	typeable: what is kept stays
 7857	test/TermCoupleSpec.hs	couple	rerun: the typed command has no escape
 7858	test/TermCoupleSpec.hs	couple_io	csv read-only: the views are tables
 7859	test/TermCoupleSpec.hs	couple_io	csv read-only: piped text, editing keys are inert
@@ -7864,21 +7864,21 @@ id	source	rust	assertion
 7863	test/TermCoupleSpec.hs	couple_io	csv read-only: the actions are refused
 7864	test/TermCoupleSpec.hs	couple_io	csv: a writable table still edits
 7865	test/TermCoupleSpec.hs	terminal_io	ctl queue: an open while one loads waits its turn
-7866	test/TermCoupleSpec.hs	-	ctl queue: and is acknowledged at once
-7867	test/TermCoupleSpec.hs	-	ctl queue: later requests queue behind it
+7866	test/TermCoupleSpec.hs	terminal_io	ctl queue: and is acknowledged at once
+7867	test/TermCoupleSpec.hs	terminal_io	ctl queue: later requests queue behind it
 7868	test/TermCoupleSpec.hs	terminal_io	ctl queue: nothing is taken while the load runs
 7869	test/TermCoupleSpec.hs	terminal_io	ctl queue: once it settles the next open runs
-7870	test/TermCoupleSpec.hs	-	ctl queue: then the next
-7871	test/TermCoupleSpec.hs	-	ctl queue: bounded
-7872	test/TermCoupleSpec.hs	-	ctl queue: 64 MiB of text waits
-7873	test/TermCoupleSpec.hs	-	ctl queue: more text is refused
-7874	test/TermCoupleSpec.hs	-	ctl queue: and not queued
-7875	test/TermCoupleSpec.hs	-	ctl queue: the byte cap counts what the request holds
-7876	test/TermCoupleSpec.hs	-	ctl queue: a path still fits beside it
-7877	test/TermCoupleSpec.hs	-	outq: order kept, sliced
-7878	test/TermCoupleSpec.hs	-	outq: past the cap a chunk is refused whole
+7870	test/TermCoupleSpec.hs	terminal_io	ctl queue: then the next
+7871	test/TermCoupleSpec.hs	shell	ctl queue: bounded
+7872	test/TermCoupleSpec.hs	shell	ctl queue: 64 MiB of text waits
+7873	test/TermCoupleSpec.hs	shell	ctl queue: more text is refused
+7874	test/TermCoupleSpec.hs	shell	ctl queue: and not queued
+7875	test/TermCoupleSpec.hs	shell	ctl queue: the byte cap counts what the request holds
+7876	test/TermCoupleSpec.hs	shell	ctl queue: a path still fits beside it
+7877	test/TermCoupleSpec.hs	terminal_io	outq: order kept, sliced
+7878	test/TermCoupleSpec.hs	terminal_io	outq: past the cap a chunk is refused whole
 7879	test/TermCoupleSpec.hs	terminal_io	outq: the count waits for the write
-7880	test/TermCoupleSpec.hs	-	outq: a closed queue takes nothing
+7880	test/TermCoupleSpec.hs	terminal_io	outq: a closed queue takes nothing
 7881	test/TermCoupleSpec.hs	terminal_io	outq: empty bytes are free
 7882	test/TermCoupleSpec.hs	terminal_io	outq: the cap holds the largest paste
 7883	test/TermCoupleSpec.hs	couple_io	ctl dismiss: the dialogs were open
@@ -7926,23 +7926,23 @@ id	source	rust	assertion
 7925	test/TermCoupleSpec.hs	shell	frame: and has not allocated the claim (0 bytes)
 7926	test/TermCoupleSpec.hs	shell	private: 0700, ours
 7927	test/TermCoupleSpec.hs	shell	private: group bits refused
-7928	test/TermCoupleSpec.hs	-	private: another owner refused
+7928	test/TermCoupleSpec.hs	shell	private: another owner refused
 7929	test/TermCoupleSpec.hs	shell	private: a symlink refused
 7930	test/TermCoupleSpec.hs	shell	private: a file refused
 7931	test/TermCoupleSpec.hs	shell	base: 0755 of ours is fine
 7932	test/TermCoupleSpec.hs	shell	base: world-writable refused
 7933	test/TermCoupleSpec.hs	shell	base: group-writable refused
-7934	test/TermCoupleSpec.hs	-	base: someone else's refused
+7934	test/TermCoupleSpec.hs	shell	base: someone else's refused
 7935	test/TermCoupleSpec.hs	shell	base: ours and group-writable can be narrowed
-7936	test/TermCoupleSpec.hs	-	base: someone else's is not touched
+7936	test/TermCoupleSpec.hs	shell	base: someone else's is not touched
 7937	test/TermCoupleSpec.hs	shell	base: a symlink is not touched
 7938	test/TermCoupleSpec.hs	shell	base: one that is fine needs nothing
 7939	test/TermCoupleSpec.hs	shell	base: a 0775 cache directory of ours becomes usable
 7940	test/TermCoupleSpec.hs	shell	base: narrowed to 0700
 7941	test/TermCoupleSpec.hs	shell	base: a missing one is made 0700
 7942	test/TermCoupleSpec.hs	shell	base: a file is refused, briefly
-7943	test/TermCoupleSpec.hs	-	private note: why first, home as ~, then what is off
-7944	test/TermCoupleSpec.hs	-	private note: a long path is cut in its middle (95 cells)
+7943	test/TermCoupleSpec.hs	terminal_io	private note: why first, home as ~, then what is off
+7944	test/TermCoupleSpec.hs	terminal_io	private note: a long path is cut in its middle (95 cells)
 7945	test/TermCoupleSpec.hs	shell	private: made 0700 and ours
 7946	test/TermCoupleSpec.hs	shell	private: files written 0600
 7947	test/TermCoupleSpec.hs	shell	private: a planted symlink is not followed

@@ -726,6 +726,13 @@ id	reason	observed
 7830	Open Output leaves the pager but creates an editable document instead of a read-only output view.	expected true, saw false
 7832	Open Output is writable. It offers an ordinary save flow even when the text has no path.	expected true, saw false
 7839	Hovering over a plain file name shows a hint but only OSC 8 links are underlined.	expected true, saw false
+7840	Hover advertises any path-shaped token before testing for a real file. Existence is checked on open.	expected true, saw false
+7866	The server defers acknowledgment until the document is free and it accepts the open.	expected true, saw false
+7871	When all client slots are occupied, Rust closes the excess connection without sending an error frame.	expected true, saw false
+7872	Four 16 MiB texts plus their framing exceed the 64 MiB pending-wire limit, leaving three peers.	expected 4, saw 3
+7874	Three peers remain after refusal because the fourth frame had already exceeded the pending-wire limit.	expected 4, saw 3
+7875	The pending budget includes the 14 received bytes of frame metadata as well as the text.	expected (16777216, 67108864), saw (16777230, 67108864)
+7877	Input is one byte deque. Slicing keeps the byte order but merges adjacent writes across chunk boundaries.	expected (["ab", "c", "de", "fg", "h"], 8), saw (["ab", "cd", "ef", "gh"], 8)
 7886	The primary screen shows gutter marks but no scrollbar marks for failed commands.	expected true, saw false
 7891	The terminal scrollbar still lacks failure marks on returning to the primary screen.	expected true, saw false
 7896	An invalid UTF-8 file URI is refused instead of opening a replacement-character path.	expected Some("/tmp/a�b"), saw None

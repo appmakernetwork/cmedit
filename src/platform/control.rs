@@ -22,6 +22,10 @@ unsafe extern "C" {
     fn geteuid() -> u32;
 }
 fn private(path: &Path, fix: bool) -> io::Result<()> {
+    // SAFETY: geteuid returns the effective user ID without arguments.
+    private_as(path, fix, unsafe { geteuid() })
+}
+fn private_as(path: &Path, fix: bool, uid: u32) -> io::Result<()> {
     if !path.is_absolute() {
         return Err(io::Error::other("Expected absolute runtime path"));
     }
@@ -32,8 +36,7 @@ fn private(path: &Path, fix: bool) -> io::Result<()> {
             .create(path)?;
     }
     let m = path.symlink_metadata()?;
-    // SAFETY: geteuid returns the effective user ID without arguments.
-    if !m.is_dir() || m.uid() != unsafe { geteuid() } {
+    if !m.is_dir() || m.uid() != uid {
         return Err(io::Error::other("Unsafe runtime directory"));
     }
     if m.mode() & 0o077 != 0 {
@@ -198,6 +201,17 @@ fn listen(path: &Path) -> io::Result<UnixListener> {
     listener.set_nonblocking(true)?;
     Ok(listener)
 }
+fn editor_command(exe: &str) -> String {
+    if !exe.is_empty()
+        && exe
+            .chars()
+            .all(|c| c.is_alphanumeric() || "/._-+,@%=".contains(c))
+    {
+        format!("{exe} --wait")
+    } else {
+        format!("'{}' --wait", exe.replace('\'', "'\\''"))
+    }
+}
 impl Server {
     pub fn open(cache: Option<PathBuf>) -> io::Result<Self> {
         let dir = env::var_os("XDG_RUNTIME_DIR")
@@ -225,10 +239,11 @@ impl Server {
         if let Ok(paths) =
             env::join_paths(std::iter::once(self.dir.0.clone()).chain(env::split_paths(&path)))
         {
+            let editor = editor_command("cmedit");
             cmd.env("PATH", paths)
                 .env("CMEDIT_SOCKET", self.dir.0.join("ctl"))
-                .env("VISUAL", "cmedit --wait")
-                .env("EDITOR", "cmedit --wait");
+                .env("VISUAL", &editor)
+                .env("EDITOR", editor);
         }
     }
     pub fn pending(&self) -> bool {

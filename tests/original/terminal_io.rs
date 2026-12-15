@@ -148,6 +148,28 @@ pub(crate) fn run(t: &mut Checks) {
     socket(t);
     #[cfg(target_os = "linux")]
     writer(t);
+    let why = super::private_note(
+        Some(std::path::Path::new("/home/someone")),
+        "/home/someone/.cache/cmedit is writable by others",
+    );
+    t.ok(
+        7943,
+        why.starts_with("~/.cache/cmedit is writable by others")
+            && why.ends_with("no shell integration or control socket"),
+    );
+    let long = super::private_note(
+        Some(std::path::Path::new("/h")),
+        &format!(
+            "/very/long/{}cmedit is writable by others",
+            "segment/".repeat(20)
+        ),
+    );
+    t.ok(
+        7944,
+        crate::width::cells(&long) < 100
+            && long.contains('…')
+            && long.contains("cmedit is writable by others —"),
+    );
     command_notes(t);
     schedule(t);
     #[cfg(target_os = "linux")]
@@ -213,6 +235,38 @@ fn socket(t: &mut Checks) {
         !e.docs.iter().any(|d| d.id == id) && client.read(&mut [0]).ok() == Some(0),
     );
     let path = tmp.file("x.txt", "x\n");
+    {
+        let (mut driver, mut first, mut e) = base();
+        e.loading = Some(("a.pdf".into(), 0));
+        let id = e.doc().id;
+        first
+            .write_all(&req(Open(path.clone(), None), false))
+            .unwrap();
+        driver.pump(&mut e);
+        let ack = response(&mut first, OK);
+        t.ok(7866, ack);
+        let mut next =
+            crate::platform::control::original_shell::connect(driver.server.as_ref().unwrap());
+        next.write_all(&req(Text("".into(), "x\n".into()), false))
+            .unwrap();
+        driver.pump(&mut e);
+        let pending = e.doc().id == id && no_data(&mut next);
+        e.loading = None;
+        driver.pump(&mut e);
+        let opened = e.doc().path.as_ref() == Some(&path);
+        t.ok(
+            7867,
+            pending && opened && (ack || response(&mut first, OK)) && no_data(&mut next),
+        );
+        driver.pump(&mut e);
+        t.ok(
+            7870,
+            response(&mut next, OK)
+                && e.doc().readonly
+                && e.doc().label.is_some()
+                && e.doc().buffer.text() == "x",
+        );
+    }
     for busy in [true, false] {
         let (mut d, mut c, mut e) = base();
         let id = e.doc().id;
@@ -271,6 +325,26 @@ fn writer(t: &mut Checks) {
         directory: None,
     };
     t.ok(7881, live.enqueue(b"") && live.pending.is_empty());
+    assert!(live.enqueue_up_to(b"abc", 100) && live.enqueue_up_to(b"defgh", 100));
+    let mut chunks = vec![];
+    let mut pending = live.pending.clone();
+    while !pending.is_empty() {
+        let slice = Live::front(&pending, 2);
+        chunks.push(std::str::from_utf8(slice).unwrap().to_owned());
+        pending.drain(..slice.len());
+    }
+    t.eq(
+        7877,
+        (chunks, live.pending.len()),
+        (["ab", "c", "de", "fg", "h"].map(String::from).to_vec(), 8),
+    );
+    t.ok(
+        7878,
+        !live.enqueue_up_to(b"xyz", 10)
+            && live.pending == b"abcdefgh"
+            && live.enqueue_up_to(b"xyz", 11),
+    );
+    live.pending.clear();
     t.ok(7882, std::hint::black_box(MAX_QUEUE) > 32 * 1024 * 1024);
     driver.live.insert(id, live);
     let chunk = vec![b'a'; 200 * 1024];
@@ -299,6 +373,7 @@ fn writer(t: &mut Checks) {
     );
     e.status.clear();
     driver.apply(&mut e, Request::Write(id, b"x".to_vec()));
+    t.ok(7880, !driver.live.contains_key(&id));
     t.ok(7960, e.status.is_empty() && driver.live.is_empty());
 }
 
