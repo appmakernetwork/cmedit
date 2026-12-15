@@ -260,10 +260,18 @@ struct Window<'a> {
     threshold: usize,
     emit: Option<&'a mut Consumer<'a>>,
     stop: &'a dyn Fn() -> bool,
+    #[cfg(test)]
+    // Drive the same block loop through arbitrary output checkpoints.
+    step: Option<&'a mut dyn FnMut(usize) -> usize>,
 }
 const CANCEL_INTERVAL: usize = 256 * 1024;
 impl Window<'_> {
     fn deliver(&mut self, out: &mut Vec<u8>) -> Result<()> {
+        #[cfg(test)]
+        if let Some(step) = &mut self.step {
+            self.threshold = step(out.len());
+            return Ok(());
+        }
         let Some(emit) = self.emit.as_mut() else {
             // A single Huffman block can expand to an entire scanned
             // page. Poll between bounded batches without shifting history.
@@ -536,20 +544,33 @@ fn inflate<'a, const FAST: bool>(
     stop: &'a dyn Fn() -> bool,
 ) -> Result<Vec<u8>> {
     let streaming = emit.is_some();
-    let mut window = Window {
+    let window = Window {
         remaining: max,
         threshold: if streaming { 65536 } else { CANCEL_INTERVAL },
         emit,
         stop,
+        #[cfg(test)]
+        step: None,
     };
     let mut out = Vec::with_capacity(max.min(if streaming { 65536 + 258 } else { 65536 }));
+    inflate_blocks::<FAST>(input, &mut out, window)?;
+    Ok(out)
+}
+
+// Keep the destination available to callers of the block loop, even on
+// truncation or a corrupt symbol. Public decoders still discard it on error.
+fn inflate_blocks<const FAST: bool>(
+    input: &mut Bits<'_>,
+    out: &mut Vec<u8>,
+    mut window: Window<'_>,
+) -> Result<()> {
     let mut fixed_table = None;
     for block in 0..65536 {
-        if block % 32 == 0 && stop() {
+        if block % 32 == 0 && (window.stop)() {
             return Err("Image decoding cancelled");
         }
         if out.len() >= window.threshold {
-            window.deliver(&mut out)?;
+            window.deliver(out)?;
         }
         let last = input.get(1)? != 0;
         match input.get(2)? {
@@ -579,18 +600,18 @@ fn inflate<'a, const FAST: bool>(
             }
             1 => compressed::<FAST>(
                 input,
-                &mut out,
+                out,
                 fixed_table.get_or_insert_with(fixed),
                 &mut window,
             )?,
             2 => {
                 let trees = dynamic(input)?;
-                compressed::<FAST>(input, &mut out, &trees, &mut window)?
+                compressed::<FAST>(input, out, &trees, &mut window)?
             }
             _ => return Err("Reserved DEFLATE block type"),
         }
         if last {
-            return Ok(out);
+            return Ok(());
         }
     }
     Err("Too many DEFLATE blocks")

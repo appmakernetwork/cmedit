@@ -3,6 +3,9 @@
 use super::{Bits, Result, Segments, inflate, raw};
 use crate::original::Checks;
 
+#[path = "inflate_windows.rs"]
+mod windows;
+
 const LONG: &[u8] = include_bytes!("../fixtures/images/long.deflate");
 const FIXED: &[u8] = include_bytes!("../fixtures/images/fixed.deflate");
 const DYNAMIC: &[u8] = include_bytes!("../fixtures/images/dynamic.deflate");
@@ -148,6 +151,17 @@ pub(crate) fn run(t: &mut Checks) {
         481,
         segmented(&mixed.chunks(1).collect::<Vec<_>>(), 0, 12),
         &(40..=51).collect::<Vec<_>>(),
+    );
+    windows::run(
+        t,
+        &[
+            (&stream, 64),
+            (&multi, 22),
+            (&mixed, 12),
+            (LONG, 15),
+            (FIXED, payload.len()),
+            (DYNAMIC, payload.len()),
+        ],
     );
     graphics(t);
 }

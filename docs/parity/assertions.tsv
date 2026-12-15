@@ -480,9 +480,9 @@ id	source	rust	assertion
 479	test/Spec.hs	inflate	inflate truncated stored block keeps zero padding
 480	test/Spec.hs	inflate	inflateIntoSegs matches inflateInto across splits, truncations and corruptions
 481	test/Spec.hs	inflate	fixed-then-stored decodes exact bytes across 1-byte segments
-482	test/Spec.hs	-	inflateIntoSegsW: every window size decodes as the contiguous stream
-483	test/Spec.hs	-	resumable windowed inflateStep matches inflateInto across step sizes, splits, truncations and corruptions
-484	test/Spec.hs	-	fixed 60k literals decode through 4 KB windows
+482	test/Spec.hs	inflate_windows	inflateIntoSegsW: every window size decodes as the contiguous stream
+483	test/Spec.hs	inflate_windows	resumable windowed inflateStep matches inflateInto across step sizes, splits, truncations and corruptions
+484	test/Spec.hs	inflate_windows	fixed 60k literals decode through 4 KB windows
 485	test/Spec.hs	-	streamPng matches the whole-file decode: rgb
 486	test/Spec.hs	-	streamPng matches the whole-file decode: palette, IDATs split, tEXt between
 487	test/Spec.hs	-	streamPng matches the whole-file decode: truncated mid-IDAT
