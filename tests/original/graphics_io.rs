@@ -110,3 +110,45 @@ fn shm(t: &mut Checks) {
     drop(o);
     t.ok(5469, !path.exists());
 }
+
+// GfxTransportSpec.hs lines 550 and 576 are alternatives to the successful
+// /dev/shm assertions recorded by the Linux run. Force write failures in
+// an isolated subprocess. Never fill the shared volume or change its mode.
+#[cfg(target_os = "linux")]
+#[test]
+fn unavailable_shm_falls_back_for_probe_and_large_image() {
+    use crate::render::transport::Local;
+    const CHILD: &str = "CMEDIT_TEST_SHM_WRITE_LIMIT";
+    if std::env::var_os(CHILD).is_none() {
+        const TEST: &str = concat!(
+            "app::graphics::original_graphics_io::",
+            "unavailable_shm_falls_back_for_probe_and_large_image"
+        );
+        let child = std::process::Command::new("/bin/sh")
+            .args(["-ec", r#"trap '' XFSZ; ulimit -f 0; exec "$@""#, "sh"])
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", TEST, "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+            "limited subprocess: {child:?}"
+        );
+        return;
+    }
+    let mut tx = Transfers::default();
+    let mut out = Vec::new();
+    tx.reply("_Gi=31;OK", &mut out).unwrap();
+    assert!(tx.pending.is_none() && !tx.ready() && out.is_empty());
+    // A later allocation can also fail after a successful probe.
+    tx.ready = true;
+    for pixels in [
+        &[0x10, 0x20, 0x30, 0xff, 0x40, 0x50, 0x60, 0xff][..],
+        &vec![0x5a; 4 * 1024 * 1024],
+    ] {
+        assert!(tx.store(pixels).is_none());
+        assert!(tx.objects.is_empty());
+        assert_eq!(tx.bytes, 0);
+    }
+}

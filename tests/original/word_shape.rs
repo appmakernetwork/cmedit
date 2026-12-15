@@ -41,6 +41,7 @@ pub(crate) fn run(t: &mut Checks) {
     metrics(t);
     real_fonts(t);
     cases::run(t);
+    optional_math_font();
 }
 fn empty() -> Font {
     let pkg = Package::default();
@@ -725,4 +726,36 @@ fn real_fonts(t: &mut Checks) {
             widths.len() == 6 && widths[0] > 0 && widths.iter().all(|v| *v == widths[0]),
         );
     }
+}
+
+// TextShapeSpec.hs:745 is conditional. No STIX was installed for the
+// numbered Linux run, so this assertion has no ID. Keep it outside the
+// published totals, even when a machine has the additional face.
+fn optional_math_font() {
+    const SYSTEM: &str = "/usr/share/fonts/opentype/stix/STIXTwoMath-Regular.otf";
+    let path = match std::env::var_os("CMEDIT_TEST_STIX_MATH") {
+        Some(path) => std::path::PathBuf::from(path),
+        None if std::path::Path::new(SYSTEM).is_file() => SYSTEM.into(),
+        None => return,
+    };
+    let bytes = std::fs::read(&path).expect("read the optional STIX Two Math font");
+    let face = Face::parse(bytes.into(), 0).expect("parse STIX Two Math");
+    let f = Font {
+        face: Arc::new(face),
+        fmt: Format {
+            size: 11.,
+            ..Default::default()
+        },
+    };
+    let [ascent, descent, ..] = metric(&f);
+    assert!(
+        f.face.metrics.use_typo && ascent > 0 && descent > 0,
+        "TextShapeSpec.hs:745 {:?} USE_TYPO_METRICS={}, ascent={ascent}, descent={descent}",
+        path,
+        f.face.metrics.use_typo
+    );
+    eprintln!(
+        "Additional TextShapeSpec.hs:745 passed with {}",
+        path.display()
+    );
 }
