@@ -5,7 +5,7 @@ use crate::{
     dialog::Rect,
     document::{
         Document, Stamp,
-        photo::{Photo, Size, opening},
+        photo::{Photo, Size, opening, original_fit::initial},
     },
     editor::Editor,
     input::{Button, Key, Mods, Mouse},
@@ -353,9 +353,7 @@ fn parking(t: &mut Checks) {
     let mut d = jpeg((6000, 4753), 1);
     d.stamp = None;
     d.park_photo();
-    t.eq(
-        3325,
-        (d.photo.as_ref().unwrap().den, dims(&d)),
-        (1, (6000, 4753)),
-    );
+    let p = d.photo.as_ref().unwrap();
+    let (w, h) = dims(&d);
+    t.eq(3325, (p.den, initial(p), w, h), (1, 1, 6000, 4753));
 }

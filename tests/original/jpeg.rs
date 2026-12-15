@@ -433,13 +433,15 @@ fn trailing(t: &mut Checks) {
     let a = offset(PROG, 0xda) + 2;
     let second = a + offset(&PROG[a..], 0xda);
     t.ok(715, pixels(&insert(PROG, second, &dqt)) == pixels(PROG));
-    let s = read(jpeg!(interleaved));
-    t.eq(721, s.as_ref().map(size), Ok((512, 512)));
+    let streamed = image::original_bands::with_cores(1, || read(jpeg!(interleaved)));
+    let whole = image::original_bands::with_cores(4, || read(jpeg!(separate)));
+    let decoded = |im: &Image| (im.width, im.height, fingerprint(im));
+    t.eq(721, streamed.as_ref().map(size), Ok((512, 512)));
     t.eq(
         723,
-        read(jpeg!(separate)).as_ref().map(fingerprint),
-        s.as_ref().map(fingerprint),
-    )
+        whole.as_ref().map(decoded),
+        streamed.as_ref().map(decoded),
+    );
 }
 
 pub(super) fn run(t: &mut Checks) {
