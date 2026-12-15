@@ -76,6 +76,13 @@ fn archive(items: &[Member<'_>], comment: &[u8]) -> Vec<u8> {
     out.extend(comment);
     out
 }
+pub(crate) fn zero_crc(files: &[(&str, &str)]) -> Vec<u8> {
+    let list = files
+        .iter()
+        .map(|(name, data)| stored(name, data.as_bytes()))
+        .collect::<Vec<_>>();
+    archive(&list, b"")
+}
 pub(crate) fn package(files: &[(&str, &str)]) -> Vec<u8> {
     let list = files
         .iter()

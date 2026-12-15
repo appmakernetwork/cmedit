@@ -34,6 +34,7 @@ pub fn canonical(path: &Path) -> io::Result<PathBuf> {
 fn metadata(path: &Path) -> io::Result<Option<fs::Metadata>> {
     match path.metadata() {
         Ok(m) if m.is_file() => Ok(Some(m)),
+        Ok(m) if m.is_dir() => Err(io::Error::other("Expected a regular file, got a directory")),
         Ok(_) => Err(io::Error::other("Expected a regular file")),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
@@ -339,7 +340,11 @@ pub fn convert(path: &Path, sheet: usize) -> io::Result<Conversion> {
                 // A plain-text conversion ends each emitted paragraph in LF.
                 d.format.final_newline = layout.count != 0;
             }
-            format!("{} text", reader.kind.name())
+            match reader.kind {
+                crate::formats::Kind::Rtf => "RTF document".to_string(),
+                crate::formats::Kind::Zip => "ZIP archive listing".to_string(),
+                kind => format!("{} text", kind.name()),
+            }
         };
         if let Some(note) = reader.load_note() {
             info.push_str(" · ");

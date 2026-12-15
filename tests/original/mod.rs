@@ -7,6 +7,7 @@ use std::{
 
 mod buffer;
 mod config;
+mod conversion;
 mod csv;
 pub(crate) mod editor;
 pub(crate) mod encode;
@@ -227,6 +228,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    conversion::run(&mut t);
     crate::editor::original_readers::run(&mut t);
     crate::formats::office::original_office::run(&mut t);
     crate::formats::docx::original_word::run(&mut t);

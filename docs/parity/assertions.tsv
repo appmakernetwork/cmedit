@@ -1443,20 +1443,20 @@ id	source	rust	assertion
 1442	test/Spec.hs	office	a bare = is handled
 1443	test/Spec.hs	office	nothing at all is nothing
 1444	test/Spec.hs	office	a translated formula evaluates
-1445	test/Spec.hs	-	an rtf converts to its document text, not its markup
-1446	test/Spec.hs	-	and the description says what it read
-1447	test/Spec.hs	-	a workbook converts to CSV
-1448	test/Spec.hs	-	and says which sheet, and that there are others
-1449	test/Spec.hs	-	--sheet picks another one
-1450	test/Spec.hs	-	a sheet number past the end clamps
-1451	test/Spec.hs	-	a repeated chapter is read until the byte budget, not to the end of the spine (68)
-1452	test/Spec.hs	-	and promptly (4.195117298513651e-2s)
-1453	test/Spec.hs	-	a book inside its budgets is every chapter of its spine
-1454	test/Spec.hs	-	an archive converts to its listing
-1455	test/Spec.hs	-	plain text converts to itself
-1456	test/Spec.hs	-	an image refuses, rather than converting to nothing
-1457	test/Spec.hs	-	a missing file refuses rather than converting an empty buffer
-1458	test/Spec.hs	-	a directory refuses
+1445	test/Spec.hs	conversion	an rtf converts to its document text, not its markup
+1446	test/Spec.hs	conversion	and the description says what it read
+1447	test/Spec.hs	conversion	a workbook converts to CSV
+1448	test/Spec.hs	conversion	and says which sheet, and that there are others
+1449	test/Spec.hs	conversion	--sheet picks another one
+1450	test/Spec.hs	conversion	a sheet number past the end clamps
+1451	test/Spec.hs	conversion	a repeated chapter is read until the byte budget, not to the end of the spine (68)
+1452	test/Spec.hs	conversion	and promptly (4.195117298513651e-2s)
+1453	test/Spec.hs	conversion	a book inside its budgets is every chapter of its spine
+1454	test/Spec.hs	conversion	an archive converts to its listing
+1455	test/Spec.hs	conversion	plain text converts to itself
+1456	test/Spec.hs	conversion	an image refuses, rather than converting to nothing
+1457	test/Spec.hs	conversion	a missing file refuses rather than converting an empty buffer
+1458	test/Spec.hs	conversion	a directory refuses
 1459	test/Spec.hs	-	the document exports as unwrapped paragraphs
 1460	test/Spec.hs	-	an empty document exports as nothing
 1461	test/Spec.hs	-	a .csv opens in the table view

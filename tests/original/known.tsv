@@ -105,6 +105,12 @@ id	reason	observed
 1171	The chapter label uses Chapter 1 of 1 instead of Ch 1/1.	expected true, saw false
 1352	Synthetic pending entry for a populated cell. Rust inserts the answer after 999. The production reader excludes cached cells, as checked by 1348.	expected "10,20,30,30", saw "10,20,99930,30"
 1401	Rust recognizes a readable OpenDocument body in content.xml even when META-INF/manifest.xml is absent.	expected Zip, saw Odt
+1447	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [true, true], saw [false, true]
+1448	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [true, true], saw [false, true]
+1449	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [true, true], saw [false, true]
+1450	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [true, true], saw [false, true]
+1451	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [true, true], saw [false, true]
+1453	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [12, 12], saw [0, 12]
 2463	At terminal EOF the Rust driver ends the batch without flushing an unfinished bracketed paste.	expected [Paste("tail")], saw []
 2787	Table::build supplies one editable empty cell. The Haskell parser returns zero records before making a view.	expected [], saw [[""]]
 2816	Rust preserves the original record spelling on save, including unnecessary or missing quotes.	expected "abc,\"a\"\"b\",", saw "\"abc\",a\"b,\"\""
