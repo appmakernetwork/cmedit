@@ -30,6 +30,7 @@ mod tree;
 mod vt_keys;
 mod vt_screen;
 mod width;
+mod xfer;
 
 const INVENTORY: &str = include_str!("../../docs/parity/assertions.tsv");
 const KNOWN: &str = include_str!("known.tsv");
@@ -148,9 +149,10 @@ impl Checks {
             let case = self.results[i].as_ref();
             // This inventory comes from the Linux build. Shared memory, Unix
             // sockets, shell integration and /proc checks run on that host.
-            let linux_only = !cfg!(target_os = "linux")
-                && matches!(id,5462..=5469|6796..=6830|7677..=7699|7811..=7812|7814..=7815|7844..=7845|7865..=7882|7910..=7913|7921..=7960|9203..=9206);
-            let module = if linux_only {
+            let platform_skip = (!cfg!(unix) && matches!(id, 9129..=9131))
+                || !cfg!(target_os = "linux")
+                    && matches!(id,5462..=5469|6796..=6830|7677..=7699|7811..=7812|7814..=7815|7844..=7845|7865..=7882|7910..=7913|7921..=7960|9203..=9206);
+            let module = if platform_skip {
                 old
             } else {
                 case.map_or("-", |r| r.module)
@@ -166,7 +168,7 @@ impl Checks {
                 }
             }
             let diff = case.and_then(|r| r.difference.as_deref());
-            let exception = if linux_only { None } else { known[i] };
+            let exception = if platform_skip { None } else { known[i] };
             let issue = exception.map_or("", |(note, _)| note);
             let status = match (case, diff, exception) {
                 (None, _, None) => "pending",
@@ -241,6 +243,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    xfer::run(&mut t);
     dir_view::run(&mut t);
     crate::folder::location::original_dir_nav::run(&mut t);
     crate::folder::git::original_badges::run(&mut t);

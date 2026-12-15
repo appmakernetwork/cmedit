@@ -9729,94 +9729,94 @@ id	source	rust	assertion
 9728	test/DirSortSpec.hs	dir_sort	settings: four rows after Follow Terminal and git status, the lint rows after them
 9729	test/DirSortSpec.hs	dir_sort	settings: the rows set the keys
 9730	test/DirSortSpec.hs	dir_sort	settings: the rows read the config
-9731	test/FileXferSpec.hs	-	xfer codec: a file command in the spec's key order, base64 name, no padding
-9732	test/FileXferSpec.hs	-	xfer codec: the OSC frame is ESC ] 5113 ; ... ESC \
-9733	test/FileXferSpec.hs	-	xfer codec: commands round-trip
-9734	test/FileXferSpec.hs	-	xfer codec: the spec's example decodes (padded and not)
-9735	test/FileXferSpec.hs	-	xfer codec: unknown keys are ignored
-9736	test/FileXferSpec.hs	-	xfer codec: a safe string is filtered to its alphabet
-9737	test/FileXferSpec.hs	-	xfer codec: malformed replies are Left, never an exception
-9738	test/FileXferSpec.hs	-	xfer codec: status values
-9739	test/FileXferSpec.hs	-	xfer codec: negative integers decode
-9740	test/FileXferSpec.hs	-	xfer b64: round trip at every length mod 3
-9741	test/FileXferSpec.hs	-	xfer b64: never padded on the way out
-9742	test/FileXferSpec.hs	-	xfer b64: padding is accepted
-9743	test/FileXferSpec.hs	-	xfer b64: bad bytes and a dangling sextet are rejected
-9744	test/FileXferSpec.hs	-	xfer b64: a bad byte in each position of a full group is rejected
-9745	test/FileXferSpec.hs	-	xfer b64: a bad byte in a two-character tail is rejected
-9746	test/FileXferSpec.hs	-	xfer b64: NUL, high bytes, whitespace and newlines are rejected
-9747	test/FileXferSpec.hs	-	xfer b64: an interior = is rejected
-9748	test/FileXferSpec.hs	-	xfer b64: non-zero trailing bits are accepted and dropped
-9749	test/FileXferSpec.hs	-	xfer b64: empty input is empty
-9750	test/FileXferSpec.hs	-	xfer b64: padding alone decodes to nothing (as before, and as Python's base64)
-9751	test/FileXferSpec.hs	-	xfer b64: a multi-group round trip of every byte value
-9752	test/FileXferSpec.hs	-	xfer paths: base names of terminal paths
-9753	test/FileXferSpec.hs	-	xfer paths: names from the terminal must be one safe component
-9754	test/FileXferSpec.hs	-	xfer paths: a multi-byte name over 255 bytes is refused
-9755	test/FileXferSpec.hs	-	xfer paths: download destinations normalise
-9756	test/FileXferSpec.hs	-	xfer paths: join
-9757	test/FileXferSpec.hs	-	xfer paste: one absolute path
-9758	test/FileXferSpec.hs	-	xfer paste: quoted paths, several
-9759	test/FileXferSpec.hs	-	xfer paste: double quotes and backslash escapes
-9760	test/FileXferSpec.hs	-	xfer paste: file:// URIs, percent-encoded, one per line
-9761	test/FileXferSpec.hs	-	xfer paste: several lines are raw paths first (kitty's drop), quotes and all
-9762	test/FileXferSpec.hs	-	xfer paste: quoted paths one per line still parse
-9763	test/FileXferSpec.hs	-	xfer paste: an unquoted path with spaces is one path
-9764	test/FileXferSpec.hs	-	xfer paste: text that is not absolute paths is no drop
-9765	test/FileXferSpec.hs	-	xfer paste: more than the cap is no drop
-9766	test/FileXferSpec.hs	-	xfer paste: the upload dialog's list keeps ~ and relative paths
-9767	test/FileXferSpec.hs	-	xfer paste: an unclosed quote is an error
-9768	test/FileXferSpec.hs	-	xfer paste: percent decoding leaves a stray % alone
-9769	test/FileXferSpec.hs	-	xfer gate: kitty 0.30 and later
-9770	test/FileXferSpec.hs	-	xfer gate: older kitty, other terminals, junk
-9771	test/FileXferSpec.hs	-	xfer gate: off until the driver says so
-9772	test/FileXferSpec.hs	-	xfer zlib: compressible text, many pieces, inflates back
-9773	test/FileXferSpec.hs	-	xfer zlib: compresses text
-9774	test/FileXferSpec.hs	-	xfer zlib: noise goes stored and inflates back
-9775	test/FileXferSpec.hs	-	xfer zlib: an empty stream is valid
-9776	test/FileXferSpec.hs	-	xfer zlib: mixed content
-9777	test/FileXferSpec.hs	-	xfer parse: an OSC 5113 reply is a TrFileTransfer with its payload, the next key intact
-9778	test/FileXferSpec.hs	-	xfer parse: BEL ends it too
-9779	test/FileXferSpec.hs	-	xfer parse: replies split across reads, back to back
-9780	test/FileXferSpec.hs	-	xfer parse: another OSC starting with 5 is unaffected
-9781	test/FileXferSpec.hs	-	xfer parse: ... and the next key survives
-9782	test/FileXferSpec.hs	-	xfer parse: an oversized reply is dropped whole (never the EOF sentinel)
-9783	test/FileXferSpec.hs	-	xfer parse: an ESC that is not ST ends it and starts the next key
-9784	test/FileXferSpec.hs	-	xfer parse: a stall after a reply's ESC reads as Esc on its own (the hazard)
-9785	test/FileXferSpec.hs	-	xfer parse: while a transfer is live the ESC waits longer and the reply survives
-9786	test/FileXferSpec.hs	-	xfer parse: and only then
-9787	test/FileXferSpec.hs	-	xfer hub: no transfer rows on a terminal without the protocol
-9788	test/FileXferSpec.hs	-	xfer hub: a file tile offers Download
-9789	test/FileXferSpec.hs	-	xfer hub: a folder tile offers Download and Upload into Folder
-9790	test/FileXferSpec.hs	-	xfer hub: Download asks where, seeded with ~/Downloads/
-9791	test/FileXferSpec.hs	-	xfer hub: confirming sends the tile to the folder typed
-9792	test/FileXferSpec.hs	-	xfer hub: the folder is remembered for the session
-9793	test/FileXferSpec.hs	-	xfer hub: Upload into Folder receives into that folder
-9794	test/FileXferSpec.hs	-	xfer hub: while a transfer runs Esc cancels it
-9795	test/FileXferSpec.hs	-	xfer hub: and the menu offers Cancel Transfer
-9796	test/FileXferSpec.hs	-	xfer hub: Esc clears marks before it cancels
+9731	test/FileXferSpec.hs	xfer	xfer codec: a file command in the spec's key order, base64 name, no padding
+9732	test/FileXferSpec.hs	xfer	xfer codec: the OSC frame is ESC ] 5113 ; ... ESC \
+9733	test/FileXferSpec.hs	xfer	xfer codec: commands round-trip
+9734	test/FileXferSpec.hs	xfer	xfer codec: the spec's example decodes (padded and not)
+9735	test/FileXferSpec.hs	xfer	xfer codec: unknown keys are ignored
+9736	test/FileXferSpec.hs	xfer	xfer codec: a safe string is filtered to its alphabet
+9737	test/FileXferSpec.hs	xfer	xfer codec: malformed replies are Left, never an exception
+9738	test/FileXferSpec.hs	xfer	xfer codec: status values
+9739	test/FileXferSpec.hs	xfer	xfer codec: negative integers decode
+9740	test/FileXferSpec.hs	xfer	xfer b64: round trip at every length mod 3
+9741	test/FileXferSpec.hs	xfer	xfer b64: never padded on the way out
+9742	test/FileXferSpec.hs	xfer	xfer b64: padding is accepted
+9743	test/FileXferSpec.hs	xfer	xfer b64: bad bytes and a dangling sextet are rejected
+9744	test/FileXferSpec.hs	xfer	xfer b64: a bad byte in each position of a full group is rejected
+9745	test/FileXferSpec.hs	xfer	xfer b64: a bad byte in a two-character tail is rejected
+9746	test/FileXferSpec.hs	xfer	xfer b64: NUL, high bytes, whitespace and newlines are rejected
+9747	test/FileXferSpec.hs	xfer	xfer b64: an interior = is rejected
+9748	test/FileXferSpec.hs	xfer	xfer b64: non-zero trailing bits are accepted and dropped
+9749	test/FileXferSpec.hs	xfer	xfer b64: empty input is empty
+9750	test/FileXferSpec.hs	xfer	xfer b64: padding alone decodes to nothing (as before, and as Python's base64)
+9751	test/FileXferSpec.hs	xfer	xfer b64: a multi-group round trip of every byte value
+9752	test/FileXferSpec.hs	xfer	xfer paths: base names of terminal paths
+9753	test/FileXferSpec.hs	xfer	xfer paths: names from the terminal must be one safe component
+9754	test/FileXferSpec.hs	xfer	xfer paths: a multi-byte name over 255 bytes is refused
+9755	test/FileXferSpec.hs	xfer	xfer paths: download destinations normalise
+9756	test/FileXferSpec.hs	xfer	xfer paths: join
+9757	test/FileXferSpec.hs	xfer	xfer paste: one absolute path
+9758	test/FileXferSpec.hs	xfer	xfer paste: quoted paths, several
+9759	test/FileXferSpec.hs	xfer	xfer paste: double quotes and backslash escapes
+9760	test/FileXferSpec.hs	xfer	xfer paste: file:// URIs, percent-encoded, one per line
+9761	test/FileXferSpec.hs	xfer	xfer paste: several lines are raw paths first (kitty's drop), quotes and all
+9762	test/FileXferSpec.hs	xfer	xfer paste: quoted paths one per line still parse
+9763	test/FileXferSpec.hs	xfer	xfer paste: an unquoted path with spaces is one path
+9764	test/FileXferSpec.hs	xfer	xfer paste: text that is not absolute paths is no drop
+9765	test/FileXferSpec.hs	xfer	xfer paste: more than the cap is no drop
+9766	test/FileXferSpec.hs	xfer	xfer paste: the upload dialog's list keeps ~ and relative paths
+9767	test/FileXferSpec.hs	xfer	xfer paste: an unclosed quote is an error
+9768	test/FileXferSpec.hs	xfer	xfer paste: percent decoding leaves a stray % alone
+9769	test/FileXferSpec.hs	xfer	xfer gate: kitty 0.30 and later
+9770	test/FileXferSpec.hs	xfer	xfer gate: older kitty, other terminals, junk
+9771	test/FileXferSpec.hs	xfer	xfer gate: off until the driver says so
+9772	test/FileXferSpec.hs	xfer	xfer zlib: compressible text, many pieces, inflates back
+9773	test/FileXferSpec.hs	xfer	xfer zlib: compresses text
+9774	test/FileXferSpec.hs	xfer	xfer zlib: noise goes stored and inflates back
+9775	test/FileXferSpec.hs	xfer	xfer zlib: an empty stream is valid
+9776	test/FileXferSpec.hs	xfer	xfer zlib: mixed content
+9777	test/FileXferSpec.hs	xfer	xfer parse: an OSC 5113 reply is a TrFileTransfer with its payload, the next key intact
+9778	test/FileXferSpec.hs	xfer	xfer parse: BEL ends it too
+9779	test/FileXferSpec.hs	xfer	xfer parse: replies split across reads, back to back
+9780	test/FileXferSpec.hs	xfer	xfer parse: another OSC starting with 5 is unaffected
+9781	test/FileXferSpec.hs	xfer	xfer parse: ... and the next key survives
+9782	test/FileXferSpec.hs	xfer	xfer parse: an oversized reply is dropped whole (never the EOF sentinel)
+9783	test/FileXferSpec.hs	xfer	xfer parse: an ESC that is not ST ends it and starts the next key
+9784	test/FileXferSpec.hs	xfer	xfer parse: a stall after a reply's ESC reads as Esc on its own (the hazard)
+9785	test/FileXferSpec.hs	xfer	xfer parse: while a transfer is live the ESC waits longer and the reply survives
+9786	test/FileXferSpec.hs	xfer	xfer parse: and only then
+9787	test/FileXferSpec.hs	xfer	xfer hub: no transfer rows on a terminal without the protocol
+9788	test/FileXferSpec.hs	xfer	xfer hub: a file tile offers Download
+9789	test/FileXferSpec.hs	xfer	xfer hub: a folder tile offers Download and Upload into Folder
+9790	test/FileXferSpec.hs	xfer	xfer hub: Download asks where, seeded with ~/Downloads/
+9791	test/FileXferSpec.hs	xfer	xfer hub: confirming sends the tile to the folder typed
+9792	test/FileXferSpec.hs	xfer	xfer hub: the folder is remembered for the session
+9793	test/FileXferSpec.hs	xfer	xfer hub: Upload into Folder receives into that folder
+9794	test/FileXferSpec.hs	xfer	xfer hub: while a transfer runs Esc cancels it
+9795	test/FileXferSpec.hs	xfer	xfer hub: and the menu offers Cancel Transfer
+9796	test/FileXferSpec.hs	xfer	xfer hub: Esc clears marks before it cancels
 9797	test/FileXferSpec.hs	-	xfer hub: progress shows while busy, the end clears it
-9798	test/FileXferSpec.hs	-	xfer hub: a paste of absolute paths asks the driver about them
-9799	test/FileXferSpec.hs	-	xfer hub: not without the protocol, not for plain text
-9800	test/FileXferSpec.hs	-	xfer hub: the drop offer is a confirmation that uploads
-9801	test/FileXferSpec.hs	-	xfer hub: the drop offer counts items (a dropped path may be a folder)
-9802	test/FileXferSpec.hs	-	xfer hub: Esc on the offer uploads nothing
+9798	test/FileXferSpec.hs	xfer	xfer hub: a paste of absolute paths asks the driver about them
+9799	test/FileXferSpec.hs	xfer	xfer hub: not without the protocol, not for plain text
+9800	test/FileXferSpec.hs	xfer	xfer hub: the drop offer is a confirmation that uploads
+9801	test/FileXferSpec.hs	xfer	xfer hub: the drop offer counts items (a dropped path may be a folder)
+9802	test/FileXferSpec.hs	xfer	xfer hub: Esc on the offer uploads nothing
 9803	test/FileXferSpec.hs	-	xfer hub: clicking Esc StopTransfer cancels
 9804	test/FileXferSpec.hs	-	xfer hub: once cancelling, Esc is Esc again (and the hint is gone)
-9805	test/FileXferSpec.hs	-	xfer hub: during an upload the hint is StopAfterFile, and Esc still cancels
+9805	test/FileXferSpec.hs	xfer	xfer hub: during an upload the hint is StopAfterFile, and Esc still cancels
 9806	test/FileXferSpec.hs	-	xfer hub: the upload flag ends with the session
-9807	test/FileXferSpec.hs	-	xfer hub: Esc in a text document never cancels the transfer
+9807	test/FileXferSpec.hs	xfer	xfer hub: Esc in a text document never cancels the transfer
 9808	test/FileXferSpec.hs	-	xfer hub: quitting while a transfer runs asks first
 9809	test/FileXferSpec.hs	-	xfer hub: Quit cancels the transfer and quits
 9810	test/FileXferSpec.hs	-	xfer hub: Cancel keeps both
-9811	test/FileXferSpec.hs	-	work: with both running Esc goes to the move or copy first
-9812	test/FileXferSpec.hs	-	work: the first Esc stops the run, not the transfer
+9811	test/FileXferSpec.hs	xfer	work: with both running Esc goes to the move or copy first
+9812	test/FileXferSpec.hs	xfer	work: the first Esc stops the run, not the transfer
 9813	test/FileXferSpec.hs	-	work: then the hint names the transfer
 9814	test/FileXferSpec.hs	-	work: the second Esc stops the transfer
 9815	test/FileXferSpec.hs	-	work: a third Esc stops nothing more
-9816	test/FileXferSpec.hs	-	work: the path field takes Esc before the transfer
+9816	test/FileXferSpec.hs	xfer	work: the path field takes Esc before the transfer
 9817	test/FileXferSpec.hs	-	work: in the explorer the run stops first, then the transfer
-9818	test/FileXferSpec.hs	-	work: a path pasted into the path field is text, not a drop
+9818	test/FileXferSpec.hs	xfer	work: a path pasted into the path field is text, not a drop
 9819	test/FileXferSpec.hs	-	work: the menu starts with Cancel Move or Copy, then Cancel Transfer
 9820	test/FileXferSpec.hs	-	work: no transfer rows while one runs; the run alone keeps Download
 9821	test/FileXferSpec.hs	-	work: quitting with both running asks once, naming both
