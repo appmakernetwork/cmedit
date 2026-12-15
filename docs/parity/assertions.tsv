@@ -1362,42 +1362,42 @@ id	source	rust	assertion
 1361	test/Spec.hs	-	a long cell costs its text
 1362	test/Spec.hs	-	short shared strings fill the budget cell by cell
 1363	test/Spec.hs	-	one long shared string named by every cell is cut early
-1364	test/Spec.hs	-	a workbook exports the showing sheet as CSV
-1365	test/Spec.hs	-	the exported text is the sheet, quoted as CSV
-1366	test/Spec.hs	-	turning the sheet changes what is exported
-1367	test/Spec.hs	-	a sheet name that is not a filename is sanitised
-1368	test/Spec.hs	-	a docx exports as text
-1369	test/Spec.hs	-	the exported text is the paragraphs, not the laid-out lines
-1370	test/Spec.hs	-	a plain rtf file is saved, not exported
-1371	test/Spec.hs	-	an ordinary document is saved, not exported
-1372	test/Spec.hs	-	an image has nothing to export
-1373	test/Spec.hs	-	an image's Save As is not refused
-1374	test/Spec.hs	-	Save As on an image offers a picture name beside the original
-1375	test/Spec.hs	-	the export dialog says it is an export
-1376	test/Spec.hs	-	confirming hands the export path to the driver
-1377	test/Spec.hs	-	which exports rather than saving
-1378	test/Spec.hs	-	an export emits no save
-1379	test/Spec.hs	-	an export emits no save
-1380	test/Spec.hs	-	the open document keeps its own path
-1381	test/Spec.hs	-	and is still the workbook view
-1382	test/Spec.hs	-	Save As asks the driver about the path
-1383	test/Spec.hs	-	and saves nothing by itself
-1384	test/Spec.hs	-	a settled Save As saves
-1385	test/Spec.hs	-	a settled Save As retitles
-1386	test/Spec.hs	-	an existing target raises the overwrite prompt
-1387	test/Spec.hs	-	Enter on the prompt is Cancel
-1388	test/Spec.hs	-	cancelling keeps the document's path
-1389	test/Spec.hs	-	cancelling forgets the target
-1390	test/Spec.hs	-	Esc on the prompt writes nothing
-1391	test/Spec.hs	-	Replace saves to the asked path
-1392	test/Spec.hs	-	Replace retitles
-1393	test/Spec.hs	-	a confirmed export exports
-1394	test/Spec.hs	-	and leaves the workbook's path alone
-1395	test/Spec.hs	-	exporting over the source archive is refused
-1396	test/Spec.hs	-	and says why
-1397	test/Spec.hs	-	the workbook's File menu offers a CSV export
-1398	test/Spec.hs	-	the document's File menu offers a text export
-1399	test/Spec.hs	-	an ordinary document's File menu still says Save As
+1364	test/Spec.hs	readers	a workbook exports the showing sheet as CSV
+1365	test/Spec.hs	readers	the exported text is the sheet, quoted as CSV
+1366	test/Spec.hs	readers	turning the sheet changes what is exported
+1367	test/Spec.hs	readers	a sheet name that is not a filename is sanitised
+1368	test/Spec.hs	readers	a docx exports as text
+1369	test/Spec.hs	readers	the exported text is the paragraphs, not the laid-out lines
+1370	test/Spec.hs	readers	a plain rtf file is saved, not exported
+1371	test/Spec.hs	readers	an ordinary document is saved, not exported
+1372	test/Spec.hs	readers	an image has nothing to export
+1373	test/Spec.hs	readers	an image's Save As is not refused
+1374	test/Spec.hs	readers	Save As on an image offers a picture name beside the original
+1375	test/Spec.hs	readers	the export dialog says it is an export
+1376	test/Spec.hs	readers	confirming hands the export path to the driver
+1377	test/Spec.hs	readers	which exports rather than saving
+1378	test/Spec.hs	readers	an export emits no save
+1379	test/Spec.hs	readers	an export emits no save
+1380	test/Spec.hs	readers	the open document keeps its own path
+1381	test/Spec.hs	readers	and is still the workbook view
+1382	test/Spec.hs	readers	Save As asks the driver about the path
+1383	test/Spec.hs	readers	and saves nothing by itself
+1384	test/Spec.hs	readers	a settled Save As saves
+1385	test/Spec.hs	readers	a settled Save As retitles
+1386	test/Spec.hs	readers	an existing target raises the overwrite prompt
+1387	test/Spec.hs	readers	Enter on the prompt is Cancel
+1388	test/Spec.hs	readers	cancelling keeps the document's path
+1389	test/Spec.hs	readers	cancelling forgets the target
+1390	test/Spec.hs	readers	Esc on the prompt writes nothing
+1391	test/Spec.hs	readers	Replace saves to the asked path
+1392	test/Spec.hs	readers	Replace retitles
+1393	test/Spec.hs	readers	a confirmed export exports
+1394	test/Spec.hs	readers	and leaves the workbook's path alone
+1395	test/Spec.hs	readers	exporting over the source archive is refused
+1396	test/Spec.hs	readers	and says why
+1397	test/Spec.hs	readers	the workbook's File menu offers a CSV export
+1398	test/Spec.hs	readers	the document's File menu offers a text export
+1399	test/Spec.hs	readers	an ordinary document's File menu still says Save As
 1400	test/Spec.hs	office	odf is detected by content and manifest
 1401	test/Spec.hs	office	an archive with no manifest is not odf
 1402	test/Spec.hs	office	a text body is a document
@@ -1457,8 +1457,8 @@ id	source	rust	assertion
 1456	test/Spec.hs	conversion	an image refuses, rather than converting to nothing
 1457	test/Spec.hs	conversion	a missing file refuses rather than converting an empty buffer
 1458	test/Spec.hs	conversion	a directory refuses
-1459	test/Spec.hs	-	the document exports as unwrapped paragraphs
-1460	test/Spec.hs	-	an empty document exports as nothing
+1459	test/Spec.hs	readers	the document exports as unwrapped paragraphs
+1460	test/Spec.hs	readers	an empty document exports as nothing
 1461	test/Spec.hs	-	a .csv opens in the table view
 1462	test/Spec.hs	-	find moves the cell cursor to the matching cell
 1463	test/Spec.hs	-	and says which cell, and which match

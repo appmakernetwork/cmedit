@@ -213,6 +213,7 @@ fn containers(t: &mut Checks) {
 pub(crate) fn run(t: &mut Checks) {
     containers(t);
     selection(t);
+    exports(t);
 }
 
 const ALL: &str = "alpha beta\ngamma delta\nepsilon";
@@ -382,4 +383,221 @@ fn selection(t: &mut Checks) {
     t.ok(1208, !has(&e, 1, ctrl('x')) && !has(&e, 1, ctrl('v')));
     e.action(ctrl('a'));
     t.eq(1206, selected(&e), ALL);
+}
+
+// A single Effect::Save asks the driver to check a stamp and choose
+// between ordinary IO and Reader::export. Verify the resulting files,
+// path, target and source bytes at each transition.
+fn exports(t: &mut Checks) {
+    use crate::{
+        app::{Jobs, apply},
+        dialog::{Field, Kind as Dialog},
+        formats::{office, zip::original_archive::package},
+        original::Scratch,
+    };
+    use std::{fs, io::Cursor, path::Path};
+    let tmp = Scratch::new();
+    let source = tmp.file("book.xlsx", "untouched");
+    let proposed = tmp.0.join("book-Data.csv");
+    let workbook = || {
+        read(
+            Kind::Xlsx,
+            source.to_str().unwrap(),
+            vec![
+                Section::text("Data", "a,\"b,c\""),
+                Section::text("Q1/Q2", "z"),
+            ],
+        )
+    };
+    let mut jobs = Jobs::default();
+    let mut e = workbook();
+    let field = |e: &Editor| {
+        e.dialog
+            .as_ref()
+            .map(|d| d.value(0).to_string())
+            .unwrap_or_default()
+    };
+    let request = |e: &mut Editor| {
+        e.update(Key::CtrlShift('s'));
+        field(e)
+    };
+    let submitted = |fx: &[Effect], p: &Path| matches!(fx,[Effect::Save(path,_)] if path==p);
+    let ask = |e: &mut Editor, path: &Path| {
+        e.update(Key::CtrlShift('s'));
+        e.dialog.as_mut().unwrap().fields[0] = Field::new("Path:", path.to_str().unwrap());
+        e.update(Key::Enter)
+    };
+    let export = |e: &Editor| {
+        e.dialog
+            .as_ref()
+            .is_some_and(|d| d.title.contains("Export"))
+    };
+    t.ok(1364, Path::new(&request(&mut e)) == proposed);
+    t.eq(1365, reader(&e).export().text(), "a,\"b,c\"");
+    t.ok(1375, export(&e));
+    let effects = e.update(Key::Enter);
+    t.ok(1376, submitted(&effects, &proposed));
+    t.ok(
+        1379,
+        !proposed.exists() && fs::read(&source).unwrap() == b"untouched",
+    );
+    apply(&mut e, effects, &mut jobs);
+    t.ok(
+        1377,
+        fs::read(&proposed).is_ok_and(|b| b == b"a,\"b,c\"\n") && e.status.contains("Exported"),
+    );
+    t.ok(
+        1378,
+        fs::read(&source).unwrap() == b"untouched" && e.doc().stamp.is_none(),
+    );
+    t.ok(1380, e.doc().path.as_ref() == Some(&source));
+    t.ok(1381, reader(&e).sheet() && e.doc().table.is_some());
+    e.doc_mut().set_part(1);
+    t.ok(
+        1366,
+        Path::new(&request(&mut e)) == tmp.0.join("book-Q1_Q2.csv"),
+    );
+    t.eq(1367, reader(&e).export().text(), "z");
+    let doc = |a: &str, b: &str| {
+        let body = format!(
+            "<w:document><w:body><w:p><w:r><w:t>{a}</w:t></w:r></w:p><w:p><w:r><w:t>{b}</w:t></w:r></w:p></w:body></w:document>"
+        );
+        let mut d = Document::reader(
+            office::open(Cursor::new(package(&[("word/document.xml", &body)]))).unwrap(),
+        );
+        d.path = Some(tmp.0.join("report.docx"));
+        let mut e = editor("");
+        e.loaded(d);
+        e
+    };
+    let mut report = doc("First para", "Second para");
+    t.ok(
+        1368,
+        Path::new(&request(&mut report)) == tmp.0.join("report.txt"),
+    );
+    let effects = report.update(Key::Enter);
+    apply(&mut report, effects, &mut jobs);
+    t.eq(
+        1369,
+        fs::read_to_string(tmp.0.join("report.txt")).unwrap(),
+        "First para\n\nSecond para\n\n",
+    );
+    let mut raw = editor(r"{\rtf1 hi}");
+    raw.doc_mut().path = Some(tmp.0.join("x.rtf"));
+    raw.update(Key::Alt('t'));
+    request(&mut raw);
+    t.ok(1370, raw.doc().is_rtf_preview() && !export(&raw));
+    let mut plain = editor("hello");
+    request(&mut plain);
+    t.ok(1371, !export(&plain));
+    let mut picture = super::original_picture_ui::picture("/tmp/x.png", "PNG", 1, 1, false);
+    let name = request(&mut picture);
+    t.ok(1372, !export(&picture));
+    t.ok(
+        1373,
+        picture
+            .dialog
+            .as_ref()
+            .is_some_and(|d| d.kind == Dialog::PictureSaveAs),
+    );
+    t.eq(1374, name, "/tmp/x-copy.png");
+    let a = tmp.file("a.txt", "hi");
+    let b = tmp.0.join("b.txt");
+    let txt = || {
+        let mut e = editor("hi");
+        e.doc_mut().path = Some(a.clone());
+        e
+    };
+    let mut text = txt();
+    let fx = ask(&mut text, &a);
+    t.ok(1382, submitted(&fx, &a));
+    t.ok(
+        1383,
+        fs::read(&a).unwrap() == b"hi" && text.doc().stamp.is_none(),
+    );
+    let fx = ask(&mut text, &b);
+    let save = submitted(&fx, &b);
+    apply(&mut text, fx, &mut jobs);
+    t.ok(1384, save && fs::read(&b).is_ok_and(|s| s == b"hi\n"));
+    t.ok(1385, text.doc().path.as_ref() == Some(&b));
+    let conflict = |mut e: Editor, path: &Path| {
+        let fx = ask(&mut e, path);
+        apply(&mut e, fx, &mut Jobs::default());
+        e
+    };
+    let mut no = conflict(txt(), &b);
+    t.ok(
+        1386,
+        matches!(no.dialog.as_ref().map(|d|&d.kind),Some(Dialog::Overwrite(p,_)) if p==&b),
+    );
+    let fx = no.update(Key::Enter);
+    t.eq(1387, fx.len(), 0);
+    t.ok(1388, no.doc().path.as_ref() == Some(&a));
+    t.ok(1389, no.dialog.is_none() && fx.is_empty());
+    let mut esc = conflict(txt(), &b);
+    t.ok(
+        1390,
+        esc.update(Key::Esc).is_empty() && esc.doc().path.as_ref() == Some(&a),
+    );
+    let replace = |e: &mut Editor| {
+        e.update(Key::Nav(Nav::Left, Mods::default()));
+        e.update(Key::Enter)
+    };
+    let mut yes = conflict(txt(), &b);
+    let fx = replace(&mut yes);
+    t.ok(1391, submitted(&fx, &b));
+    apply(&mut yes, fx, &mut jobs);
+    t.ok(
+        1392,
+        yes.doc().path.as_ref() == Some(&b) && yes.dialog.is_none(),
+    );
+    let target = tmp.file("out.csv", "previous");
+    let mut exp = conflict(workbook(), &target);
+    let fx = replace(&mut exp);
+    let save = submitted(&fx, &target);
+    apply(&mut exp, fx, &mut jobs);
+    t.ok(1393, save && fs::read(&target).unwrap() == b"a,\"b,c\"\n");
+    t.ok(1394, exp.doc().path.as_ref() == Some(&source));
+    let mut same = workbook();
+    let fx = ask(&mut same, &source);
+    t.eq(1395, fx.len(), 0);
+    apply(&mut same, fx, &mut jobs);
+    t.ok(
+        1396,
+        same.status.contains("came from") && fs::read(&source).unwrap() == b"untouched",
+    );
+    for (id, e, label) in [
+        (1397, workbook(), "CSV"),
+        (1398, report, "Text"),
+        (1399, txt(), "Save"),
+    ] {
+        t.ok(
+            id,
+            e.menu_items(0)
+                .iter()
+                .any(|i| i.action == Action::Key(Key::CtrlShift('s')) && i.label.contains(label)),
+        );
+    }
+    // The Rust export buffer stores its final newline separately on disk.
+    let paragraphs = doc("First", "Second");
+    let projected = Document::new(reader(&paragraphs).export(), Default::default());
+    t.eq(
+        1459,
+        format!(
+            "{}{}",
+            projected.buffer.text(),
+            if projected.format.final_newline {
+                "\n"
+            } else {
+                ""
+            }
+        ),
+        "First\n\nSecond\n\n",
+    );
+    t.ok(
+        1460,
+        Reader::new(Kind::Rtf, vec![Section::text("", "")])
+            .export()
+            .is_empty(),
+    );
 }

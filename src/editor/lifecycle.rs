@@ -241,17 +241,24 @@ impl Editor {
     }
     pub fn conflict(&mut self, path: PathBuf, stamp: Option<Stamp>) {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let msg = if self.doc().path.as_ref() == Some(&path) {
+        let same_file = self.doc().path.as_ref() == Some(&path);
+        let msg = if same_file {
             format!("{name} changed on disk. Overwrite?")
         } else {
             format!("{name} already exists. Overwrite?")
         };
-        self.dialog = Some(Dialog::new(
+        let mut dialog = Dialog::new(
             Kind::Overwrite(path, stamp),
             "Confirm Overwrite",
             &msg,
             &["Overwrite", "Cancel"],
-        ));
+        );
+        // A second Enter after entering a new name must not replace
+        // an unrelated file. Keep ordinary stale-save confirmation distinct.
+        if !same_file {
+            dialog.focus = 1;
+        }
+        self.dialog = Some(dialog);
     }
     pub fn saved(&mut self, path: PathBuf, stamp: Stamp) -> Vec<Effect> {
         if self.doc().is_activity() {
@@ -507,6 +514,11 @@ impl Editor {
                     return vec![Effect::Open(path)];
                 }
                 let stamp = if self.doc().path.as_ref() == Some(&path) {
+                    // Canonical aliases are checked again by the IO driver.
+                    if self.doc().source_document().reader.is_some() {
+                        self.status = "Cannot export over the file this view came from".into();
+                        return vec![];
+                    }
                     self.doc().stamp
                 } else {
                     None
