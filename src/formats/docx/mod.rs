@@ -135,6 +135,23 @@ impl Book {
     pub fn line(&self, index: usize) -> usize {
         self.pages.get(index).map_or(0, |p| p.line)
     }
+    /// Top-level equation rectangles in page coordinates. These objects
+    /// paint paths and symbols outside the selectable paragraph text.
+    pub fn equations(&self, index: usize) -> impl Iterator<Item = Rect> + '_ {
+        self.pages
+            .get(index)
+            .into_iter()
+            .flat_map(|page| page.items.iter())
+            .filter_map(|item| {
+                if let lines::Op::Object(o) = &item.op
+                    && matches!(o.graphic, model::Graphic::Equation(_))
+                {
+                    Some(Rect::new(0., 0., o.w, o.h).map(item.m))
+                } else {
+                    None
+                }
+            })
+    }
     pub fn page_for(&self, line: usize) -> usize {
         let i = self.pages.partition_point(|p| p.line < line);
         if self.pages.get(i).is_some_and(|p| p.line == line) {

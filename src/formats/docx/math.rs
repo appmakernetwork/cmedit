@@ -1,13 +1,18 @@
 //! Office Math composition in local baseline coordinates. Keep fractions,
 //! radicals, scripts, delimiters and arrays as boxes until placement.
 use super::{
-    lines::{Item, Op},
+    lines::{Item, Op, grid, pt, quant},
     model::*,
     node::Element as E,
     style::Sheet,
     *,
 };
 use crate::vector::{Matrix, Node, Path, Pixel, Point, Rect};
+mod draw;
+mod row;
+mod scripts;
+use row::{Class, Style, pack, portion};
+use scripts::Scripts;
 
 #[derive(Default)]
 struct MathBox {
@@ -15,6 +20,10 @@ struct MathBox {
     above: f32,
     below: f32,
     body: Vec<Item>,
+    first: Class,
+    last: Class,
+    single: bool,
+    italic_end: bool,
 }
 impl MathBox {
     fn add(&mut self, other: Self, x: f32, y: f32) {
@@ -22,7 +31,10 @@ impl MathBox {
         self.above = self.above.max(other.above - y);
         self.below = self.below.max(other.below + y);
         let shift = Matrix::translate(x, y);
-        self.body.extend(other.body.iter().map(|it| it.at(shift)))
+        self.body.extend(other.body.into_iter().map(|mut it| {
+            it.m = shift * it.m;
+            it
+        }))
     }
     fn append(&mut self, other: Self) {
         self.add(other, self.width, 0.)
@@ -50,10 +62,11 @@ struct Composer<'a, 'b> {
     sheet: &'a mut Sheet<'b>,
     left: usize,
     base: Format,
-    display: bool,
+    axis_ratio: f32,
+    x_height_ratio: f32,
 }
 fn prop<'a>(e: &'a E<'a>, pr: &str, key: &str, default: &str) -> String {
-    let text = e.child(pr).map(|n| n.get(key));
+    let text = e.child(pr).and_then(|n| n.child(key)).map(E::val);
     text.as_deref()
         .unwrap_or(default)
         .chars()
@@ -91,7 +104,11 @@ impl Composer<'_, '_> {
         }
         let mut fmt = self.base.clone();
         if let Some(pr) = n.and_then(|c| c.child("rPr")) {
-            self.sheet.theme.character(&mut fmt, pr);
+            if pr.flag("nor") == Some(true) {
+                self.sheet.theme.character(&mut fmt, pr);
+            } else if let Some(color) = pr.child("color") {
+                fmt.color = self.sheet.theme.color(color, "val").unwrap_or(fmt.color)
+            }
             if let Some(style) = pr.child("sty") {
                 fmt.style.italic = matches!(style.val().as_ref(), "i" | "bi");
                 fmt.style.bold = matches!(style.val().as_ref(), "b" | "bi")
@@ -127,54 +144,83 @@ impl Composer<'_, '_> {
             .filter_map(|ch| font.face.vertical_bounds(font.face.glyph(ch)?))
             .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)));
         let (top, bottom) = ink.unwrap_or((-font.face.metrics.ascent, -font.face.metrics.descent));
-        let above = (-top * em).max(0.);
-        let below = (bottom * em).max(0.);
+        let above = quant((-top * em).max(0.));
+        let below = quant((bottom * em).max(0.));
         MathBox {
             width,
             above,
             below,
             body: vec![Item::new(0., 0., Op::Text(font, glyphs.into(), false))],
+            single: text.chars().count() == 1,
+            italic_end: italic
+                || auto
+                    && s.chars()
+                        .next_back()
+                        .is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, 'α'..='ω')),
+            ..MathBox::default()
         }
     }
-    fn run(&mut self, e: &E<'_>, em: f32, depth: usize) -> MathBox {
+    fn run(&mut self, e: &E<'_>, style: Style, depth: usize) -> MathBox {
         if self.left == 0 || depth > 32 {
             return MathBox::default();
         }
         self.left -= 1;
-        let t = (0.055 * em).max(0.35);
+        let em = style.em(self.base.size);
+        let t = quant((0.055 * em).max(0.35));
         let color = self.base.color;
-        let script = (em * 1.4).round().max(8.) * 0.5;
-        let axis = em * 0.26;
-        let child = |cx: &mut Self, name: &str, size: f32| {
+        let script = style.scripts();
+        let axis = quant(em * self.axis_ratio);
+        let x_height = quant(em * self.x_height_ratio);
+        let child = |cx: &mut Self, name: &str, size: Style| {
             e.child(name)
                 .map_or_else(MathBox::default, |c| cx.run(c, size, depth + 1))
         };
         let mut out = MathBox::default();
         match e.name {
             "r" => {
-                for c in e.all("t") {
-                    out.append(self.text(&c.text, em, Some(e)))
-                }
+                let mut atoms = Vec::new();
+                self.atoms(e, em, &mut atoms);
+                return pack(atoms, style, em);
             }
             "t" => return self.text(&e.text, em, None),
             "f" => {
                 let kind = prop(e, "fPr", "type", "bar");
-                let display = self.display && depth <= 2;
-                let size = if display || kind == "lin" { em } else { script };
+                let display = style.display();
+                let size = if kind == "lin" {
+                    style
+                } else {
+                    style.smaller()
+                };
                 let top = child(self, "num", size);
-                let bottom = child(self, "den", size);
-                if kind == "lin" || kind == "skw" {
+                let bottom = child(self, "den", if kind == "lin" { size } else { size.cramp() });
+                if kind == "lin" {
                     out.append(top);
                     out.append(self.text("/", em, None));
                     out.append(bottom)
+                } else if kind == "skw" {
+                    let slash = portion(em, 35, 100);
+                    let x = top.width;
+                    out.add(top, 0., -portion(em, 1, 4));
+                    out.add(bottom, x + slash, portion(em, 1, 5));
+                    let path = Path::polygon(
+                        &[
+                            Point::new(x + 0.1 * slash, 0.9 * out.below),
+                            Point::new(x + 0.9 * slash, -0.9 * out.above),
+                        ],
+                        false,
+                    );
+                    out.path(Node::stroke(path, color, t));
+                    out = out.atom(Class::Inner);
                 } else {
                     let bar = kind != "noBar";
-                    let width =
-                        top.width.max(bottom.width) + em * if bar { 0.2 + 1. / 6. } else { 0.2 };
-                    let x = (width - top.width) * 0.5;
-                    let mut up = if display { 0.677 } else { 0.394 } * em;
-                    let mut down = if display { 0.686 } else { 0.345 } * em;
-                    let clearance = if display { 3.5 * t } else { 2.0 * t };
+                    let pad = portion(em, 1, 10);
+                    let overhang = if bar { portion(em, 1, 12) } else { 0. };
+                    let width = top.width.max(bottom.width) + 2. * (pad + overhang);
+                    let x = portion(width - top.width, 1, 2);
+                    let mut up = quant(if display { 0.677 } else { 0.394 } * em);
+                    let mut down = quant(if display { 0.686 } else { 0.345 } * em);
+                    let clearance =
+                        (if display { 3. * t } else { portion(t, 3, 2) }) - portion(-t, 1, 2);
                     if bar {
                         up = (top.below + axis + clearance).max(up);
                         down = (bottom.above - axis + clearance).max(down);
@@ -189,95 +235,38 @@ impl Composer<'_, '_> {
                         down += missing;
                     }
                     out.add(top, x, -up);
-                    let x = (width - bottom.width) * 0.5;
+                    let x = portion(width - bottom.width, 1, 2);
                     out.add(bottom, x, down);
                     if kind != "noBar" {
-                        out.line(
-                            Rect::new(em * 0.1, -axis - t / 2., width - em * 0.2, t),
-                            color,
-                        )
+                        out.line(Rect::new(pad, -axis - t / 2., width - 2. * pad, t), color)
                     }
-                    out.width = width
+                    out.width = width;
+                    out = out.atom(Class::Inner);
                 }
             }
             "rad" => {
-                let body = child(self, "e", em);
-                let index = child(self, "deg", script * 0.8);
-                let dx = (index.width - 0.3 * em).max(0.);
-                let top = -body.above.max(0.45 * em) - 4. * t;
-                let bottom = (body.below + t).max(2. * t);
-                let height = bottom - top;
-                let lead = dx + (0.48 * em + height / 9.).clamp(0.55 * em, 0.95 * em) + em / 16.;
-                let path = Path::polygon(
-                    &[
-                        Point::new(dx, top + height * 0.54),
-                        Point::new(dx + em * 0.16, top + height * 0.44),
-                        Point::new(dx + em * 0.35, bottom),
-                        Point::new(lead, top),
-                        Point::new(lead + body.width + em * 0.1, top),
-                    ],
-                    false,
-                );
-                let sign = Object {
-                    w: lead,
-                    h: height,
-                    descent: bottom,
-                    float: None,
-                    rotate: 0.,
-                    boxes: vec![],
-                    labels: vec![],
-                    graphic: Graphic::Shape(vec![Node::stroke(path, color, t)]),
+                let body = child(self, "e", style.cramp());
+                let index = if e.child("radPr").and_then(|p| p.flag("degHide")) == Some(true) {
+                    MathBox::default()
+                } else {
+                    child(self, "deg", script.scripts())
                 };
-                out.body.push(Item::new(0., 0., Op::Object(Arc::new(sign))));
-                out.above = -top;
-                out.below = bottom;
-                let degree_y = bottom - height * 0.55 - index.below;
-                out.add(index, 0., degree_y);
-                out.add(body, lead, 0.);
-                out.width += 0.1 * em
+                return MathBox::radical(body, index, style, em, x_height, t, color);
             }
             "sSup" | "sSub" | "sSubSup" | "sPre" => {
-                let base = child(self, "e", em);
-                let sub = child(self, "sub", script);
+                let base = child(self, "e", style);
+                let sub = child(self, "sub", script.cramp());
                 let sup = child(self, "sup", script);
-                let mut up = (base.above - 0.386 * em)
-                    .max(
-                        if self.display && depth <= 2 {
-                            0.413
-                        } else {
-                            0.363
-                        } * em,
-                    )
-                    .max(sup.below + 0.1125 * em);
-                let mut down = (base.below + 0.05 * em)
-                    .max(if sup.body.is_empty() { 0.15 } else { 0.247 } * em)
-                    .max(sub.above - 0.36 * em);
-                if sup.body.is_empty() {
-                    up = 0.;
+                return Scripts {
+                    style,
+                    em,
+                    x_height,
+                    rule: t,
                 }
-                if sub.body.is_empty() {
-                    down = 0.;
-                }
-                if up > 0. && down > 0. {
-                    let missing = (4. * t + sup.below + sub.above - up - down).max(0.);
-                    let raise = (0.36 * em - up + sup.below).clamp(0., missing);
-                    up += raise;
-                    down += missing - raise;
-                }
-                let pre = e.name == "sPre";
-                let x = if pre { 0. } else { base.width + em * 0.03 };
-                let dx = if pre {
-                    sup.width.max(sub.width) + 0.08 * em
-                } else {
-                    0.
-                };
-                out.add(base, dx, 0.);
-                out.add(sub, x, down);
-                out.add(sup, x, -up);
-                out.width += 0.05 * em
+                .attach(base, sub, sup, e.name == "sPre");
             }
             "limLow" | "limUpp" => {
-                let base = child(self, "e", em);
+                let base = child(self, "e", style);
                 let limit = child(self, "lim", script);
                 let w = base.width.max(limit.width);
                 let y = if e.name == "limLow" {
@@ -291,76 +280,86 @@ impl Composer<'_, '_> {
                 out.add(limit, x, y);
             }
             "nary" => {
-                let symbol = prop(e, "naryPr", "chr", "∫");
-                let integral = symbol.starts_with(['∫', '∬', '∭', '∮', '∯', '∰']);
-                let scale = match (self.display, integral) {
+                let pr = e.child("naryPr");
+                let flag = |k| pr.and_then(|p| p.flag(k)) == Some(true);
+                let ch = pr.and_then(|p| p.get("chr").chars().next()).unwrap_or('∫');
+                let integral = "∫∬∭∮∯∰".contains(ch);
+                let body = child(self, "e", style);
+                let mut scale = match (style.display(), integral) {
                     (true, true) => 1.85,
                     (true, false) => 1.55,
                     (false, true) => 1.25,
+                    _ if style.script_size() => 1.,
                     _ => 1.15,
                 };
-                let base = self.text(&symbol, (em * scale * 2.).round() / 2., None);
-                let delta = (base.above - base.below) * 0.5 - axis;
-                let base = base.shift(delta);
-                let gap = (em * 0.12).max(t * 2.5);
-                let hi = child(self, "sup", script);
-                let lo = child(self, "sub", script);
-                let limits = prop(e, "naryPr", "limLoc", "undOvr") == "undOvr";
-                let width = if limits {
-                    base.width.max(hi.width).max(lo.width)
+                if flag("grow") && body.height() > em {
+                    scale = f32::max(scale, body.height() / em).min(3.);
+                }
+                let size = (2. * em * scale).round_ties_even().clamp(2., 3276.) / 2.;
+                let raw = self.text(ch.encode_utf8(&mut [0; 4]), size, None);
+                let delta = portion(raw.above - raw.below, 1, 2) - axis;
+                let op = raw.shift(delta);
+                let sub = if flag("subHide") {
+                    MathBox::default()
                 } else {
-                    base.width
+                    child(self, "sub", script.cramp())
                 };
-                let top = if limits {
-                    -base.above - gap - hi.below
+                let sup = if flag("supHide") {
+                    MathBox::default()
                 } else {
-                    -base.above * 0.75
+                    child(self, "sup", script)
                 };
-                let bottom = if limits {
-                    base.below + gap + lo.above
-                } else {
-                    base.below
+                let stacked = match prop(e, "naryPr", "limLoc", "").as_str() {
+                    "undOvr" => true,
+                    "subSup" => false,
+                    _ => !integral,
                 };
-                let shift = |w| if limits { (width - w) * 0.5 } else { width };
-                let x = shift(hi.width);
-                let y = shift(lo.width);
-                let z = (width - base.width) * 0.5;
-                out.add(base, z, 0.);
-                out.add(hi, x, top);
-                out.add(lo, y, bottom);
-                out.width += em * 0.12;
-                out.append(child(self, "e", em))
+                let op = Scripts {
+                    style,
+                    em,
+                    x_height,
+                    rule: t,
+                }
+                .limits(op, sub, sup, stacked, integral);
+                if body.width == 0. {
+                    return op;
+                }
+                return pack(vec![op, body], style, em);
             }
             "d" => {
                 let left = prop(e, "dPr", "begChr", "(");
                 let right = prop(e, "dPr", "endChr", ")");
                 let sep = prop(e, "dPr", "sepChr", "|");
-                let mut inner = MathBox::default();
-                for (i, part) in e.all("e").take(64).enumerate() {
-                    if i > 0 {
-                        inner.append(self.text(&sep, em, None))
-                    }
-                    inner.append(self.run(part, em, depth + 1))
-                }
-                let half = if e.child("dPr").and_then(|p| p.flag("grow")) == Some(false) {
-                    0.55 * em
+                let parts = e
+                    .all("e")
+                    .take(64)
+                    .map(|part| self.run(part, style, depth + 1))
+                    .collect::<Vec<_>>();
+                let above = parts.iter().map(|b| b.above).fold(0., f32::max);
+                let below = parts.iter().map(|b| b.below).fold(0., f32::max);
+                let margin = portion(em, 6, 100);
+                let grow = e.child("dPr").and_then(|p| p.flag("grow")) != Some(false);
+                let (top, bottom) = if grow && prop(e, "dPr", "shp", "centered") == "match" {
+                    (
+                        (axis + em / 2.).max(above + margin),
+                        (em / 2. - axis).max(below + margin),
+                    )
                 } else {
-                    ((inner.above - axis).max(inner.below + axis) + em * 0.06).max(0.55 * em)
-                };
-                let mut delimiter = |s: &str| {
-                    let mut part = self.text(s, em, None);
-                    let factor = (2. * half / part.height().max(1.)).clamp(0.5, 32.);
-                    for item in &mut part.body {
-                        item.m = Matrix::scale(1., factor) * item.m;
+                    let mut half = portion(em, 55, 100);
+                    if grow {
+                        half = half.max((above - axis).max(below + axis) + margin);
                     }
-                    part.above *= factor;
-                    part.below *= factor;
-                    let delta = (part.above - part.below) * 0.5 - axis;
-                    part.shift(delta)
+                    (axis + half, (half - axis).max(0.))
                 };
-                out.append(delimiter(&left));
-                out.append(inner);
-                out.append(delimiter(&right))
+                out.append(self.delimiter(&left, em, top, bottom, grow));
+                for (i, part) in parts.into_iter().enumerate() {
+                    if i > 0 {
+                        out.append(self.delimiter(&sep, em, top, bottom, grow));
+                    }
+                    out.append(part);
+                }
+                out.append(self.delimiter(&right, em, top, bottom, grow));
+                out = out.atom(Class::Inner);
             }
             "m" | "eqArr" => {
                 let mut matrix = vec![];
@@ -373,12 +372,12 @@ impl Composer<'_, '_> {
                 {
                     let mut cells = vec![];
                     if row.name == "e" {
-                        let item = self.run(row, em, depth + 1);
+                        let item = self.run(row, style, depth + 1);
                         widths[0] = widths[0].max(item.width);
                         cells.push(item)
                     } else {
                         for (i, n) in row.all("e").take(32).enumerate() {
-                            let cell = self.run(n, em, depth + 1);
+                            let cell = self.run(n, style.cell(), depth + 1);
                             widths[i] = widths[i].max(cell.width);
                             cells.push(cell)
                         }
@@ -403,7 +402,7 @@ impl Composer<'_, '_> {
                 out = out.shift(offset);
             }
             "bar" | "acc" | "groupChr" | "borderBox" => {
-                let b = child(self, "e", em);
+                let b = child(self, "e", style);
                 let width = b.width;
                 let upper = prop(e, "barPr", "pos", "top") != "bot";
                 let y = if upper {
@@ -439,35 +438,77 @@ impl Composer<'_, '_> {
                 if e.child("phantPr")
                     .is_some_and(|c| c.flag("show") == Some(false)) =>
             {
-                out = child(self, "e", em);
+                out = child(self, "e", style);
                 out.body.clear()
             }
             _ => {
+                let mut atoms = Vec::new();
                 for c in &e.children {
-                    if c.name.ends_with("Pr") || self.left == 0 {
+                    if self.left == 0 {
+                        break;
+                    }
+                    if c.name.ends_with("Pr") {
                         continue;
                     }
-                    out.append(self.run(c, em, depth + 1))
+                    if c.name == "r" {
+                        self.left -= 1;
+                        self.atoms(c, em, &mut atoms);
+                    } else {
+                        atoms.push(self.run(c, style, depth + 1))
+                    }
                 }
+                return pack(atoms, style, em);
             }
         }
         out
     }
 }
 pub fn equation(e: &E<'_>, sheet: &mut Sheet<'_>, font: &Font, obj: &mut Object) {
-    let mut base = font.fmt.clone();
-    base.family = sheet.math_family.clone();
+    let display = e.name == "oMathPara";
+    let family = e
+        .child("mathPr")
+        .map(|p| p.get("mathFont"))
+        .filter(|v| !v.is_empty() && v.len() <= 512)
+        .map_or_else(|| sheet.math_family.clone(), |v| style::key(&v));
+    let base = Format {
+        family,
+        size: font.fmt.size,
+        color: font.fmt.color,
+        ..Format::default()
+    };
+    let face = sheet.font(base.clone());
+    let bounds = |ch| face.face.vertical_bounds(face.face.glyph(ch)?);
+    let axis_ratio = ['−', '-']
+        .into_iter()
+        .find_map(|c| {
+            let (a, b) = bounds(c)?;
+            let v = -(a + b) * 0.5;
+            (0.10..=0.55).contains(&v).then_some(v)
+        })
+        .unwrap_or(0.25);
+    let x_height_ratio = bounds('x')
+        .map(|(a, _)| -a)
+        .filter(|v| (0.25..=0.70).contains(v))
+        .unwrap_or(0.45);
     let mut cx = Composer {
         sheet,
         left: 16384,
-        display: e.name == "oMathPara",
+        axis_ratio,
+        x_height_ratio,
         base,
     };
-    let eq = cx.run(e, font.size(), 0);
+    let eq = cx.run(e, Style::new(display), 0);
     obj.w = eq.width.clamp(1., 32000.);
     obj.h = eq.height().clamp(1., 32000.);
     obj.descent = eq.below.min(obj.h);
     let transform = Matrix::translate(0., eq.above);
     obj.boxes = eq.body.iter().map(|it| it.at(transform)).collect();
-    obj.graphic = Graphic::Shape(vec![])
+    obj.graphic =
+        Graphic::Equation(
+            display.then(|| match prop(e, "oMathParaPr", "jc", "center").as_str() {
+                "left" => Align::Left,
+                "right" => Align::Right,
+                _ => Align::Center,
+            }),
+        )
 }

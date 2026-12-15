@@ -234,8 +234,10 @@ impl Face {
         if u(b, 0)? == 0 {
             return None;
         }
+        // TrueType uses a y-up baseline. Both extrema change sign in
+        // page space, including a positive yMin on raised operators.
         let top = -(u(b, 8)? as i16 as f32) / self.units;
-        let bottom = u(b, 4)? as i16 as f32 / self.units;
+        let bottom = -(u(b, 4)? as i16 as f32) / self.units;
         (top <= bottom).then_some((top, bottom))
     }
     /// Font-unit bounds used by the independent glyph checker. Composites

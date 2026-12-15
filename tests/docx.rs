@@ -374,6 +374,49 @@ fn drawing_geometry_and_math_share_the_page_with_text() {
 }
 
 #[test]
+fn equations_have_their_own_alignment_and_preserve_inline_text_flow() {
+    let run = "<m:r><m:t>x=y</m:t></m:r>";
+    let display = |align| {
+        format!(
+            r#"<w:p><m:oMathPara>
+        <m:oMathParaPr><m:jc m:val="{align}"/></m:oMathParaPr>
+        <m:oMath>{run}</m:oMath></m:oMathPara></w:p>"#
+        )
+    };
+    let file = docx(&format!(
+        r#"{}{}{}
+        <w:p><w:r><w:t>L</w:t></w:r><m:oMath>{run}</m:oMath><w:r><w:t>R</w:t></w:r></w:p>"#,
+        display("left"),
+        display("centerGroup"),
+        display("right")
+    ));
+    let book = open(&file);
+    let eq = book.equations(0).collect::<Vec<_>>();
+    assert_eq!(eq.len(), 4);
+    assert_eq!(eq[0].x, 72.);
+    assert!((eq[1].x + eq[1].w / 2. - 306.).abs() < 0.001);
+    assert!((eq[2].right() - 540.).abs() < 0.001);
+    let s = page(&book, 0);
+    assert_eq!(s.glyphs.len(), 2);
+    assert!((s.glyphs[0].bounds.right() - eq[3].x).abs() < 0.001);
+    assert!((s.glyphs[1].bounds.x - eq[3].right()).abs() < 0.001);
+}
+
+#[test]
+fn math_relations_are_spaced_and_an_initial_minus_is_unary() {
+    let eq = |s: &str| {
+        let data = docx(&format!(
+            "<w:p><m:oMath><m:r><m:t>{s}</m:t></m:r></m:oMath></w:p>"
+        ));
+        open(&data).equations(0).next().unwrap().w
+    };
+    let gap = |c| eq(&format!("a{c}b")) - eq("a") - eq(c) - eq("b");
+    assert!(gap("=") > gap("+") && gap("+") > 0.);
+    assert!((eq("-a") - eq("-") - eq("a")).abs() < 0.01);
+    assert_eq!(eq("x = y + z"), eq("x=y+z"));
+}
+
+#[test]
 fn chart_uses_cached_points_and_ignores_declared_point_count() {
     let data = zip(&[
         (

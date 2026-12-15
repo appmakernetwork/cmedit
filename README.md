@@ -241,6 +241,8 @@ Word list items keep their indentation when the number is hidden.
 Linked lists continue numbering across paragraphs and honour explicit restarts.
 The page view supports right, centred and decimal tab stops. Tab leaders
 are visible on the page and omitted when you copy a selection.
+Inline equations follow the text baseline. Display equations use their
+own alignment, with space for roots, fractions, scripts and large operators.
 
 In page view, `w` alternates between one page and a continuous column fit
 to width. Use `+` and `-` to zoom or drag a rectangle around a detail.

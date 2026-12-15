@@ -207,6 +207,8 @@ pub enum Graphic {
         svg: bool,
     },
     Shape(Vec<Node>),
+    /// Inline math has no paragraph alignment of its own.
+    Equation(Option<Align>),
     Placeholder,
 }
 #[derive(Clone)]

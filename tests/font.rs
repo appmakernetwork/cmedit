@@ -10,6 +10,25 @@ fn face(b: &[u8]) -> Face {
     Face::parse(b.into(), 0).unwrap()
 }
 const TTF: &[u8] = include_bytes!("data/font/simple.ttf");
+
+#[test]
+fn ink_bounds_convert_both_sides_of_the_baseline_to_page_coordinates() {
+    // The square is the first outline in the synthetic font. Move its
+    // lower edge above and below the baseline, like a minus and a descender.
+    let record = TTF[12..]
+        .as_chunks::<16>()
+        .0
+        .iter()
+        .find(|r| &r[..4] == b"glyf")
+        .unwrap();
+    let start = u32::from_be_bytes(record[8..12].try_into().unwrap()) as usize;
+    for (y_min, expected) in [(-250_i16, 0.25), (0, 0.), (120, -0.12)] {
+        let mut bytes = TTF.to_vec();
+        bytes[start + 4..start + 6].copy_from_slice(&y_min.to_be_bytes());
+        assert_eq!(face(&bytes).vertical_bounds(1), Some((-0.7, expected)));
+    }
+}
+
 #[test]
 fn true_type_tables_names_and_metrics() {
     let f = face(TTF);

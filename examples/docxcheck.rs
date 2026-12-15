@@ -33,6 +33,18 @@ fn run(path: &Path, output: &Path) -> Result<(), Box<dyn std::error::Error>> {
             page.height,
             book.line(i)
         )?;
+        for (j, r) in book.equations(i).enumerate() {
+            writeln!(
+                words,
+                "@eq\t{}\t{}\t{:.3}\t{:.3}\t{:.3}\t{:.3}",
+                i + 1,
+                j + 1,
+                r.x,
+                r.y,
+                r.right(),
+                r.bottom()
+            )?;
+        }
         glyphs += page.glyphs.len();
         let mut word = String::new();
         let mut bounds = Rect::default();

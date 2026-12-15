@@ -25,6 +25,10 @@ tests also compare layout data.
   Rust matched **27,873 of 28,093** Haskell word boxes (99.22%). It emitted
   28,115 boxes. Ligatures and the placement of text around
   tables, drawings and notes warrant further checks.
+- The [DOCX comparison](../../tools/docx_parity.py) checks four equation
+  rectangles against Haskell with a tolerance of 0.01 point per edge.
+  Equation symbols are outside the selectable prose on these pages.
+  A misplaced equation can pass a page-wide pixel comparison on its own.
 - All 69 decoded PDF image planes were within two channel levels of Haskell.
   A separate Poppler comparison passed 64 of 66. The outstanding inputs were
   the calibrated grayscale sample (`g_cal.pdf`, image 2) and the 16-bit RGB

@@ -1,6 +1,6 @@
 //! Measure text as it arrives. A tab starts a segment whose left edge
 //! can depend on the width of the following text, up to the line break.
-use super::{Align, Area, Atom, Break, ParagraphStyle, PositionTab, Twip64, Unit, grid};
+use super::{Align, Area, Atom, Break, Graphic, ParagraphStyle, PositionTab, Twip64, Unit, grid};
 
 #[derive(Default)]
 struct Segment {
@@ -149,7 +149,14 @@ impl<'a> LineWidth<'a> {
         let mut from = 0;
         let mut gaps = Vec::new();
         let mut leader = None;
+        let mut display = None;
         for (i, &a) in row.iter().enumerate() {
+            if display.is_none()
+                && let Unit::Object(o) = a.kind
+                && let Graphic::Equation(justification) = o.graphic
+            {
+                display = justification;
+            }
             if let Unit::Tab(pos) = a.kind {
                 if from > 0 {
                     gaps.push((seg.start() - seg.base, leader));
@@ -165,22 +172,23 @@ impl<'a> LineWidth<'a> {
             }
         }
         let slack = self.right - used;
-        let shift = match self.p.align {
+        let align = display.unwrap_or(self.p.align);
+        let shift = match align {
             Align::Center => slack.max(0) / 2,
             Align::Right => slack.max(0),
             _ => 0,
         };
-        let justify = match self.p.align {
+        let justify = match align {
             Align::Distribute => true,
             Align::Justify => !last && !(manual && self.area.rules.keep_manual_breaks),
             _ => false,
         };
-        let extra = if (slack < 0 && self.shrink) || (slack > 0 && justify) {
+        let extra = if (slack < 0 && self.shrink && display.is_none()) || (slack > 0 && justify) {
             slack
         } else {
             0
         };
-        let spacing = Spacing::new(row, from, len, extra, self.p.align);
+        let spacing = Spacing::new(row, from, len, extra, align);
         if from > 0 {
             seg.width += spacing.total;
             gaps.push((seg.start() - seg.base, leader));

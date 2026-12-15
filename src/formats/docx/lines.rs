@@ -81,13 +81,13 @@ impl Line {
 /// Keep cumulative widths and division remainders on that grid. Rounding
 /// halves to even here matters for common 2048-unit TrueType faces.
 type Twip64 = i64;
-fn grid(x: f32) -> Twip64 {
+pub(super) fn grid(x: f32) -> Twip64 {
     (x * 1280.).round_ties_even() as Twip64
 }
-fn pt(x: Twip64) -> f32 {
+pub(super) fn pt(x: Twip64) -> f32 {
     x as f32 / 1280.
 }
-fn quant(x: f32) -> f32 {
+pub(super) fn quant(x: f32) -> f32 {
     pt(grid(x))
 }
 

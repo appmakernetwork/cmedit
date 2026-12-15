@@ -37,6 +37,9 @@ def create():
 
 
 def draw(files):
+    # A bounded refusal in the reader must not reuse a previous run's trace.
+    for doc in files:
+        (root / "rs" / (doc.stem + ".tsv")).unlink(missing_ok=True)
     sp.run([ours, root / "rs", *files], check=True, env=dict(os.environ, DOCX_PNG="1"))
 
 
@@ -46,12 +49,28 @@ def score(stem, images=True):
     pages = json.loads(ref.with_suffix(".json").read_text())["pages"]
     words = Counter()
     sizes = []
+    equations = {}
     for s in dst.with_suffix(".tsv").read_text().splitlines():
         cells = s.split("\t")
         if cells[0] == "@":
             sizes.append(tuple(map(float, cells[2:4])))
+        elif cells[0] == "@eq":
+            equations[(int(cells[1]), int(cells[2]))] = tuple(map(float, cells[3:]))
         elif len(cells) == 6:
             words[(int(cells[0]), cells[5], *[round(float(x), 1) for x in cells[1:5]])] += 1
+    if stem == "t25_math_omml":
+        # The reference excludes equation symbols from its prose dump but
+        # reports each equation rectangle. Other fixtures may also exclude
+        # charts, so this assertion is specific to the equation fixture.
+        expected = {(i, j): box for i, page in enumerate(pages, 1)
+                    for j, box in enumerate(page["exclude"], 1)}
+        if set(expected) != set(equations) or len(expected) != 4:
+            raise SystemExit(f"{stem} expected four equations, got {equations}")
+        for key, box in expected.items():
+            actual = equations[key]
+            if len(actual) != 4 or not all(abs(a-b) <= .01 for a, b in zip(actual, box)):
+                raise SystemExit(f"{stem} equation {key} expected {box}, got {actual}")
+        print("Equation placement matched all four reference rectangles within 0.01 pt")
     want = Counter((i, w["text"], *[round(w[x], 1) for x in ("x0", "x1", "top", "bot")])
                    for i, page in enumerate(pages, 1) for line in page["lines"] for w in line["words"])
     overlap = (want & words).total()

@@ -209,6 +209,7 @@ impl Painter<'_> {
         let m = m * Matrix::rotate(o.rotate).around(Point::new(o.w / 2., o.h / 2.));
         let mut missing = false;
         match &o.graphic {
+            Graphic::Equation(_) => (), // Composed runs and paths live in boxes.
             Graphic::Shape(nodes) => {
                 self.steps = self.steps.saturating_sub(nodes.len());
                 self.nodes.push(Node::group(nodes.clone()).at(m))

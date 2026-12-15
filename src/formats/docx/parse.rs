@@ -616,6 +616,7 @@ impl Parser<'_> {
                     512 + obj.labels.len() * 128
                         + match &obj.graphic {
                             Graphic::Shape(items) => items.len() * 256,
+                            Graphic::Equation(_) => obj.boxes.iter().map(lines::Item::cost).sum(),
                             _ => 0,
                         },
                 )?;
