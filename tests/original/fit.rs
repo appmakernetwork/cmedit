@@ -50,3 +50,7 @@ pub(crate) fn frame_count(d: &crate::document::Document) -> usize {
     };
     d.animation.as_ref().map_or(1, |a| a.frames(img).len())
 }
+
+pub(crate) fn initial(p: &Photo) -> usize {
+    p.first
+}

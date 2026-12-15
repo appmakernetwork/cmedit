@@ -202,6 +202,7 @@ pub(super) fn run(t: &mut Checks) {
     resize(t);
     context(t);
     hints(t);
+    review::run(t);
 }
 
 use crate::app::original_picture_output::{cancel_raster, stale_raster};
@@ -746,3 +747,6 @@ fn hints(t: &mut Checks) {
             && states[..4].iter().all(|e| wheel(e)),
     );
 }
+
+#[path = "image_review.rs"]
+mod review;

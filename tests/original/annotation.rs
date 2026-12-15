@@ -262,3 +262,35 @@ fn budgets(t: &mut Checks) {
             && e.status.contains("MiB"),
     );
 }
+
+pub(crate) fn seed_turn(p: &mut Picture) {
+    p.record("Rotate Right 90°", super::Change::Turn(super::Turn::Left));
+}
+pub(crate) fn seed_patch(p: &mut Picture, source: &crate::formats::image::Image) {
+    let data = source
+        .pixels
+        .chunks_exact(source.width)
+        .take(4)
+        .flat_map(|r| r[..4].iter().copied())
+        .collect();
+    p.record(
+        "Heal",
+        super::Change::Pixels(super::retouch::Edits::Rectangle(super::Patch {
+            x: 0,
+            y: 0,
+            width: 4,
+            data,
+        })),
+    );
+}
+pub(crate) fn trim_history(p: &mut Picture) -> usize {
+    for _ in 0..2501 {
+        p.record("Draw", super::Change::Draw);
+    }
+    let n = p.depth().0;
+    let mut im = solid(60, 40, [0; 4]);
+    for _ in 0..n {
+        p.undo(&mut im, false);
+    }
+    n
+}

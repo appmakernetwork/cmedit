@@ -794,3 +794,8 @@ fn refused_undo_preserves_the_patch_and_the_saved_state() {
 pub(crate) fn queued(p: &Picture) -> Option<(Tool, Option<Point>)> {
     p.strokes.back().map(|s| (s.shape.tool, s.offset))
 }
+
+pub(crate) fn stroke_info(p: &Picture) -> Option<(&[Point], f64)> {
+    let s = p.strokes.back()?;
+    Some((&s.shape.points, s.tip.diameter / 2.))
+}

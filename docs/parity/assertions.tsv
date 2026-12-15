@@ -6082,38 +6082,38 @@ id	source	rust	assertion
 6081	test/ImageEditSpec.hs	image_actions	hints: Heal hints say Heal: auto or Heal: from source in words
 6082	test/ImageEditSpec.hs	image_actions	hints: pick-source mode shows click Set source and actionable Esc Cancel
 6083	test/ImageEditSpec.hs	image_actions	hints: the Clone, Heal and pick-source rows fit 120 columns whole (wheel Size/Zoom fit 80)
-6084	test/ImageEditSpec.hs	-	resize #1: a reduced JPEG's dialog offers its full size (80x60) and asks 60x45
-6085	test/ImageEditSpec.hs	-	resize #1: the result is exactly 60x45 pixels at scale 1 (what Save writes)
-6086	test/ImageEditSpec.hs	-	resize #1: nothing is refined over the resized pixels, and undo brings back the 1/2 decode
-6087	test/ImageEditSpec.hs	-	resize #1: the decoded pixels bound the upscale (8x of 40x30, not of 80x60)
-6088	test/ImageEditSpec.hs	-	resize #11: a side over 20000 is refused by the dialog
-6089	test/ImageEditSpec.hs	-	clone #2: a drag stops growing at the 4 MP cap, keeping the stroke so far
-6090	test/ImageEditSpec.hs	-	heal #3: a long heal drag stops at the cap with a plain-language warning
-6091	test/ImageEditSpec.hs	-	heal #3: releasing the capped drag applies the stroke so far at max brush radius (125 px)
-6092	test/ImageEditSpec.hs	-	heal #3: maxSize (250 px) radius (125 px) is allowed by both heal and clone caps
-6093	test/ImageEditSpec.hs	-	source #5: Esc on the first stroke after sampling keeps the sampled point
-6094	test/ImageEditSpec.hs	-	source #5: a stroke that fails or is cancelled keeps the sampled point
-6095	test/ImageEditSpec.hs	-	source #5: a stroke that lands locks the aligned offset
-6096	test/ImageEditSpec.hs	-	queue #6: dabs during a running heal are queued, not dropped
-6097	test/ImageEditSpec.hs	-	queue #6: when a stroke lands the next queued one starts on the new picture
-6098	test/ImageEditSpec.hs	-	queue #6: every dab lands, one undo step each
-6099	test/ImageEditSpec.hs	-	queue #6: the queue holds at most maxRetouchQueue strokes and says when it is full
-6100	test/ImageEditSpec.hs	-	queue #6: Esc cancels the running stroke and empties the queue
-6101	test/ImageEditSpec.hs	-	drag #17: a retouch stroke whose release was lost is applied, not dropped
-6102	test/ImageEditSpec.hs	-	undo #8: a large turn or patch undo is sent to a job, a small one is not
-6103	test/ImageEditSpec.hs	-	undo #8: Ctrl+Z on a turn, Ctrl+C, Esc leave the picture whole and the editor working
-6104	test/ImageEditSpec.hs	-	undo #8: a job-run undo lands as one step; cancelling it changes nothing
-6105	test/ImageEditSpec.hs	-	gif #14: a retouch freezes the GIF to its frame, and undo brings every frame back
-6106	test/ImageEditSpec.hs	-	gif #14: so does a turn
-6107	test/ImageEditSpec.hs	-	preview #10: cloning over an annotation replaces it in the preview tile; cloning from it copies its colour
-6108	test/ImageEditSpec.hs	-	ctx #12: a menu taller than the terminal is cut to the screen and scrolls
-6109	test/ImageEditSpec.hs	-	ctx #12: arrowing to the last row scrolls it into view (drawn and selectable)
-6110	test/ImageEditSpec.hs	-	ctx #12: Enter on the scrolled-to row runs it
-6111	test/ImageEditSpec.hs	-	ctx #13: no crosshair over the picture while the context menu is up
-6112	test/ImageEditSpec.hs	-	labels #15: the context menu says Undo Number, not Undo Num
-6113	test/ImageEditSpec.hs	-	labels #15: Backspace with the pen and no source says nothing about retouching
-6114	test/ImageEditSpec.hs	-	undo #16: the trimmed-history note names the 2500-step limit
-6115	test/ImageEditSpec.hs	-	resize #18: with Keep aspect off, Percent clears when the sides disagree and follows when they agree
+6084	test/ImageEditSpec.hs	image_review	resize #1: a reduced JPEG's dialog offers its full size (80x60) and asks 60x45
+6085	test/ImageEditSpec.hs	image_review	resize #1: the result is exactly 60x45 pixels at scale 1 (what Save writes)
+6086	test/ImageEditSpec.hs	image_review	resize #1: nothing is refined over the resized pixels, and undo brings back the 1/2 decode
+6087	test/ImageEditSpec.hs	image_review	resize #1: the decoded pixels bound the upscale (8x of 40x30, not of 80x60)
+6088	test/ImageEditSpec.hs	image_review	resize #11: a side over 20000 is refused by the dialog
+6089	test/ImageEditSpec.hs	image_review	clone #2: a drag stops growing at the 4 MP cap, keeping the stroke so far
+6090	test/ImageEditSpec.hs	image_review	heal #3: a long heal drag stops at the cap with a plain-language warning
+6091	test/ImageEditSpec.hs	image_review	heal #3: releasing the capped drag applies the stroke so far at max brush radius (125 px)
+6092	test/ImageEditSpec.hs	image_review	heal #3: maxSize (250 px) radius (125 px) is allowed by both heal and clone caps
+6093	test/ImageEditSpec.hs	image_review	source #5: Esc on the first stroke after sampling keeps the sampled point
+6094	test/ImageEditSpec.hs	image_review	source #5: a stroke that fails or is cancelled keeps the sampled point
+6095	test/ImageEditSpec.hs	image_review	source #5: a stroke that lands locks the aligned offset
+6096	test/ImageEditSpec.hs	image_review	queue #6: dabs during a running heal are queued, not dropped
+6097	test/ImageEditSpec.hs	image_review	queue #6: when a stroke lands the next queued one starts on the new picture
+6098	test/ImageEditSpec.hs	image_review	queue #6: every dab lands, one undo step each
+6099	test/ImageEditSpec.hs	image_review	queue #6: the queue holds at most maxRetouchQueue strokes and says when it is full
+6100	test/ImageEditSpec.hs	image_review	queue #6: Esc cancels the running stroke and empties the queue
+6101	test/ImageEditSpec.hs	image_review	drag #17: a retouch stroke whose release was lost is applied, not dropped
+6102	test/ImageEditSpec.hs	image_review	undo #8: a large turn or patch undo is sent to a job, a small one is not
+6103	test/ImageEditSpec.hs	image_review	undo #8: Ctrl+Z on a turn, Ctrl+C, Esc leave the picture whole and the editor working
+6104	test/ImageEditSpec.hs	image_review	undo #8: a job-run undo lands as one step; cancelling it changes nothing
+6105	test/ImageEditSpec.hs	image_review	gif #14: a retouch freezes the GIF to its frame, and undo brings every frame back
+6106	test/ImageEditSpec.hs	image_review	gif #14: so does a turn
+6107	test/ImageEditSpec.hs	image_review	preview #10: cloning over an annotation replaces it in the preview tile; cloning from it copies its colour
+6108	test/ImageEditSpec.hs	image_review	ctx #12: a menu taller than the terminal is cut to the screen and scrolls
+6109	test/ImageEditSpec.hs	image_review	ctx #12: arrowing to the last row scrolls it into view (drawn and selectable)
+6110	test/ImageEditSpec.hs	image_review	ctx #12: Enter on the scrolled-to row runs it
+6111	test/ImageEditSpec.hs	image_review	ctx #13: no crosshair over the picture while the context menu is up
+6112	test/ImageEditSpec.hs	image_review	labels #15: the context menu says Undo Number, not Undo Num
+6113	test/ImageEditSpec.hs	image_review	labels #15: Backspace with the pen and no source says nothing about retouching
+6114	test/ImageEditSpec.hs	image_review	undo #16: the trimmed-history note names the 2500-step limit
+6115	test/ImageEditSpec.hs	image_review	resize #18: with Keep aspect off, Percent clears when the sides disagree and follows when they agree
 6116	test/ImageEditSpec.hs	-	presented: OpHeal over an annotation bakes only [A0], keeps [A1] vector, and matches P bit-exactly
 6117	test/ImageEditSpec.hs	-	presented: Spot Heal over a small drawing removes it, keeps distant drawing vector, and matches P bit-exactly
 6118	test/ImageEditSpec.hs	-	presented: Clone from an annotation copies its pixels, bakes nothing (the source drawing stays a vector) and matches P bit-exactly

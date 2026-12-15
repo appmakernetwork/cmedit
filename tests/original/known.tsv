@@ -566,6 +566,19 @@ id	reason	observed
 6081	Heal uses the generic editing footer without the source mode labels.	expected true, saw false
 6082	Pick-source mode lacks click and Esc footer hints.	expected true, saw false
 6083	The generic retouch footer lacks the Size and Zoom hints at 80 columns.	expected true, saw false
+6084	Rust refuses to enter Edit on this half-sized JPEG after refinement fails.	expected true, saw false
+6085	If a half-size JPEG is already being edited the worker resizes the pixels but retains the earlier photo dimensions and scale.	expected ((60, 45), ((60, 45), (1, 1))), saw ((60, 45), ((80, 60), (2, 2)))
+6087	Resize accepts a 16× upscale of the decoded preview.	expected [false, true], saw [true, true]
+6088	The dialog allows 20,001 pixels on a side.	expected true, saw false
+6099	The Rust stroke queue accepts more than the original eight waiting strokes.	expected (8, true), saw (9, false)
+6101	A fresh press during a drag extends the old draft without dispatching its missed release.	expected true, saw false
+6102	Patch swaps run inline regardless of image dimensions. Rust offloads only large inverse turns.	expected [true, true, true], saw [true, false, true]
+6105	Editing suspends playback and keeps the GIF timeline attached to the document.	expected [2, 1, 2], saw [2, 2, 2]
+6106	A turn changes the current frame, retaining the other GIF frames.	expected true, saw false
+6111	The default pointer over the canvas is not a crosshair.	expected true, saw false
+6112	The picture popup says Undo without the Number label.	expected true, saw false
+6114	After 2,501 steps the history trims to 2,500 but Undo omits the step and byte limits.	expected true, saw false
+6115	Percent still shows the ratio of the last edited field when unlocked dimensions disagree.	expected [["40", "60", ""], ["40", "30", "50"]], saw [["40", "60", "50"], ["40", "30", "50"]]
 6334	The aspect-locked resize dialog leaves zero width for validation on submit.	expected Some((1, 1)), saw Some((0, 50))
 6335	Negative height leaves width unchanged until validation.	expected Some((2, 1)), saw Some((100, -10))
 6336	A negative height is not clamped when linked fields refresh.	expected Some((1, 1)), saw Some((10, -10))
