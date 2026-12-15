@@ -111,8 +111,24 @@ id	reason	observed
 5684	The reduced text toolbar has no direct blue swatch.	expected [30, 136, 229, 255], saw [230, 40, 47, 255]
 5687	The colour well opens the dialog instead of recalling a custom swatch.	expected true, saw false
 5692	Middle press does not start a pan while editing a zoomed picture.	expected true, saw false
+5703	Rust shows the write error in the status bar, not a message dialog. The picture remains dirty.	expected true, saw false
+5716	The generic clipboard failure message does not name xclip.	expected true, saw false
 5763	A fresh press after a lost release continues the old drag.	expected true, saw false
 5764	The stale drag consumes the next menu-bar press.	expected true, saw false
+5766	Rust waits for the full JPEG before accepting the first annotation.	expected true, saw false
+5767	No unsaved annotation exists while Rust waits for a full-size image.	expected true, saw false
+5768	Rust defers entering edit mode, so quit has no pending save to refuse.	expected true, saw false
+5769	The unedited half-size JPEG can quit immediately.	expected true, saw false
+5770	Closing the half-size JPEG has no unsaved annotation to prompt for.	expected true, saw false
+5784	Inactive pictures retain a text draft rather than committing the message.	expected true, saw false
+5785	An in-progress drag remains in the inactive picture.	expected true, saw false
+5793	The text toolbar background does not extend above the explorer.	expected true, saw false
+5795	The edit refusal only mentions pixel support, without naming missing cell size.	expected true, saw false
+5797	Invalid colour is reported in the dialog note with different wording.	expected true, saw false
+5798	Text toolbar buttons do not request the hand pointer.	expected "pointer", saw "default"
+5800	Picture writes do not request a wait pointer.	expected "wait", saw "default"
+5802	Save All counts text files but omits the explanation about excluded pictures.	expected true, saw false
+5803	Save All with only dirty images does not suggest Ctrl+S.	expected true, saw false
 6334	The aspect-locked resize dialog leaves zero width for validation on submit.	expected Some((1, 1)), saw Some((0, 50))
 6335	Negative height leaves width unchanged until validation.	expected Some((2, 1)), saw Some((100, -10))
 6336	A negative height is not clamped when linked fields refresh.	expected Some((1, 1)), saw Some((10, -10))

@@ -224,6 +224,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    crate::app::original_picture_output::run(&mut t);
     crate::picture::original_annotation::run(&mut t);
     crate::editor::original_picture_ui::run(&mut t);
     crate::picture::original_transform::run(&mut t);

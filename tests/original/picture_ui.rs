@@ -85,6 +85,9 @@ pub(crate) fn run(t: &mut Checks) {
     draw(t);
     pixels(t);
     drags(t);
+    drafts(t);
+    chrome(t);
+    pending(t);
 }
 
 use crate::{
@@ -604,4 +607,247 @@ fn drags(t: &mut Checks) {
                 && e.doc().image.as_ref().unwrap().zoom == 0
         }),
     );
+}
+
+fn text_draft(s: &str) -> Editor {
+    let mut e = editing();
+    type_keys(&mut e, "t");
+    point(&mut e, 5, 5, true, false);
+    type_keys(&mut e, s);
+    e
+}
+fn drafts(t: &mut Checks) {
+    let mut e = text_draft("Hi");
+    e.action(Menu::Picture(Action::Save));
+    let has_hi =
+        |p: &Picture| matches!(p.layers.as_slice(),[s] if s.tool==Tool::Text&&s.text=="Hi");
+    t.ok(5778, has_hi(pic(&e)));
+    t.ok(
+        5779,
+        e.dialog
+            .as_ref()
+            .is_some_and(|d| matches!(d.kind, Kind::PictureReplace(..))),
+    );
+    for (id, c) in [(5780, 'q'), (5781, 'w')] {
+        let mut e = text_draft("Hi");
+        e.action(Menu::Key(Key::Ctrl(c)));
+        t.ok(id, field(&e, Kind::Unsaved));
+    }
+    let mut e = text_draft("Hi");
+    e.action(Menu::Picture(Action::SaveAs));
+    t.eq(
+        5782,
+        e.dialog.as_ref().map(|d| d.value(0)),
+        Some("/tmp/anno-edited.png"),
+    );
+    let mut e = text_draft("Hi");
+    e.action(Menu::Picture(Action::Undo));
+    t.ok(5783, pic(&e).layers.is_empty() && pic(&e).draft.is_none());
+    let mut e = text_draft("Hi");
+    let pos = e.active;
+    e.update(Key::Ctrl('n'));
+    let hidden = &e.docs[pos];
+    t.ok(
+        5784,
+        e.active != pos && hidden.modified() && hidden.picture.as_deref().is_some_and(has_hi),
+    );
+    let mut e = rectangle();
+    point(&mut e, 20, 20, true, false);
+    let pos = e.active;
+    e.update(Key::Ctrl('n'));
+    t.ok(
+        5785,
+        e.active != pos
+            && e.docs[pos]
+                .picture
+                .as_ref()
+                .is_some_and(|p| p.draft.is_none()),
+    );
+    let draft = |e: &Editor| pic(e).draft.as_ref().map(|s| s.text.clone());
+    let mut e = text_draft("");
+    e.update(Key::Paste("a\tb\u{7f}c\u{85}d\ne\x1b".into()));
+    t.eq(5789, draft(&e).as_deref(), Some("abcd\ne"));
+    let mut e = text_draft("Hi");
+    type_keys(&mut e, "\u{85}\u{7f}!");
+    t.eq(5790, draft(&e).as_deref(), Some("Hi!"));
+    let mut e = text_draft("Hi");
+    e.update(Key::Paste("x".repeat(6000)));
+    t.eq(5791, draft(&e).map(|s| s.chars().count()), Some(2000));
+}
+fn chrome(t: &mut Checks) {
+    use crate::original::editor::screen;
+    let gap = |e: &Editor| {
+        e.picture_bar()
+            .first()
+            .map_or(e.layout().left, |(x, s, _)| x + cells(s))
+    };
+    let mut e = editing();
+    let s = screen(&e);
+    t.eq(
+        5792,
+        s.cells[2 * s.cols - 1].style,
+        s.cells[s.cols + gap(&e)].style,
+    );
+    e.listed(
+        crate::browser::Target::Explorer,
+        "/t".into(),
+        vec![crate::browser::Entry {
+            path: "/t/a.png".into(),
+            dir: false,
+        }],
+        true,
+    );
+    e.explorer.focused = false;
+    let s = screen(&e);
+    t.ok(
+        5793,
+        e.layout().left > 0 && s.cells[s.cols].style == s.cells[s.cols + gap(&e)].style,
+    );
+    let mut e = picture("/tmp/np.png", "PNG", 200, 100, false);
+    e.caps.receive("_Gi=31;OK");
+    e.update(Key::Char('e'));
+    t.ok(5794, e.image_protocol().is_none() && !e.editing_picture());
+    t.ok(5795, e.status.contains("cell size"));
+    t.ok(
+        5796,
+        !e.menu_items(1)
+            .iter()
+            .any(|it| it.action == Menu::Picture(Action::Edit)),
+    );
+    let mut e = editing();
+    type_keys(&mut e, "#zz");
+    e.update(Key::Enter);
+    t.ok(5797, e.status.contains("colour — type"));
+    let pointer = |mut e: Editor, x, y, busy| {
+        let mut m = mouse(x, y, false, false);
+        m.button = Button::None;
+        e.update(Key::CellMouse(m));
+        e.picture_busy = busy;
+        let mut renderer = crate::render::Renderer::default();
+        let s = renderer.frame(&e);
+        s.rsplit_once("\x1b]22;")
+            .map_or("default", |(_, v)| {
+                v.split(['\x07', '\x1b']).next().unwrap_or("default")
+            })
+            .to_owned()
+    };
+    let e = editing();
+    let x = e
+        .picture_bar()
+        .into_iter()
+        .find(|p| p.2 == Action::Pick(Tool::Pen))
+        .unwrap()
+        .0;
+    t.eq(5798, pointer(e, x, 1, false), "pointer");
+    let e = editing();
+    t.eq(5799, pointer(editing(), gap(&e), 1, false), "default");
+    t.eq(5800, pointer(annotated(), 10, 10, true), "wait");
+    let files = |dirty| {
+        let mut e = annotated();
+        let idx = e.active;
+        crate::original::editor::load(&mut e, "/tmp/t.txt", "");
+        if dirty {
+            e.update(Key::Char('a'));
+        }
+        e.switch(idx);
+        e
+    };
+    let mut both = files(true);
+    t.ok(5801, both.docs.len() == 2 && both.doc().modified());
+    let menu = |e: &Editor| e.menu_items(0).iter().any(|it| it.action == Menu::SaveAll);
+    let mut one = files(false);
+    t.ok(5804, !menu(&one) && menu(&both));
+    both.action(Menu::SaveAll);
+    t.ok(
+        5802,
+        both.dialog.as_ref().is_some_and(|d| {
+            d.kind == Kind::SaveAll
+                && d.message.contains("Save 1 file ")
+                && d.message.contains("pictures")
+        }),
+    );
+    one.action(Menu::SaveAll);
+    t.ok(5803, one.dialog.is_none() && one.status.contains("Ctrl+S"));
+}
+fn pending(t: &mut Checks) {
+    use super::After;
+    let jpeg = || {
+        let mut e = picture("/tmp/half.jpg", "JPEG", 100, 50, true);
+        e.doc_mut().track_photo((200, 100), 2).unwrap();
+        type_keys(&mut e, "er");
+        drag(&mut e, (20, 20), (80, 60));
+        e
+    };
+    let mut e = jpeg();
+    t.ok(
+        5766,
+        e.doc().modified()
+            && e.doc()
+                .picture
+                .as_ref()
+                .is_some_and(|p| p.layers.len() == 1),
+    );
+    let fx = e.update(Key::Ctrl('q'));
+    t.ok(5767, field(&e, Kind::Unsaved));
+    let fx2 = e.update(Key::Enter);
+    t.ok(
+        5768,
+        e.status.contains("still being read")
+            && !fx2
+                .iter()
+                .any(|f| matches!(f, super::Effect::PictureOut(_))),
+    );
+    t.ok(
+        5769,
+        !matches!(e.after, After::Quit(_))
+            && !fx.iter().chain(&fx2).any(|f| *f == super::Effect::Quit),
+    );
+    let mut e = jpeg();
+    e.update(Key::Ctrl('w'));
+    t.ok(5770, field(&e, Kind::Unsaved));
+    e.update(Key::Enter);
+    t.ok(
+        5771,
+        !matches!(e.after, After::Close) && e.doc().image.is_some(),
+    );
+    let mut e = png();
+    e.after = After::Quit(0);
+    e.request_save(false);
+    t.ok(5772, matches!(e.after, After::Stay));
+    let waiting = || {
+        let mut e = annotated();
+        keys(&mut e, [Key::Ctrl('q'), Key::Enter]);
+        let fx = e.submit(0);
+        e.picture_busy = matches!(fx.as_slice(), [super::Effect::PictureOut(Some(_))]);
+        e
+    };
+    let mut e = waiting();
+    t.ok(5773, e.picture_busy && matches!(e.after, After::Quit(_)));
+    e.error("Picture: disk full".into());
+    t.ok(5774, matches!(e.after, After::Stay));
+    let mut e = waiting();
+    let fx = e.update(Key::Esc);
+    crate::app::apply(&mut e, fx, &mut Default::default());
+    t.ok(5775, matches!(e.after, After::Stay));
+    let mut g = edit(picture("/tmp/anim.gif", "GIF", 200, 100, true));
+    type_keys(&mut g, "r");
+    drag(&mut g, (20, 20), (80, 60));
+    keys(&mut g, [Key::Ctrl('q'), Key::Enter]);
+    t.ok(
+        5776,
+        field(&g, Kind::PictureSaveAs) && matches!(g.after, After::Quit(_)),
+    );
+    g.update(Key::Esc);
+    t.ok(5777, g.dialog.is_none() && matches!(g.after, After::Stay));
+}
+
+#[test]
+fn annotation_paste_preserves_the_existing_suffix_at_the_limit() {
+    let mut e = text_draft("a終");
+    e.update(Key::Nav(crate::input::Nav::Left, Mods::default()));
+    e.update(Key::Paste("é".repeat(6000)));
+    e.update(Key::Char('x'));
+    let text = &pic(&e).draft.as_ref().unwrap().text;
+    assert_eq!(text.chars().count(), 2000);
+    assert!(text.starts_with("aé") && text.ends_with("é終"));
 }

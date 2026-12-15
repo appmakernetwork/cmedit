@@ -89,11 +89,24 @@ impl Editor {
             && let Some(p) = self.doc_mut().picture.as_mut()
             && let Some(field) = p.text.as_mut()
         {
-            if field.edit(key) {
-                if let Some((idx, _)) = field.text.char_indices().nth(2048) {
-                    field.text.truncate(idx);
-                    field.cursor = field.cursor.min(2048)
+            // Clamp the insertion, never the existing suffix of the label.
+            let room = 2000usize.saturating_sub(field.text.chars().count());
+            let edited = match key {
+                Key::Char(c) if c.is_control() || room == 0 => return Some(vec![]),
+                Key::ModEnter | Key::Ctrl('j') if room == 0 => return Some(vec![]),
+                Key::Ctrl('j') => field.edit(&Key::ModEnter),
+                Key::Paste(s) | Key::Truncated(s) => {
+                    let chunk: String = s
+                        .chars()
+                        .filter(|&c| c == '\n' || !c.is_control())
+                        .take(room)
+                        .collect();
+                    field.insert(&chunk);
+                    true
                 }
+                _ => field.edit(key),
+            };
+            if edited {
                 if let Some(s) = p.draft.as_mut() {
                     s.text.clone_from(&field.text)
                 }
@@ -688,7 +701,7 @@ impl Editor {
         }
         let readonly = self.config.readonly;
         let d = self.doc_mut();
-        let Some(_) = d.image.as_mut() else {
+        let Some(img) = d.image.as_ref() else {
             return vec![];
         };
         let p = d.picture.get_or_insert_with(Default::default);
@@ -718,11 +731,14 @@ impl Editor {
             )
             .field("Path:", &seed.to_string_lossy());
             dlg.fields[0].pristine = false;
+            if !as_copy && enc.is_none() {
+                self.status = format!("{} cannot be saved directly — choose PNG or JPEG", img.kind);
+            }
             self.dialog = Some(dlg);
             return vec![];
         }
         if !p.modified() {
-            self.status = "No unsaved changes".into();
+            self.status = "Nothing to save".into();
             return self.resume();
         }
         let stamp = d.stamp;
@@ -822,8 +838,15 @@ impl Editor {
         }
         match d.kind {
             Kind::PictureSaveAs => {
-                let path = PathBuf::from(d.value(0));
+                let mut path = PathBuf::from(d.value(0));
+                if path.extension().is_none()
+                    && path.file_name().is_some()
+                    && !d.value(0).ends_with(std::path::is_separator)
+                {
+                    path.set_extension("png");
+                }
                 if Encoding::for_name(&path).is_none() {
+                    self.status = "Choose PNG or JPEG".into();
                     self.dialog = Some(Dialog {
                         note: "Use .png, .jpg or .jpeg".into(),
                         ..d

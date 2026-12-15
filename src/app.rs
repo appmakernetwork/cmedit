@@ -933,3 +933,7 @@ pub fn run_display(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../tests/original/picture_output.rs"]
+pub(crate) mod original_picture_output;

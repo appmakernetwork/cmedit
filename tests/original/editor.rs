@@ -31,7 +31,7 @@ pub(crate) fn keys(e: &mut Editor, ks: impl IntoIterator<Item = Key>) {
         e.update(k);
     }
 }
-pub(super) fn screen(e: &Editor) -> Screen {
+pub(crate) fn screen(e: &Editor) -> Screen {
     let mut s = Screen::default();
     render::draw(e, &mut s);
     s

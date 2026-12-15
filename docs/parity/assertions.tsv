@@ -5570,8 +5570,8 @@ id	source	rust	assertion
 5569	test/ImageEditSpec.hs	annotation	anno: .png saves PNG
 5570	test/ImageEditSpec.hs	annotation	anno: .jpg/.jpeg save JPEG
 5571	test/ImageEditSpec.hs	annotation	anno: .gif does not save
-5572	test/ImageEditSpec.hs	-	anno: a bare name becomes a PNG
-5573	test/ImageEditSpec.hs	-	anno: another extension is refused
+5572	test/ImageEditSpec.hs	picture_output	anno: a bare name becomes a PNG
+5573	test/ImageEditSpec.hs	picture_output	anno: another extension is refused
 5574	test/ImageEditSpec.hs	annotation	anno: tools have their letters
 5575	test/ImageEditSpec.hs	picture_ui	anno: the toolbar fits a wide bar
 5576	test/ImageEditSpec.hs	picture_ui	anno: ... an 80-column one
@@ -5691,35 +5691,35 @@ id	source	rust	assertion
 5690	test/ImageEditSpec.hs	picture_ui	anno: Ctrl+wheel zooms in image edit mode
 5691	test/ImageEditSpec.hs	picture_ui	anno: Ctrl+press on a zoomed picture draws, it does not pan
 5692	test/ImageEditSpec.hs	picture_ui	anno: the middle button pans a zoomed picture
-5693	test/ImageEditSpec.hs	-	anno: Ctrl+S on the original asks before replacing it
-5694	test/ImageEditSpec.hs	-	anno: ... with Cancel focused
-5695	test/ImageEditSpec.hs	-	anno: Enter there cancels
-5696	test/ImageEditSpec.hs	-	anno: Replace writes the picture to its own file as PNG
-5697	test/ImageEditSpec.hs	-	anno: ... with the annotations it holds
-5698	test/ImageEditSpec.hs	-	anno: input waits while it is written
-5699	test/ImageEditSpec.hs	-	anno: once written the picture is saved
-5700	test/ImageEditSpec.hs	-	anno: ... and the file is its own now
-5701	test/ImageEditSpec.hs	-	anno: the status says so
-5702	test/ImageEditSpec.hs	-	anno: the next Ctrl+S writes without asking
-5703	test/ImageEditSpec.hs	-	anno: a failed write says why and stays modified
-5704	test/ImageEditSpec.hs	-	anno: Esc asks to stop the write
-5705	test/ImageEditSpec.hs	-	anno: once stopped, input is back
-5706	test/ImageEditSpec.hs	-	anno: Ctrl+S with nothing to save says so
-5707	test/ImageEditSpec.hs	-	anno: Ctrl+S on a GIF opens Save As
-5708	test/ImageEditSpec.hs	-	anno: seeded with an edited PNG beside it
-5709	test/ImageEditSpec.hs	-	anno: ... and says why
-5710	test/ImageEditSpec.hs	-	anno: confirming hands the path to the driver
-5711	test/ImageEditSpec.hs	-	anno: Save As refuses a format it cannot write
-5712	test/ImageEditSpec.hs	-	anno: a bare name saves a PNG
-5713	test/ImageEditSpec.hs	-	anno: Save As .jpg writes a JPEG and retargets
-5714	test/ImageEditSpec.hs	-	anno: the document becomes the new file
-5715	test/ImageEditSpec.hs	-	anno: Ctrl+C copies the picture
-5716	test/ImageEditSpec.hs	-	anno: no helper, a clear note
-5717	test/ImageEditSpec.hs	-	anno: copied, a note and input back
-5718	test/ImageEditSpec.hs	-	anno: Copy Image works without pixel graphics
-5719	test/ImageEditSpec.hs	-	anno: quitting asks about the unsaved picture
-5720	test/ImageEditSpec.hs	-	anno: saving it asks before replacing the original
-5721	test/ImageEditSpec.hs	-	anno: once written the quit goes on
+5693	test/ImageEditSpec.hs	picture_output	anno: Ctrl+S on the original asks before replacing it
+5694	test/ImageEditSpec.hs	picture_output	anno: ... with Cancel focused
+5695	test/ImageEditSpec.hs	picture_output	anno: Enter there cancels
+5696	test/ImageEditSpec.hs	picture_output	anno: Replace writes the picture to its own file as PNG
+5697	test/ImageEditSpec.hs	picture_output	anno: ... with the annotations it holds
+5698	test/ImageEditSpec.hs	picture_output	anno: input waits while it is written
+5699	test/ImageEditSpec.hs	picture_output	anno: once written the picture is saved
+5700	test/ImageEditSpec.hs	picture_output	anno: ... and the file is its own now
+5701	test/ImageEditSpec.hs	picture_output	anno: the status says so
+5702	test/ImageEditSpec.hs	picture_output	anno: the next Ctrl+S writes without asking
+5703	test/ImageEditSpec.hs	picture_output	anno: a failed write says why and stays modified
+5704	test/ImageEditSpec.hs	picture_output	anno: Esc asks to stop the write
+5705	test/ImageEditSpec.hs	picture_output	anno: once stopped, input is back
+5706	test/ImageEditSpec.hs	picture_output	anno: Ctrl+S with nothing to save says so
+5707	test/ImageEditSpec.hs	picture_output	anno: Ctrl+S on a GIF opens Save As
+5708	test/ImageEditSpec.hs	picture_output	anno: seeded with an edited PNG beside it
+5709	test/ImageEditSpec.hs	picture_output	anno: ... and says why
+5710	test/ImageEditSpec.hs	picture_output	anno: confirming hands the path to the driver
+5711	test/ImageEditSpec.hs	picture_output	anno: Save As refuses a format it cannot write
+5712	test/ImageEditSpec.hs	picture_output	anno: a bare name saves a PNG
+5713	test/ImageEditSpec.hs	picture_output	anno: Save As .jpg writes a JPEG and retargets
+5714	test/ImageEditSpec.hs	picture_output	anno: the document becomes the new file
+5715	test/ImageEditSpec.hs	picture_output	anno: Ctrl+C copies the picture
+5716	test/ImageEditSpec.hs	picture_output	anno: no helper, a clear note
+5717	test/ImageEditSpec.hs	picture_output	anno: copied, a note and input back
+5718	test/ImageEditSpec.hs	picture_output	anno: Copy Image works without pixel graphics
+5719	test/ImageEditSpec.hs	picture_output	anno: quitting asks about the unsaved picture
+5720	test/ImageEditSpec.hs	picture_output	anno: saving it asks before replacing the original
+5721	test/ImageEditSpec.hs	picture_output	anno: once written the quit goes on
 5722	test/ImageEditSpec.hs	input	anno: a DECRPM reply parses
 5723	test/ImageEditSpec.hs	input	anno: 'reset' means the terminal knows the mode
 5724	test/ImageEditSpec.hs	input	anno: 'not recognised' does not
@@ -5733,12 +5733,12 @@ id	source	rust	assertion
 5732	test/ImageEditSpec.hs	-	token: Esc names the write it stops
 5733	test/ImageEditSpec.hs	-	token: a cancel for another request changes nothing
 5734	test/ImageEditSpec.hs	-	token: too late to cancel: the write goes on, and says so
-5735	test/ImageEditSpec.hs	-	token: a stopped write frees input and says so
+5735	test/ImageEditSpec.hs	picture_output	token: a stopped write frees input and says so
 5736	test/ImageEditSpec.hs	-	token: each write has its own number
-5737	test/ImageEditSpec.hs	-	token: the cancelled write's result is dropped: B still waits
-5738	test/ImageEditSpec.hs	-	token: ... it neither retargets nor marks the picture saved
+5737	test/ImageEditSpec.hs	picture_output	token: the cancelled write's result is dropped: B still waits
+5738	test/ImageEditSpec.hs	picture_output	token: ... it neither retargets nor marks the picture saved
 5739	test/ImageEditSpec.hs	-	token: nor does its failure raise an error
-5740	test/ImageEditSpec.hs	-	token: B's own result lands
+5740	test/ImageEditSpec.hs	picture_output	token: B's own result lands
 5741	test/ImageEditSpec.hs	-	token: a copy's stale result is dropped too
 5742	test/ImageEditSpec.hs	-	token: ... its own lands
 5743	test/ImageEditSpec.hs	picture_ui	pix: nothing asked: reports are cells
@@ -5764,45 +5764,45 @@ id	source	rust	assertion
 5763	test/ImageEditSpec.hs	picture_ui	drag: a press after a lost release finishes the stroke
 5764	test/ImageEditSpec.hs	picture_ui	drag: ... and is handled as usual (the menu bar opens a menu)
 5765	test/ImageEditSpec.hs	picture_ui	drag: the wheel waits for the drag
-5766	test/ImageEditSpec.hs	-	pending: (fixture) the JPEG is drawn on
-5767	test/ImageEditSpec.hs	-	pending: quitting asks about the picture
-5768	test/ImageEditSpec.hs	-	pending: its save is refused while the full size is read
-5769	test/ImageEditSpec.hs	-	pending: ... and the quit gives up
-5770	test/ImageEditSpec.hs	-	pending: closing asks about the picture
-5771	test/ImageEditSpec.hs	-	pending: ... and a refused save drops the close
-5772	test/ImageEditSpec.hs	-	pending: nothing to save gives the quit and the close up
-5773	test/ImageEditSpec.hs	-	pending: (fixture) the quit waits on the write
-5774	test/ImageEditSpec.hs	-	pending: a failed write gives the quit up
-5775	test/ImageEditSpec.hs	-	pending: so does a cancelled one
-5776	test/ImageEditSpec.hs	-	pending: the GIF's save opens Save As
-5777	test/ImageEditSpec.hs	-	pending: Esc there gives the quit up
-5778	test/ImageEditSpec.hs	-	draft: File > Save places the message first
-5779	test/ImageEditSpec.hs	-	draft: ... and saves it (the Replace prompt)
-5780	test/ImageEditSpec.hs	-	draft: Exit counts it as unsaved
-5781	test/ImageEditSpec.hs	-	draft: Close counts it as unsaved
-5782	test/ImageEditSpec.hs	-	draft: Save As offers the edited name
-5783	test/ImageEditSpec.hs	-	draft: Undo drops it instead
-5784	test/ImageEditSpec.hs	-	draft: a picture put aside keeps its message, as an unsaved change
-5785	test/ImageEditSpec.hs	-	draft: a drag put aside is dropped
+5766	test/ImageEditSpec.hs	picture_ui	pending: (fixture) the JPEG is drawn on
+5767	test/ImageEditSpec.hs	picture_ui	pending: quitting asks about the picture
+5768	test/ImageEditSpec.hs	picture_ui	pending: its save is refused while the full size is read
+5769	test/ImageEditSpec.hs	picture_ui	pending: ... and the quit gives up
+5770	test/ImageEditSpec.hs	picture_ui	pending: closing asks about the picture
+5771	test/ImageEditSpec.hs	picture_ui	pending: ... and a refused save drops the close
+5772	test/ImageEditSpec.hs	picture_ui	pending: nothing to save gives the quit and the close up
+5773	test/ImageEditSpec.hs	picture_ui	pending: (fixture) the quit waits on the write
+5774	test/ImageEditSpec.hs	picture_ui	pending: a failed write gives the quit up
+5775	test/ImageEditSpec.hs	picture_ui	pending: so does a cancelled one
+5776	test/ImageEditSpec.hs	picture_ui	pending: the GIF's save opens Save As
+5777	test/ImageEditSpec.hs	picture_ui	pending: Esc there gives the quit up
+5778	test/ImageEditSpec.hs	picture_ui	draft: File > Save places the message first
+5779	test/ImageEditSpec.hs	picture_ui	draft: ... and saves it (the Replace prompt)
+5780	test/ImageEditSpec.hs	picture_ui	draft: Exit counts it as unsaved
+5781	test/ImageEditSpec.hs	picture_ui	draft: Close counts it as unsaved
+5782	test/ImageEditSpec.hs	picture_ui	draft: Save As offers the edited name
+5783	test/ImageEditSpec.hs	picture_ui	draft: Undo drops it instead
+5784	test/ImageEditSpec.hs	picture_ui	draft: a picture put aside keeps its message, as an unsaved change
+5785	test/ImageEditSpec.hs	picture_ui	draft: a drag put aside is dropped
 5786	test/ImageEditSpec.hs	-	draft: no font, no number badge
 5787	test/ImageEditSpec.hs	-	draft: font still loading, no badge yet
 5788	test/ImageEditSpec.hs	-	draft: a badge is drawn with the face
-5789	test/ImageEditSpec.hs	-	draft: a paste keeps text and line breaks, drops control characters
-5790	test/ImageEditSpec.hs	-	draft: a typed control character is not part of the message
-5791	test/ImageEditSpec.hs	-	draft: a huge paste is cut to the message's room
-5792	test/ImageEditSpec.hs	-	chrome: the toolbar row is painted to the last column
-5793	test/ImageEditSpec.hs	-	chrome: ... and above the explorer panel
-5794	test/ImageEditSpec.hs	-	chrome: no cell size, no image edit mode
-5795	test/ImageEditSpec.hs	-	chrome: ... and E says why
-5796	test/ImageEditSpec.hs	-	chrome: ... and the menu has no entry
-5797	test/ImageEditSpec.hs	-	chrome: a bad colour says so with a dash
-5798	test/ImageEditSpec.hs	-	chrome: a hand over a toolbar button
-5799	test/ImageEditSpec.hs	-	chrome: the arrow over the bar's gaps
-5800	test/ImageEditSpec.hs	-	chrome: a wait pointer while a picture is written
-5801	test/ImageEditSpec.hs	-	chrome: (fixture) two files, the picture modified
-5802	test/ImageEditSpec.hs	-	chrome: Save All counts only what it writes
-5803	test/ImageEditSpec.hs	-	chrome: only a picture modified: no Save All prompt, a note
-5804	test/ImageEditSpec.hs	-	chrome: ... and no Save All in the menu
+5789	test/ImageEditSpec.hs	picture_ui	draft: a paste keeps text and line breaks, drops control characters
+5790	test/ImageEditSpec.hs	picture_ui	draft: a typed control character is not part of the message
+5791	test/ImageEditSpec.hs	picture_ui	draft: a huge paste is cut to the message's room
+5792	test/ImageEditSpec.hs	picture_ui	chrome: the toolbar row is painted to the last column
+5793	test/ImageEditSpec.hs	picture_ui	chrome: ... and above the explorer panel
+5794	test/ImageEditSpec.hs	picture_ui	chrome: no cell size, no image edit mode
+5795	test/ImageEditSpec.hs	picture_ui	chrome: ... and E says why
+5796	test/ImageEditSpec.hs	picture_ui	chrome: ... and the menu has no entry
+5797	test/ImageEditSpec.hs	picture_ui	chrome: a bad colour says so with a dash
+5798	test/ImageEditSpec.hs	picture_ui	chrome: a hand over a toolbar button
+5799	test/ImageEditSpec.hs	picture_ui	chrome: the arrow over the bar's gaps
+5800	test/ImageEditSpec.hs	picture_ui	chrome: a wait pointer while a picture is written
+5801	test/ImageEditSpec.hs	picture_ui	chrome: (fixture) two files, the picture modified
+5802	test/ImageEditSpec.hs	picture_ui	chrome: Save All counts only what it writes
+5803	test/ImageEditSpec.hs	picture_ui	chrome: only a picture modified: no Save All prompt, a note
+5804	test/ImageEditSpec.hs	picture_ui	chrome: ... and no Save All in the menu
 5805	test/ImageEditSpec.hs	-	crop: the whole picture fits as it is
 5806	test/ImageEditSpec.hs	-	crop: turning shrinks the frame to fit
 5807	test/ImageEditSpec.hs	-	crop: ... to the inscribed size
