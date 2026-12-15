@@ -97,3 +97,7 @@ impl Driver {
         (false, vec![])
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/photo.rs"]
+pub(crate) mod original_photo;

@@ -15,13 +15,13 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-pub(super) fn editor(s: &str) -> Editor {
+pub(crate) fn editor(s: &str) -> Editor {
     let mut e = Editor::new(24, 80, Default::default());
     e.doc_mut().buffer = Buffer::new(s);
     e.doc_mut().mark_saved();
     e
 }
-pub(super) fn load(e: &mut Editor, path: &str, s: &str) {
+pub(crate) fn load(e: &mut Editor, path: &str, s: &str) {
     let mut d = Document::new(Buffer::new(s), Default::default());
     d.path = Some(path.into());
     e.loaded(d)
@@ -36,7 +36,7 @@ pub(super) fn screen(e: &Editor) -> Screen {
     render::draw(e, &mut s);
     s
 }
-pub(super) fn lines(e: &Editor) -> Vec<String> {
+pub(crate) fn lines(e: &Editor) -> Vec<String> {
     let s = screen(e);
     (0..s.rows).map(|i| s.line_text(i)).collect()
 }

@@ -12,7 +12,7 @@ use crate::{
     menu::Action,
 };
 
-pub(super) fn blank(w: usize, h: usize, kind: &'static str) -> Image {
+pub(crate) fn blank(w: usize, h: usize, kind: &'static str) -> Image {
     Image {
         width: w,
         height: h,
@@ -35,7 +35,7 @@ fn still(img: Image) -> Editor {
     e.doc_mut().readonly = true;
     e
 }
-pub(super) fn kitty(e: &mut Editor, name: &str) {
+pub(crate) fn kitty(e: &mut Editor, name: &str) {
     for reply in ["[6;16;8t", "_Gi=31;OK", &format!("P>|{name}")] {
         e.caps.receive(reply)
     }

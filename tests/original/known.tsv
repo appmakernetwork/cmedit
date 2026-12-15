@@ -87,6 +87,11 @@ id	reason	observed
 3254	Repeated wheel-up leaves the normal raster crop width unchanged.	expected true, saw false
 3255	The ordinary raster wheel path never reports maximum zoom.	expected true, saw false
 3259	No wheel zoom to fill for native-size pictures.	expected true, saw false
+3309	Rust includes the change warning inside the scale parentheses.	expected true, saw false
+3312	Rust accepts only the requested 1/2 decode; a finer unsolicited 1/1 result is discarded.	expected 1, saw 4
+3313	After dropping the unsolicited full-size result Rust still accepts the requested 1/2.	expected 1, saw 2
+3314	Since the full-size result was discarded, further zoom can still request it.	expected None, saw Some(1)
+3316	Rust ignores the second unsolicited refinement while 1/2 already covers this view.	expected 2, saw 1
 7233	Vt::line reads the active alternate grid instead of the retained primary grid.	expected Some("prompt$"), saw Some("line")
 7254	SGR 58 is consumed without retaining the child terminal's underline colour.	expected ["\u{1b}[0;4:3;58:2::9:8:7m", "\u{1b}[0;58:5:4m", "\u{1b}[0;4m", "\u{1b}[0m", "\u{1b}[0;4m", "\u{1b}[0;4m"], saw ["\u{1b}[0;4:3m", "\u{1b}[0m", "\u{1b}[0;4m", "\u{1b}[0m", "\u{1b}[0;4m", "\u{1b}[0;4m"]
 7257	The emulator retains hidden glyphs in cell and line text with SGR 8.	expected true, saw false

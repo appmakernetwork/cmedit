@@ -27,6 +27,8 @@ pub(crate) mod original_reload;
 pub(crate) use search::original as original_workspace;
 mod pagination;
 mod photo;
+#[cfg(test)]
+pub(crate) use photo::original_photo;
 mod picture;
 mod poll;
 mod preview;

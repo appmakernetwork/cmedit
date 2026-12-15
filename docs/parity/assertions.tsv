@@ -3260,74 +3260,74 @@ id	source	rust	assertion
 3259	test/Spec.hs	image_view	a native-size image zooms in to fill
 3260	test/Spec.hs	image_view	and wheels back out to the native fit
 3261	test/Spec.hs	image_view	the wheel outside the text area does nothing
-3262	test/Spec.hs	-	opening scale: a 28 MP photo opens at 1/4
-3263	test/Spec.hs	-	opening scale: a 4096 square opens at 1/2
-3264	test/Spec.hs	-	opening scale: a picture under 4.8 MP opens whole
-3265	test/Spec.hs	-	opening scale: exactly maxGfxPixels at 1/2 opens at 1/2
-3266	test/Spec.hs	-	opening scale: a 144 MP frame opens at 1/8
-3267	test/Spec.hs	-	opening scale: the size limits win (24000 wide)
-3268	test/Spec.hs	-	the finest scale the limits allow
-3269	test/Spec.hs	-	reduceImage sizes round up
-3270	test/Spec.hs	-	reduceImage averages each box (clipped at the edge)
-3271	test/Spec.hs	-	reduceImage 1 is the identity
-3272	test/Spec.hs	-	a reduced picture's dims are the file's
-3273	test/Spec.hs	-	the whole picture samples the whole decode
-3274	test/Spec.hs	-	a crop maps proportionally
-3275	test/Spec.hs	-	a one-pixel crop at the far corner stays inside
-3276	test/Spec.hs	-	a tiny crop keeps a pixel each way
-3277	test/Spec.hs	-	an odd size's whole crop is the whole (partial-pixel) decode
-3278	test/Spec.hs	-	1/2: edges round to the nearest decoded boundary
-3279	test/Spec.hs	-	1/2: the whole odd picture is the whole decode
-3280	test/Spec.hs	-	1/2: a crop to the far edge ends at the decode's
-3281	test/Spec.hs	-	1/4: near the far edge, by the scale
-3282	test/Spec.hs	-	1/4: a half-pixel edge rounds up
-3283	test/Spec.hs	-	1/4: the whole odd picture is the whole decode
-3284	test/Spec.hs	-	1/8: near the far edge, by the scale
-3285	test/Spec.hs	-	1/8: just short of the far edge
-3286	test/Spec.hs	-	1/8: the whole odd picture is the whole decode
-3287	test/Spec.hs	-	a full-size decode samples its crop unchanged
-3288	test/Spec.hs	-	a full-size decode is at scale 1
-3289	test/Spec.hs	-	every install draws a fresh epoch
+3262	test/Spec.hs	photo	opening scale: a 28 MP photo opens at 1/4
+3263	test/Spec.hs	photo	opening scale: a 4096 square opens at 1/2
+3264	test/Spec.hs	photo	opening scale: a picture under 4.8 MP opens whole
+3265	test/Spec.hs	photo	opening scale: exactly maxGfxPixels at 1/2 opens at 1/2
+3266	test/Spec.hs	photo	opening scale: a 144 MP frame opens at 1/8
+3267	test/Spec.hs	photo	opening scale: the size limits win (24000 wide)
+3268	test/Spec.hs	photo	the finest scale the limits allow
+3269	test/Spec.hs	photo	reduceImage sizes round up
+3270	test/Spec.hs	photo	reduceImage averages each box (clipped at the edge)
+3271	test/Spec.hs	photo	reduceImage 1 is the identity
+3272	test/Spec.hs	photo	a reduced picture's dims are the file's
+3273	test/Spec.hs	photo	the whole picture samples the whole decode
+3274	test/Spec.hs	photo	a crop maps proportionally
+3275	test/Spec.hs	photo	a one-pixel crop at the far corner stays inside
+3276	test/Spec.hs	photo	a tiny crop keeps a pixel each way
+3277	test/Spec.hs	photo	an odd size's whole crop is the whole (partial-pixel) decode
+3278	test/Spec.hs	photo	1/2: edges round to the nearest decoded boundary
+3279	test/Spec.hs	photo	1/2: the whole odd picture is the whole decode
+3280	test/Spec.hs	photo	1/2: a crop to the far edge ends at the decode's
+3281	test/Spec.hs	photo	1/4: near the far edge, by the scale
+3282	test/Spec.hs	photo	1/4: a half-pixel edge rounds up
+3283	test/Spec.hs	photo	1/4: the whole odd picture is the whole decode
+3284	test/Spec.hs	photo	1/8: near the far edge, by the scale
+3285	test/Spec.hs	photo	1/8: just short of the far edge
+3286	test/Spec.hs	photo	1/8: the whole odd picture is the whole decode
+3287	test/Spec.hs	photo	a full-size decode samples its crop unchanged
+3288	test/Spec.hs	photo	a full-size decode is at scale 1
+3289	test/Spec.hs	photo	every install draws a fresh epoch
 3290	test/Spec.hs	-	the cell picture is cached at the text area's size
-3291	test/Spec.hs	-	the cell picture is the decode fitted in full-resolution geometry
-3292	test/Spec.hs	-	the status bar names the file's size
-3293	test/Spec.hs	-	at the fit no finer decode is wanted
-3294	test/Spec.hs	-	and the status bar says nothing about the scale
-3295	test/Spec.hs	-	zooming in eventually wants a finer decode
-3296	test/Spec.hs	-	the want names the path, the model's epoch and the full size
-3297	test/Spec.hs	-	the want is finer than what is showing, at the scale the view needs
-3298	test/Spec.hs	-	the status bar notes the reduced scale while it is pending
-3299	test/Spec.hs	-	a menu over the picture does not withdraw the want
-3300	test/Spec.hs	-	a finer decode installs
-3301	test/Spec.hs	-	and replaces every frame (the coarse pixels are released)
-3302	test/Spec.hs	-	the view keeps its crop
-3303	test/Spec.hs	-	and counts one refinement
-3304	test/Spec.hs	-	the crop now samples the finer decode
-3305	test/Spec.hs	-	a result for an earlier epoch (a Revert) is dropped
-3306	test/Spec.hs	-	a result for another path is dropped
-3307	test/Spec.hs	-	pixels of the wrong size mark the picture stuck
-3308	test/Spec.hs	-	a stuck picture asks for nothing more
-3309	test/Spec.hs	-	but still says it is reduced
-3310	test/Spec.hs	-	a different full size (the file changed) marks it stuck
-3311	test/Spec.hs	-	a failed decode marks it stuck with the reason
-3312	test/Spec.hs	-	a full-size decode installs
-3313	test/Spec.hs	-	a coarser result arriving later is ignored
-3314	test/Spec.hs	-	and a picture at full size wants nothing
-3315	test/Spec.hs	-	at most two refinements per visit
-3316	test/Spec.hs	-	the second refinement counts two
-3317	test/Spec.hs	-	the small picture opens at 1/2
-3318	test/Spec.hs	-	and refines to full size
-3319	test/Spec.hs	-	parking returns to the opening scale
-3320	test/Spec.hs	-	and keeps one frame of it, the count reset, the crop kept
-3321	test/Spec.hs	-	opening another file parks the picture in the zipper
-3322	test/Spec.hs	-	and showing it again asks for the finer decode again
-3323	test/Spec.hs	-	an unreduced picture parks unchanged
+3291	test/Spec.hs	photo	the cell picture is the decode fitted in full-resolution geometry
+3292	test/Spec.hs	photo	the status bar names the file's size
+3293	test/Spec.hs	photo	at the fit no finer decode is wanted
+3294	test/Spec.hs	photo	and the status bar says nothing about the scale
+3295	test/Spec.hs	photo	zooming in eventually wants a finer decode
+3296	test/Spec.hs	photo	the want names the path, the model's epoch and the full size
+3297	test/Spec.hs	photo	the want is finer than what is showing, at the scale the view needs
+3298	test/Spec.hs	photo	the status bar notes the reduced scale while it is pending
+3299	test/Spec.hs	photo	a menu over the picture does not withdraw the want
+3300	test/Spec.hs	photo	a finer decode installs
+3301	test/Spec.hs	photo	and replaces every frame (the coarse pixels are released)
+3302	test/Spec.hs	photo	the view keeps its crop
+3303	test/Spec.hs	photo	and counts one refinement
+3304	test/Spec.hs	photo	the crop now samples the finer decode
+3305	test/Spec.hs	photo	a result for an earlier epoch (a Revert) is dropped
+3306	test/Spec.hs	photo	a result for another path is dropped
+3307	test/Spec.hs	photo	pixels of the wrong size mark the picture stuck
+3308	test/Spec.hs	photo	a stuck picture asks for nothing more
+3309	test/Spec.hs	photo	but still says it is reduced
+3310	test/Spec.hs	photo	a different full size (the file changed) marks it stuck
+3311	test/Spec.hs	photo	a failed decode marks it stuck with the reason
+3312	test/Spec.hs	photo	a full-size decode installs
+3313	test/Spec.hs	photo	a coarser result arriving later is ignored
+3314	test/Spec.hs	photo	and a picture at full size wants nothing
+3315	test/Spec.hs	photo	at most two refinements per visit
+3316	test/Spec.hs	photo	the second refinement counts two
+3317	test/Spec.hs	photo	the small picture opens at 1/2
+3318	test/Spec.hs	photo	and refines to full size
+3319	test/Spec.hs	photo	parking returns to the opening scale
+3320	test/Spec.hs	photo	and keeps one frame of it, the count reset, the crop kept
+3321	test/Spec.hs	photo	opening another file parks the picture in the zipper
+3322	test/Spec.hs	photo	and showing it again asks for the finer decode again
+3323	test/Spec.hs	photo	an unreduced picture parks unchanged
 3324	test/Spec.hs	-	recovering a journal parks the refined picture it makes inactive
-3325	test/Spec.hs	-	a 6000x4753 picture decoded at 1/1 survives parking unchanged
-3326	test/Spec.hs	-	a refinement want names the opening mtime
-3327	test/Spec.hs	-	a picture from a stream never wants a finer decode, however zoomed
-3328	test/Spec.hs	-	a picture changed on disk is marked and can be reverted
-3329	test/Spec.hs	-	a full-size bitmap never wants a re-decode, however zoomed
+3325	test/Spec.hs	photo	a 6000x4753 picture decoded at 1/1 survives parking unchanged
+3326	test/Spec.hs	photo	a refinement want names the opening mtime
+3327	test/Spec.hs	photo	a picture from a stream never wants a finer decode, however zoomed
+3328	test/Spec.hs	photo	a picture changed on disk is marked and can be reverted
+3329	test/Spec.hs	photo	a full-size bitmap never wants a re-decode, however zoomed
 3330	test/Spec.hs	-	CSI u ctrl+shift+f
 3331	test/Spec.hs	-	CSI u ctrl+shift+h
 3332	test/Spec.hs	-	CSI u ctrl+f (no shift) stays Ctrl
