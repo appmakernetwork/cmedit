@@ -92,26 +92,12 @@ impl Overlay {
         // Sixels are painted into the cell plane. Redraw even unchanged
         // pixels when text underneath them has changed. Mark only the old
         // boxes as dirty so removing a picture also restores blank cells.
-        let touched = |layer: &Layer| {
-            let r = layer.piece.cells;
-            (r.y..r.y + r.h).any(|y| {
-                let start = y * s.cols + r.x;
-                s.cells[start..start + r.w] != previous.cells[start..start + r.w]
-            })
-        };
+        let touched = |layer: &Layer| s.changed(previous, layer.piece.cells);
         let next = if frame.sixel { &frame.layers[..] } else { &[] };
         frame.paint = wiped || self.sixel != next || next.iter().any(touched);
         if frame.paint && !wiped {
             for old in &self.sixel {
-                let r = old.piece.cells;
-                for y in r.y..r.y + r.h {
-                    let start = y * s.cols + r.x;
-                    for cell in &mut previous.cells[start..start + r.w] {
-                        // A control character can never occur in a drawn
-                        // cell. Only the comparison frame gets this marker.
-                        cell.ch = '\x01';
-                    }
-                }
+                previous.damage(old.piece.cells);
             }
         }
         frame

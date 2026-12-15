@@ -419,17 +419,21 @@ impl Frame<'_> {
                 offset: (0, 0),
             });
         }
-        for tile in tiles.into_iter().filter(|t| t.visible) {
+        for tile in tiles.into_iter().filter(|t| t.visible()) {
             let key = Content::Tile(tile);
             let img = self
                 .cached(&key)
                 .unwrap_or_else(|| tile.pixels(e, self.fonts));
-            self.layers.push(Layer {
-                key,
-                dest: pixels(tile.rect),
-                offset: (0, 0),
-                img,
-            });
+            let origin = pixels(tile.rect);
+            for (_, piece) in tile.pieces() {
+                let dest = pixels(piece);
+                self.layers.push(Layer {
+                    key: Content::Tile(tile),
+                    dest,
+                    offset: (dest.x - origin.x, dest.y - origin.y),
+                    img: img.clone(),
+                });
+            }
         }
         if let Some(tip) = super::folder_menu::Plan::tip(e) {
             let key = Content::FolderTip(tip);

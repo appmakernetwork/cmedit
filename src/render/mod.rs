@@ -742,6 +742,9 @@ impl Renderer {
         }
         if self.tiles.clear_required(&pictures) {
             self.valid = false
+        } else if self.valid {
+            self.tiles
+                .prepare(&pictures, &self.screen, &mut self.previous);
         }
         let wiped = !self.valid;
         let panel = self

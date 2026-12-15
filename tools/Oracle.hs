@@ -7,6 +7,9 @@ import Cmedit.TextBuffer
 import Cmedit.Types
 import Control.Monad (foldM, void)
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Lazy as BL
+import qualified Data.ByteString.Builder as BB
+import qualified Cmedit.Gfx as Gfx
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.IORef
@@ -132,6 +135,9 @@ main = do
     ["pdf-select"] -> mapM_ pdfSelection (lines input)
     ["activity",count] -> putStr (activity (read count))
     ["rich",kind] -> mapM_ (putStrLn . rtfLayout kind) (lines input)
+    ["sixel",path,w,h] -> do
+      bytes <- BS.readFile path
+      BL.putStr (BB.toLazyByteString (Gfx.sixelEncode (read w) (read h) bytes))
     ["inflate",path] -> do
       bytes <- BS.readFile path
       either fail BS.putStr (Inflate.inflateDyn bytes 0 (8*1024*1024))

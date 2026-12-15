@@ -139,6 +139,11 @@ navigate history. F5 refreshes the listing.
   outside Full Graphics Mode. `folder-view = off` keeps the explorer as
   the directory view.
 
+On a graphics terminal, opening a cell menu over a folder leaves the
+uncovered part of each icon and filename visible. On Sixel terminals,
+moving focus to the explorer or cutting an entry keeps the icon visible.
+The Sixel encoder uses the original editor's 252-colour palette.
+
 When the terminal identifies as a supported Kitty version, the context menu
 also offers **Download to This Computer** and **Upload Here**. These transfer
 files through the terminal, including when the editor runs over SSH. Review
@@ -572,6 +577,11 @@ repeated switches between editing a picture, opening a menu, starting a
 new document and using Find. This has been exercised on Linux with
 Kitty 0.41.1 and Ghostty 1.3.1. Different terminal fonts, palettes and
 scaling can still change the appearance.
+
+`make terminal-sixel` runs the folder checks in a private XTerm with
+VT340 emulation and 256 colour registers. It checks dropdown edges,
+focus, cut and cancel, switching to Details, and scrolling away and
+back. `make parity-sixel` compares the encoded bytes with Haskell.
 
 On POSIX terminals, a resize wakes the input loop through the same
 nonblocking socket as graphical workers. The periodic check still covers

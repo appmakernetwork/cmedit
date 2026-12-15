@@ -14,7 +14,7 @@ pub(super) fn draw(
     f: &Folder,
     tiles: &[super::tiles::Tile],
 ) {
-    let mut placed = tiles.iter().filter(|t| t.visible).peekable();
+    let mut placed = tiles.iter().filter(|t| t.visible()).peekable();
     let g = f.grid(l, e.caps.cell_size());
     let x = l.left;
     let w = l.view.width;

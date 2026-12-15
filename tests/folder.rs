@@ -397,6 +397,25 @@ fn search_refresh_waits_for_renamed_path_until_the_user_moves() {
 }
 
 #[test]
+fn sixel_folder_redraws_only_the_tile_overwritten_by_a_focus_change() {
+    use cmedit_rs::render::Renderer;
+    let mut e = Editor::new(39, 106, Config::default());
+    e.caps.receive("[?62;4;22c");
+    e.caps.receive("[6;19;9t");
+    e.folder_ready("/work".into(), entries(), Visit::Open);
+    let mut r = Renderer::default();
+    let image = "\x1bP0;1;0q";
+    assert!(r.frame(&e).matches(image).count() >= 6);
+    for focused in [true, false] {
+        e.explorer.focused = focused;
+        let frame = r.frame(&e);
+        assert!(!frame.contains("\x1b[2J") && !frame.contains('\x01'));
+        assert_eq!(frame.matches(image).count(), 2, "selected icon and label");
+        assert!(!r.frame(&e).contains(image));
+    }
+}
+
+#[test]
 fn kitty_folder_repopulates_after_erase_and_keeps_shared_icons_on_selection() {
     use cmedit_rs::{
         input::{Mods, Nav},

@@ -395,6 +395,43 @@ impl Screen {
             && self.undercurl == old.undercurl
     }
 
+    /// Sixel pixels share the terminal's text surface. Use the same cell
+    /// and hyperlink comparison as emit, including its one-cell bridges.
+    pub(super) fn changed(&self, old: &Self, r: Rect) -> bool {
+        debug_assert!(self.can_diff(old));
+        let right = r.x.saturating_add(r.w).min(self.cols);
+        if r.x >= right {
+            return false;
+        }
+        (r.y..r.y.saturating_add(r.h).min(self.rows)).any(|y| {
+            let row = self.row(y);
+            let before = old.row(y);
+            let changed = |x: usize| !self.same(&row[x], old, &before[x]);
+            (r.x..right).any(changed)
+                || right == r.x + 1
+                    && r.x > 0
+                    && right < self.cols
+                    && changed(r.x - 1)
+                    && changed(right)
+        })
+    }
+
+    /// Force a redraw of just the cells under a changed transparent
+    /// Sixel. Only mark the previous frame. A control character can
+    /// never occur in a newly drawn cell or reach the output this way.
+    pub(super) fn damage(&mut self, r: Rect) {
+        let right = r.x.saturating_add(r.w).min(self.cols);
+        if r.x >= right {
+            return;
+        }
+        for y in r.y..r.y.saturating_add(r.h).min(self.rows) {
+            let start = y * self.cols;
+            for cell in &mut self.cells[start + r.x..start + right] {
+                cell.ch = '\x01';
+            }
+        }
+    }
+
     pub fn emit(&self, previous: Option<&Self>, out: &mut String) {
         let previous = previous.filter(|s| self.can_diff(s));
         out.clear();

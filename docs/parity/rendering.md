@@ -117,6 +117,27 @@ on a row containing the unsupported symbol and checks the saved bytes.
 Kitty also runs this case at 160% editor zoom. The terminal cursor is
 hidden when the graphical row paints the caret.
 
+The folder tests open a cell menu part-way across a selected folder.
+They compare the exposed strip to the original, allowing at most one
+channel level of GPU rounding on Kitty and Ghostty, and require an exact
+match across the whole grid after Escape. A partly covered Kitty tile
+keeps its upload and uses up to four cropped placements.
+
+`make terminal-sixel` runs the same test with exact pixel comparisons
+in XTerm, configured for VT340 and 256 registers. Sixels share the cell
+surface. Repainting a selection background can erase the icon, so both
+the folder and the embedded terminal check for changes beneath each
+image. The test moves focus to the explorer and back, cuts and restores
+the item, toggles Details, and scrolls to the end and back. Plain
+background pixels in the antialiased name are transparent, preserving
+the terminal's original colour even when the palette lacks that RGB.
+
+`make parity-sixel` compares 36 byte streams to `Cmedit.Gfx`, including
+partial bands, transparency at alpha 127 and 128, and all 252 registers
+in the 6 × 7 × 6 cube. The [encoder](../../src/render/graphics/sixel.rs)
+samples each pixel once and retains six rows of indices and sparse
+colour masks while generating the output.
+
 These checks cover selected interactions and sizes. Font availability
 and antialiasing vary by host. Joined emoji may still appear as separate
 glyphs. The four-face, 20 MiB fallback limit is unchanged.

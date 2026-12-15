@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise real Kitty graphics in Kitty and Ghostty on a private X server.
+"""Exercise Kitty graphics in Kitty and Ghostty, or Sixel in XTerm, on private X.
 
 Only synthetic files, keystrokes and mouse events are used. The input log
 belongs to the disposable child PTY, never the invoking shell or desktop.
@@ -25,6 +25,13 @@ def command(name):
     exe = shutil.which(os.getenv(name.upper(), name))
     if not exe:
         raise RuntimeError('missing ' + name + ' (set ' + name.upper() + ' to its path)')
+    if name == 'xterm':
+        return [exe, '-ti', 'vt340', '-xrm', '*allowWindowOps: true',
+                '-xrm', '*numColorRegisters: 256', '-xrm', '*sixelScrolling: true',
+                '-xrm', '*metaSendsEscape: true', '-xrm', '*altSendsEscape: true',
+                '-xrm', '*modifyOtherKeys: 2', '-xrm', '*eightBitInput: false',
+                '-geometry', '106x39', '-fa', 'DejaVu Sans Mono', '-fs', '11',
+                '-bg', '#171827', '-fg', '#c7c7d3', '-e']
     if name == 'kitty':
         return [exe, '--config', 'NONE', '-o', 'linux_display_server=x11',
                 '-o', 'initial_window_width=106c', '-o', 'initial_window_height=39c',
@@ -126,6 +133,93 @@ def pointer_ready(session, data, x, y, step):
         return False
 
     until('mouse motion report', reported)
+
+
+def cropped_icons(name, output, root):
+    """A terminal-cell dropdown should obscure only its own rectangle."""
+    folder = root / ('Grid-' + name)
+    folder.mkdir()
+    for i in range(20):
+        (folder / f'Folder-{i:02}').mkdir()
+    for i in range(50):
+        (folder / f'Document-{i:02}.rs').write_text('fn demo() {}\n')
+    sixel = name == 'xterm'
+    with terminal(name, output, folder, graphics=sixel) as (s, data, wire):
+        dims = until('terminal metrics', lambda: re.findall(rb'\x1b\[6;(\d+);(\d+)t', data.read_bytes()))
+        ch, cw = map(int, dims[-1])
+        image = b'\x1bP0;1;0q' if sixel else b'i=300'
+        until('folder icons', lambda: wire.read_bytes().count(image) >= 10)
+        # Ghostty briefly shows its own dimensions on the initial resize.
+        time.sleep(1.35 if name == 'ghostty' else .3)
+        s.key('Right', 'Right')
+        time.sleep(.3)
+        before = s.capture('crop-start')
+        left = (before.width % cw) // 2
+        top = (before.height % ch) // 2
+        # In this viewport the View dropdown ends at column 66,
+        # part-way across the third icon and its label.
+        def band(shot, start, end, first=4, last=13):
+            return shot.crop((left + start*cw, top + first*ch, left + end*cw, top + last*ch)).tobytes()
+
+        if sixel:
+            assert b'\x1b_Ga=p,' not in wire.read_bytes()
+            assert b'#' in wire.read_bytes().split(image)[-1]
+            # The empty side of the second label repeats the host's true
+            # background, even when that RGB is absent from the palette.
+            assert band(before, 45, 46, 10, 11) == bytes(host_color(data, None)) * (cw*ch)
+
+        mark = wire.stat().st_size
+        s.key('alt+v')
+        until('menu redraw', lambda: image in wire.read_bytes()[mark:])
+        time.sleep(.2)
+        opened = s.capture('crop-menu')
+        assert band(opened, 42, 57) != band(before, 42, 57), 'dropdown did not open'
+        # Kitty's GPU can round a transparent label pixel differently by
+        # one channel level when the texture origin moves. Sixel is exact.
+        exposed = zip(band(opened, 66, 75), band(before, 66, 75), strict=True)
+        assert max(abs(a - b) for a, b in exposed) <= (0 if sixel else 1), 'artwork changed outside dropdown'
+        mark = wire.stat().st_size
+        s.key('Escape')
+        until('restored placements', lambda: image in wire.read_bytes()[mark:])
+        time.sleep(.2)
+        restored = s.capture('crop-restored')
+        assert band(restored, 30, 104, 3, 30) == band(before, 30, 104, 3, 30)
+
+        if sixel:
+            # The selected background changes even when its icon does
+            # not. Repainting those cells erases the Sixel on XTerm.
+            normal = band(before, 62, 73, 5, 9)
+            icon_box = (left + 62*cw, top + 5*ch, left + 73*cw, top + 9*ch)
+            for focus in ('explorer', 'folder'):
+                mark = wire.stat().st_size
+                s.key('ctrl+b')
+                until('Sixel focus repaint', lambda: wire.read_bytes()[mark:].count(image) >= 2)
+                time.sleep(.2)
+                focused = s.capture('sixel-focus-' + focus)
+                assert len(set(focused.crop(icon_box).getdata())) >= 4, 'missing icon on focus change'
+            assert band(focused, 62, 73, 5, 9) == normal
+            # A half-opacity cut icon must survive the Sixel alpha threshold.
+            s.key('ctrl+x')
+            until('dimmed cut icon', lambda: band(s.capture(), 62, 73, 5, 9) != normal)
+            time.sleep(.2)
+            cut = s.capture('sixel-cut')
+            assert len(set(cut.crop(icon_box).getdata())) >= 4
+            s.key('Escape')
+            until('uncut icon', lambda: band(s.capture(), 62, 73, 5, 9) == normal)
+            mark = wire.stat().st_size
+            s.key('ctrl+2')
+            small = image + f'"1;1;{2*cw};{ch}'.encode()
+            until('Sixel details', lambda: wire.read_bytes()[mark:].count(small) >= 5)
+            s.capture('sixel-details')
+            s.key('ctrl+1')
+            until('restored grid', lambda: band(s.capture(), 30, 104) == band(before, 30, 104))
+            s.key('End')
+            until('end of list', lambda: band(s.capture(), 30, 104) != band(before, 30, 104))
+            time.sleep(.2)
+            s.capture('sixel-bottom')
+            s.key('Home', 'Right', 'Right')
+            until('grid after scroll', lambda: band(s.capture(), 30, 104, 3, 30) == band(before, 30, 104, 3, 30))
+        print(name, 'clipped folder icons and exact grid restoration passed', flush=True)
 
 
 def mixed_rows(name, output, path):
@@ -576,7 +670,7 @@ def picture(name, output, path, graphics, cycles):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('--only', choices=('kitty', 'ghostty'))
+    ap.add_argument('--only', choices=('kitty', 'ghostty', 'xterm'))
     ap.add_argument('--output', type=Path)
     ap.add_argument('--mouse-cycles', type=int, default=0,
                     help='additional picture/menu/document/Find loops per display mode')
@@ -586,6 +680,9 @@ def main():
     if args.output:
         args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='cm-art-') as tmp:
+        if args.only == 'xterm':
+            cropped_icons('xterm', args.output, Path(tmp))
+            return
         folder = Path(tmp) / 'Files'
         folder.mkdir()
         for directory in ('Archives', 'Books', 'Documents', 'Music', 'Pictures', 'Videos', 'Work'):
@@ -608,6 +705,7 @@ def main():
             path.write_text(''.join(f'Row {i:04d}' + (sep + 'sample field') * 25 + '\n'
                                     for i in range(1, 281)))
         for name in ([args.only] if args.only else ['kitty', 'ghostty']):
+            cropped_icons(name, args.output, Path(tmp))
             grid(name, args.output, folder)
             settings_sheet(name, args.output, folder / 'notes.md')
             mixed_rows(name, args.output, Path(tmp) / 'mixed.txt')

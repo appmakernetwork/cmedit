@@ -35,7 +35,7 @@ pub(super) struct Tile {
     protocol: Protocol,
     selected: bool,
     cut: bool,
-    pub(super) visible: bool,
+    covered: Option<Rect>,
 }
 #[derive(Default)]
 pub(super) struct Tiles {
@@ -109,6 +109,29 @@ fn label_rect(
     })
 }
 impl Tile {
+    pub(super) fn visible(self) -> bool {
+        self.covered != Some(self.rect)
+    }
+
+    // Keep the complete upload while changing just the placement. Slot
+    // numbers below 200000 are reserved for complete icons and labels.
+    pub(super) fn pieces(self) -> impl Iterator<Item = (usize, Rect)> {
+        fragments(self.rect, self.covered)
+            .into_iter()
+            .enumerate()
+            .filter(|(_, r)| r.w > 0 && r.h > 0)
+            .map(move |(i, r)| {
+                (
+                    if self.covered.is_some() {
+                        300_000 + 4 * self.slot + i
+                    } else {
+                        self.slot
+                    },
+                    r,
+                )
+            })
+    }
+
     fn upload_key(self) -> UploadKey {
         UploadKey {
             source: self.key,
@@ -132,8 +155,9 @@ impl Tile {
             Style::Text
         };
         let (mut fg, bg) = self.theme.rgb(text);
-        // Transparent labels let the host terminal's own background and
-        // selection show through. Sixel must overwrite the previous name.
+        // For Sixel, antialias the ink over the actual background, then
+        // leave plain background pixels to the host terminal. Painting
+        // them with the nearest colour in the cube creates visible bands.
         if self.protocol == Protocol::Sixel {
             image.pixels.fill([bg[0], bg[1], bg[2], 255]);
         }
@@ -171,6 +195,13 @@ impl Tile {
                 },
             );
         }
+        if self.protocol == Protocol::Sixel {
+            for p in &mut image.pixels {
+                if p[..3] == bg {
+                    p[3] = 0;
+                }
+            }
+        }
         image
     }
 
@@ -192,8 +223,28 @@ impl Tile {
             stamp(Arc::make_mut(&mut img), b, self.theme, cache);
         }
         if self.cut {
+            let bg = self
+                .theme
+                .rgb(if self.selected {
+                    if e.explorer.focused {
+                        Style::Selected
+                    } else {
+                        Style::Focus
+                    }
+                } else {
+                    Style::Text
+                })
+                .1;
             for p in &mut Arc::make_mut(&mut img).pixels {
-                p[3] /= 2;
+                if self.protocol == Protocol::Sixel {
+                    // Sixel has binary alpha. Dim ink against the actual
+                    // cell colour and keep its original silhouette.
+                    for k in 0..3 {
+                        p[k] = p[k].midpoint(bg[k]);
+                    }
+                } else {
+                    p[3] /= 2;
+                }
             }
         }
         img
@@ -218,8 +269,55 @@ fn thumbnail(src: &Arc<Image>, w: usize, h: usize) -> Arc<Image> {
     }
     Arc::new(dest)
 }
-fn overlaps(a: Rect, b: Rect) -> bool {
-    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+// A cell popup occupies a rectangle of its own. Neither an overlaid
+// icon nor the cell-only fallback may paint on top of it. When more than
+// one popup covers the same tile use the bounds of their intersections.
+fn cover(r: Rect, overlays: [Option<Rect>; 3]) -> Option<Rect> {
+    overlays
+        .into_iter()
+        .flatten()
+        .filter_map(|o| {
+            let x = o.x.max(r.x);
+            let y = o.y.max(r.y);
+            let w = (o.x + o.w).min(r.x + r.w).saturating_sub(x);
+            let h = (o.y + o.h).min(r.y + r.h).saturating_sub(y);
+            (w > 0 && h > 0).then_some(Rect { x, y, w, h })
+        })
+        .reduce(|a, b| {
+            let x = a.x.min(b.x);
+            let y = a.y.min(b.y);
+            Rect {
+                x,
+                y,
+                w: (a.x + a.w).max(b.x + b.w) - x,
+                h: (a.y + a.h).max(b.y + b.h) - y,
+            }
+        })
+}
+fn fragments(r: Rect, covered: Option<Rect>) -> [Rect; 4] {
+    let Some(c) = covered else {
+        return [r, Rect::default(), Rect::default(), Rect::default()];
+    };
+    let right = c.x + c.w;
+    let bottom = c.y + c.h;
+    [
+        Rect { h: c.y - r.y, ..r },
+        Rect {
+            y: bottom,
+            h: r.y + r.h - bottom,
+            ..r
+        },
+        Rect {
+            x: r.x,
+            w: c.x - r.x,
+            ..c
+        },
+        Rect {
+            x: right,
+            w: r.x + r.w - right,
+            ..c
+        },
+    ]
 }
 impl Tiles {
     pub fn is_empty(&self) -> bool {
@@ -234,8 +332,8 @@ impl Tiles {
             .is_some_and(|t| t.protocol == Protocol::Sixel)
             && (new.len() != self.last.len()
                 || new.iter().zip(&self.last).any(|(a, b)| {
-                    // Opaque labels and equal-size badge discs fully
-                    // overwrite their predecessors on a transparent sixel.
+                    // Labels use local damage. Equal-sized badge discs
+                    // overwrite one another without clearing the grid.
                     let covered = (a.label && b.label)
                         || a.badge.is_some()
                             && b.badge.is_some()
@@ -244,10 +342,35 @@ impl Tiles {
                     a.rect != b.rect
                         || a.cell != b.cell
                         || a.protocol != b.protocol
-                        || a.visible != b.visible
+                        || a.covered != b.covered
                         || a.key != b.key
                         || a.image != b.image && !covered
                 }))
+    }
+    pub(super) fn prepare(
+        &mut self,
+        new: &[Tile],
+        screen: &super::Screen,
+        previous: &mut super::Screen,
+    ) {
+        if !self
+            .last
+            .first()
+            .is_some_and(|t| t.protocol == Protocol::Sixel)
+        {
+            return;
+        }
+        // A geometry or visibility change already required a full redraw.
+        // A cut, focus or selection change may only replace part of the ink.
+        for (old, now) in self.last.iter().zip(new) {
+            if old.label && old.visible() && old != now {
+                previous.damage(old.rect);
+            }
+        }
+        // A background change (e.g. moving focus into the explorer) can
+        // erase an unchanged icon. Only reuse pixels that survive emit.
+        self.last
+            .retain(|t| !t.visible() || !screen.changed(previous, t.rect));
     }
     pub fn plan(e: &Editor, f: &Folder, l: Layout) -> Vec<Tile> {
         let mut v = vec![];
@@ -328,9 +451,7 @@ impl Tiles {
                 // Kitty keeps the transparent icon above the selection
                 // cells. Only Sixel has to repair the painted-over pixels.
                 selected: selected && protocol == Protocol::Sixel,
-                visible: !candidates.is_some_and(|p| overlaps(p, r))
-                    && !menu.is_some_and(|m| overlaps(m, r))
-                    && !dialog.is_some_and(|d| overlaps(d, r)),
+                covered: cover(r, [candidates, menu, dialog]),
             };
             v.push(tile);
             if (f.naming.is_none() || i != f.selected)
@@ -352,9 +473,7 @@ impl Tiles {
                     slot: 100_000 + i + 1,
                     image: id,
                     key: (e.doc().id, f.revision),
-                    visible: !candidates.is_some_and(|p| overlaps(p, r))
-                        && !menu.is_some_and(|m| overlaps(m, r))
-                        && !dialog.is_some_and(|d| overlaps(d, r)),
+                    covered: cover(r, [candidates, menu, dialog]),
                     ..tile
                 });
             }
@@ -390,12 +509,10 @@ impl Tiles {
             }
         }
         for old in &self.last {
-            if old.protocol == Protocol::Kitty && old.visible && !pictures.contains(old) {
-                let _ = write!(
-                    out,
-                    "\x1b_Ga=d,d=i,q=2,i={},p={}\x1b\\",
-                    old.image, old.slot
-                );
+            if old.protocol == Protocol::Kitty && old.visible() && !pictures.contains(old) {
+                for (slot, _) in old.pieces() {
+                    let _ = write!(out, "\x1b_Ga=d,d=i,q=2,i={},p={slot}\x1b\\", old.image);
+                }
             }
         }
         self.uploaded.retain(|id, old| {
@@ -409,7 +526,7 @@ impl Tiles {
             }
         });
         for t in &pictures {
-            if !t.visible || !full && self.last.contains(t) {
+            if !t.visible() || !full && self.last.contains(t) {
                 continue;
             }
             let (cw, ch) = t.cell;
@@ -421,17 +538,29 @@ impl Tiles {
                 tx.upload(out, id, &t.pixels(e, strips));
                 self.uploaded.insert(id, key);
             }
-            let _ = write!(out, "\x1b[{};{}H", r.y + 1, r.x + 1);
-            match t.protocol {
-                Protocol::Kitty => {
+            let sixel = (t.protocol == Protocol::Sixel).then(|| t.pixels(e, strips));
+            for (slot, part) in t.pieces() {
+                let _ = write!(out, "\x1b[{};{}H", part.y + 1, part.x + 1);
+                let x = (part.x - r.x) * cw;
+                let y = (part.y - r.y) * ch;
+                let (w, h) = (part.w * cw, part.h * ch);
+                if let Some(image) = &sixel {
+                    // Thumbnail and label rasters already match the full
+                    // tile in pixels. Keep a crop at its original scale.
+                    debug_assert_eq!((image.width, image.height), (r.w * cw, r.h * ch));
+                    super::graphics::sixel(out, w, h, |i, j| {
+                        image.pixels[(y + j) * image.width + x + i]
+                    });
+                } else {
                     let _ = write!(
                         out,
-                        "\x1b_Ga=p,q=2,C=1,i={id},p={},c={},r={}\x1b\\",
-                        t.slot, r.w, r.h
+                        "\x1b_Ga=p,q=2,C=1,i={id},p={slot},c={},r={}",
+                        part.w, part.h
                     );
-                }
-                Protocol::Sixel => {
-                    super::graphics::Placement::tile(&t.pixels(e, strips), r, cw, ch, out)
+                    if part != r {
+                        let _ = write!(out, ",x={x},y={y},w={w},h={h}");
+                    }
+                    out.push_str("\x1b\\");
                 }
             }
             out.push_str("\x1b8")
@@ -478,6 +607,39 @@ pub(super) fn stamp_at(
         let start = (y + j) * img.width + x;
         for (dst, src) in img.pixels[start..start + d].iter_mut().zip(row) {
             Canvas::over(dst, *src);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn popup_crops_partition_the_exposed_icon_without_gaps_or_overdraw() {
+        let tile = Rect {
+            x: 2,
+            y: 3,
+            w: 8,
+            h: 5,
+        };
+        for x in 0..12 {
+            for y in 0..10 {
+                for (w, h) in [(3, 2), (1, 12), (18, 1), (8, 5), (14, 11)] {
+                    let popup = Rect { x, y, w, h };
+                    let parts = fragments(tile, cover(tile, [None, Some(popup), None]));
+                    for i in 0..12 {
+                        for j in 0..10 {
+                            let count = parts.iter().filter(|r| r.contains(i, j)).count();
+                            assert_eq!(
+                                count,
+                                usize::from(tile.contains(i, j) && !popup.contains(i, j)),
+                                "{popup:?} {i},{j}"
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -5,7 +5,7 @@ BENCH_DIR ?= target
 export REFERENCE
 export CARGO_NET_OFFLINE := true
 
-.PHONY: import-artwork check-artwork terminal-artwork
+.PHONY: import-artwork check-artwork terminal-artwork terminal-sixel
 import-artwork:
 	python3 -B tools/artwork.py --write
 
@@ -15,6 +15,9 @@ check-artwork:
 
 terminal-artwork: all
 	python3 -B tools/terminal_artwork.py
+
+terminal-sixel: all
+	python3 -B tools/terminal_artwork.py --only xterm
 
 .PHONY: gui-test gui-wayland
 gui-test: all
@@ -58,7 +61,7 @@ inventory:
 	python3 tools/inventory.py
 	python3 tools/definitions.py
 
-.PHONY: oracle parity parity-menu parity-activity parity-rtf parity-inflate
+.PHONY: oracle parity parity-menu parity-activity parity-rtf parity-inflate parity-sixel
 oracle:
 	mkdir -p target/oracle
 	ghc --make -O0 -j4 -threaded -outputdir target/oracle -o target/hs-oracle \
@@ -76,10 +79,13 @@ parity-activity: oracle
 parity-rtf: oracle
 	$(CARGO) test --release --lib formats::rtf::tests::reference_layout -- --ignored --nocapture
 
+parity-sixel: oracle
+	$(CARGO) test --release --lib graphics::sixel::tests::reference_frames -- --ignored --nocapture
+
 parity-inflate: oracle
 	python3 -B tools/inflate_parity.py
 
-parity: oracle parity-menu parity-activity parity-rtf parity-inflate
+parity: oracle parity-menu parity-activity parity-rtf parity-inflate parity-sixel
 	$(CARGO) build --release --example trace
 	python3 -B tools/input_parity.py
 	python3 tools/parity.py
