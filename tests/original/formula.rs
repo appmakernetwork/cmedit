@@ -238,6 +238,12 @@ pub(crate) fn run(t: &mut Checks) {
             .all(|s| matches!(parse(s),Some(Node::Call("SUM",args)) if args.as_ref()==[0]))
             && evaluate("SUM(A1)") == evaluate("=SUM(A1)"),
     );
+    t.ok(3866,[(0,0),(0,25),(0,26),(11,27),(999,701),(5,702)].into_iter().all(|(row,col)|{
+        let address=crate::csv::Cell::new(row,col).name();
+        let mut nodes=vec![];
+        let root=parse::parse(&format!("={address}"),0,&HashMap::new(),&[(1000,703)],&mut nodes);
+        matches!(root.and_then(|i|nodes.get(i)),Some(Node::Cell(k)) if (k.col,k.row)==(col,row))
+    }));
     t.ok(1314, parse("=1+XIRR(A1)").is_none());
     t.ok(1346, parse("=VAT*2").is_none());
     t.ok(1347, matches!(parse("=A1:B2"), Some(Node::Area(_))));

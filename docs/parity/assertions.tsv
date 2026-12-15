@@ -3846,47 +3846,47 @@ id	source	rust	assertion
 3845	test/Spec.hs	cards	wide glyph head has undercurl
 3846	test/Spec.hs	cards	wide glyph continuation has undercurl
 3847	test/Spec.hs	cards	wide glyph continuation shares underline colour
-3848	test/Spec.hs	-	epub search finds both
-3849	test/Spec.hs	-	epub match 1 is in chapter 1
-3850	test/Spec.hs	-	epub match 1 label
-3851	test/Spec.hs	-	epub match 2 is in chapter 2
-3852	test/Spec.hs	-	docx match 1 is paragraph 2
-3853	test/Spec.hs	-	docx match 2 is paragraph 4
-3854	test/Spec.hs	-	docx label is a paragraph mark
-3855	test/Spec.hs	-	workbook finds both sheets
-3856	test/Spec.hs	-	workbook match 1 sheet
-3857	test/Spec.hs	-	workbook match 1 cell
-3858	test/Spec.hs	-	workbook match 2 sheet
-3859	test/Spec.hs	-	workbook match 2 cell
-3860	test/Spec.hs	-	a multi-line cell does not shift later labels
-3861	test/Spec.hs	-	workbook does not match across cells
-3862	test/Spec.hs	-	cellName A1
-3863	test/Spec.hs	-	cellName Z1
-3864	test/Spec.hs	-	cellName AA1
-3865	test/Spec.hs	-	cellName AB12
-3866	test/Spec.hs	-	cellName round-trips through cellRef
-3867	test/Spec.hs	-	documentExtension accepts a pdf
-3868	test/Spec.hs	-	documentExtension accepts a docx
-3869	test/Spec.hs	-	documentExtension rejects source
-3870	test/Spec.hs	-	documentExtension rejects a zip
-3871	test/Spec.hs	-	documents are binary without the option
-3872	test/Spec.hs	-	rtf stays searchable as text
-3873	test/Spec.hs	-	resultPaths lists everything
-3874	test/Spec.hs	-	replaceablePaths excludes documents
-3875	test/Spec.hs	-	docResultCount counts them
-3876	test/Spec.hs	-	a document result is not replaceable
-3877	test/Spec.hs	-	a text result is replaceable
-3878	test/Spec.hs	-	all-document replace emits no effect
-3879	test/Spec.hs	-	all-document replace explains itself
-3880	test/Spec.hs	-	the formatted view no longer disables Find
-3881	test/Spec.hs	-	the formatted view still disables Replace
-3882	test/Spec.hs	-	find in a formatted document selects the match
-3883	test/Spec.hs	-	find in a formatted document selects the term
-3884	test/Spec.hs	-	find next advances
-3885	test/Spec.hs	-	workspace landing selects the later occurrence in a unit
-3886	test/Spec.hs	-	landing clears the pending jump
-3887	test/Spec.hs	-	landing selects the term in that paragraph
-3888	test/Spec.hs	-	landing selects the match in the named unit
+3848	test/Spec.hs	doc_search	epub search finds both
+3849	test/Spec.hs	doc_search	epub match 1 is in chapter 1
+3850	test/Spec.hs	doc_search	epub match 1 label
+3851	test/Spec.hs	doc_search	epub match 2 is in chapter 2
+3852	test/Spec.hs	doc_search	docx match 1 is paragraph 2
+3853	test/Spec.hs	doc_search	docx match 2 is paragraph 4
+3854	test/Spec.hs	doc_search	docx label is a paragraph mark
+3855	test/Spec.hs	doc_search	workbook finds both sheets
+3856	test/Spec.hs	doc_search	workbook match 1 sheet
+3857	test/Spec.hs	doc_search	workbook match 1 cell
+3858	test/Spec.hs	doc_search	workbook match 2 sheet
+3859	test/Spec.hs	doc_search	workbook match 2 cell
+3860	test/Spec.hs	doc_search	a multi-line cell does not shift later labels
+3861	test/Spec.hs	doc_search	workbook does not match across cells
+3862	test/Spec.hs	doc_search	cellName A1
+3863	test/Spec.hs	doc_search	cellName Z1
+3864	test/Spec.hs	doc_search	cellName AA1
+3865	test/Spec.hs	doc_search	cellName AB12
+3866	test/Spec.hs	formula	cellName round-trips through cellRef
+3867	test/Spec.hs	doc_search	documentExtension accepts a pdf
+3868	test/Spec.hs	doc_search	documentExtension accepts a docx
+3869	test/Spec.hs	doc_search	documentExtension rejects source
+3870	test/Spec.hs	doc_search	documentExtension rejects a zip
+3871	test/Spec.hs	doc_search	documents are binary without the option
+3872	test/Spec.hs	doc_search	rtf stays searchable as text
+3873	test/Spec.hs	doc_search	resultPaths lists everything
+3874	test/Spec.hs	doc_search	replaceablePaths excludes documents
+3875	test/Spec.hs	doc_search	docResultCount counts them
+3876	test/Spec.hs	doc_search	a document result is not replaceable
+3877	test/Spec.hs	doc_search	a text result is replaceable
+3878	test/Spec.hs	doc_search	all-document replace emits no effect
+3879	test/Spec.hs	doc_search	all-document replace explains itself
+3880	test/Spec.hs	doc_search	the formatted view no longer disables Find
+3881	test/Spec.hs	doc_search	the formatted view still disables Replace
+3882	test/Spec.hs	doc_search	find in a formatted document selects the match
+3883	test/Spec.hs	doc_search	find in a formatted document selects the term
+3884	test/Spec.hs	doc_search	find next advances
+3885	test/Spec.hs	doc_search	workspace landing selects the later occurrence in a unit
+3886	test/Spec.hs	doc_search	landing clears the pending jump
+3887	test/Spec.hs	doc_search	landing selects the term in that paragraph
+3888	test/Spec.hs	doc_search	landing selects the match in the named unit
 3889	test/Spec.hs	-	journal round-trip: plain
 3890	test/Spec.hs	-	journal round-trip: crlf + BOM + no final newline
 3891	test/Spec.hs	-	journal round-trip: untitled buffer

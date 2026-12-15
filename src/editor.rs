@@ -1110,3 +1110,7 @@ pub(crate) mod original_picture_ui;
 #[cfg(test)]
 #[path = "../tests/original/scroll.rs"]
 pub(crate) mod original_scroll;
+
+#[cfg(test)]
+#[path = "../tests/original/doc_search.rs"]
+pub(crate) mod original_doc_search;
