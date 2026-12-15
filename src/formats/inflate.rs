@@ -3,6 +3,8 @@
 type Result<T> = std::result::Result<T, &'static str>;
 
 use std::borrow::Cow;
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+mod checksum;
 
 /// A consumer borrows chunks of an in-memory file or receives one
 /// bounded block at a time from the file driver.
@@ -471,6 +473,14 @@ fn header(first: u8, second: u8) -> Result<()> {
 }
 
 pub(super) fn adler32(seed: u32, data: &[u8]) -> u32 {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    if data.len() >= 128 && std::is_x86_feature_detected!("avx2") {
+        // SAFETY: the CPU supports the instructions in this path.
+        return unsafe { checksum::adler(seed, data) };
+    }
+    adler_portable(seed, data)
+}
+fn adler_portable(seed: u32, data: &[u8]) -> u32 {
     let (mut a, mut b) = (seed & 65535, seed >> 16);
     for block in data.chunks(5552) {
         let (groups, tail) = block.as_chunks::<16>();
@@ -593,7 +603,15 @@ const fn crc_tables() -> [[u32; 256]; 8] {
     }
     t
 }
-pub(crate) fn crc_update(mut crc: u32, data: &[u8]) -> u32 {
+pub(crate) fn crc_update(crc: u32, data: &[u8]) -> u32 {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    if data.len() >= 128 && std::is_x86_feature_detected!("pclmulqdq") {
+        // SAFETY: PCLMULQDQ and its SSE2 prerequisite are available.
+        return unsafe { checksum::crc(crc, data) };
+    }
+    crc_portable(crc, data)
+}
+fn crc_portable(mut crc: u32, data: &[u8]) -> u32 {
     static T: [[u32; 256]; 8] = crc_tables();
     let (chunks, tail) = data.as_chunks::<8>();
     for &chunk in chunks {

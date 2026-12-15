@@ -320,6 +320,10 @@ GIFs play in the terminal and in a native window. Entering the picture
 editor pauses playback. Edits keep the current frame pinned. WebP handles
 both VP8L and VP8 with alpha, and JPEG XL handles modular and VarDCT files.
 For animated WebP and JPEG XL you see only the first displayed frame.
+PNG uses CPU detection for vectorised Sub and Paeth filters on x86-64.
+The inflater also checks for PCLMULQDQ and AVX2 to speed up CRC-32 and
+Adler-32. The portable routines handle other processors. Both paths
+validate the checksums before displaying a decoded image.
 
 Kitty can stretch a bounded raster to its full display size. On a large
 screen the editor limits a still-image upload, drawing preview or page

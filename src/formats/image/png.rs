@@ -1,5 +1,7 @@
 use super::{Image, Result, raster_area};
 use crate::formats::inflate::{Segments, crc32_checked, zlib_segments};
+#[cfg(target_arch = "x86_64")]
+mod filters;
 pub(crate) const MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 fn u32be(data: &[u8]) -> u32 {
     u32::from_be_bytes(data[..4].try_into().unwrap())
@@ -57,6 +59,17 @@ pub(crate) fn unfilter(filter: u8, row: &mut [u8], prev: &[u8], step: usize) -> 
         return Ok(());
     }
     fn apply<const N: usize>(filter: u8, row: &mut [u8], prev: &[u8]) {
+        #[cfg(target_arch = "x86_64")]
+        if row.len() >= 64 {
+            if filter == 4 && N > 1 && std::is_x86_feature_detected!("sse4.1") {
+                // SAFETY: the processor supports SSE4.1.
+                return unsafe { filters::paeth::<N>(row, prev) };
+            }
+            if filter == 1 && std::is_x86_feature_detected!("ssse3") {
+                // SAFETY: the processor supports SSSE3.
+                return unsafe { filters::sub::<N>(row) };
+            }
+        }
         match filter {
             1 => predict::<N, 1>(row, prev),
             3 => predict::<N, 3>(row, prev),
@@ -351,6 +364,19 @@ pub(crate) fn decode(
             let pixels = &mut img.pixels[y * w + x0..(y + 1) * w];
             if mode == 6 && depth == 8 && dx == 1 {
                 pixels.as_flattened_mut().copy_from_slice(row);
+            } else if dx == 1 && mode == 0 && depth == 8 && alpha.is_empty() {
+                for (dst, &v) in pixels.iter_mut().zip(row.iter()) {
+                    *dst = [v, v, v, 255];
+                }
+            } else if dx == 1 && mode == 3 && depth == 8 {
+                for (dst, &v) in pixels.iter_mut().zip(row.iter()) {
+                    *dst = indexed[v as usize];
+                }
+            } else if dx == 1 && mode == 0 && depth == 16 && alpha.is_empty() {
+                for (dst, &v) in pixels.iter_mut().zip(row.as_chunks::<2>().0) {
+                    let l = (u16::from_be_bytes(v) / 257) as u8;
+                    *dst = [l, l, l, 255];
+                }
             } else if mode == 2 && depth == 8 && alpha.is_empty() {
                 for (dst, &[r, g, b]) in pixels.iter_mut().step_by(dx).zip(row.as_chunks::<3>().0) {
                     *dst = [r, g, b, 255];
@@ -411,6 +437,42 @@ pub(crate) fn decode(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn filters_match_byte_predictions_across_vector_and_partial_pixel_boundaries() {
+        let mut state = 0x381ad02u32;
+        let mut bytes = |len: usize| {
+            (0..len)
+                .map(|_| {
+                    state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                    (state >> 24) as u8
+                })
+                .collect::<Vec<_>>()
+        };
+        for step in [1, 2, 3, 4, 5, 6, 7, 8, 12] {
+            for n in (0..=150).chain([251, 256, 257, 511, 512, 1023, 1024, 1280, 4097]) {
+                let prev = bytes(n);
+                let residuals = bytes(n);
+                for filter in 1..=4 {
+                    let mut decoded = residuals.clone();
+                    unfilter(filter, &mut decoded, &prev, step).unwrap();
+                    let mut scalar = residuals.clone();
+                    for i in 0..n {
+                        let left = if i >= step { scalar[i - step] } else { 0 };
+                        let top = prev[i];
+                        let corner = if i >= step { prev[i - step] } else { 0 };
+                        let value = match filter {
+                            1 => left,
+                            2 => top,
+                            3 => ((u16::from(left) + u16::from(top)) / 2) as u8,
+                            _ => paeth(left, top, corner),
+                        };
+                        scalar[i] = scalar[i].wrapping_add(value);
+                    }
+                    assert_eq!(decoded, scalar, "filter {filter}, step {step}, {n} bytes");
+                }
+            }
+        }
+    }
     #[test]
     fn midpoint_paeth_has_the_same_tie_rule_as_the_distance_definition() {
         for a in 0..=255u8 {

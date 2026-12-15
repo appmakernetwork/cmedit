@@ -60,6 +60,21 @@ progressive mask paths. The latter was tested on the same x86-64 host.
 Two 4,096 × 4,096 GNOME Adwaita JPEGs also matched Pillow exactly at all
 four scales and in raw mode. See the [before and after results](../benchmarks/jpeg.md).
 
+## PNG acceleration
+
+The [row filters](../../src/formats/image/png/filters.rs) use SSSE3 for
+Sub and SSE4.1 for multi-byte Paeth when available on x86-64. Sub
+reconstructs 16 bytes at a time, carrying the preceding channels across
+a vector boundary. Paeth uses a separate lane for each component byte
+and preserves the scalar tie rule. Small and partial rows use the
+portable implementations.
+
+The [checksums](../../src/formats/inflate/checksum.rs) use carry-less
+multiplication for the reflected IEEE polynomial and AVX2 for Adler-32.
+Tests compare running seeds and unaligned segments to the portable
+implementations, including inputs either side of each vector and batch
+boundary. CRC-32 also covers streamed IDATs and ZIP members.
+
 ## Interactive behaviour and limits
 
 - **Photos** open at a scale chosen from 1, ½, ¼ and ⅛. Zoom is measured
