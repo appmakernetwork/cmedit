@@ -1114,3 +1114,7 @@ pub(crate) mod original_scroll;
 #[cfg(test)]
 #[path = "../tests/original/doc_search.rs"]
 pub(crate) mod original_doc_search;
+
+#[cfg(test)]
+#[path = "../tests/original/rtf.rs"]
+pub(crate) mod original_rtf;

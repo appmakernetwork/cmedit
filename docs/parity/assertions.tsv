@@ -769,81 +769,81 @@ id	source	rust	assertion
 768	test/Spec.hs	files	pager: an enormous line is capped
 769	test/Spec.hs	files	pager: offsets after an over-long line are exact
 770	test/Spec.hs	files	pager: a stray CR does not make an LF file CR-only
-771	test/Spec.hs	-	rtf looksLikeRtf
-772	test/Spec.hs	-	rtf not looksLikeRtf on plain text
-773	test/Spec.hs	-	rtf drops fonttbl
-774	test/Spec.hs	-	rtf drops Times
-775	test/Spec.hs	-	rtf drops colortbl
-776	test/Spec.hs	-	rtf drops Riched20
-777	test/Spec.hs	-	rtf drops Secret
-778	test/Spec.hs	-	rtf drops \par
-779	test/Spec.hs	-	rtf drops \pard
-780	test/Spec.hs	-	rtf paragraph count
-781	test/Spec.hs	-	rtf heading text
-782	test/Spec.hs	-	rtf heading centred
-783	test/Spec.hs	-	rtf hidden text dropped
-784	test/Spec.hs	-	rtf escapes
-785	test/Spec.hs	-	rtf italic run
-786	test/Spec.hs	-	rtf underline run
-787	test/Spec.hs	-	rtf colour run
-788	test/Spec.hs	-	rtf plain run has no formatting
-789	test/Spec.hs	-	rtf bold ends at \b0
-790	test/Spec.hs	-	rtf layout fits width 20
-791	test/Spec.hs	-	rtf layout spans in range 20
-792	test/Spec.hs	-	rtf layout keeps all text 20
-793	test/Spec.hs	-	rtf layout fits width 40
-794	test/Spec.hs	-	rtf layout spans in range 40
-795	test/Spec.hs	-	rtf layout keeps all text 40
-796	test/Spec.hs	-	rtf layout fits width 80
-797	test/Spec.hs	-	rtf layout spans in range 80
-798	test/Spec.hs	-	rtf layout keeps all text 80
-799	test/Spec.hs	-	rtf narrower wraps to more lines
-800	test/Spec.hs	-	rtf centred pad
-801	test/Spec.hs	-	rtf uc1 skips one char
-802	test/Spec.hs	-	rtf uc2 skips two chars
-803	test/Spec.hs	-	rtf uc0 skips nothing
-804	test/Spec.hs	-	rtf uc skips a \'hh fallback
-805	test/Spec.hs	-	rtf uc skips a control-word fallback
-806	test/Spec.hs	-	rtf uc never eats a group delimiter
-807	test/Spec.hs	-	rtf negative \u wraps to 16 bits
-808	test/Spec.hs	-	rtf lone surrogate becomes U+FFFD
-809	test/Spec.hs	-	rtf absurd \u yields one char, no leaked digits
-810	test/Spec.hs	-	rtf survives {\rtf1
-811	test/Spec.hs	-	rtf survives {\rtf1\b
-812	test/Spec.hs	-	rtf survives }}}}
-813	test/Spec.hs	-	rtf survives {\rtf1 \u
-814	test/Spec.hs	-	rtf survives {\rtf1 \'z
-815	test/Spec.hs	-	rtf survives {\rtf1 \'
-816	test/Spec.hs	-	rtf survives {\rtf1 {\*\unknown
-817	test/Spec.hs	-	rtf survives {\rtf1 \uc99 \u65?x
-818	test/Spec.hs	-	rtf opens in the formatted view
-819	test/Spec.hs	-	rtf buffer untouched on open
-820	test/Spec.hs	-	rtf Alt+T leaves the formatted view
-821	test/Spec.hs	-	rtf Alt+T returns to it
-822	test/Spec.hs	-	rtf round-trip preserves the buffer exactly
-823	test/Spec.hs	-	rtf typing does not edit the buffer
-824	test/Spec.hs	-	rtf typing is not treated as a modification
-825	test/Spec.hs	-	rtf raw view accepts edits
-826	test/Spec.hs	-	non-rtf does not open formatted
-827	test/Spec.hs	-	non-rtf refuses the toggle
-828	test/Spec.hs	-	rtf open-with-pending-jump stays raw
-829	test/Spec.hs	-	rtf open with a jump pending elsewhere still formats
-830	test/Spec.hs	-	rtf view re-derives from a changed buffer
-831	test/Spec.hs	-	rtf view does not re-derive when nothing was edited
-832	test/Spec.hs	-	rtf 100 scrolls cost less than one parse (parse 10 ms, 100 scrolls 0 ms)
-833	test/Spec.hs	-	rtf formatted view shows no cursor
-834	test/Spec.hs	-	rtf raw view does show a cursor
-835	test/Spec.hs	-	rtf scrollbar measures laid-out rows
-836	test/Spec.hs	-	rtf scrollbar click scrolls the formatted view (top 265 of 400)
-837	test/Spec.hs	-	rtf scrollbar drag keeps scrolling
-838	test/Spec.hs	-	rtf scrollbar drag scrolls back up
-839	test/Spec.hs	-	rtf scrollbar click never moves the hidden buffer cursor
-840	test/Spec.hs	-	rtf text click starts a selection drag
-841	test/Spec.hs	-	rtf text click leaves the buffer cursor alone
-842	test/Spec.hs	-	rtf text click does not scroll
-843	test/Spec.hs	-	rtf text release ends the selection drag
-844	test/Spec.hs	-	rtf scroll clamps at the top
-845	test/Spec.hs	-	rtf scroll clamps at the bottom
+771	test/Spec.hs	rtf	rtf looksLikeRtf
+772	test/Spec.hs	rtf	rtf not looksLikeRtf on plain text
+773	test/Spec.hs	rtf	rtf drops fonttbl
+774	test/Spec.hs	rtf	rtf drops Times
+775	test/Spec.hs	rtf	rtf drops colortbl
+776	test/Spec.hs	rtf	rtf drops Riched20
+777	test/Spec.hs	rtf	rtf drops Secret
+778	test/Spec.hs	rtf	rtf drops \par
+779	test/Spec.hs	rtf	rtf drops \pard
+780	test/Spec.hs	rtf	rtf paragraph count
+781	test/Spec.hs	rtf	rtf heading text
+782	test/Spec.hs	rtf	rtf heading centred
+783	test/Spec.hs	rtf	rtf hidden text dropped
+784	test/Spec.hs	rtf	rtf escapes
+785	test/Spec.hs	rtf	rtf italic run
+786	test/Spec.hs	rtf	rtf underline run
+787	test/Spec.hs	rtf	rtf colour run
+788	test/Spec.hs	rtf	rtf plain run has no formatting
+789	test/Spec.hs	rtf	rtf bold ends at \b0
+790	test/Spec.hs	rtf	rtf layout fits width 20
+791	test/Spec.hs	rtf	rtf layout spans in range 20
+792	test/Spec.hs	rtf	rtf layout keeps all text 20
+793	test/Spec.hs	rtf	rtf layout fits width 40
+794	test/Spec.hs	rtf	rtf layout spans in range 40
+795	test/Spec.hs	rtf	rtf layout keeps all text 40
+796	test/Spec.hs	rtf	rtf layout fits width 80
+797	test/Spec.hs	rtf	rtf layout spans in range 80
+798	test/Spec.hs	rtf	rtf layout keeps all text 80
+799	test/Spec.hs	rtf	rtf narrower wraps to more lines
+800	test/Spec.hs	rtf	rtf centred pad
+801	test/Spec.hs	rtf	rtf uc1 skips one char
+802	test/Spec.hs	rtf	rtf uc2 skips two chars
+803	test/Spec.hs	rtf	rtf uc0 skips nothing
+804	test/Spec.hs	rtf	rtf uc skips a \'hh fallback
+805	test/Spec.hs	rtf	rtf uc skips a control-word fallback
+806	test/Spec.hs	rtf	rtf uc never eats a group delimiter
+807	test/Spec.hs	rtf	rtf negative \u wraps to 16 bits
+808	test/Spec.hs	rtf	rtf lone surrogate becomes U+FFFD
+809	test/Spec.hs	rtf	rtf absurd \u yields one char, no leaked digits
+810	test/Spec.hs	rtf	rtf survives {\rtf1
+811	test/Spec.hs	rtf	rtf survives {\rtf1\b
+812	test/Spec.hs	rtf	rtf survives }}}}
+813	test/Spec.hs	rtf	rtf survives {\rtf1 \u
+814	test/Spec.hs	rtf	rtf survives {\rtf1 \'z
+815	test/Spec.hs	rtf	rtf survives {\rtf1 \'
+816	test/Spec.hs	rtf	rtf survives {\rtf1 {\*\unknown
+817	test/Spec.hs	rtf	rtf survives {\rtf1 \uc99 \u65?x
+818	test/Spec.hs	rtf	rtf opens in the formatted view
+819	test/Spec.hs	rtf	rtf buffer untouched on open
+820	test/Spec.hs	rtf	rtf Alt+T leaves the formatted view
+821	test/Spec.hs	rtf	rtf Alt+T returns to it
+822	test/Spec.hs	rtf	rtf round-trip preserves the buffer exactly
+823	test/Spec.hs	rtf	rtf typing does not edit the buffer
+824	test/Spec.hs	rtf	rtf typing is not treated as a modification
+825	test/Spec.hs	rtf	rtf raw view accepts edits
+826	test/Spec.hs	rtf	non-rtf does not open formatted
+827	test/Spec.hs	rtf	non-rtf refuses the toggle
+828	test/Spec.hs	rtf	rtf open-with-pending-jump stays raw
+829	test/Spec.hs	rtf	rtf open with a jump pending elsewhere still formats
+830	test/Spec.hs	rtf	rtf view re-derives from a changed buffer
+831	test/Spec.hs	rtf	rtf view does not re-derive when nothing was edited
+832	test/Spec.hs	rtf	rtf 100 scrolls cost less than one parse (parse 10 ms, 100 scrolls 0 ms)
+833	test/Spec.hs	rtf	rtf formatted view shows no cursor
+834	test/Spec.hs	rtf	rtf raw view does show a cursor
+835	test/Spec.hs	rtf	rtf scrollbar measures laid-out rows
+836	test/Spec.hs	rtf	rtf scrollbar click scrolls the formatted view (top 265 of 400)
+837	test/Spec.hs	rtf	rtf scrollbar drag keeps scrolling
+838	test/Spec.hs	rtf	rtf scrollbar drag scrolls back up
+839	test/Spec.hs	rtf	rtf scrollbar click never moves the hidden buffer cursor
+840	test/Spec.hs	rtf	rtf text click starts a selection drag
+841	test/Spec.hs	rtf	rtf text click leaves the buffer cursor alone
+842	test/Spec.hs	rtf	rtf text click does not scroll
+843	test/Spec.hs	rtf	rtf text release ends the selection drag
+844	test/Spec.hs	rtf	rtf scroll clamps at the top
+845	test/Spec.hs	rtf	rtf scroll clamps at the bottom
 846	test/Spec.hs	-	pdf sniffs its header
 847	test/Spec.hs	-	pdf sniffs a header after junk
 848	test/Spec.hs	-	pdf does not sniff plain text

@@ -666,7 +666,7 @@ fn snapshots(t: &mut Checks) {
     let a = name("/w/a.txt");
     let mut e = snap("alpha", "/w/a.txt", 1);
     let list = files(&e, &s);
-    t.eq(4108, &list, &[a.clone()]);
+    t.eq(4108, list.as_slice(), std::slice::from_ref(&a));
     t.ok(4109, !e.doc().modified() && list.len() == 1);
     let read = |p: &str| {
         fs::read_to_string(dir.join(p))
