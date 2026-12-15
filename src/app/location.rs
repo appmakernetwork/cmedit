@@ -374,3 +374,7 @@ mod tests {
         assert!(surface.image().pixels == original);
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/typeahead.rs"]
+pub(crate) mod original_typeahead;

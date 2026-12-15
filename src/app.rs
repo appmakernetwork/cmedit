@@ -11,6 +11,8 @@ mod folder;
 mod follow;
 mod fonts;
 mod git;
+#[cfg(test)]
+pub(crate) use git::original_badge_driver;
 mod graphics;
 #[cfg(test)]
 pub(crate) use graphics::original_graphics_io;
@@ -26,6 +28,8 @@ mod loader;
 pub(crate) use loader::asynchronous;
 mod location;
 use loader::Target as Destination;
+#[cfg(test)]
+pub(crate) use location::original_typeahead;
 #[cfg(test)]
 #[path = "../tests/original/reload.rs"]
 pub(crate) mod original_reload;

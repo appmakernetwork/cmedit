@@ -341,6 +341,13 @@ id	reason	observed
 7938	The Rust cache helper also narrows an owner-controlled 0755 directory.	expected true, saw false
 7942	A regular file is refused but the operating-system error does not say it is not a directory.	expected true, saw false
 7947	The private writer refuses to replace a planted symlink. The victim remains untouched. The reference replaces the symlink.	expected true, saw false
+9179	While a placeholder is active the status omits the position even when a real entry is selected.	expected true, saw false
+9180	The status hides the position for real entries after the placeholder as well.	expected true, saw false
+9199	Navigation cancels the field. Rust reports Name edit cancelled instead of Not renamed.	expected true, saw false
+9232	The Rust status command disables all configured filters for this invocation, including global and system filters. The reference limits overrides to repository-defined names.	expected Some({"Mixed", "a.b", "pwn"}), saw Some({"Mixed", "a.b", "lfs", "pwn", "sys"})
+9250	In the cell grid the M badge is at the left edge of the label instead of its right edge.	expected 'M', saw ' '
+9251	In the cell grid the aggregated folder dot precedes its name.	expected '●', saw ' '
+9314	The isolated naming footer uses the word Enter for the accept key. The reference draws ↵.	expected true, saw false
 9654	The Rust column thresholds leave a size column at 25 cells.	expected true, saw false
 9655	Some narrow details layouts give the name fewer than 14 usable cells.	expected true, saw false
 9656	The Rust details renderer uses a single separating cell. The reference reserves two.	expected true, saw false

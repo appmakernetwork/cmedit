@@ -9132,144 +9132,144 @@ id	source	rust	assertion
 9131	test/DirViewSpec.hs	-	delete symlink: broken symlink is unlinked cleanly
 9132	test/DirViewSpec.hs	-	delete missing: nonexistent path returns DelMissing
 9133	test/DirViewSpec.hs	-	delete regular: regular file and real directory are removed
-9134	test/FolderPolishSpec.hs	-	inline field: the stem of report.final.txt is selected
-9135	test/FolderPolishSpec.hs	-	inline field: typing replaces the selection
-9136	test/FolderPolishSpec.hs	-	inline field: End drops the selection, caret at the end
-9137	test/FolderPolishSpec.hs	-	inline field: Backspace deletes one character
-9138	test/FolderPolishSpec.hs	-	inline field: Shift+Home extends to the start
-9139	test/FolderPolishSpec.hs	-	inline field: Ctrl+Left stops at a word start
-9140	test/FolderPolishSpec.hs	-	inline field: Ctrl+W deletes the word before the caret
-9141	test/FolderPolishSpec.hs	-	inline field: a paste drops control characters (no newlines in a name)
-9142	test/FolderPolishSpec.hs	-	inline field: a wide name's stem is three characters
-9143	test/FolderPolishSpec.hs	-	inline field: cut takes the selection out
-9144	test/FolderPolishSpec.hs	-	stem: main.hs ends before the dot
-9145	test/FolderPolishSpec.hs	-	stem: a dot-file is all stem
-9146	test/FolderPolishSpec.hs	-	stem: a trailing dot is all stem
-9147	test/FolderPolishSpec.hs	-	stem: the last dot counts
-9148	test/FolderPolishSpec.hs	-	stem: no dot, the whole name
-9149	test/FolderPolishSpec.hs	-	names: empty refused
-9150	test/FolderPolishSpec.hs	-	names: spaces only refused on Windows, a legal name on POSIX
-9151	test/FolderPolishSpec.hs	-	names: leading and trailing spaces are kept legal on POSIX
-9152	test/FolderPolishSpec.hs	-	names: Windows reserves CONIN$ and CONOUT$ (any case, any extension)
-9153	test/FolderPolishSpec.hs	-	names: Windows measures in UTF-16 units (255 astral characters are 510 units)
-9154	test/FolderPolishSpec.hs	-	names: . and .. refused
-9155	test/FolderPolishSpec.hs	-	names: a slash refused
-9156	test/FolderPolishSpec.hs	-	names: a control character refused
-9157	test/FolderPolishSpec.hs	-	names: a colon is fine on POSIX, refused on Windows
-9158	test/FolderPolishSpec.hs	-	names: Windows reserves CON and com1.txt
-9159	test/FolderPolishSpec.hs	-	names: Windows refuses a trailing dot
-9160	test/FolderPolishSpec.hs	-	names: 255 bytes is fine, 256 is too long
-9161	test/FolderPolishSpec.hs	-	names: the byte limit counts UTF-8 (86 CJK characters are 258 bytes)
-9162	test/FolderPolishSpec.hs	-	new name: untitled.txt when free
-9163	test/FolderPolishSpec.hs	-	new name: the next number when taken, ignoring case
-9164	test/FolderPolishSpec.hs	-	new name: New Folder, New Folder 2
-9165	test/FolderPolishSpec.hs	-	inline: F2 starts an edit of the selected tile's name
-9166	test/FolderPolishSpec.hs	-	inline: the field has a rectangle on the tile's label row
-9167	test/FolderPolishSpec.hs	-	inline: typing replaces the stem; Enter renames main.hs to app.hs
-9168	test/FolderPolishSpec.hs	-	inline: Esc cancels: no effect, no edit
-9169	test/FolderPolishSpec.hs	-	inline: Enter on the unchanged name just ends the edit
-9170	test/FolderPolishSpec.hs	-	inline: a refused name keeps the field open with the reason
-9171	test/FolderPolishSpec.hs	-	inline: a folder's whole name is selected
-9172	test/FolderPolishSpec.hs	-	inline: Space types a space (no Quick Look)
-9173	test/FolderPolishSpec.hs	-	inline: a commit marks the edit busy until the driver answers
-9174	test/FolderPolishSpec.hs	-	inline: a refusal keeps the field open, not busy, with the reason
-9175	test/FolderPolishSpec.hs	-	inline: the refused field still has the typed name
-9176	test/FolderPolishSpec.hs	-	inline: a success ends the edit
-9177	test/FolderPolishSpec.hs	-	inline: Ins shows a placeholder untitled.txt, selected, its stem selected
-9178	test/FolderPolishSpec.hs	-	inline: the placeholder is not counted (2 folders, 4 files; no 8/8 position)
-9179	test/FolderPolishSpec.hs	-	inline: real tiles count 7 around the placeholder (the second tile is 2/7)
-9180	test/FolderPolishSpec.hs	-	inline: a tile after the placeholder counts it out
-9181	test/FolderPolishSpec.hs	-	inline: Esc on a new file leaves nothing: the placeholder goes, the selection returns
-9182	test/FolderPolishSpec.hs	-	inline: Enter creates the new file under its typed name
-9183	test/FolderPolishSpec.hs	-	inline: Ctrl+Shift+N names a new folder; typing replaces New Folder
-9184	test/FolderPolishSpec.hs	-	inline: the new folder's placeholder sorts among the folders
-9185	test/FolderPolishSpec.hs	-	inline: a click elsewhere commits the name
-9186	test/FolderPolishSpec.hs	-	inline: F5 is swallowed (no commit, no refresh)
-9187	test/FolderPolishSpec.hs	-	inline: PgDn is swallowed
-9188	test/FolderPolishSpec.hs	-	inline: Ctrl+S, Ctrl+O, Ctrl+Q, Alt+F are swallowed
-9189	test/FolderPolishSpec.hs	-	inline: F2 again just selects the name
-9190	test/FolderPolishSpec.hs	-	inline: Ctrl+Z restores the original name, still editing
-9191	test/FolderPolishSpec.hs	-	inline: Ctrl+U deletes to the start of the name
-9192	test/FolderPolishSpec.hs	-	inline: Ctrl+K deletes to the end of the name
-9193	test/FolderPolishSpec.hs	-	inline: Tab commits
-9194	test/FolderPolishSpec.hs	-	inline: F10 opens the menus and the edit waits (no commit)
-9195	test/FolderPolishSpec.hs	-	inline: Edit > Paste asks the clipboard for the field
-9196	test/FolderPolishSpec.hs	-	inline: Edit > Select All selects the whole name
-9197	test/FolderPolishSpec.hs	-	inline: a dialog in front suspends the edit; its keys never commit
-9198	test/FolderPolishSpec.hs	-	inline: the edit resumes when the dialog closes
-9199	test/FolderPolishSpec.hs	-	inline: the folder view moving on cancels with a status, nothing committed
-9200	test/FolderPolishSpec.hs	-	inline: a listing without the file ends its rename with a status
-9201	test/FolderPolishSpec.hs	-	inline: a listing that still has it keeps the edit
-9202	test/FolderPolishSpec.hs	-	inline: the driver's does-not-exist answer ends the edit
-9203	test/FolderPolishSpec.hs	-	inline: F2 works on a name that is not valid UTF-8
-9204	test/FolderPolishSpec.hs	-	inline: Enter on that unchanged name renames nothing
-9205	test/FolderPolishSpec.hs	-	inline: nor after typing and Ctrl+Z
-9206	test/FolderPolishSpec.hs	-	inline: a new name for it renames the raw path
-9207	test/FolderPolishSpec.hs	-	inline: Ctrl+Shift+N is offered only with the kitty keyboard protocol
-9208	test/FolderPolishSpec.hs	-	inline: the field shows the typed name in the label row
-9209	test/FolderPolishSpec.hs	-	inline: the hint bar offers Create/Rename and Cancel
-9210	test/FolderPolishSpec.hs	-	inline: the edited tile's pixel label is not drawn
-9211	test/FolderPolishSpec.hs	-	inline: Ctrl+V pastes text (asks the clipboard), never files
-9212	test/FolderPolishSpec.hs	-	inline: a pasted name replaces the selection
-9213	test/FolderPolishSpec.hs	-	porcelain: five records and the unfinished one dropped
-9214	test/FolderPolishSpec.hs	-	porcelain: a rename's original path is consumed, not a record
-9215	test/FolderPolishSpec.hs	-	porcelain: a newline in a name survives -z
-9216	test/FolderPolishSpec.hs	-	porcelain: spaces in a name survive
-9217	test/FolderPolishSpec.hs	-	classify: work-tree change modified, index-only added
-9218	test/FolderPolishSpec.hs	-	classify: ?? untracked, !! ignored, UU and AA conflicts
-9219	test/FolderPolishSpec.hs	-	classify: a staged rename is added
+9134	test/FolderPolishSpec.hs	naming	inline field: the stem of report.final.txt is selected
+9135	test/FolderPolishSpec.hs	naming	inline field: typing replaces the selection
+9136	test/FolderPolishSpec.hs	naming	inline field: End drops the selection, caret at the end
+9137	test/FolderPolishSpec.hs	naming	inline field: Backspace deletes one character
+9138	test/FolderPolishSpec.hs	naming	inline field: Shift+Home extends to the start
+9139	test/FolderPolishSpec.hs	naming	inline field: Ctrl+Left stops at a word start
+9140	test/FolderPolishSpec.hs	naming	inline field: Ctrl+W deletes the word before the caret
+9141	test/FolderPolishSpec.hs	naming	inline field: a paste drops control characters (no newlines in a name)
+9142	test/FolderPolishSpec.hs	naming	inline field: a wide name's stem is three characters
+9143	test/FolderPolishSpec.hs	naming	inline field: cut takes the selection out
+9144	test/FolderPolishSpec.hs	naming	stem: main.hs ends before the dot
+9145	test/FolderPolishSpec.hs	naming	stem: a dot-file is all stem
+9146	test/FolderPolishSpec.hs	naming	stem: a trailing dot is all stem
+9147	test/FolderPolishSpec.hs	naming	stem: the last dot counts
+9148	test/FolderPolishSpec.hs	naming	stem: no dot, the whole name
+9149	test/FolderPolishSpec.hs	naming	names: empty refused
+9150	test/FolderPolishSpec.hs	naming	names: spaces only refused on Windows, a legal name on POSIX
+9151	test/FolderPolishSpec.hs	naming	names: leading and trailing spaces are kept legal on POSIX
+9152	test/FolderPolishSpec.hs	naming	names: Windows reserves CONIN$ and CONOUT$ (any case, any extension)
+9153	test/FolderPolishSpec.hs	naming	names: Windows measures in UTF-16 units (255 astral characters are 510 units)
+9154	test/FolderPolishSpec.hs	naming	names: . and .. refused
+9155	test/FolderPolishSpec.hs	naming	names: a slash refused
+9156	test/FolderPolishSpec.hs	naming	names: a control character refused
+9157	test/FolderPolishSpec.hs	naming	names: a colon is fine on POSIX, refused on Windows
+9158	test/FolderPolishSpec.hs	naming	names: Windows reserves CON and com1.txt
+9159	test/FolderPolishSpec.hs	naming	names: Windows refuses a trailing dot
+9160	test/FolderPolishSpec.hs	naming	names: 255 bytes is fine, 256 is too long
+9161	test/FolderPolishSpec.hs	naming	names: the byte limit counts UTF-8 (86 CJK characters are 258 bytes)
+9162	test/FolderPolishSpec.hs	naming	new name: untitled.txt when free
+9163	test/FolderPolishSpec.hs	naming	new name: the next number when taken, ignoring case
+9164	test/FolderPolishSpec.hs	naming	new name: New Folder, New Folder 2
+9165	test/FolderPolishSpec.hs	naming	inline: F2 starts an edit of the selected tile's name
+9166	test/FolderPolishSpec.hs	naming	inline: the field has a rectangle on the tile's label row
+9167	test/FolderPolishSpec.hs	naming	inline: typing replaces the stem; Enter renames main.hs to app.hs
+9168	test/FolderPolishSpec.hs	naming	inline: Esc cancels: no effect, no edit
+9169	test/FolderPolishSpec.hs	naming	inline: Enter on the unchanged name just ends the edit
+9170	test/FolderPolishSpec.hs	naming	inline: a refused name keeps the field open with the reason
+9171	test/FolderPolishSpec.hs	naming	inline: a folder's whole name is selected
+9172	test/FolderPolishSpec.hs	naming	inline: Space types a space (no Quick Look)
+9173	test/FolderPolishSpec.hs	naming	inline: a commit marks the edit busy until the driver answers
+9174	test/FolderPolishSpec.hs	naming	inline: a refusal keeps the field open, not busy, with the reason
+9175	test/FolderPolishSpec.hs	naming	inline: the refused field still has the typed name
+9176	test/FolderPolishSpec.hs	naming	inline: a success ends the edit
+9177	test/FolderPolishSpec.hs	naming	inline: Ins shows a placeholder untitled.txt, selected, its stem selected
+9178	test/FolderPolishSpec.hs	naming	inline: the placeholder is not counted (2 folders, 4 files; no 8/8 position)
+9179	test/FolderPolishSpec.hs	naming	inline: real tiles count 7 around the placeholder (the second tile is 2/7)
+9180	test/FolderPolishSpec.hs	naming	inline: a tile after the placeholder counts it out
+9181	test/FolderPolishSpec.hs	naming	inline: Esc on a new file leaves nothing: the placeholder goes, the selection returns
+9182	test/FolderPolishSpec.hs	naming	inline: Enter creates the new file under its typed name
+9183	test/FolderPolishSpec.hs	naming	inline: Ctrl+Shift+N names a new folder; typing replaces New Folder
+9184	test/FolderPolishSpec.hs	naming	inline: the new folder's placeholder sorts among the folders
+9185	test/FolderPolishSpec.hs	naming	inline: a click elsewhere commits the name
+9186	test/FolderPolishSpec.hs	naming	inline: F5 is swallowed (no commit, no refresh)
+9187	test/FolderPolishSpec.hs	naming	inline: PgDn is swallowed
+9188	test/FolderPolishSpec.hs	naming	inline: Ctrl+S, Ctrl+O, Ctrl+Q, Alt+F are swallowed
+9189	test/FolderPolishSpec.hs	naming	inline: F2 again just selects the name
+9190	test/FolderPolishSpec.hs	naming	inline: Ctrl+Z restores the original name, still editing
+9191	test/FolderPolishSpec.hs	naming	inline: Ctrl+U deletes to the start of the name
+9192	test/FolderPolishSpec.hs	naming	inline: Ctrl+K deletes to the end of the name
+9193	test/FolderPolishSpec.hs	naming	inline: Tab commits
+9194	test/FolderPolishSpec.hs	naming	inline: F10 opens the menus and the edit waits (no commit)
+9195	test/FolderPolishSpec.hs	naming	inline: Edit > Paste asks the clipboard for the field
+9196	test/FolderPolishSpec.hs	naming	inline: Edit > Select All selects the whole name
+9197	test/FolderPolishSpec.hs	naming	inline: a dialog in front suspends the edit; its keys never commit
+9198	test/FolderPolishSpec.hs	naming	inline: the edit resumes when the dialog closes
+9199	test/FolderPolishSpec.hs	naming	inline: the folder view moving on cancels with a status, nothing committed
+9200	test/FolderPolishSpec.hs	naming	inline: a listing without the file ends its rename with a status
+9201	test/FolderPolishSpec.hs	naming	inline: a listing that still has it keeps the edit
+9202	test/FolderPolishSpec.hs	naming	inline: the driver's does-not-exist answer ends the edit
+9203	test/FolderPolishSpec.hs	naming	inline: F2 works on a name that is not valid UTF-8
+9204	test/FolderPolishSpec.hs	naming	inline: Enter on that unchanged name renames nothing
+9205	test/FolderPolishSpec.hs	naming	inline: nor after typing and Ctrl+Z
+9206	test/FolderPolishSpec.hs	naming	inline: a new name for it renames the raw path
+9207	test/FolderPolishSpec.hs	naming	inline: Ctrl+Shift+N is offered only with the kitty keyboard protocol
+9208	test/FolderPolishSpec.hs	naming	inline: the field shows the typed name in the label row
+9209	test/FolderPolishSpec.hs	naming	inline: the hint bar offers Create/Rename and Cancel
+9210	test/FolderPolishSpec.hs	naming	inline: the edited tile's pixel label is not drawn
+9211	test/FolderPolishSpec.hs	naming	inline: Ctrl+V pastes text (asks the clipboard), never files
+9212	test/FolderPolishSpec.hs	naming	inline: a pasted name replaces the selection
+9213	test/FolderPolishSpec.hs	badges	porcelain: five records and the unfinished one dropped
+9214	test/FolderPolishSpec.hs	badges	porcelain: a rename's original path is consumed, not a record
+9215	test/FolderPolishSpec.hs	badges	porcelain: a newline in a name survives -z
+9216	test/FolderPolishSpec.hs	badges	porcelain: spaces in a name survive
+9217	test/FolderPolishSpec.hs	badges	classify: work-tree change modified, index-only added
+9218	test/FolderPolishSpec.hs	badges	classify: ?? untracked, !! ignored, UU and AA conflicts
+9219	test/FolderPolishSpec.hs	badges	classify: a staged rename is added
 9220	test/FolderPolishSpec.hs	-	relDirIn: the folder's components below the top
-9221	test/FolderPolishSpec.hs	-	marks: a file's own badge
-9222	test/FolderPolishSpec.hs	-	marks: a folder with changes inside gets an aggregate (the highest kind)
-9223	test/FolderPolishSpec.hs	-	marks: a folder's own record wins over what is inside it
-9224	test/FolderPolishSpec.hs	-	marks: an untracked folder is untracked; an ignored one ignored
-9225	test/FolderPolishSpec.hs	-	marks: nothing marks the whole top folder
-9226	test/FolderPolishSpec.hs	-	marks: in src/ the files carry their own badges
-9227	test/FolderPolishSpec.hs	-	marks: ignored files deeper inside do not mark a folder
-9228	test/FolderPolishSpec.hs	-	marks: inside an untracked folder every tile is untracked
-9229	test/FolderPolishSpec.hs	-	marks: badgeIn falls back to the folder-wide state
-9230	test/FolderPolishSpec.hs	-	badges: letters
-9231	test/FolderPolishSpec.hs	-	git args: verbatim NUL-ended paths, no optional locks, no fsmonitor, only this folder
-9232	test/FolderPolishSpec.hs	-	filters: repository-defined names (local, worktree, dotted) are switched off; the user's are kept
-9233	test/FolderPolishSpec.hs	-	filters: a local redefinition of a global filter is switched off too
-9234	test/FolderPolishSpec.hs	-	filters: a name -c cannot express (an =) means no status at all
-9235	test/FolderPolishSpec.hs	-	filters: too many names means no status at all
-9236	test/FolderPolishSpec.hs	-	filters: none defined, nothing to switch off
-9237	test/FolderPolishSpec.hs	-	filters: a non-ASCII name (é in UTF-8) fails closed
-9238	test/FolderPolishSpec.hs	-	filters: a CJK name fails closed
-9239	test/FolderPolishSpec.hs	-	filters: a name with raw bytes (x\xff\xfe) fails closed
-9240	test/FolderPolishSpec.hs	-	filters: a tab or DEL in a name fails closed
-9241	test/FolderPolishSpec.hs	-	filters: quotes, backslashes, spaces or wildcards in a name fail closed (Windows argv quoting)
-9242	test/FolderPolishSpec.hs	-	filters: ordinary names (lfs, git-crypt, a.b, x_y+z@v/w) pass
-9243	test/FolderPolishSpec.hs	-	filters: each is emptied and made optional
-9244	test/FolderPolishSpec.hs	-	git: gitWant names the folder in front
-9245	test/FolderPolishSpec.hs	-	git: off in the settings, nothing is asked
-9246	test/FolderPolishSpec.hs	-	git: a landed status gives the tiles their badges
+9221	test/FolderPolishSpec.hs	badges	marks: a file's own badge
+9222	test/FolderPolishSpec.hs	badges	marks: a folder with changes inside gets an aggregate (the highest kind)
+9223	test/FolderPolishSpec.hs	badges	marks: a folder's own record wins over what is inside it
+9224	test/FolderPolishSpec.hs	badges	marks: an untracked folder is untracked; an ignored one ignored
+9225	test/FolderPolishSpec.hs	badges	marks: nothing marks the whole top folder
+9226	test/FolderPolishSpec.hs	badges	marks: in src/ the files carry their own badges
+9227	test/FolderPolishSpec.hs	badges	marks: ignored files deeper inside do not mark a folder
+9228	test/FolderPolishSpec.hs	badges	marks: inside an untracked folder every tile is untracked
+9229	test/FolderPolishSpec.hs	badges	marks: badgeIn falls back to the folder-wide state
+9230	test/FolderPolishSpec.hs	badges	badges: letters
+9231	test/FolderPolishSpec.hs	badge_driver	git args: verbatim NUL-ended paths, no optional locks, no fsmonitor, only this folder
+9232	test/FolderPolishSpec.hs	badge_driver	filters: repository-defined names (local, worktree, dotted) are switched off; the user's are kept
+9233	test/FolderPolishSpec.hs	badge_driver	filters: a local redefinition of a global filter is switched off too
+9234	test/FolderPolishSpec.hs	badge_driver	filters: a name -c cannot express (an =) means no status at all
+9235	test/FolderPolishSpec.hs	badge_driver	filters: too many names means no status at all
+9236	test/FolderPolishSpec.hs	badge_driver	filters: none defined, nothing to switch off
+9237	test/FolderPolishSpec.hs	badge_driver	filters: a non-ASCII name (é in UTF-8) fails closed
+9238	test/FolderPolishSpec.hs	badge_driver	filters: a CJK name fails closed
+9239	test/FolderPolishSpec.hs	badge_driver	filters: a name with raw bytes (x\xff\xfe) fails closed
+9240	test/FolderPolishSpec.hs	badge_driver	filters: a tab or DEL in a name fails closed
+9241	test/FolderPolishSpec.hs	badge_driver	filters: quotes, backslashes, spaces or wildcards in a name fail closed (Windows argv quoting)
+9242	test/FolderPolishSpec.hs	badge_driver	filters: ordinary names (lfs, git-crypt, a.b, x_y+z@v/w) pass
+9243	test/FolderPolishSpec.hs	badge_driver	filters: each is emptied and made optional
+9244	test/FolderPolishSpec.hs	badge_driver	git: gitWant names the folder in front
+9245	test/FolderPolishSpec.hs	badge_driver	git: off in the settings, nothing is asked
+9246	test/FolderPolishSpec.hs	badges	git: a landed status gives the tiles their badges
 9247	test/FolderPolishSpec.hs	-	git: a status for another folder is dropped
-9248	test/FolderPolishSpec.hs	-	git: not a repository, no badges
-9249	test/FolderPolishSpec.hs	-	git: the setting off hides the badges
-9250	test/FolderPolishSpec.hs	-	git: a modified file's label row ends in M
-9251	test/FolderPolishSpec.hs	-	git: a folder with staged changes inside shows a dot
-9252	test/FolderPolishSpec.hs	-	git: an ignored file has no letter (it is dimmed instead)
-9253	test/FolderPolishSpec.hs	-	git: a clean file has no badge
-9254	test/FolderPolishSpec.hs	-	git: the parent tile has no badge
-9255	test/FolderPolishSpec.hs	-	type-ahead: typing goes to the first name starting with it
-9256	test/FolderPolishSpec.hs	-	type-ahead: the typed text is kept
-9257	test/FolderPolishSpec.hs	-	type-ahead: more letters narrow it (mak: makefile)
-9258	test/FolderPolishSpec.hs	-	type-ahead: the counts line shows what was typed
-9259	test/FolderPolishSpec.hs	-	type-ahead: the timer's expiry clears it
-9260	test/FolderPolishSpec.hs	-	type-ahead: a stale timer does not
-9261	test/FolderPolishSpec.hs	-	type-ahead: the counts line is back after expiry
-9262	test/FolderPolishSpec.hs	-	type-ahead: no match keeps the selection and says so
-9263	test/FolderPolishSpec.hs	-	type-ahead: another key ends it
-9264	test/FolderPolishSpec.hs	-	type-ahead: the driver's due generation follows each letter
-9265	test/FolderPolishSpec.hs	-	type-ahead: Space still opens Quick Look
-9266	test/FolderPolishSpec.hs	-	type-ahead: Esc only ends it (selection kept, nothing else done)
-9267	test/FolderPolishSpec.hs	-	type-ahead: in Quick Look, the first Esc ends the type-ahead and keeps the panel
-9268	test/FolderPolishSpec.hs	-	type-ahead: a Space after letters continues the name (no Quick Look)
-9269	test/FolderPolishSpec.hs	-	type-ahead: a dot after letters continues the name (no hidden-files toggle)
-9270	test/FolderPolishSpec.hs	-	dialog: the click's release does not end the first-key-replaces window
-9271	test/FolderPolishSpec.hs	-	dialog: a real key still ends it (then typing appends)
+9248	test/FolderPolishSpec.hs	badge_driver	git: not a repository, no badges
+9249	test/FolderPolishSpec.hs	badges	git: the setting off hides the badges
+9250	test/FolderPolishSpec.hs	badges	git: a modified file's label row ends in M
+9251	test/FolderPolishSpec.hs	badges	git: a folder with staged changes inside shows a dot
+9252	test/FolderPolishSpec.hs	badges	git: an ignored file has no letter (it is dimmed instead)
+9253	test/FolderPolishSpec.hs	badges	git: a clean file has no badge
+9254	test/FolderPolishSpec.hs	badges	git: the parent tile has no badge
+9255	test/FolderPolishSpec.hs	typeahead	type-ahead: typing goes to the first name starting with it
+9256	test/FolderPolishSpec.hs	typeahead	type-ahead: the typed text is kept
+9257	test/FolderPolishSpec.hs	typeahead	type-ahead: more letters narrow it (mak: makefile)
+9258	test/FolderPolishSpec.hs	typeahead	type-ahead: the counts line shows what was typed
+9259	test/FolderPolishSpec.hs	typeahead	type-ahead: the timer's expiry clears it
+9260	test/FolderPolishSpec.hs	typeahead	type-ahead: a stale timer does not
+9261	test/FolderPolishSpec.hs	typeahead	type-ahead: the counts line is back after expiry
+9262	test/FolderPolishSpec.hs	typeahead	type-ahead: no match keeps the selection and says so
+9263	test/FolderPolishSpec.hs	typeahead	type-ahead: another key ends it
+9264	test/FolderPolishSpec.hs	typeahead	type-ahead: the driver's due generation follows each letter
+9265	test/FolderPolishSpec.hs	typeahead	type-ahead: Space still opens Quick Look
+9266	test/FolderPolishSpec.hs	typeahead	type-ahead: Esc only ends it (selection kept, nothing else done)
+9267	test/FolderPolishSpec.hs	typeahead	type-ahead: in Quick Look, the first Esc ends the type-ahead and keeps the panel
+9268	test/FolderPolishSpec.hs	typeahead	type-ahead: a Space after letters continues the name (no Quick Look)
+9269	test/FolderPolishSpec.hs	typeahead	type-ahead: a dot after letters continues the name (no hidden-files toggle)
+9270	test/FolderPolishSpec.hs	typeahead	dialog: the click's release does not end the first-key-replaces window
+9271	test/FolderPolishSpec.hs	typeahead	dialog: a real key still ends it (then typing appends)
 9272	test/FolderPolishSpec.hs	-	removeTreeSafe: an entry that cannot be looked at reports why (permission), not "not empty"
 9273	test/FolderPolishSpec.hs	-	removeTreeSafe: nothing past the failure was removed
 9274	test/FolderPolishSpec.hs	-	renameCheck: a free name is free
@@ -9293,26 +9293,26 @@ id	source	rust	assertion
 9292	test/FolderPolishSpec.hs	-	git badges: (control) plain git runs the filter named in CJK
 9293	test/FolderPolishSpec.hs	-	git badges: a filter named in raw bytes never runs; no badges for that repository
 9294	test/FolderPolishSpec.hs	-	git badges: (control) plain git runs the filter named in raw bytes
-9295	test/FolderPolishSpec.hs	-	4+5: a new file's placeholder sits where the file will land, in every order
-9296	test/FolderPolishSpec.hs	-	4+5: a new folder's placeholder too
-9297	test/FolderPolishSpec.hs	-	4+5: by date, newest first, the placeholder is at the top
-9298	test/FolderPolishSpec.hs	-	4+5: a re-sort under the placeholder moves it and keeps the field on it
-9299	test/FolderPolishSpec.hs	-	4+5: a re-list keeps the placeholder and the edit
-9300	test/FolderPolishSpec.hs	-	4+5: in the details list the field is the row's Name column
-9301	test/FolderPolishSpec.hs	-	4+5: the field draws on the row, the other columns still showing
-9302	test/FolderPolishSpec.hs	-	4+5: Enter renames from the details list
-9303	test/FolderPolishSpec.hs	-	4+5: Ins in the details list: the placeholder row with the field on it
-9304	test/FolderPolishSpec.hs	-	4+5: Alt+S, Alt+Shift+S, Ctrl+1 and Ctrl+2 do nothing while a name is typed
-9305	test/FolderPolishSpec.hs	-	4+5: F2 over Quick Look closes it and starts the edit
-9306	test/FolderPolishSpec.hs	-	4+5: Space in the field is a space, never Quick Look
-9307	test/FolderPolishSpec.hs	-	4+5: Esc ends the edit first, and nothing else
-9308	test/FolderPolishSpec.hs	-	4+5: in Quick Look a Space continues a type-ahead, alone it closes the panel
-9309	test/FolderPolishSpec.hs	-	4+5: details rows carry the badge letter beside the icon (pixels and cells alike)
+9295	test/FolderPolishSpec.hs	naming	4+5: a new file's placeholder sits where the file will land, in every order
+9296	test/FolderPolishSpec.hs	naming	4+5: a new folder's placeholder too
+9297	test/FolderPolishSpec.hs	naming	4+5: by date, newest first, the placeholder is at the top
+9298	test/FolderPolishSpec.hs	naming	4+5: a re-sort under the placeholder moves it and keeps the field on it
+9299	test/FolderPolishSpec.hs	naming	4+5: a re-list keeps the placeholder and the edit
+9300	test/FolderPolishSpec.hs	naming	4+5: in the details list the field is the row's Name column
+9301	test/FolderPolishSpec.hs	naming	4+5: the field draws on the row, the other columns still showing
+9302	test/FolderPolishSpec.hs	naming	4+5: Enter renames from the details list
+9303	test/FolderPolishSpec.hs	naming	4+5: Ins in the details list: the placeholder row with the field on it
+9304	test/FolderPolishSpec.hs	naming	4+5: Alt+S, Alt+Shift+S, Ctrl+1 and Ctrl+2 do nothing while a name is typed
+9305	test/FolderPolishSpec.hs	naming	4+5: F2 over Quick Look closes it and starts the edit
+9306	test/FolderPolishSpec.hs	naming	4+5: Space in the field is a space, never Quick Look
+9307	test/FolderPolishSpec.hs	naming	4+5: Esc ends the edit first, and nothing else
+9308	test/FolderPolishSpec.hs	naming	4+5: in Quick Look a Space continues a type-ahead, alone it closes the panel
+9309	test/FolderPolishSpec.hs	badges	4+5: details rows carry the badge letter beside the icon (pixels and cells alike)
 9310	test/FolderPolishSpec.hs	-	4+5: an ignored row is dimmed like a cut one; cut and ignored together stay dimmed
-9311	test/FolderPolishSpec.hs	-	4+5: type-ahead clears the marks and their totals; the counts line shows it
-9312	test/FolderPolishSpec.hs	-	4+5: a placeholder clears the marks and their totals
-9313	test/FolderPolishSpec.hs	-	4+5: marked totals stay right across a rename's re-list
-9314	test/FolderPolishSpec.hs	-	4+5: the field's hint row has no Sort, layout or Quick Look buttons
+9311	test/FolderPolishSpec.hs	naming	4+5: type-ahead clears the marks and their totals; the counts line shows it
+9312	test/FolderPolishSpec.hs	naming	4+5: a placeholder clears the marks and their totals
+9313	test/FolderPolishSpec.hs	naming	4+5: marked totals stay right across a rename's re-list
+9314	test/FolderPolishSpec.hs	naming	4+5: the field's hint row has no Sort, layout or Quick Look buttons
 9315	test/FileOpsSpec.hs	-	fileops: an empty clipboard is no clipboard
 9316	test/FileOpsSpec.hs	-	fileops: the clipboard keeps order and drops duplicates
 9317	test/FileOpsSpec.hs	-	fileops: cut paths are cut, copied ones are not

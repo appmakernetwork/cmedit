@@ -657,7 +657,15 @@ impl Editor {
             add("Paste", "Ctrl+V", Paste)
         }
         add("&New File…", "Ins", New(false));
-        add("New &Folder…", "", New(true));
+        add(
+            "New &Folder…",
+            if self.caps.extended_keys {
+                "Ctrl+Shift+N"
+            } else {
+                ""
+            },
+            New(true),
+        );
         add("Open Terminal &Here", "", Terminal);
         add("Go to Folder…", "Ctrl+L", Location);
         if empty {

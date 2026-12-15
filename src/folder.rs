@@ -508,7 +508,9 @@ impl Folder {
                 Order::Size => a.bytes.cmp(&b.bytes),
                 Order::Type => a.label().cmp(b.label()).then_with(|| {
                     let ext = |e: &Entry| {
-                        e.path
+                        // A new item's internal path ends in a NUL sentinel.
+                        // Its displayed name has the extension it will keep.
+                        Path::new(&e.name)
                             .extension()
                             .unwrap_or_default()
                             .to_string_lossy()

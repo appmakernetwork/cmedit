@@ -184,3 +184,7 @@ mod tests {
         assert_eq!(Marks::parse(b"other/", &records), Marks::default());
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/badges.rs"]
+pub(crate) mod original_badges;

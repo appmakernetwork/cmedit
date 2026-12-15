@@ -124,6 +124,9 @@ impl Naming {
     }
     pub fn placeholder(&self) -> Entry {
         let mut entry = Entry::new(self.path.clone(), self.folder, 0, 0);
+        // A pending new item sorts as the newest entry until the worker
+        // supplies its real creation time. Leave the displayed date blank.
+        entry.mtime = u64::MAX;
         entry.name = self.original.clone();
         entry.icon = crate::icons::Icon::for_name(&entry.name, self.folder);
         entry.kind = super::Kind::of(Path::new(&self.original), self.folder);
@@ -383,3 +386,7 @@ mod tests {
         assert!(f.text.is_empty());
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/naming.rs"]
+pub(crate) mod original_naming;

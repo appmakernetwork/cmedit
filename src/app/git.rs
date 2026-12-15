@@ -166,6 +166,26 @@ fn safe_command(exe: &Path, dir: &Path) -> Command {
     }
     c
 }
+fn status_command(executable: &Path, dir: &Path, names: BTreeSet<&str>) -> Command {
+    let mut cmd = safe_command(executable, dir);
+    for name in names {
+        for suffix in ["clean=", "smudge=", "process=", "required=false"] {
+            cmd.arg("-c").arg(format!("filter.{name}.{suffix}"));
+        }
+    }
+    cmd.args([
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--ignored=matching",
+        "--untracked-files=normal",
+        "--ignore-submodules=all",
+        "--no-renames",
+        "--",
+        ".",
+    ]);
+    cmd
+}
 fn status(dir: &Path, stop: &Cancellation) -> Option<Answer> {
     let root = dir.ancestors().take(257).find(|p| {
         !stop.stopped()
@@ -210,26 +230,7 @@ fn status(dir: &Path, stop: &Cancellation) -> Option<Answer> {
         Some(1) if config.stdout.is_empty() && config.stderr.is_empty() => BTreeSet::new(),
         _ => return None,
     };
-    let mut cmd = safe_command(&executable, dir);
-    for name in names {
-        for suffix in ["clean=", "process=", "smudge=", "required=false"] {
-            cmd.arg("-c").arg(format!("filter.{name}.{suffix}"));
-        }
-    }
-    let status = run(
-        cmd.args([
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--ignored=matching",
-            "--untracked-files=normal",
-            "--ignore-submodules=all",
-            "--no-renames",
-            "--",
-            ".",
-        ]),
-        LIMIT,
-    )?;
+    let status = run(&mut status_command(&executable, dir, names), LIMIT)?;
     if !status.status.success() || stop.stopped() {
         return None;
     }
@@ -263,3 +264,7 @@ mod tests {
         assert!(filters(many.as_bytes()).is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/badge_driver.rs"]
+pub(crate) mod original_badge_driver;

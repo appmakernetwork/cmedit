@@ -148,7 +148,7 @@ impl Checks {
             // This inventory comes from the Linux build. Shared memory, Unix
             // sockets, shell integration and /proc checks run on that host.
             let linux_only = !cfg!(target_os = "linux")
-                && matches!(id,5462..=5469|6796..=6830|7677..=7699|7811..=7812|7814..=7815|7844..=7845|7865..=7882|7910..=7913|7921..=7960);
+                && matches!(id,5462..=5469|6796..=6830|7677..=7699|7811..=7812|7814..=7815|7844..=7845|7865..=7882|7910..=7913|7921..=7960|9203..=9206);
             let module = if linux_only {
                 old
             } else {
@@ -240,6 +240,10 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    crate::folder::git::original_badges::run(&mut t);
+    crate::app::original_badge_driver::run(&mut t);
+    crate::app::original_typeahead::run(&mut t);
+    crate::folder::naming::original_naming::run(&mut t);
     crate::folder::original_dir_sort::run(&mut t);
     crate::editor::original_hint_bar::run(&mut t);
     crate::editor::original_activity::run(&mut t);
