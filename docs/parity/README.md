@@ -7,6 +7,59 @@ SHA-256 hashes and direct CMeDit imports for the source and test inputs.
 generated cases, and a label alone conveys no result. Run `make inventory`
 only when deliberately updating the baseline.
 
+## Original test results
+
+The [module report](results.md) counts the 10,412 checks executed in a
+Linux reference run with the Word corpus. [assertions.tsv](assertions.tsv)
+preserves their order, including repeated labels and generated cases.
+Use these IDs when comparing tests. The older static index is useful for
+looking up source lines but misses generated cases.
+
+`make test-original` runs the Rust counterparts offline and produces
+`target/original.tsv`. Each reported location identifies a file under
+[tests/original](../../tests/original/README.md) and its assertion line.
+The [known differences](../../tests/original/known.tsv) still count as
+failures. `make test-original-strict` fails on them. Standalone PTY and
+differential tests retain their own denominators. The percentages here
+measure assertion coverage and do not measure feature completion.
+
+### First issues to investigate
+
+- **File handling.** IDs 266 and 8970 cover updates to inactive documents
+  and directory listings. IDs 3929–3932 and 3978–4004 include recovery after
+  a file changes on disk. Rust protects the newer file by recovering the
+  edits into an untitled buffer, but the warning and the CSV table state
+  need work.
+- **Folder selection.** IDs 9075–9088, 9110–9114 and 9124–9125 include
+  shrinking a marked range, dropping a lone mark, and opening several files
+  when the parent tile still has focus. IDs 9091–9095 verify that a delete
+  confirmation keeps its original targets. Rust deliberately refuses to
+  remove a non-empty directory recursively (9133).
+- **Preview and input.** IDs 8922–8925 cover retaining Quick Look during
+  sorts and refreshes. ID 9783 exercises an interrupted transfer reply
+  followed immediately by an arrow key. ID 9796 checks which action Esc
+  cancels when files are marked.
+- **Reader fixtures.** Separate invalid-input policy from decoding errors.
+  IDs 329–333 use a PNG with placeholder checksums. The Word checks at
+  1041–1064 include a placeholder namespace and a real Word namespace.
+  Check both observations before changing parser validation.
+
+### Behaviour changes made during the assertion port
+
+The editor now defaults to Cancel when Save As or export would overwrite a
+different existing file. Exporting back onto a reader's own source is
+blocked. A stale save to the same document keeps its existing confirmation.
+Other fixes cover pager selection beyond EOF, the CSV join-lines shortcut,
+caret position on reload, VT control strings, picture annotations, terminal
+filter cancellation, hint-bar hit testing and folder naming. Journal delay
+uses the size-based write budget. Restoring an unnamed active tab favours
+the preceding named document.
+
+Keep two user choices when comparing output. Cancelling or undoing a CSV
+edit beyond the end of a short row restores the original field count.
+Word scripts and footnote markers stay with the text they belong to.
+The separate table and Word replays document these differences.
+
 ## Where to work
 
 | Reference area | Rust entry points | Scope reached and important gaps |
@@ -509,8 +562,8 @@ In a temporary copy of the reference commit, GHC 9.6.6 built the two
 suites. `make test` and `make test-full` each reported **10,412 passed and
 zero failed**. The generated DOCX corpus was present for both test builds.
 `make windows-check` also passed there. Those 10,412 assertions exercise
-Haskell. The Rust suite covers the behaviours listed above and does not yet
-reproduce the full Haskell suite.
+Haskell. The [Linux results for the Rust counterparts](results.md)
+give separate counts for passing, failing and pending checks.
 
 One upstream test has an incompatible expectation. The older
 `pty_folderview.full_graphics` forbids graphical chrome on the folder view.

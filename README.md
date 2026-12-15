@@ -615,6 +615,23 @@ build. The test opens 100 directories in a 120×40 PTY and measures
 graphics and compression. Timings end at the terminal frame boundary
 and exclude the terminal emulator's display time.
 
+### Original Haskell assertions
+
+Run `make test-original` on Linux to exercise the [ported checks](tests/original/README.md)
+offline. The [module report](docs/parity/results.md) covers 6,880 of the
+10,412 original assertions. Of these, 6,456 pass and 424 have a recorded
+difference. The remaining 3,532 have no result. The report counts the
+original generated cases separately, including 884 literal-search cases.
+
+`target/original.tsv` gives the ID, label, Rust source location, status and
+diagnostic for every case. The normal suite runs the same assertions in one
+Cargo test and rejects unexpected changes. `make test-original-strict` also
+fails on [known differences](tests/original/known.tsv). Both modes exercise
+the same code. To verify the published totals after a Linux run, use
+`python3 -B tools/original_summary.py --check`.
+
+### Comparison with the reference
+
 With the reference checkout beside this one and its GHC boot libraries
 available, use `make verify` to include the cross-language and upstream PTY
 checks. Set `REFERENCE=/path/to/cmedit` to change its location. Use
