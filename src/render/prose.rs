@@ -5,7 +5,7 @@ use super::glyphs::{Painter, Slot};
 use super::{Screen, Style, strips::empty, theme::Theme};
 use crate::{
     buffer::Pos,
-    editor::{Editor, view_thumb},
+    editor::Editor,
     formats::image::Image,
     lint::Severity,
     prose::{Glyph, Kind, Metrics, SCALE, View, markdown::*},
@@ -32,28 +32,12 @@ fn diagnostic(severity: Severity) -> Color {
 }
 pub(super) fn guides(e: &Editor, v: View<'_>, s: &mut Screen) {
     let l = e.layout();
-    let height = l.terminal_top.saturating_sub(l.top + usize::from(l.hbar));
-    if l.vbar {
-        let bar = v.track(height);
-        if bar.length < height {
-            for i in 0..height {
-                let c = if (bar.start..bar.start + bar.length).contains(&i) {
-                    '█'
-                } else {
-                    '│'
-                };
-                s.put(l.top + i, l.cols - 1, c, Style::Scroll)
-            }
-        }
-    }
     if l.hbar {
         let y = l.terminal_top.saturating_sub(1);
         let total = v.widest();
-        let width = l.view.width;
-        s.fill(y, l.left, l.cols.saturating_sub(l.left), '─', Style::Scroll);
-        if total > width {
-            let (pos, len) = view_thumb(l.body_width(), width, total, e.doc().left);
-            s.fill(y, l.left + pos, len, '━', Style::Scroll)
+        s.fill(y, l.left, l.body_width(), '─', Style::Scroll);
+        if let Some(bar) = e.horizontal_bar(l, Some(total)) {
+            s.scrollbar(bar)
         }
     }
     // The strip contains the only visible text caret.

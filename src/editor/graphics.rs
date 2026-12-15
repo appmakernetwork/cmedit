@@ -99,12 +99,6 @@ impl Editor {
         if let Key::Mouse(m) = key {
             // The scrollbars occupy the physical tracks. Only document
             // clicks and selections are mapped back to zoomed positions.
-            use super::mouse::Drag;
-            if m.drag && matches!(self.drag, Drag::Horizontal(..) | Drag::Vertical(_))
-                || !m.drag && l.vbar && m.x + 1 == l.cols && m.button == Button::Left
-            {
-                return false;
-            }
             let bottom = l.terminal_top.saturating_sub(usize::from(l.hbar));
             if m.y >= l.top && m.y < bottom && m.x >= l.sidebar {
                 let lines = self.doc().buffer.lines();

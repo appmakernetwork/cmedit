@@ -144,7 +144,8 @@ impl Editor {
             Key::Function(7, _) => {
                 self.panel.visible = true;
                 self.explorer.focused = false;
-                self.panel.scroll(self.panel.height(self.rows));
+                self.panel
+                    .scroll(self.panel.height(self.layout().terminal_top + 2));
                 return Some(vec![]);
             }
             Key::Function(11, m) => {
@@ -163,8 +164,8 @@ impl Editor {
             _ => {}
         }
         let left = self.sidebar();
+        let h = self.panel.height(self.layout().terminal_top + 2);
         let p = &mut self.panel;
-        let h = p.height(self.rows);
         let fields = if p.replace {
             &[0, 1, 2, 3][..]
         } else {

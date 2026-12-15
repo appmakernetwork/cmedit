@@ -161,6 +161,51 @@ impl Pager {
 mod tests {
     use super::*;
     #[test]
+    fn scrollbar_targets_use_the_pager_window_and_tab_width() {
+        use crate::{
+            editor::Editor,
+            input::{Button, Key, Mouse},
+            render::{Screen, Style, draw},
+        };
+        let text = ("\t".repeat(30) + "tail\n").repeat(75);
+        let mut p = Pager::index(text.as_bytes()).unwrap();
+        p.lines = text.lines().map(str::to_owned).collect();
+        let mut e = Editor::new(16, 72, Default::default());
+        e.config.tab_width = 4;
+        e.doc_mut().pager = Some(p);
+        e.doc_mut().readonly = true;
+        let l = e.layout();
+        let mut s = Screen::default();
+        draw(&e, &mut s);
+        let x = l.cols - 1;
+        let y = l.top + l.view.height;
+        assert_eq!(s.cells[y * l.cols + l.left].ch, '█');
+        assert_eq!(s.cells[l.top * l.cols + x].style, Style::Scroll);
+        let mouse = |x, y, drag| {
+            Key::Mouse(Mouse {
+                x,
+                y,
+                button: Button::Left,
+                pressed: true,
+                drag,
+                mods: Default::default(),
+                clicks: 1,
+            })
+        };
+        e.update(mouse(l.left, y, false));
+        e.update(mouse(x, 0, true));
+        assert_eq!(e.doc().left, 124 - l.view.width);
+        e.update(mouse(x, l.top, false));
+        e.update(mouse(0, l.rows - 1, true));
+        assert_eq!(e.doc().top.line, 75 - l.view.height);
+        draw(&e, &mut s);
+        assert_eq!(s.cells[(y - 1) * l.cols + x].ch, '█');
+        assert_eq!(s.cells[(y - 1) * l.cols + x - 1].ch, 'l');
+        assert!(e.doc().buffer.is_empty());
+        assert!(!e.doc().modified());
+    }
+
+    #[test]
     fn indexes_final_and_cr_only_lines() {
         for (s, n, sep) in [
             ("a\rb\r", 2, b'\r'),

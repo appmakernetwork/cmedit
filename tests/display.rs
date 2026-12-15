@@ -383,6 +383,122 @@ fn zoom_keeps_full_height_explorer_and_scrollbar_hit_targets() {
 }
 
 #[test]
+fn graphical_scrollbars_use_one_resident_track_per_axis_and_follow_fractional_scroll() {
+    let line = "x".repeat(128);
+    let mut e = zoomed_editor(&format!("{line}\n").repeat(40));
+    // Leave an even number of physical text columns at 2x zoom. An
+    // unused half-column would have the same dimensions as the track.
+    e.config.numbers = false;
+    e.resize(18, 73);
+    let mut r = Renderer::default();
+    let l = e.layout();
+    let w = 9 * (l.cols - l.left - 1);
+    let h = 18 * (l.terminal_top - l.top - 1);
+    let vertical = format!(",s=9,v={h},");
+    let horizontal = format!(",s={w},v=18,");
+    let frame = r.frame(&e);
+    assert_eq!(frame.matches(&vertical).count(), 1);
+    assert_eq!(frame.matches(&horizontal).count(), 1);
+    assert!(!r.frame(&e).contains(&vertical));
+    e.update(press(l.left + 1, l.top + 1, Button::WheelDown));
+    assert_eq!(e.doc().top.line, 0);
+    assert_eq!(e.doc().scroll_px, 18);
+    let frame = r.frame(&e);
+    assert_eq!(frame.matches(&vertical).count(), 1);
+    assert!(!frame.contains(&horizontal));
+    e.update(press(l.left + 1, l.top + 1, Button::WheelUp));
+    assert!(
+        !r.frame(&e).contains(&vertical),
+        "the old position should reuse the previous raster"
+    );
+    e.config.vertical_bar = false;
+    e.config.horizontal_bar = false;
+    let mut screen = Screen::default();
+    draw(&e, &mut screen);
+    assert!(
+        !screen
+            .cells
+            .iter()
+            .any(|c| c.style == cmedit_rs::render::Style::Scroll)
+    );
+    let frame = r.frame(&e);
+    assert!(!frame.contains(&vertical));
+}
+
+#[test]
+fn a_dragging_reader_scrollbar_preserves_its_selection_and_stops_on_release() {
+    use cmedit_rs::{
+        document::Document,
+        formats::{Kind, Reader, Section},
+    };
+    let mut e = editor("");
+    let text = (0..220).map(|n| format!("line {n}\n")).collect::<String>();
+    let book = Reader::new(Kind::Rtf, vec![Section::text("page", &text)]);
+    e.loaded(Document::reader(book));
+    e.doc_mut().select(Pos::new(0, 0), Pos::new(0, 4));
+    let before = e.doc().selection();
+    let l = e.layout();
+    let x = l.cols - 1;
+    let drag = |y, pressed| {
+        Key::Mouse(Mouse {
+            x: 1,
+            y,
+            pressed,
+            drag: pressed,
+            button: Button::Left,
+            mods: Default::default(),
+            clicks: 1,
+        })
+    };
+    e.update(press(x, l.top, Button::Left));
+    e.update(drag(l.rows - 1, true));
+    assert_eq!(e.doc().top.line, 220 - l.view.height);
+    assert_eq!(e.doc().selection(), before);
+    e.update(drag(0, true));
+    assert_eq!(e.doc().top.line, 0);
+    assert!(e.menu.is_none());
+    e.update(drag(0, false));
+    e.update(drag(l.rows - 1, true));
+    assert_eq!(e.doc().top.line, 0);
+    assert_eq!(e.doc().selection(), before);
+    assert!(!e.doc().modified());
+}
+
+#[test]
+fn workspace_results_have_an_independent_track_below_the_fields() {
+    use cmedit_rs::{
+        render::Style,
+        search_panel::{ResultFile, Version},
+    };
+    let mut e = editor(&"ignored\n".repeat(500));
+    e.update(Key::Function(4, Default::default()));
+    for i in 0..60 {
+        e.panel.add(ResultFile {
+            path: format!("item{i:02}").into(),
+            version: Version::Open(1, 1),
+            count: 1,
+            hits: vec![],
+            collapsed: true,
+        });
+    }
+    let h = e.panel.height(e.rows);
+    let y = e.panel.header() + 1;
+    let x = e.cols - 1;
+    let mut s = Screen::default();
+    draw(&e, &mut s);
+    assert_eq!(s.cells[y * e.cols + x].ch, '█');
+    assert_eq!(s.cells[(y + h - 1) * e.cols + x].style, Style::Scroll);
+    e.update(press(x, y + h - 1, Button::Left));
+    assert_eq!(e.panel.top, 60 - h);
+    assert_eq!(e.doc().top.line, 0);
+    assert!(e.panel.selected.is_none());
+    draw(&e, &mut s);
+    assert_eq!(s.cells[(y + h - 1) * e.cols + x].ch, '█');
+    e.update(press(x, y, Button::Left));
+    assert_eq!(e.panel.top, 0);
+}
+
+#[test]
 fn zoomed_completion_appears_below_its_prefix_and_takes_clicks_there() {
     let mut e = zoomed_editor("apple apricot\n    ap");
     e.doc_mut().cursor = Pos::new(1, 6);

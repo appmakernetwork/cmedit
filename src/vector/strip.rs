@@ -11,6 +11,9 @@ use std::{collections::BTreeMap, sync::Arc};
 const ROW: usize = 256;
 const COL: usize = 1024;
 const MAX_PAGES: usize = 16;
+// Equal track space per page, with a fractional position within the page.
+// Avoid measuring every preceding page in books with mixed page sizes.
+const PAGE_UNITS: usize = 1 << 20;
 const MAX_SAMPLES: usize = 4 * 1024 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Offset {
@@ -41,10 +44,12 @@ impl Offset {
         self
     }
     /// Move across page boundaries without adding up the whole document.
-    pub fn normalized(mut self, p: &Pages, grid: Grid) -> (usize, Self) {
+    pub fn normalized(self, p: &Pages, grid: Grid) -> (usize, Self) {
+        self.normalized_from(p, grid, p.index)
+    }
+    fn normalized_from(mut self, p: &Pages, grid: Grid, mut page: usize) -> (usize, Self) {
         let width = self.width(grid);
         let step = |page| height(&*p.source, page, width) + grid.ch as f32;
-        let mut page = p.index;
         let mut y = (self.y * width).round();
         for _ in 0..MAX_PAGES {
             if y < 0. && page > 0 {
@@ -73,6 +78,36 @@ impl Offset {
         }
         self.y = y.clamp(0., step(page)) / width;
         (page, self)
+    }
+
+    pub(crate) fn scroll_extent(self, p: &Pages, grid: Grid) -> (usize, usize, usize) {
+        if p.source.count() == 0 {
+            return (0, 0, 0);
+        }
+        let w = self.width(grid);
+        let position = |page: usize, y: f32| {
+            let step = height(&*p.source, page, w) + grid.ch as f32;
+            let within = (y * w).round().clamp(0., step) / step;
+            page.saturating_mul(PAGE_UNITS)
+                .saturating_add((within * PAGE_UNITS as f32).round() as usize)
+        };
+        let total = p.source.count().saturating_mul(PAGE_UNITS);
+        let last = p.last();
+        let bottom = Self {
+            y: height(&*p.source, last, w) / w,
+            ..self
+        };
+        let (end, offset) = bottom.normalized_from(p, grid, last);
+        let max = position(end, offset.y).min(total - 1);
+        (total - max, total, position(p.index, self.y).min(max))
+    }
+
+    pub(crate) fn scroll_to(mut self, p: &Pages, grid: Grid, target: usize) -> (usize, Self) {
+        let page = (target / PAGE_UNITS).min(p.last());
+        let w = self.width(grid);
+        let step = height(&*p.source, page, w) + grid.ch as f32;
+        self.y = ((target % PAGE_UNITS) as f32 * step / PAGE_UNITS as f32).round() / w;
+        self.normalized_from(p, grid, page)
     }
 }
 fn height(source: &dyn Source, page: usize, width: f32) -> f32 {
@@ -376,6 +411,73 @@ mod tests {
         .paint(&|_, _, _| None, &|| false)
         .unwrap()
     }
+    #[test]
+    fn scrollbar_tracks_fractional_pages_and_clamps_to_the_viewport() {
+        let mut p = Pages::new(Arc::new(Synthetic), 0, false, true, false);
+        let grid = grid();
+        let (shown, total, first) = p.offset.scroll_extent(&p, grid);
+        assert_eq!(first, 0);
+        assert!(shown > 0 && shown < PAGE_UNITS);
+        let last = total - shown;
+        // The final page is 480 pixels high. Only its last 80 pixels
+        // can pass the top of a 400 pixel viewport.
+        let (page, offset) = p.offset.scroll_to(&p, grid, last);
+        assert_eq!(page, 1999);
+        assert_eq!(offset.y, 0.1);
+        for (index, pos) in [(0, 0.54), (1, 0.2), (42, 1.99), (719, 0.46), (1999, 0.1)] {
+            p.index = index;
+            p.offset.y = pos;
+            let (visible, span, top) = p.offset.scroll_extent(&p, grid);
+            assert_eq!((visible, span), (shown, total));
+            let (back, offset) = p.offset.scroll_to(&p, grid, top);
+            assert_eq!(back, index);
+            assert!((offset.y - pos).abs() < 0.001);
+        }
+        // A taller window shows the end of the book and part of the
+        // preceding page. The final thumb position must reflect that.
+        let tall = Grid { h: 64, ..grid };
+        let (visible, span, _) = p.offset.scroll_extent(&p, tall);
+        let (page, offset) = p.offset.scroll_to(&p, tall, span - visible);
+        assert_eq!(page, 1998);
+        assert_eq!((offset.y * 800.).round(), 1072.);
+    }
+
+    #[test]
+    fn a_scrollbar_drag_can_cross_thousands_of_pages_without_losing_zoom() {
+        use crate::{
+            editor::Editor,
+            input::{Button, Key, Mouse},
+            vector::view::View,
+        };
+        let mut e = Editor::new(24, 80, Default::default());
+        let mut p = Pages::new(Arc::new(Synthetic), 0, false, true, false);
+        p.offset.zoom = 2.;
+        p.offset.x = 0.2;
+        e.doc_mut().vector = Some(View::page_view(p, true, 0));
+        let l = e.layout();
+        let mouse = |x, y, drag| {
+            Key::Mouse(Mouse {
+                x,
+                y,
+                drag,
+                pressed: true,
+                button: Button::Left,
+                mods: Default::default(),
+                clicks: 1,
+            })
+        };
+        e.update(mouse(l.cols - 1, l.top, false));
+        e.update(mouse(0, l.rows - 1, true));
+        let p = e.doc().pages().unwrap();
+        assert_eq!(p.index, 1999);
+        assert!(p.offset.y > 0.);
+        assert_eq!((p.offset.zoom, p.offset.x), (2., 0.2));
+        e.update(mouse(2, 0, true));
+        let p = e.doc().pages().unwrap();
+        assert_eq!((p.index, p.offset.y), (0, 0.));
+        assert!(e.menu.is_none());
+    }
+
     #[test]
     fn page_offsets_clamp_without_scanning_far_away_pages() {
         let mut p = Pages::new(Arc::new(Synthetic), 0, false, true, false);

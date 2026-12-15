@@ -74,10 +74,20 @@ def display(home, backend):
             stack.callback(stop, server)
             os.close(wr)
             wr = None
-            if not select.select([rd], [], [], 4)[0]:
-                raise RuntimeError('Xvfb did not start')
-            num = os.read(rd, 32).strip()
-            if not num.isdigit() or server.poll() is not None:
+            # Xvfb can send the display number and its newline in two
+            # writes. Closing the pipe after the first one kills the server.
+            deadline = time.monotonic() + 4
+            reply = b''
+            while b'\n' not in reply and len(reply) < 32:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not select.select([rd], [], [], remaining)[0]:
+                    raise RuntimeError('Xvfb did not start')
+                part = os.read(rd, 32 - len(reply))
+                if not part:
+                    break
+                reply += part
+            num = reply.removesuffix(b'\n')
+            if not reply.endswith(b'\n') or not num.isdigit() or server.poll() is not None:
                 raise RuntimeError('Xvfb did not provide a private display')
             env['DISPLAY'] = ':' + num.decode()
         finally:

@@ -3,6 +3,7 @@ use super::super::glyphs::Label;
 use super::{Cell, Image, Key, Strips, Style, empty};
 use crate::{
     dialog::Rect,
+    editor::scroll::Axis,
     picture::{
         Pixel,
         font::{Align, Font},
@@ -16,23 +17,32 @@ fn opaque([r, g, b]: [u8; 3]) -> Pixel {
 
 /// Paint the whole track together so just the two ends of the thumb
 /// are rounded. Its bounds match the cell renderer and mouse hit area.
-pub(super) fn scrollbar(key: Key, top: usize, len: usize) -> Image {
+pub(super) fn scrollbar(key: Key, axis: Axis, start: usize, len: usize) -> Image {
     let (fg, bg) = key.theme.rgb(Style::Scroll);
     let mut img = empty(key.w, key.h);
-    img.pixels.fill(opaque(bg));
-    let pad = (key.w / 5).max(1).min(key.w.saturating_sub(1) / 2);
-    let width = key.w - 2 * pad;
-    rounded(
-        &mut img,
-        Rect {
+    // The theme already mutes the thumb. Tint the recessed track slightly
+    // while retaining the thumb contrast of the graphical folder view.
+    img.pixels.fill(opaque(std::array::from_fn(|i| {
+        ((bg[i] as u16 * 92 + fg[i] as u16 * 8 + 50) / 100) as u8
+    })));
+    let cross = if axis == Axis::Vertical { key.w } else { key.h };
+    let pad = (cross / 4).max(1).min(cross.saturating_sub(1) / 2);
+    let width = cross - 2 * pad;
+    let rect = match axis {
+        Axis::Vertical => Rect {
             x: pad,
-            y: top,
+            y: start,
             w: width,
             h: len,
         },
-        width / 2,
-        opaque(fg),
-    );
+        Axis::Horizontal => Rect {
+            x: start,
+            y: pad,
+            w: len,
+            h: width,
+        },
+    };
+    rounded(&mut img, rect, width.min(len) / 2, opaque(fg));
     img
 }
 

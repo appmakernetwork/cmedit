@@ -102,6 +102,75 @@ def git_listing(base):
     return root
 
 
+def pointer_ready(session, data, x, y, step):
+    # GTK may consume motion when entering a window or resizing. Wait
+    # for an actual report on the child PTY before pressing a button.
+    before = data.stat().st_size
+    offset = 0
+
+    def reported():
+        nonlocal offset
+        if b'\x1b[<35;' in data.read_bytes()[before:]:
+            return True
+        session.xdo('mousemove', '--window', session.win, x - offset, y)
+        offset = step - offset
+        return False
+
+    until('mouse motion report', reported)
+
+
+def document_tracks(name, output, path):
+    original = path.read_bytes()
+    with terminal(name, output, path, graphics=True) as (s, data, wire):
+        dims = until('cell dimensions', lambda: re.findall(rb'\x1b\[6;(\d+);(\d+)t', data.read_bytes()))
+        ch, cw = map(int, dims[-1])
+        pointer_ready(s, data, 40 * cw, 6 * ch, cw)
+        # Text zoom uses pixel coordinates. The table remains on the
+        # terminal grid and must keep SGR cell reports throughout.
+        if path.suffix == '.txt':
+            until('pixel mouse acknowledgement', lambda: b'[?1016;1$y' in data.read_bytes())
+        else:
+            assert b'\x1b[?1016h' not in wire.read_bytes()
+        img = s.capture()
+        x = img.width - (cw + img.width % cw) // 2 - 1
+        y = img.height - (5 * ch + img.height % ch) // 2
+        color = (108, 118, 164)
+
+        def positions(bottom, right):
+            shot = s.capture()
+            v = [shot.getpixel((x, row)) == color for row in (2 * ch, y - ch)]
+            h = [shot.getpixel((col, y)) == color for col in (15 * cw, x - 10 * cw)]
+            return v == [not bottom, bottom] and h == [not right, right]
+
+        def drag(start, end):
+            pointer_ready(s, data, *start, 1)
+            before = data.stat().st_size
+            s.xdo('mousedown', 1)
+            try:
+                until('track press', lambda: b'\x1b[<0;' in data.read_bytes()[before:])
+                s.xdo('mousemove', '--window', s.win, *end)
+                until('track drag', lambda: b'\x1b[<32;' in data.read_bytes()[before:])
+            finally:
+                s.xdo('mouseup', 1)
+
+        label = path.suffix.lstrip('.') + '-tracks'
+        until('both thumbs at start', lambda: positions(False, False))
+        s.capture(label + '-top')
+        drag((x, 2 * ch), (x - 8 * cw, y + ch))
+        until('vertical thumb at end', lambda: positions(True, False))
+        drag((15 * cw, y), (x, 3 * ch))
+        until('both thumbs at end', lambda: positions(True, True))
+        s.capture(label + '-end')
+        s.key('ctrl+Home')
+        # A frozen table header can remain selected while the body stays
+        # scrolled. Moving into the first data row brings it back into view.
+        if path.suffix == '.csv':
+            s.key('Down')
+        until('keyboard returns to start', lambda: positions(False, False))
+    assert path.read_bytes() == original
+    print(name, label, 'both graphical tracks and captured drags passed', flush=True)
+
+
 def folder_controls(name, output, folder, graphics=True):
     prefix = 'full' if graphics else 'cells'
     with terminal(name, output, folder, graphics=graphics) as (s, data, wire):
@@ -118,20 +187,7 @@ def folder_controls(name, output, folder, graphics=True):
             s.xdo('mousemove', '--window', s.win, x, y)
 
         def hover(x, y):
-            # GTK may consume motion while entering a window or resizing.
-            # Move within this tile until the terminal reports the motion.
-            before = data.stat().st_size
-            offset = 0
-
-            def reported():
-                nonlocal offset
-                if b'\x1b[<35;' in data.read_bytes()[before:]:
-                    return True
-                point(x - offset, y)
-                offset = cw - offset
-                return False
-
-            until('mouse motion report', reported)
+            pointer_ready(s, data, x, y, cw)
 
         hover(60 * cw, 2 * ch)
         time.sleep(.25)  # let any final size report settle before choosing a tile
@@ -404,8 +460,15 @@ def main():
         Image.new('RGB', (384, 384), '#6a8880').save(source)
         documents = page_documents(Path(tmp))
         project = git_listing(Path(tmp))
+        tracks = [Path(tmp) / 'tracks.txt', Path(tmp) / 'tracks.csv']
+        for path in tracks:
+            sep = ',' if path.suffix == '.csv' else ' '
+            path.write_text(''.join(f'Row {i:04d}' + (sep + 'sample field') * 25 + '\n'
+                                    for i in range(1, 281)))
         for name in ([args.only] if args.only else ['kitty', 'ghostty']):
             grid(name, args.output, folder)
+            for path in tracks:
+                document_tracks(name, args.output, path)
             for graphics in (False, True):
                 folder_controls(name, args.output, project, graphics)
                 picture(name, args.output, source, graphics, args.mouse_cycles)

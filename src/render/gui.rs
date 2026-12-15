@@ -207,7 +207,6 @@ impl Frame<'_> {
     fn cells(&mut self, e: &Editor, s: &Screen, modal: bool) {
         let (cw, ch) = CELL;
         let layout = e.layout();
-        let folder_bar = e.folder_bar(layout);
         let metrics = e.strip_metrics().filter(|&(_, _, tw, th)| {
             e.loading.is_none()
                 && e.prose_view().is_none()
@@ -257,7 +256,7 @@ impl Frame<'_> {
                 );
             }
             if metrics.is_some() && y >= layout.top && y < bottom {
-                if layout.vbar {
+                if layout.vbar && s.vertical.is_none() {
                     let x = s.cols - 1;
                     self.row(
                         s,
@@ -269,8 +268,7 @@ impl Frame<'_> {
                     );
                 }
             } else {
-                let bar = folder_bar.is_some_and(|b| b.rect.contains(b.rect.x, y));
-                let n = s.cols.saturating_sub(left + usize::from(bar));
+                let n = s.content_end(y).saturating_sub(left);
                 self.row(
                     s,
                     y,
@@ -284,16 +282,13 @@ impl Frame<'_> {
                 );
             }
         }
-        if let Some(bar) = folder_bar {
+        for bar in [s.vertical, s.horizontal].into_iter().flatten() {
             self.row(
                 s,
                 bar.rect.y,
                 bar.rect.x,
                 strips::Key {
-                    role: Role::Scrollbar {
-                        top: bar.start * ch,
-                        len: bar.len * ch,
-                    },
+                    role: Role::scrollbar(e, bar, cw, ch),
                     theme: s.theme,
                     w: cw,
                     h: bar.rect.h * ch,

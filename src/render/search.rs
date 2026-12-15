@@ -81,7 +81,13 @@ pub fn draw(e: &Editor, l: Layout, s: &mut Screen) {
         Style::Key,
     );
     s.fill(header, x, w, '─', Style::Scroll);
-    for (j, row) in p.rows.iter().skip(p.top).take(p.height(l.rows)).enumerate() {
+    for (j, row) in p
+        .rows
+        .iter()
+        .skip(p.top)
+        .take(p.height(l.terminal_top + 2))
+        .enumerate()
+    {
         let y = header + 1 + j;
         let selected = Some(p.top + j) == p.selected;
         if selected {

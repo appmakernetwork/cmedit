@@ -12,8 +12,6 @@ pub(super) enum Drag {
     #[default]
     None,
     Text(Pos),
-    Vertical(usize),
-    Horizontal(usize, usize),
     Scroll(super::scroll::Capture),
     Folder {
         doc: u64,
@@ -186,26 +184,6 @@ impl Editor {
         }
         if m.drag && m.button == Button::Left {
             match self.drag {
-                Drag::Vertical(grab) => {
-                    let total = self.doc().buffer.lines();
-                    let line = track_target(
-                        l.body_height(),
-                        v.height,
-                        total,
-                        m.y.saturating_sub(l.top + grab),
-                    );
-                    self.scroll_to(line);
-                    return vec![];
-                }
-                Drag::Horizontal(grab, total) => {
-                    self.doc_mut().left = track_target(
-                        l.body_width(),
-                        v.width,
-                        total,
-                        m.x.saturating_sub(l.left + grab),
-                    );
-                    return vec![];
-                }
                 Drag::None | Drag::Folder { .. } | Drag::Scroll(_) => return vec![],
                 Drag::Text(_) => {}
             }
@@ -241,38 +219,6 @@ impl Editor {
                     }
                     return self.update(Key::Ctrl('g'));
                 }
-                return vec![];
-            }
-            if l.hbar && screen_y + 1 == l.terminal_top && m.x >= l.left {
-                let total = self.widest_visible();
-                let (pos, len) = view_thumb(l.body_width(), v.width, total, self.doc().left);
-                let rel = m.x - l.left;
-                let grab = if (pos..pos + len).contains(&rel) {
-                    rel - pos
-                } else {
-                    len / 2
-                };
-                self.drag = Drag::Horizontal(grab, total);
-                self.doc_mut().left =
-                    track_target(l.body_width(), v.width, total, rel.saturating_sub(grab));
-                return vec![];
-            }
-            if l.vbar && m.x + 1 == l.cols && self.doc().buffer.lines() > v.height {
-                let total = self.doc().buffer.lines();
-                let (pos, len) = view_thumb(l.body_height(), v.height, total, self.doc().top.line);
-                let rel = m.y.saturating_sub(l.top);
-                let grab = if (pos..pos + len).contains(&rel) {
-                    rel - pos
-                } else {
-                    len / 2
-                };
-                self.drag = Drag::Vertical(grab);
-                self.scroll_to(track_target(
-                    l.body_height(),
-                    v.height,
-                    total,
-                    rel.saturating_sub(grab),
-                ));
                 return vec![];
             }
         }
@@ -370,6 +316,19 @@ impl Editor {
         }
         let d = self.doc();
         let v = self.layout().view;
+        if let Some(p) = &d.pager {
+            return (d.top.line..(d.top.line + v.height).min(p.total))
+                .filter_map(|line| p.get(line))
+                .map(|s| {
+                    if s.len() > 8192 {
+                        s.chars().count()
+                    } else {
+                        width::display(s, usize::MAX, v.tab)
+                    }
+                })
+                .max()
+                .unwrap_or(0);
+        }
         (d.top.line..(d.top.line + v.height).min(d.buffer.lines()))
             .map(|i| {
                 let end = d.buffer.eol(i);

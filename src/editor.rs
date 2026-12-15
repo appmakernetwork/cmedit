@@ -865,9 +865,11 @@ pub(crate) fn view_thumb(
     total: usize,
     offset: usize,
 ) -> (usize, usize) {
-    let len = (track * shown / total.max(1)).clamp(1, track.max(1));
+    let len =
+        ((track as u128 * shown as u128 / total.max(1) as u128) as usize).clamp(1, track.max(1));
     let max = total.saturating_sub(shown).max(1);
-    let pos = (offset.min(max) * track.saturating_sub(len) + max / 2) / max;
+    let pos = ((offset.min(max) as u128 * track.saturating_sub(len) as u128 + (max / 2) as u128)
+        / max as u128) as usize;
     (pos, len)
 }
 

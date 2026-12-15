@@ -47,6 +47,58 @@ fn paint(e: &Editor, s: &mut Surface, pixels: &mut Vec<[u8; 4]>) -> usize {
     touched
 }
 #[test]
+fn both_graphical_tracks_are_damage_tracked_through_drags_and_popup_removal() {
+    use cmedit_rs::buffer::Buffer;
+    let mut e = editor();
+    e.config.wrap = false;
+    e.config.vertical_bar = true;
+    e.config.horizontal_bar = true;
+    e.doc_mut().buffer = Buffer::new(&("a".repeat(130) + "\n").repeat(70));
+    e.doc_mut().mark_saved();
+    let mut s = Surface::default();
+    let mut pixels = vec![];
+    let (cw, ch) = CELL;
+    let l = e.layout();
+    let right = l.cols * cw - 1;
+    let bottom = (l.terminal_top - 1) * ch;
+    let mouse = |x, y, pressed, drag| {
+        Key::Mouse(Mouse {
+            x,
+            y,
+            pressed,
+            drag,
+            button: Button::Left,
+            mods: Default::default(),
+            clicks: 1,
+        })
+    };
+    paint(&e, &mut s, &mut pixels);
+    let sample = |s: &Surface, x: usize, y: usize| s.image().pixels[y * s.image().width + x];
+    let top = sample(&s, right - cw / 2, ch + ch / 2);
+    let track = sample(&s, right - cw / 2, bottom - ch / 2);
+    assert_ne!(top, track);
+    for k in [
+        mouse(right, ch + ch / 2, true, false),
+        mouse(right / 2, bottom + ch, true, true),
+        mouse(right / 2, bottom + ch, false, false),
+        mouse(l.left * cw + cw, bottom + ch / 2, true, false),
+        mouse(right, 0, true, true),
+        mouse(right, 0, false, false),
+        Key::Ctrl('f'),
+        Key::Esc,
+    ] {
+        e.update(k);
+        paint(&e, &mut s, &mut pixels);
+    }
+    assert_eq!(e.doc().top.line, e.doc().buffer.lines() - l.view.height);
+    assert_eq!(e.doc().left, 130 - l.view.width);
+    assert_eq!(sample(&s, right - cw / 2, ch + ch / 2), track);
+    assert_eq!(sample(&s, right - cw / 2, bottom - ch / 2), top);
+    assert_eq!(sample(&s, right - 2 * cw, bottom + ch / 2), top);
+    assert_eq!(paint(&e, &mut s, &mut pixels), 0);
+}
+
+#[test]
 fn sparse_updates_cursor_resize_and_popup_removal() {
     let mut e = editor();
     let mut s = Surface::default();

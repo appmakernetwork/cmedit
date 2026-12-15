@@ -117,34 +117,8 @@ impl Editor {
         let (cw, ch) = self.caps.cell_size().unwrap();
         let layout = self.layout();
         let bottom = layout.terminal_top.saturating_sub(usize::from(layout.hbar));
-        let cells = bottom.saturating_sub(layout.top);
         let inside = (layout.top..bottom).contains(&m.y);
-        if m.pressed
-            && m.button == Button::Left
-            && layout.vbar
-            && (m.drag && matches!(self.drag, Drag::Vertical(_))
-                || !m.drag && m.x + 1 == layout.cols && inside)
-        {
-            let track = view.track(cells);
-            let rel = m.y.saturating_sub(layout.top);
-            let grab = match self.drag {
-                Drag::Vertical(g) if m.drag => g,
-                _ if (track.start..track.start + track.length).contains(&rel) => rel - track.start,
-                _ => track.length / 2,
-            };
-            let (top, scroll) = track.locate(rel.saturating_sub(grab));
-            let p = Position {
-                top,
-                scroll,
-                pan: view.pan,
-            };
-            self.drag = Drag::Vertical(grab);
-            self.set_prose_position(p, true);
-            return true;
-        }
-        if m.y == bottom && layout.hbar && !m.drag
-            || m.drag && matches!(self.drag, Drag::Horizontal(..))
-        {
+        if m.y == bottom && layout.hbar && !m.drag {
             return false;
         }
         if inside

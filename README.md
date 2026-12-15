@@ -384,6 +384,10 @@ text in Details, Quick Look, paged files, tables and document readers.
 Menus and dialogs appear over pictures, tools, thumbnails and pages.
 Use Ctrl+= to enlarge document text, Ctrl+- to reduce it and Ctrl+0 to
 reset. The explorer, menus and scrollbars keep their physical size.
+Graphical scrollbars are continuous tracks. Dragging continues outside
+the track until release. In fit-width page view the thumb follows the
+position within a page. Search results have their own track below the
+search fields, and scrolling a formatted reader keeps its selection.
 If the terminal itself handles zoom, CMeDit checks the new cell size.
 Set `text-render = kitty` for future sessions or use `--text-render=kitty`
 for one launch. Unavailable graphics and unsupported glyph rows fall back
@@ -460,7 +464,8 @@ The [artwork and fonts](assets/README.md) are embedded, so builds need
 neither the Haskell checkout nor installed fonts. `make check-artwork`
 compares the bundle, filename mapping and rasterisation with the reference.
 `make terminal-artwork` uses real Kitty and Ghostty windows on a private
-Xvfb display to check folder icons, scrollbar dragging, Git hover tips,
+Xvfb display to check folder icons, dragging both scrollbars across
+text and table views, folder scrolling, Git hover tips,
 resizing, font zoom, palette layering, mouse input, and PDF and Word
 pages under menus. It requires Git, xdotool,
 Pillow and util-linux `script`. Set `KITTY`

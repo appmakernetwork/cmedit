@@ -73,9 +73,6 @@ impl Editor {
             Key::Mouse(m) if m.pressed => match m.button {
                 Button::WheelUp => here.saturating_sub(3),
                 Button::WheelDown => here + 3,
-                Button::Left if l.vbar && m.x + 1 == l.cols => {
-                    m.y.saturating_sub(l.top).min(h) * p.total / h
-                }
                 Button::Left if (l.top..l.top + h).contains(&m.y) => {
                     select = m.drag || m.mods.shift;
                     d.top.line + m.y - l.top

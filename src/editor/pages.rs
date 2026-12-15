@@ -151,10 +151,25 @@ impl Editor {
     /// Preserve a live pan and any selected text as the top edge crosses
     /// into a new page. A continuous scroll is one navigation operation.
     fn adjust_strip(&mut self, grid: Grid, from: Point, to: Point, by: f32) {
+        let p = self.doc().pages().unwrap();
+        let (page, offset) = p.offset.shift(grid, from, to, by).normalized(p, grid);
+        self.place_strip(page, offset);
+    }
+
+    pub(super) fn scroll_pages(&mut self, target: usize) {
+        let Some(p) = self.doc().pages() else { return };
+        if !p.width {
+            self.turn_page(target);
+            return;
+        }
+        let (page, offset) = p.offset.scroll_to(p, self.vector_grid(), target);
+        self.place_strip(page, offset);
+    }
+
+    fn place_strip(&mut self, page: usize, offset: crate::vector::strip::Offset) {
         let d = self.doc_mut();
         let p = d.vector.as_mut().unwrap().pages.as_mut().unwrap();
         p.goal = None;
-        let (page, offset) = p.offset.shift(grid, from, to, by).normalized(p, grid);
         if page != p.index {
             let gesture = p.gesture;
             let selection = std::mem::take(&mut p.selection);
@@ -504,11 +519,6 @@ impl Editor {
                     self.status.clear();
                 }
             }
-            return;
-        }
-        if l.vbar && m.x + 1 == l.cols {
-            let target = m.y.saturating_sub(l.top) * p.source.count() / grid.h.max(1);
-            self.turn_page(target);
             return;
         }
         if !m.drag {

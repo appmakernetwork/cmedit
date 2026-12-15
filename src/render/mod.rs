@@ -26,7 +26,7 @@ mod tree;
 use crate::{
     buffer::Pos,
     dialog::Dialog,
-    editor::{Editor, Layout, hint_positions, menu_positions, view_thumb},
+    editor::{Editor, Layout, hint_positions, menu_positions},
     width,
 };
 use highlight::Highlight;
@@ -88,17 +88,6 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) -> Vec<tiles::Ti
         *cache = Highlight::default();
         pictures = tiles::Tiles::plan(e, f, l);
         folder::draw(e, l, s, f, &pictures);
-        if let Some(bar) = e.folder_bar(l) {
-            for row in 0..bar.rect.h {
-                let on_thumb = (bar.start..bar.start + bar.len).contains(&row);
-                s.put(
-                    bar.rect.y + row,
-                    bar.rect.x,
-                    if on_thumb { '█' } else { '│' },
-                    Style::Scroll,
-                )
-            }
-        }
     } else if let Some(view) = e.doc().vector.as_ref().filter(|v| v.visible) {
         *cache = Highlight::default();
         if graphics::Placement::active(e).is_none() && pages::strip(e).is_none() {
@@ -123,28 +112,6 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) -> Vec<tiles::Ti
                 );
             }
         }
-        if let Some(p) = e.doc().pages().filter(|_| l.vbar) {
-            let height = l.view.height;
-            let count = p.source.count().max(1);
-            let len = (height / count).max(1);
-            let start = if count <= 1 {
-                0
-            } else {
-                (height - len) * p.index / (count - 1)
-            };
-            for j in 0..height {
-                s.put(
-                    l.top + j,
-                    l.cols - 1,
-                    if (start..start + len).contains(&j) {
-                        '█'
-                    } else {
-                        '│'
-                    },
-                    Style::Scroll,
-                );
-            }
-        }
     } else if let Some(img) = &e.doc().image {
         *cache = Highlight::default();
         if graphics::Placement::active(e).is_none() {
@@ -164,6 +131,9 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) -> Vec<tiles::Ti
         prose::guides(e, view, s);
     } else {
         draw_text(e, l, s, cache)
+    }
+    if let Some(bar) = e.vertical_bar(l) {
+        s.scrollbar(bar)
     }
     tree::panel(s, e, l);
     if l.top == 2
@@ -479,38 +449,16 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
         s.extra = extra.cells;
     }
     s.overwrite = d.overwrite;
-    if l.vbar && d.buffer.lines() > v.height {
-        let (pos, len) = view_thumb(l.body_height(), v.height, d.buffer.lines(), d.top.line);
-        for j in 0..l.body_height() {
-            s.put(
-                l.top + j,
-                l.cols - 1,
-                if (pos..pos + len).contains(&j) {
-                    '█'
-                } else {
-                    '│'
-                },
-                Style::Scroll,
-            )
-        }
-    }
     if l.hbar {
         s.fill(
             l.terminal_top.saturating_sub(1),
             l.left,
-            l.cols.saturating_sub(l.left),
+            l.body_width(),
             '─',
             Style::Scroll,
         );
-        if widest > v.width {
-            let (pos, len) = view_thumb(l.body_width(), v.width, widest, d.left);
-            s.fill(
-                l.terminal_top.saturating_sub(1),
-                l.left + pos,
-                len,
-                '█',
-                Style::Scroll,
-            );
+        if let Some(bar) = e.horizontal_bar(l, Some(widest)) {
+            s.scrollbar(bar)
         }
     }
 }

@@ -1,6 +1,6 @@
 use super::{Screen, Style};
 use crate::{
-    editor::{Editor, Layout, thumb},
+    editor::{Editor, Layout},
     pager::Pager,
     width,
 };
@@ -63,22 +63,10 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, p: &Pager) {
             x += n;
         }
     }
-    if l.vbar && p.total > v.height {
-        let (start, len) = thumb(v.height, p.total, d.top.line);
-        for j in 0..v.height {
-            s.put(
-                l.top + j,
-                l.cols - 1,
-                if (start..start + len).contains(&j) {
-                    '█'
-                } else {
-                    '│'
-                },
-                Style::Scroll,
-            )
-        }
-    }
     if l.hbar {
-        s.fill(l.top + v.height, l.left, v.width, '─', Style::Scroll)
+        s.fill(l.top + v.height, l.left, v.width, '─', Style::Scroll);
+        if let Some(bar) = e.horizontal_bar(l, None) {
+            s.scrollbar(bar);
+        }
     }
 }

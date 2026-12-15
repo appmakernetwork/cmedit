@@ -1,6 +1,10 @@
 //! Logical terminal cells and ANSI emission. A double-width character is
 //! always followed by a continuation cell, including in the previous frame.
-use crate::{dialog::Rect, width};
+use crate::{
+    dialog::Rect,
+    editor::scroll::{Axis, Bar},
+    width,
+};
 use std::fmt::Write;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -107,6 +111,8 @@ pub struct Screen {
     pub(super) rep: bool,
     pub(super) can_scroll: bool,
     pub(super) scroll: Option<Scroll>,
+    pub(super) vertical: Option<Bar>,
+    pub(super) horizontal: Option<Bar>,
     links: Vec<String>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,7 +153,43 @@ impl Screen {
         self.rep = false;
         self.can_scroll = false;
         self.scroll = None;
+        self.vertical = None;
+        self.horizontal = None;
         self.links.clear();
+    }
+    /// The same bounds back plain cells, graphical strips and native
+    /// layers. Keep the cells available as the portable fallback.
+    pub(super) fn scrollbar(&mut self, bar: Bar) {
+        let r = bar.rect;
+        let (pos, len) = bar.thumb();
+        match bar.axis {
+            Axis::Vertical => {
+                self.vertical = Some(bar);
+                for j in 0..r.h {
+                    let ch = if (pos..pos + len).contains(&j) {
+                        '█'
+                    } else {
+                        '│'
+                    };
+                    self.put(r.y + j, r.x, ch, Style::Scroll);
+                }
+            }
+            Axis::Horizontal => {
+                self.horizontal = Some(bar);
+                self.fill(r.y, r.x, r.w, '─', Style::Scroll);
+                self.fill(r.y, r.x + pos, len, '█', Style::Scroll);
+            }
+        }
+    }
+
+    /// An active graphical track is one continuous image. Don't cover it
+    /// with individual text strips, including in zoomed or partial rows.
+    pub(super) fn content_end(&self, y: usize) -> usize {
+        [self.vertical, self.horizontal]
+            .into_iter()
+            .flatten()
+            .find(|bar| bar.rect.contains(bar.rect.x, y))
+            .map_or(self.cols, |bar| bar.rect.x)
     }
     pub fn put(&mut self, y: usize, x: usize, c: char, style: Style) {
         if x >= self.cols || y >= self.rows {

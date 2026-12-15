@@ -361,15 +361,20 @@ pub struct Track {
     pub start: usize,
     pub length: usize,
     pub cells: usize,
-    pixels: usize,
+    pub(crate) pixels: usize,
+    pub(crate) offset: usize,
     base: usize,
     heights: Vec<usize>,
 }
 impl Track {
     pub fn locate(&self, cell: usize) -> (usize, usize) {
         let span = self.cells.saturating_sub(self.length).max(1);
-        let mut at = ((cell.min(span) as u128 * self.pixels as u128 + span as u128 / 2)
-            / span as u128) as usize;
+        let at = ((cell.min(span) as u128 * self.pixels as u128 + span as u128 / 2) / span as u128)
+            as usize;
+        self.locate_pixel(at)
+    }
+    pub(crate) fn locate_pixel(&self, offset: usize) -> (usize, usize) {
+        let mut at = offset.min(self.pixels);
         if self.heights.is_empty() {
             return (at / self.base, 0);
         }
@@ -418,6 +423,7 @@ impl View<'_> {
             length,
             cells,
             pixels,
+            offset: offset.min(pixels),
             base,
             heights,
         }

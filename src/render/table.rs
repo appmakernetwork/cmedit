@@ -1,7 +1,7 @@
 use super::{Screen, Style};
 use crate::{
     csv::{Cell, Table, column_name},
-    editor::{Editor, Layout, scroll::Axis},
+    editor::{Editor, Layout},
     width,
 };
 
@@ -127,28 +127,12 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, t: &Table) {
             }
         }
     }
-    if let Some(bar) = e.table_bar(l, Axis::Vertical) {
-        let (pos, len) = bar.thumb();
-        for j in 0..bar.rect.h {
-            s.put(
-                bar.rect.y + j,
-                bar.rect.x,
-                if (pos..pos + len).contains(&j) {
-                    '█'
-                } else {
-                    '│'
-                },
-                Style::Scroll,
-            )
-        }
-    }
     if l.hbar {
         let y = l.top + v.height;
         let x = l.left + gutter;
         s.fill(y, x, v.width.saturating_sub(gutter), '─', Style::Scroll);
-        if let Some(bar) = e.table_bar(l, Axis::Horizontal) {
-            let (pos, len) = bar.thumb();
-            s.fill(y, x + pos, len, '█', Style::Scroll);
+        if let Some(bar) = e.horizontal_bar(l, None) {
+            s.scrollbar(bar);
         }
     }
 }

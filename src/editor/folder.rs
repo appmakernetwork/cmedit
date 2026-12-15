@@ -135,7 +135,9 @@ impl Editor {
                     return true;
                 }
                 if m.button != Button::Left {
-                    return true;
+                    self.drag = Drag::None;
+                    self.sync_folder_selection();
+                    return m.drag;
                 }
                 // A new press can follow a release outside the window.
                 self.drag = Drag::None;

@@ -5,7 +5,10 @@ mod chrome;
 use super::{Cell, Screen, Style, theme::Theme, transport::Transport};
 use crate::vector::font::text::{TextFaces, style};
 use crate::{
-    editor::Editor,
+    editor::{
+        Editor,
+        scroll::{Axis, Bar},
+    },
     formats::image::{Image, Mode},
     picture::{font::Font, paint::Canvas},
 };
@@ -20,11 +23,23 @@ pub(super) enum Role {
     Bar,
     Footer,
     Title,
-    Scrollbar { top: usize, len: usize },
+    Scrollbar {
+        axis: Axis,
+        start: usize,
+        len: usize,
+    },
     Dropdown(usize),
     Menu,
 }
 impl Role {
+    pub(super) fn scrollbar(e: &Editor, bar: Bar, cw: usize, ch: usize) -> Self {
+        let (start, len) = bar.pixel_thumb(e, cw, ch);
+        Self::Scrollbar {
+            axis: bar.axis,
+            start,
+            len,
+        }
+    }
     pub(super) fn dropdown(menu: &crate::menu::Menu, index: usize) -> Self {
         let hint = index
             .checked_sub(1)
@@ -192,7 +207,17 @@ impl Strips {
     }
     pub(super) fn raster(&mut self, key: Key, row: &[Cell]) -> Image {
         match key.role {
-            Role::Scrollbar { top, len } => return chrome::scrollbar(key, top, len),
+            Role::Scrollbar { axis, start, len } => {
+                return chrome::scrollbar(
+                    Key {
+                        w: key.w * row.len(),
+                        ..key
+                    },
+                    axis,
+                    start,
+                    len,
+                );
+            }
             Role::Title => return self.titles(key, row),
             Role::Footer if let Some(image) = self.footer(key, row) => return image,
             Role::Dropdown(hint) if row.len() >= 5 => return self.dropdown(key, row, hint),
@@ -588,7 +613,7 @@ impl Strips {
             // next document loads, without drawing the old body.
             if draw && (e.panel.visible || e.terminal.activity.is_some()) {
                 for y in 1..l.terminal_top {
-                    line(Role::Bar, y, 0, s.cols, cw, ch, y * ch, 0, ch)
+                    line(Role::Bar, y, 0, s.content_end(y), cw, ch, y * ch, 0, ch)
                 }
             } else if draw {
                 let d = e.doc();
@@ -611,23 +636,6 @@ impl Strips {
                     );
                 }
                 if let Some(f) = &d.folder {
-                    if let Some(bar) = e.folder_bar(l) {
-                        let r = bar.rect;
-                        line(
-                            Role::Scrollbar {
-                                top: bar.start * ch,
-                                len: bar.len * ch,
-                            },
-                            r.y,
-                            r.x,
-                            1,
-                            cw,
-                            r.h * ch,
-                            r.y * ch,
-                            0,
-                            r.h * ch,
-                        );
-                    }
                     let preview = super::preview::plan(e);
                     let header = f.location.as_ref().map_or(3, |p| 2 + p.rows(l).max(1));
                     let grid = f.grid(l, Some((cw, ch)));
@@ -658,50 +666,42 @@ impl Strips {
                             ch,
                         );
                     }
-                } else if d.showing_vector() || d.image.is_some() {
-                    // A PDF or Word document retains its reflow reader
-                    // while showing the page. Its empty cell rows would
-                    // form an opaque layer over the actual page pixels.
-                    if l.vbar && d.pages().is_some() {
-                        for y in l.top..l.terminal_top {
-                            line(Role::Grid, y, s.cols - 1, 1, cw, ch, y * ch, 0, ch);
-                        }
-                    }
-                } else if d.table.is_some() || d.pager.is_some() || d.reader.is_some() {
+                } else if !d.showing_vector() && d.image.is_none() {
+                    // Page pixel layers own their body, even when an
+                    // underlying reader or table is still attached.
+                    let grid = d.table.is_some() || d.pager.is_some() || d.reader.is_some();
                     for y in l.top..l.terminal_top {
-                        line(
-                            Role::Grid,
-                            y,
-                            l.sidebar,
-                            s.cols.saturating_sub(l.sidebar),
-                            cw,
-                            ch,
-                            y * ch,
-                            0,
-                            ch,
-                        );
-                    }
-                } else {
-                    for y in l.top..l.terminal_top {
-                        if l.hbar && y + 1 == l.terminal_top {
+                        if grid || l.hbar && y + 1 == l.terminal_top {
                             line(
                                 Role::Grid,
                                 y,
                                 l.sidebar,
-                                s.cols.saturating_sub(l.sidebar),
+                                s.content_end(y).saturating_sub(l.sidebar),
                                 cw,
                                 ch,
                                 y * ch,
                                 0,
                                 ch,
                             );
-                            continue;
-                        }
-                        if l.vbar {
+                        } else if l.vbar && s.vertical.is_none() {
                             line(Role::Grid, y, s.cols - 1, 1, cw, ch, y * ch, 0, ch);
                         }
                     }
                 }
+            }
+            for bar in [s.vertical, s.horizontal].into_iter().flatten() {
+                let r = bar.rect;
+                line(
+                    Role::scrollbar(e, bar, cw, ch),
+                    r.y,
+                    r.x,
+                    r.w,
+                    cw,
+                    r.h * ch,
+                    r.y * ch,
+                    0,
+                    r.h * ch,
+                );
             }
             if draw
                 && prose.is_none()
