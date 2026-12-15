@@ -264,52 +264,52 @@ id	source	rust	assertion
 263	test/Spec.hs	tree	focus-in parses
 264	test/Spec.hs	tree	focus-out parses
 265	test/Spec.hs	tree	focus events are inert in the model
-266	test/Spec.hs	-	background doc flagged when newer on disk
-267	test/Spec.hs	-	doc without a baseline stays unflagged
-268	test/Spec.hs	-	active doc flagged when newer on disk
-269	test/Spec.hs	-	stale active doc shows a notice
-270	test/Spec.hs	-	autoReloadWant: clean and flagged
-271	test/Spec.hs	-	autoReloadWant: not flagged
-272	test/Spec.hs	-	autoReloadWant: off in config
-273	test/Spec.hs	-	autoReloadWant: unsaved edits keep the buffer
-274	test/Spec.hs	-	a dirty buffer ignores a reload that arrives
-275	test/Spec.hs	-	a reload for another path is ignored
-276	test/Spec.hs	-	reload installs the disk text
-277	test/Spec.hs	-	reload leaves the document clean and unflagged
-278	test/Spec.hs	-	reload says Ctrl+Z restores
-279	test/Spec.hs	-	reload is one undo step
-280	test/Spec.hs	-	Ctrl+Z after a reload restores the old text
-281	test/Spec.hs	-	the restored old text reads as modified
-282	test/Spec.hs	-	Ctrl+Y returns to the disk text, clean
-283	test/Spec.hs	-	the reload marker survives undo and redo
-284	test/Spec.hs	-	identical reload adds no undo step and clears the flag
-285	test/Spec.hs	-	first reload keeps the earlier edit's step
-286	test/Spec.hs	-	a second reload drops history from before the first
-287	test/Spec.hs	-	and its one step is the first reload's text
-288	test/Spec.hs	-	a caret on the last line follows the end
-289	test/Spec.hs	-	a caret elsewhere stays put
-290	test/Spec.hs	-	a caret past a shrunk file is clamped
-291	test/Spec.hs	-	no Revert hint when an auto-reload will follow
-292	test/Spec.hs	-	the Revert hint stays when auto-reload is off
-293	test/Spec.hs	-	a failed reload points at Revert
-294	test/Spec.hs	-	CSV reload stays in the table
-295	test/Spec.hs	-	CSV reload shows the new rows
-296	test/Spec.hs	-	CSV reload is clean
-297	test/Spec.hs	-	Ctrl+Z in the table restores the old rows
-298	test/Spec.hs	-	and the table reads as modified
-299	test/Spec.hs	-	no auto-reload mid cell edit
+266	test/Spec.hs	reload	background doc flagged when newer on disk
+267	test/Spec.hs	reload	doc without a baseline stays unflagged
+268	test/Spec.hs	reload	active doc flagged when newer on disk
+269	test/Spec.hs	reload	stale active doc shows a notice
+270	test/Spec.hs	reload	autoReloadWant: clean and flagged
+271	test/Spec.hs	reload	autoReloadWant: not flagged
+272	test/Spec.hs	reload	autoReloadWant: off in config
+273	test/Spec.hs	reload	autoReloadWant: unsaved edits keep the buffer
+274	test/Spec.hs	reload	a dirty buffer ignores a reload that arrives
+275	test/Spec.hs	reload	a reload for another path is ignored
+276	test/Spec.hs	reload	reload installs the disk text
+277	test/Spec.hs	reload	reload leaves the document clean and unflagged
+278	test/Spec.hs	reload	reload says Ctrl+Z restores
+279	test/Spec.hs	reload	reload is one undo step
+280	test/Spec.hs	reload	Ctrl+Z after a reload restores the old text
+281	test/Spec.hs	reload	the restored old text reads as modified
+282	test/Spec.hs	reload	Ctrl+Y returns to the disk text, clean
+283	test/Spec.hs	reload	the reload marker survives undo and redo
+284	test/Spec.hs	reload	identical reload adds no undo step and clears the flag
+285	test/Spec.hs	reload	first reload keeps the earlier edit's step
+286	test/Spec.hs	reload	a second reload drops history from before the first
+287	test/Spec.hs	reload	and its one step is the first reload's text
+288	test/Spec.hs	reload	a caret on the last line follows the end
+289	test/Spec.hs	reload	a caret elsewhere stays put
+290	test/Spec.hs	reload	a caret past a shrunk file is clamped
+291	test/Spec.hs	reload	no Revert hint when an auto-reload will follow
+292	test/Spec.hs	reload	the Revert hint stays when auto-reload is off
+293	test/Spec.hs	reload	a failed reload points at Revert
+294	test/Spec.hs	reload	CSV reload stays in the table
+295	test/Spec.hs	reload	CSV reload shows the new rows
+296	test/Spec.hs	reload	CSV reload is clean
+297	test/Spec.hs	reload	Ctrl+Z in the table restores the old rows
+298	test/Spec.hs	reload	and the table reads as modified
+299	test/Spec.hs	reload	no auto-reload mid cell edit
 300	test/Spec.hs	files	looksBinary on text
 301	test/Spec.hs	files	looksBinary on NUL bytes
 302	test/Spec.hs	-	shortSize bytes
 303	test/Spec.hs	-	shortSize KB
 304	test/Spec.hs	-	shortSize MB
-305	test/Spec.hs	-	humanSize MB has a decimal
+305	test/Spec.hs	reload	humanSize MB has a decimal
 306	test/Spec.hs	-	oversize file shows a size label
-307	test/Spec.hs	-	beginLoading sets the flag
-308	test/Spec.hs	-	keys are ignored while loading
-309	test/Spec.hs	-	endLoading clears the flag
+307	test/Spec.hs	reload	beginLoading sets the flag
+308	test/Spec.hs	reload	keys are ignored while loading
+309	test/Spec.hs	reload	endLoading clears the flag
 310	test/Spec.hs	-	tickLoading advances the frame
-311	test/Spec.hs	-	spinner overlay shows Loading
+311	test/Spec.hs	reload	spinner overlay shows Loading
 312	test/Spec.hs	images	sniff BMP
 313	test/Spec.hs	images	sniff PNM
 314	test/Spec.hs	images	sniff PNG

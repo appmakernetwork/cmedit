@@ -25,10 +25,10 @@ const KNOWN: &str = include_str!("known.tsv");
 const COUNT: usize = 10_412;
 
 /// One directory per invocation. Never reuse an existing file or directory.
-struct Scratch(std::path::PathBuf);
+pub(crate) struct Scratch(pub(crate) std::path::PathBuf);
 
 impl Scratch {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -38,7 +38,7 @@ impl Scratch {
         std::fs::create_dir(&path).unwrap();
         Self(path)
     }
-    fn file(&self, name: &str, bytes: impl AsRef<[u8]>) -> std::path::PathBuf {
+    pub(crate) fn file(&self, name: &str, bytes: impl AsRef<[u8]>) -> std::path::PathBuf {
         let path = self.0.join(name);
         std::fs::write(&path, bytes).unwrap();
         path
@@ -233,6 +233,7 @@ fn reference_assertions() {
     vt_keys::run(&mut t);
     input::run(&mut t);
     files::run(&mut t);
+    crate::app::original_reload::run(&mut t);
     crate::formats::office::original_formula::run(&mut t);
     buffer::run(&mut t);
     t.finish(&std::env::var("CMEDIT_ORIGINAL").unwrap_or_default());

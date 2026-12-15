@@ -32,6 +32,11 @@ pub(super) struct Poll {
 }
 
 impl Poll {
+    #[cfg(test)]
+    pub(super) fn reading(&self) -> bool {
+        self.reader.running()
+    }
+
     pub fn focus(&mut self) {
         self.next = None
     }
@@ -61,7 +66,7 @@ impl Poll {
                     if let Ok(Some(stamp)) = file::stamp(&read.path) {
                         self.ignored = Some((read.path, stamp))
                     }
-                    e.status = format!("Auto-reload failed: {err}");
+                    e.status = format!("Auto-reload failed: {err} — File > Revert to retry");
                     return true;
                 }
                 _ => {}
@@ -118,7 +123,7 @@ impl Poll {
                 } else if d.source_document().reader.is_some() || d.pager.is_some() {
                     "Changed on disk — reopen to reload"
                 } else {
-                    "Changed on disk — File > Revert to reload"
+                    "File changed on disk — File > Revert to reload"
                 }
                 .into();
                 return true;

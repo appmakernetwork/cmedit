@@ -18,6 +18,9 @@ mod loader;
 pub(crate) use loader::asynchronous;
 mod location;
 use loader::Target as Destination;
+#[cfg(test)]
+#[path = "../tests/original/reload.rs"]
+pub(crate) mod original_reload;
 mod pagination;
 mod photo;
 mod picture;

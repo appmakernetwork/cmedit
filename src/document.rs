@@ -320,6 +320,13 @@ impl Document {
         debug_assert!(self.reader.is_some() && self.readonly);
         self.saved = self.buffer.clone();
     }
+    #[cfg(test)]
+    pub(crate) fn reload_markers(&self) -> (bool, bool) {
+        (
+            self.undo.iter().any(|s| s.reload.is_some()),
+            self.redo.iter().any(|s| s.reload.is_some()),
+        )
+    }
     pub fn history_depths(&self) -> (usize, usize) {
         if self.is_rtf_preview() {
             return self.source_document().history_depths();
@@ -982,7 +989,8 @@ impl Document {
         let table = self.table.take().is_some();
         self.mark_saved();
         self.cursor = if follow {
-            self.buffer.end()
+            self.buffer
+                .clamp(Pos::new(self.buffer.lines() - 1, self.cursor.col))
         } else {
             self.buffer.clamp(self.cursor)
         };
