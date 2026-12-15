@@ -45,6 +45,14 @@ tests also compare layout data.
   rectangles against Haskell with a tolerance of 0.01 point per edge.
   Equation symbols are outside the selectable prose on these pages.
   A misplaced equation can pass a page-wide pixel comparison on its own.
+- [PDF selection](../../tools/pdf_selection.py) compares 42 synthetic
+  one-page PDFs with the Haskell reader. It checks 2,561 character boxes,
+  writing directions, baselines and sizes, then 474 sets of copied text
+  and ordered highlights. The coordinate tolerance is 0.01 point. Cases
+  include slanted text, tracking, superscripts, cropped and rotated pages,
+  forms, composite fonts, ligatures and nonspacing marks. The PTY suite
+  checks the OSC 52 bytes for copying `i`, `f` and `ffi` from a single
+  font code with both silent and Kitty probe responses.
 - All 69 decoded PDF image planes were within two channel levels of Haskell.
   A separate Poppler comparison passed 64 of 66. The outstanding inputs were
   the calibrated grayscale sample (`g_cal.pdf`, image 2) and the 16-bit RGB
@@ -126,6 +134,17 @@ pass `--previous` and the path of a saved `docxcheck` binary with
 `DOCX_LAYOUT_ONLY` support. The earlier build in this comparison had
 only the layout-only print and return added to the existing example.
 
+## PDF selection measurements
+
+`make pdf-selection` builds the release adapter. On Linux, run
+`python3 -B tools/pdf_selection_bench.py` to measure a dense text layer
+with 168,000 characters. Pass `--previous` and the path to an earlier
+`pdfselect` build to alternate the two. The timer includes process start,
+loading fonts and preparing the selection data. It stops before the
+character dump. The check requires identical glyph output in every run.
+Peak memory comes from `VmHWM`. This workload omits painting and measures
+the selectable text layer independently of rendering speed.
+
 ## Reproduce
 
 The Rust build has no online dependency. The optional comparisons also need
@@ -140,7 +159,7 @@ make verify-rendering
 ```
 
 The individual commands are `make svg-parity`, `make svg-icons`,
-`make pdf-parity`, `make pdf-images`, `make docx-parity`,
+`make pdf-parity`, `make pdf-selection`, `make pdf-images`, `make docx-parity`,
 `make docx-hostile`, `make fontcheck` and `make hintcheck`. The last one
 checks the bundled and selected system faces. To extend that run to the
 installed TrueType set, run `python3 -B tools/hint_parity.py --reuse --all`.

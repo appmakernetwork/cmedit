@@ -211,7 +211,7 @@ impl Painter<'_, '_> {
                             },
                             bounds,
                             style: fmt.style,
-                            text: text.to_string().into(),
+                            text: PageGlyph::label(text.encode_utf8(&mut [0; 4])),
                         });
                     }
                 }

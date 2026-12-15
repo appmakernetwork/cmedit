@@ -201,6 +201,18 @@ pub(crate) fn layout(glyphs: &[PageGlyph], area: Option<Rect>) -> Vec<Vec<Line<'
     out
 }
 
+pub(crate) fn ligature(c: char) -> Option<&'static str> {
+    Some(match c {
+        '\u{fb00}' => "ff",
+        '\u{fb01}' => "fi",
+        '\u{fb02}' => "fl",
+        '\u{fb03}' => "ffi",
+        '\u{fb04}' => "ffl",
+        '\u{fb05}' | '\u{fb06}' => "st",
+        _ => return None,
+    })
+}
+
 impl Line<'_> {
     pub fn first_char(&self) -> Option<char> {
         self.items.first()?.g.text.chars().next()
@@ -224,21 +236,13 @@ impl Line<'_> {
             style = g.style;
             for c in g.text.chars().filter(|c| !c.is_control()) {
                 space = c == ' ';
-                let ligature = match c {
-                    '\u{fb00}' => "ff",
-                    '\u{fb01}' => "fi",
-                    '\u{fb02}' => "fl",
-                    '\u{fb03}' => "ffi",
-                    '\u{fb04}' => "ffl",
-                    '\u{fb05}' | '\u{fb06}' => "st",
-                    _ => {
-                        if !emit(c, style) {
-                            return false;
-                        }
-                        continue;
+                let Some(letters) = ligature(c) else {
+                    if !emit(c, style) {
+                        return false;
                     }
+                    continue;
                 };
-                for ch in ligature.chars() {
+                for ch in letters.chars() {
                     if !emit(ch, style) {
                         return false;
                     }

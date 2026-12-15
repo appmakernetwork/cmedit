@@ -3,7 +3,9 @@ mod cmap;
 mod metrics;
 pub(super) use cmap::Map;
 mod font;
+mod spans;
 pub(in crate::formats::pdf) use font::PdfFont;
+pub(in crate::formats::pdf) use spans::Span;
 
 impl Frame {
     fn shift_text(&mut self, x: f32, y: f32) {
@@ -102,6 +104,7 @@ impl Engine<'_> {
             Some(f) => f,
             None => Arc::new(PdfFont::default()),
         };
+        let first = f.glyphs.len();
         let mut bom = font.id == 0 && bytes.starts_with(b"\xfe\xff");
         if bom {
             bytes = &bytes[2..]
@@ -120,7 +123,7 @@ impl Engine<'_> {
                         .next()
                         .unwrap()
                         .unwrap_or('�');
-                    glyph.text = Arc::from(c.to_string());
+                    glyph.text = PageGlyph::label(c.encode_utf8(&mut [0; 4]));
                     glyph.n = c.len_utf16() * 2
                 } else {
                     bom = false
@@ -138,36 +141,28 @@ impl Engine<'_> {
                 } else {
                     0.
                 };
+            let pen = f.gs.m * f.tm;
             f.spacing(advance);
             let device = f.gs.m * m;
             if !device.valid() {
                 continue;
             }
-            if !glyph.text.is_empty() && f.glyphs.len() < 200_000 {
-                let width = if font.vertical {
-                    1.
-                } else {
-                    glyph.advance.abs().max(0.08)
-                };
-                let bounds = Rect::new(0., -0.2, width, 1.).map(device);
-                if self.extracting || bounds.intersects(f.visible) {
-                    let axis = if font.vertical {
-                        Point::new(-device.2, -device.3)
+            if !glyph.text.is_empty()
+                && (self.extracting || {
+                    let w = if font.vertical {
+                        1.
                     } else {
-                        Point::new(device.0, device.1)
+                        glyph.advance.abs().max(0.08)
                     };
-                    f.glyphs.push(PageGlyph {
-                        bounds,
-                        axis,
-                        baseline: if axis.x.abs() >= axis.y.abs() {
-                            device.5
-                        } else {
-                            device.4
-                        },
-                        style: font.style,
-                        text: glyph.text.clone(),
-                    })
-                }
+                    Rect::new(0., -0.2, w, 1.).map(device).intersects(f.visible)
+                })
+            {
+                let span = if font.vertical {
+                    Span::vertical(device, glyph.text, font.style)
+                } else {
+                    Span::horizontal(pen, &f.gs, advance, glyph.text, font.style)
+                };
+                span.append(&mut f.glyphs, &mut self.letters);
             }
             if self.extracting || f.gs.mode == 3 {
                 continue;
@@ -242,6 +237,11 @@ impl Engine<'_> {
             self.commands = self
                 .commands
                 .saturating_sub(1 + usize::from(stroke && fill))
+        }
+        // A separate all-space string advances the pen but has no
+        // selectable ink of its own. The gap still separates words.
+        if f.glyphs[first..].iter().all(Span::space) {
+            f.glyphs.truncate(first);
         }
     }
 }

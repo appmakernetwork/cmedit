@@ -12,6 +12,7 @@ pub(super) struct CacheKey {
     miter: u32,
     cap: u8,
     join: u8,
+    adjust: bool,
     stencil: bool,
     font: usize,
     size: u32,
@@ -23,8 +24,9 @@ pub(super) struct CacheKey {
 #[derive(Clone)]
 pub(super) struct Cached {
     pub node: Node,
-    pub glyphs: Arc<[PageGlyph]>,
+    pub glyphs: Arc<[text::Span]>,
     cost: usize,
+    letters: usize,
 }
 impl Engine<'_> {
     pub(super) fn is_hidden(&self, ref_: &Value) -> bool {
@@ -76,6 +78,7 @@ impl Engine<'_> {
                 miter: gs.pen.miter.to_bits(),
                 cap: gs.pen.cap as u8,
                 join: gs.pen.join as u8,
+                adjust: gs.pen.adjust,
                 stencil,
                 font: gs.font.as_ref().map_or(0, |f| Arc::as_ptr(f) as usize),
                 size: gs.size.to_bits(),
@@ -91,7 +94,7 @@ impl Engine<'_> {
             if !self.extracting {
                 self.commands = self.commands.saturating_sub(hit.cost);
             }
-            self.letters = self.letters.saturating_sub(hit.glyphs.len());
+            self.letters = self.letters.saturating_sub(hit.letters);
             return (!self.exhausted()).then(|| hit.clone());
         }
         let data = file.stream(id, &mut self.streams).ok()?;
@@ -104,6 +107,7 @@ impl Engine<'_> {
         f.stencil = stencil;
         self.depth.push(id);
         let before = self.commands;
+        let letters = self.letters;
         self.commands -= 1;
         self.interpret(&mut f, &data, &mut vec![]);
         self.depth.pop();
@@ -119,6 +123,7 @@ impl Engine<'_> {
         }));
         let cached = Cached {
             cost: (before - self.commands).max(1),
+            letters: letters - self.letters,
             node,
             glyphs: f.glyphs.into(),
         };
@@ -162,6 +167,9 @@ impl Engine<'_> {
         }
         if let Some(w) = num("LW") {
             gs.pen.width = w.abs()
+        }
+        if let Value::Bool(adjust) = file.field(&d, "SA") {
+            gs.pen.adjust = *adjust;
         }
         if let Some(n) = num("ML") {
             gs.pen.miter = n.max(1.)

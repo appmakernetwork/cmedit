@@ -23,6 +23,9 @@ import qualified Cmedit.About as A
 import qualified Cmedit.Image as I
 import qualified Cmedit.ImageRetouch as R
 import qualified Cmedit.Geom as Geo
+import qualified Cmedit.PageGlyph as PG
+import qualified Cmedit.Pdf as PDF
+import qualified Cmedit.PdfObj as PO
 import qualified Data.Array.Unboxed as UA
 import qualified Data.Map.Strict as Map
 import qualified Cmedit.Lint as L
@@ -118,6 +121,7 @@ main = do
   args <- getArgs
   input <- getContents
   case args of
+    ["pdf-select"] -> mapM_ pdfSelection (lines input)
     ["input"] -> mapM_ (\line -> parse (map read (words line)) >>= putStrLn . inputEvent) (lines input)
     ["scope"] -> mapM_ (putStrLn . searchScope) (lines input)
     ["definition"] -> mapM_ (putStrLn . declaration) (lines input)
@@ -443,3 +447,28 @@ regexTrace wire = case map read (words wire) of
             (n,result) = Rx.replaceLine re (value template) source
         in matches ++ "|" ++ show n ++ "|" ++ intercalate "," (map (show . ord) (T.unpack result))
   _ -> error "missing regex flags"
+
+-- Compare the actual page selection path in both readers. One page per
+-- fixture, followed by the rectangle queries in scene coordinates.
+pdfSelection :: String -> IO ()
+pdfSelection job = do
+  let path : coords = words job
+      codes = intercalate "," . map (show . ord) . T.unpack
+      numbers = unwords . map show
+      rect (Geo.Rect x0 y0 x1 y1) = [x0,y0,x1,y1]
+      queries (x:y:u:v:rest) = Geo.Rect x y u v : queries rest
+      queries [] = []
+      queries _ = error "incomplete PDF rectangle"
+  bytes <- BS.readFile path
+  case PO.parsePdfFile bytes of
+    Right f | p:_ <- PO.pdfPages f -> do
+      let gs = PDF.pdfPageGlyphs f p
+      putStrLn ("P\t" ++ path)
+      mapM_ (\g -> putStrLn (intercalate "\t"
+        ["G", show (PG.pgDir g), codes (PG.pgText g),
+          numbers [PG.pgX0 g,PG.pgTop g,PG.pgX1 g,PG.pgBot g,PG.pgBase g,PG.pgSize g]])) gs
+      mapM_ (\q -> let selected = PDF.pdfGlyphsIn q gs
+                   in putStrLn (intercalate "\t" ["S",codes (PDF.pdfGlyphsText selected),
+                        numbers (concatMap rect (PDF.pdfGlyphRects selected))]))
+            (queries (map read coords))
+    _ -> error ("failed to read " ++ path)

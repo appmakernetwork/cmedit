@@ -218,7 +218,14 @@ impl Engine<'_> {
                 default = Some(descr.get("MissingWidth").num().unwrap_or(0.) * scale)
             }
         }
-        if self.extracting && !cid && horizontal.len() == 0 {
+        // A standard plain face may omit Widths. Keep its advertised
+        // advances when the host substitutes a different outline font.
+        let standard = substitute
+            && matches!(
+                family_name.as_str(),
+                "helvetica" | "times-roman" | "courier"
+            );
+        if (self.extracting || standard) && !cid && type3.is_none() && horizontal.len() == 0 {
             for c in 32..=126 {
                 horizontal.insert(
                     c,
@@ -294,7 +301,12 @@ impl PdfFont {
                     char::from_u32(code)
                 }
             });
-        let text = text.unwrap_or_else(|| ch.unwrap_or('�').to_string());
+        let unmapped_cid = self.map.is_some() && text.is_none();
+        let text = if let Some(s) = text {
+            PageGlyph::label(&s)
+        } else {
+            PageGlyph::label(ch.unwrap_or('�').encode_utf8(&mut [0; 4]))
+        };
         let gid = self
             .face
             .as_ref()
@@ -364,7 +376,9 @@ impl PdfFont {
         };
         Glyph {
             gid,
-            text: text.into(),
+            // A CID without a Unicode map identifies a drawn glyph.
+            // Copying its numeric index as a codepoint corrupts text.
+            text: if unmapped_cid { Arc::default() } else { text },
             advance,
             scale,
             offset,

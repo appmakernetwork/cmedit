@@ -128,7 +128,7 @@ pub(in crate::formats::pdf) struct Frame {
     pub gs: State,
     pub visible: Rect,
     pub nodes: Vec<Node>,
-    pub glyphs: Vec<PageGlyph>,
+    pub glyphs: Vec<text::Span>,
     pub marked: Vec<bool>,
     pub saved: Vec<(State, usize)>,
     pub stencil: bool,

@@ -100,6 +100,26 @@ fn clips_form_matrix_and_graphics_stack() {
     assert_eq!(px[70 * 200 + 141], [255; 4])
 }
 #[test]
+fn adjusted_hairlines_are_inherited_by_forms_and_scoped_by_save_restore() {
+    let scene = page(document(
+        "0.125 w /S Do q /On gs 1 0 0 1 0 20 cm /S Do /Off gs 1 0 0 1 0 20 cm /S Do Q \
+         1 0 0 1 0 60 cm /S Do",
+        "/ExtGState <</On <</SA true>> /Off <</SA false>>>> /XObject <</S 5 0 R>>",
+        "",
+        &[stream(
+            b"10 10.5 m 190 10.5 l S",
+            "/Subtype /Form /BBox [0 0 200 15]",
+        )],
+    ));
+    let px = render(&scene);
+    let shade = |row: usize| px[(99 - row) * 200 + 100][0];
+    assert!(shade(10) > 205 && shade(10) < 250);
+    assert_eq!(shade(30), 0);
+    assert_eq!(shade(50), shade(10));
+    assert_eq!(shade(70), shade(10));
+}
+
+#[test]
 fn embedded_font_tj_and_tounicode() {
     let data=document("BT /F 20 Tf 10 40 Td 2 Tc 50 Tz [(A) -500 (BA)] TJ ET","/Font <</F 5 0 R>>","",&[
         b"<</Type/Font/Subtype/TrueType/BaseFont/TestSans/FirstChar 65/Widths[700 500]/FontDescriptor 6 0 R/ToUnicode 8 0 R>>".to_vec(),
@@ -233,6 +253,75 @@ fn reading_view_uses_font_metrics_kerning_encoding_and_emphasis() {
     assert!(style.style.bold && style.style.italic);
     assert_eq!((style.start, style.end), (0, 5));
 }
+#[test]
+fn one_code_can_select_a_letter_or_a_base_with_its_combining_marks() {
+    let data = document(
+        "BT /F 10 Tf 12 70 Td (AB) Tj -4 Ts 2 Tc (C) Tj ET",
+        "/Font << /F 5 0 R >>", "", &[
+            b"<< /Subtype/Type1 /BaseFont/Helvetica /FirstChar 65 /LastChar 67 /Widths [900 500 600] /ToUnicode 6 0 R >>".to_vec(),
+            stream(b"3 beginbfchar <41> <FB03> <42> <00650301> <43> <00780079> endbfchar", ""),
+        ]);
+    let scene = page(data.clone());
+    assert_eq!(
+        scene.glyphs.iter().map(|g| &*g.text).collect::<Vec<_>>(),
+        ["f", "f", "i", "e\u{301}", "x", "y"]
+    );
+    assert_eq!(text(&data), "ffie\u{301}xy");
+    assert!(scene.glyphs.iter().all(|g| g.baseline == 30.));
+    assert_eq!(scene.glyphs[4].bounds, Rect::new(26., 26., 4., 10.));
+    for (x, w, want) in [
+        (12., 3., "f"),
+        (18., 3., "i"),
+        (21., 5., "e\u{301}"),
+        (30., 4., "y"),
+    ] {
+        let (got, marks) = vector::selection::text_in(&scene.glyphs, Rect::new(x, 18., w, 20.));
+        assert_eq!(got, want);
+        assert_eq!(marks.len(), 1);
+        assert_eq!((marks[0].x, marks[0].w), (x, w));
+    }
+}
+
+#[test]
+fn composite_glyph_indices_are_not_unicode_and_ascii_labels_can_be_shared() {
+    let bytes = document(
+        "BT /F 12 Tf 10 50 Td (aa) Tj /C 12 Tf <0041> Tj /F 12 Tf (b) Tj ET",
+        "/Font << /F 5 0 R /C 6 0 R >>",
+        "",
+        &[
+            b"<< /Subtype/Type1 /BaseFont/Helvetica >>".to_vec(),
+            b"<< /Subtype/Type0 /BaseFont/Indexed /Encoding/Identity-H /DescendantFonts [7 0 R] >>"
+                .to_vec(),
+            b"<< /Subtype/CIDFontType2 /DW 650 >>".to_vec(),
+        ],
+    );
+    let s = page(bytes.clone());
+    assert_eq!(s.glyphs.len(), 3);
+    assert!((s.glyphs[0].bounds.w - 6.672).abs() < 0.001);
+    assert!(std::sync::Arc::ptr_eq(&s.glyphs[0].text, &s.glyphs[1].text));
+    assert_eq!(
+        vector::selection::text_in(&s.glyphs, s.view_box()).0,
+        "aa b"
+    );
+    assert_eq!(text(&bytes), "aa b");
+}
+
+#[test]
+fn cached_form_reuse_charges_every_expanded_character_including_marks() {
+    let unicode = format!("1 beginbfchar <41> <0061{}> endbfchar", "0301".repeat(31));
+    let text = format!("BT /F 1 Tf 3 Tr 10 10 Td ({}) Tj ET", "A".repeat(1024));
+    let scene = page(document(
+        &"/X Do ".repeat(12),
+        "/XObject <</X 5 0 R>> /Font <</F 6 0 R>>", "", &[
+            stream(text.as_bytes(), "/Subtype /Form /BBox [0 0 200 100]"),
+            b"<< /Subtype/Type1 /BaseFont/Helvetica /FirstChar 65 /LastChar 65 /Widths [1] /ToUnicode 7 0 R >>".to_vec(),
+            stream(unicode.as_bytes(),""),
+        ]));
+    assert_eq!(scene.glyphs.len(), 6 * 1024);
+    assert!(scene.glyphs.iter().all(|g| g.text.chars().count() == 32));
+    assert!(scene.warnings.iter().any(|s| s.contains("too complex")));
+}
+
 #[test]
 fn unicode_form_and_landscape_reflow() {
     let doc = document(

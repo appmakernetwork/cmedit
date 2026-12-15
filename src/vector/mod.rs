@@ -180,6 +180,17 @@ pub struct PageGlyph {
     pub text: Arc<str>,
 }
 impl PageGlyph {
+    /// Most page characters need just one byte. Reuse a bounded set of
+    /// labels without retaining any document string or a per-page map.
+    pub(crate) fn label(s: &str) -> Arc<str> {
+        use std::sync::OnceLock;
+        static ASCII: [OnceLock<Arc<str>>; 128] = [const { OnceLock::new() }; 128];
+        if let [byte] = s.as_bytes() {
+            ASCII[*byte as usize].get_or_init(|| Arc::from(s)).clone()
+        } else {
+            Arc::from(s)
+        }
+    }
     pub fn direction(&self) -> usize {
         let p = self.axis;
         if p.x.abs() >= p.y.abs() {

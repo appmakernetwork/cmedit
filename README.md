@@ -257,6 +257,11 @@ the reading view. `0` resets the zoom. The settings `pdf-fit = width` and
 Word selections keep raised footnote numbers and scripts with their
 source text. The [layout checks](docs/parity/rendering.md) cover all
 98 test pages, including 588 selections and their highlights.
+In a PDF, dragging over part of a ligature selects just those letters.
+An accent stays with its base letter. A superscript keeps its position
+on the page and copies with the original line. The reader uses the
+document's Unicode mappings for composite fonts and skips unmapped
+glyph numbers when copying.
 Repeated table rows can share character data on the same page. The
 [Word benchmark](docs/parity/rendering.md#word-layout-measurements)
 measures time and peak memory through the last page.

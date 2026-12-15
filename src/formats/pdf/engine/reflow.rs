@@ -42,11 +42,13 @@ impl Pdf {
                 return Err("Cancelled");
             }
             let title = format!("Page {}", n + 1);
-            for glyph in &mut frame.glyphs {
-                *glyph = glyph.clone().at(page.to_scene);
-            }
+            let glyphs: Vec<_> = frame
+                .glyphs
+                .into_iter()
+                .filter_map(|g| g.finish(page.to_scene))
+                .collect();
             let mut builder = TextBuilder::default();
-            for column in selection::layout(&frame.glyphs, None) {
+            for column in selection::layout(&glyphs, None) {
                 if stop() {
                     return Err("Cancelled");
                 }

@@ -112,7 +112,7 @@ impl Pdf {
         sc.glyphs = frame
             .glyphs
             .into_iter()
-            .map(|g| g.at(page_data.to_scene))
+            .filter_map(|g| g.finish(page_data.to_scene))
             .collect();
         sc.warnings = std::mem::take(&mut e.notes);
         Ok(sc)
