@@ -11,6 +11,9 @@ use crate::{
     },
     terminal::Clock,
 };
+#[cfg(target_os = "linux")]
+#[path = "sampling.rs"]
+mod sampling;
 struct View {
     e: Editor,
     zero: Instant,
@@ -147,6 +150,8 @@ pub(crate) fn run(t: &mut Checks) {
     writer(t);
     command_notes(t);
     schedule(t);
+    #[cfg(target_os = "linux")]
+    sampling::run(t);
 }
 fn rerun(t: &mut Checks) {
     use crate::original::couple::{run_at, sh};

@@ -164,16 +164,19 @@ impl Live {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        Ok(Self {
+        Ok(Self::new(pty, (h, w, cell), Instant::now()))
+    }
+    fn new(pty: Pty, size: Size, started: Instant) -> Self {
+        Self {
             pty,
             pending: VecDeque::new(),
-            size: (h, w, cell),
+            size,
             sync: None,
-            started: Instant::now(),
-            due: Some(Instant::now()),
+            started,
+            due: Some(started),
             ramp: 0,
             directory: None,
-        })
+        }
     }
     fn enqueue(&mut self, bytes: &[u8]) -> bool {
         if self.pending.len() + bytes.len() > MAX_QUEUE {
@@ -274,17 +277,42 @@ impl Live {
         } else {
             t.stats.foreground(now, &t.cwd, self.pty.job())
         }
+        self.reschedule(t, before, notify, message, Instant::now)
+    }
+    fn reschedule(
+        &mut self,
+        t: &mut Tab,
+        before: Target,
+        notify: usize,
+        message: &mut String,
+        now: impl FnOnce() -> Instant,
+    ) -> bool {
         if before == self.target(t) {
             return false;
         }
         command_notice(t, before.finished, notify, message);
-        self.due = Some(Instant::now());
+        self.due = Some(now());
         self.ramp = 0;
         true
     }
-    fn schedule(&mut self, t: &Tab, report: bool) {
+    fn request(
+        &mut self,
+        t: &Tab,
+        can_sample: bool,
+        report: bool,
+        now: impl FnOnce() -> Instant,
+    ) -> Option<(Target, Instant)> {
+        if t.exit.is_some() || !can_sample {
+            return None;
+        }
+        let due = self.due?;
+        let at = now();
+        if at < due {
+            return None;
+        }
         let interval = sample_gap(t, report, &mut self.ramp);
-        self.due = interval.map(|n| Instant::now() + Duration::from_millis(n));
+        self.due = interval.map(|n| at + Duration::from_millis(n));
+        Some((self.target(t), self.started))
     }
 }
 impl Shells {
@@ -391,26 +419,47 @@ impl Shells {
                 d.saturating_duration_since(now).as_millis().clamp(1, 100) as i32
             })
     }
+    fn start_sampler(&mut self, requests: Vec<(Target, Instant)>) {
+        if !requests.is_empty() {
+            self.sampler.start(move |stop, out| {
+                for (target, started) in requests {
+                    if stop.stopped() {
+                        break;
+                    }
+                    let ms = started.elapsed().as_millis() as u64;
+                    let data = procstat::tree(target.shell, &|| stop.stopped());
+                    if stop.stopped() || out.send(Reading { target, ms, data }).is_err() {
+                        break;
+                    }
+                }
+            })
+        }
+    }
     fn readings(&mut self, e: &mut Editor) -> bool {
         let mut changed = false;
-        while let Some(Reading { target, ms, data }) = self.sampler.receive() {
-            if let Some(l) = self.live.get(&target.tab)
-                && let Some(t) = e.terminal.by_id(target.tab)
-                && l.target(t) == target
-                && t.exit.is_none()
-            {
-                if target.run.is_none()
-                    && let Some(cwd) = data.cwd
-                    && cwd != t.cwd
-                {
-                    t.cwd = cwd;
-                    changed = true;
-                }
-                t.stats.observe(ms, data.sample);
-                changed |= target.run.is_some();
-            }
+        while let Some(reading) = self.sampler.receive() {
+            changed |= self.land(e, reading);
         }
         changed && e.terminal.visible
+    }
+    fn land(&self, e: &mut Editor, Reading { target, ms, data }: Reading) -> bool {
+        let mut changed = false;
+        if let Some(l) = self.live.get(&target.tab)
+            && let Some(t) = e.terminal.by_id(target.tab)
+            && l.target(t) == target
+            && t.exit.is_none()
+        {
+            if target.run.is_none()
+                && let Some(cwd) = data.cwd
+                && cwd != t.cwd
+            {
+                t.cwd = cwd;
+                changed = true;
+            }
+            t.stats.observe(ms, data.sample);
+            changed |= target.run.is_some();
+        }
+        changed
     }
     pub fn pending(&self) -> bool {
         self.server.as_ref().is_some_and(Server::pending)
@@ -530,9 +579,8 @@ impl Shells {
                 },
                 &mut message,
             );
-            if t.exit.is_none() && can_sample && l.due.is_some_and(|at| Instant::now() >= at) {
-                requests.push((l.target(t), l.started));
-                l.schedule(t, report);
+            if let Some(request) = l.request(t, can_sample, report, Instant::now) {
+                requests.push(request);
             }
             if !message.is_empty() {
                 *status = message;
@@ -541,20 +589,7 @@ impl Shells {
             repaint |= shown && (changed || sampled && !t.vt.modes.sync);
             t.exit.is_none()
         });
-        if !requests.is_empty() {
-            self.sampler.start(move |stop, out| {
-                for (target, started) in requests {
-                    if stop.stopped() {
-                        break;
-                    }
-                    let ms = started.elapsed().as_millis() as u64;
-                    let data = procstat::tree(target.shell, &|| stop.stopped());
-                    if stop.stopped() || out.send(Reading { target, ms, data }).is_err() {
-                        break;
-                    }
-                }
-            })
-        }
+        self.start_sampler(requests);
         for (id, host, path) in directories {
             e.shell_directory(id, host, path, crate::platform::hostname());
             repaint = true

@@ -686,6 +686,11 @@ id	reason	observed
 6766	In a synthetic document containing both a pager and generated report metadata, is_activity checks only the generated flag.	expected true, saw false
 6776	Rust samples the unmarked idle shell tree every second. Haskell separates the one-second foreground check from a ten-second tree refresh.	expected Some(10000), saw Some(1000)
 6780	An inactive report still leaves the unmarked idle shell on a one-second tree refresh.	expected true, saw false
+6783	The ramp resets, but the driver requests an idle tree every second rather than every ten seconds.	expected true, saw false
+6789	During a pending batch an end mark schedules a later poll without queueing a separate final reading.	expected true, saw false
+6790	The batch delivers tabs 1 and 2 in order but omits the final sample of tab 1.	expected [1, 2, 1], saw [1, 2]
+6791	The two returned readings carry no final sample for the first foreground group.	expected ([false, false, true], true), saw ([false, false], false)
+6793	Only one result per tab awaits delivery. There is no additional final result for tab 1.	expected [2, 1], saw [1, 1]
 6828	The bounded /proc walker reads argv for process group leaders only. A sleep child in the shell’s group has RSS and a name but no command line.	expected true, saw false
 6829	Without per-task children files, Rust only sees the shell. There is no fallback scan of all processes.	expected true, saw false
 7233	Vt::line reads the active alternate grid instead of the retained primary grid.	expected Some("prompt$"), saw Some("line")

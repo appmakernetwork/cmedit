@@ -233,7 +233,7 @@ fn settings(t: &mut Checks) {
         crate::settings::rewrite("", &c).contains("terminal-notify-after = 30"),
     );
 }
-fn right(e: &mut Editor) {
+pub(crate) fn right(e: &mut Editor) {
     let mut m = press(30, e.layout().terminal_top, 1);
     m.button = Button::Right;
     e.update(Key::Mouse(m));

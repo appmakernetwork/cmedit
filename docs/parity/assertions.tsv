@@ -6620,7 +6620,7 @@ id	source	rust	assertion
 6619	test/TermPanelSpec.hs	panel	menubar: Open Terminal Panel brings a hidden panel back
 6620	test/TermPanelSpec.hs	panel	menubar: a hidden panel's terminal keeps the menu on the bar
 6621	test/TermPanelSpec.hs	panel	menubar: without ptys the Terminal menu stays for the host split
-6622	test/TermActivitySpec.hs	-	act: the sampler is told about the live terminal
+6622	test/TermActivitySpec.hs	sampling	act: the sampler is told about the live terminal
 6623	test/TermActivitySpec.hs	activity	act: no terminal, nothing to sample
 6624	test/TermActivitySpec.hs	activity	act: an idle sample starts nothing
 6625	test/TermActivitySpec.hs	activity	act: a foreground group that is not the shell's is a command
@@ -6671,7 +6671,7 @@ id	source	rust	assertion
 6670	test/TermActivitySpec.hs	activity	act: Shift+F10 in the panel opens it too
 6671	test/TermActivitySpec.hs	activity	act: at an idle prompt the header menu offers only Interrupt
 6672	test/TermActivitySpec.hs	activity	act: Interrupt signals the foreground job
-6673	test/TermActivitySpec.hs	-	act: and asks for a sample soon
+6673	test/TermActivitySpec.hs	sampling	act: and asks for a sample soon
 6674	test/TermActivitySpec.hs	activity	act: the Terminal menu's signals while a command runs
 6675	test/TermActivitySpec.hs	activity	act: destructive signals are refused at an idle prompt
 6676	test/TermActivitySpec.hs	activity	act: Interrupt stays available at an idle prompt
@@ -6767,33 +6767,33 @@ id	source	rust	assertion
 6766	test/TermActivitySpec.hs	activity	act: reportActive is False when edPager is set
 6767	test/TermActivitySpec.hs	activity	act: e again refills the same document
 6768	test/TermActivitySpec.hs	activity	act: in another document r is a letter
-6769	test/TermActivitySpec.hs	-	sched: a new terminal is sampled at once
+6769	test/TermActivitySpec.hs	sampling	sched: a new terminal is sampled at once
 6770	test/TermActivitySpec.hs	terminal_io	sched: with marks an idle shell asks for no timer
-6771	test/TermActivitySpec.hs	-	sched: a start mark is sampled now
+6771	test/TermActivitySpec.hs	sampling	sched: a start mark is sampled now
 6772	test/TermActivitySpec.hs	terminal_io	sched: the ramp is +50, +150, +350, +750 ms, then every second
 6773	test/TermActivitySpec.hs	terminal_io	sched: twice a second while the report is the active document
 6774	test/TermActivitySpec.hs	terminal_io	sched: the ramp's gaps
 6775	test/TermActivitySpec.hs	terminal_io	sched: without marks an idle shell is looked at every second
 6776	test/TermActivitySpec.hs	terminal_io	sched: and its tree read only every idleRefreshS
 6777	test/TermActivitySpec.hs	terminal_io	sched: with the report active, every second
-6778	test/TermActivitySpec.hs	-	sched: switching to the report over a slow refresh samples now
+6778	test/TermActivitySpec.hs	sampling	sched: switching to the report over a slow refresh samples now
 6779	test/TermActivitySpec.hs	activity	sched: inactive report tab has reportOpen True, reportActive False
 6780	test/TermActivitySpec.hs	terminal_io	sched: inactive report tab keeps idle shells off the fast cadence
-6781	test/TermActivitySpec.hs	-	sched: a command a sample found is one ramp step in
+6781	test/TermActivitySpec.hs	sampling	sched: a command a sample found is one ramp step in
 6782	test/TermActivitySpec.hs	terminal_io	sched: its samples: +50, +150, +350, +750 ms after the one that found it
-6783	test/TermActivitySpec.hs	-	sched: back at the prompt the ramp is forgotten
-6784	test/TermActivitySpec.hs	-	sched: a restarted shell (a new pid) starts over
-6785	test/TermActivitySpec.hs	-	sched: an unchanged terminal's entry is left alone
-6786	test/TermActivitySpec.hs	-	sampler: the first request starts the worker
-6787	test/TermActivitySpec.hs	-	sampler: a second terminal's joins it
-6788	test/TermActivitySpec.hs	-	sampler: a routine sample of a terminal already asked is skipped
-6789	test/TermActivitySpec.hs	-	sampler: a final one is always queued
-6790	test/TermActivitySpec.hs	-	sampler: taken oldest first
-6791	test/TermActivitySpec.hs	-	sampler: the final request keeps its flag and group
-6792	test/TermActivitySpec.hs	-	sampler: an empty queue stops the worker
-6793	test/TermActivitySpec.hs	-	sampler: still outstanding until landed
-6794	test/TermActivitySpec.hs	-	sampler: landed counts down to none
-6795	test/TermActivitySpec.hs	-	sampler: once landed a new request starts a new worker
+6783	test/TermActivitySpec.hs	sampling	sched: back at the prompt the ramp is forgotten
+6784	test/TermActivitySpec.hs	sampling	sched: a restarted shell (a new pid) starts over
+6785	test/TermActivitySpec.hs	sampling	sched: an unchanged terminal's entry is left alone
+6786	test/TermActivitySpec.hs	sampling	sampler: the first request starts the worker
+6787	test/TermActivitySpec.hs	sampling	sampler: a second terminal's joins it
+6788	test/TermActivitySpec.hs	sampling	sampler: a routine sample of a terminal already asked is skipped
+6789	test/TermActivitySpec.hs	sampling	sampler: a final one is always queued
+6790	test/TermActivitySpec.hs	sampling	sampler: taken oldest first
+6791	test/TermActivitySpec.hs	sampling	sampler: the final request keeps its flag and group
+6792	test/TermActivitySpec.hs	sampling	sampler: an empty queue stops the worker
+6793	test/TermActivitySpec.hs	sampling	sampler: still outstanding until landed
+6794	test/TermActivitySpec.hs	sampling	sampler: landed counts down to none
+6795	test/TermActivitySpec.hs	sampling	sampler: once landed a new request starts a new worker
 6796	test/PtySpec.hs	pty	procstat: parseStat handles comm with spaces and ')'
 6797	test/PtySpec.hs	pty	procstat: parseStat rejects malformed input
 6798	test/PtySpec.hs	pty	procstat: parseStatus fills VmRSS, VmHWM (kB->bytes), Threads
