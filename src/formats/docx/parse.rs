@@ -173,18 +173,43 @@ struct Parser<'a> {
     shapes: usize,
     box_depth: usize,
 }
-fn field(instr: &str) -> Option<Field> {
-    match instr
-        .split_whitespace()
-        .next()?
-        .to_ascii_uppercase()
-        .as_str()
-    {
-        "PAGE" => Some(Field::Page),
-        "NUMPAGES" => Some(Field::Pages),
-        "SECTIONPAGES" => Some(Field::SectionPages),
-        _ => None,
+fn field(instr: &str, pkg: &Package, cached: &str, totals: &mut bool) -> Option<Inline> {
+    let mut words = instr.split_whitespace();
+    let name = words.next()?;
+    if name.eq_ignore_ascii_case("TITLE") {
+        return pkg.title.clone().map(Inline::Text);
     }
+    if name.eq_ignore_ascii_case("AUTHOR") {
+        return pkg.author.clone().map(Inline::Text);
+    }
+    let kind = if name.eq_ignore_ascii_case("PAGE") {
+        FieldKind::Page
+    } else if name.eq_ignore_ascii_case("NUMPAGES") {
+        FieldKind::Pages
+    } else if name.eq_ignore_ascii_case("SECTIONPAGES") {
+        FieldKind::SectionPages
+    } else {
+        return None;
+    };
+    let mut format = FieldFormat::Inherit;
+    if words.any(|s| s == r"\*") {
+        format = match words.next() {
+            Some("roman") => FieldFormat::LowerRoman,
+            Some("ROMAN" | "Roman") => FieldFormat::UpperRoman,
+            Some("alphabetic") => FieldFormat::LowerLetter,
+            Some("ALPHABETIC" | "Alphabetic") => FieldFormat::UpperLetter,
+            Some("Arabic" | "arabic") => FieldFormat::Decimal,
+            _ => FieldFormat::Inherit,
+        };
+    }
+    *totals |= kind != FieldKind::Page;
+    let reserve =
+        if !cached.is_empty() && cached.len() <= 32 && cached.bytes().all(|c| c.is_ascii_digit()) {
+            cached
+        } else {
+            "999"
+        };
+    Some(Inline::Field(Field { kind, format }, reserve.into()))
 }
 impl Parser<'_> {
     fn charge(&mut self, n: usize) -> Result<()> {
@@ -435,17 +460,26 @@ impl Parser<'_> {
                         }
                     }
                     "separate" => {
-                        if let Some(f) = self.field.last_mut() {
+                        if let Some(f) = self.field.last_mut()
+                            && f.reading
+                        {
                             f.reading = false;
-                            if let Some(k) = field(&f.instruction) {
-                                self.model.totals |= k != Field::Page;
-                                push(p, Inline::Field(k, "999".into()), &font);
+                            if let Some(item) =
+                                field(&f.instruction, self.pkg, "", &mut self.model.totals)
+                            {
+                                push(p, item, &font);
                                 f.skip = true
                             }
                         }
                     }
                     "end" => {
-                        self.field.pop();
+                        if let Some(f) = self.field.pop()
+                            && f.reading
+                            && let Some(item) =
+                                field(&f.instruction, self.pkg, "", &mut self.model.totals)
+                        {
+                            push(p, item, &font);
+                        }
                     }
                     _ => (),
                 }
@@ -460,19 +494,11 @@ impl Parser<'_> {
                 return Ok(());
             }
             (Ns::Word, "fldSimple") => {
-                if let Some(k) = field(&e.attr("instr")) {
-                    self.model.totals |= k != Field::Page;
+                let shown = e.find("t").map_or("", |t| t.text.trim());
+                if let Some(item) = field(&e.attr("instr"), self.pkg, shown, &mut self.model.totals)
+                {
                     let run = self.sheet.run(&font.fmt, e.find("rPr"));
-                    let shown = e.find("t").map_or("", |t| t.text.trim());
-                    let cached = if shown.is_empty()
-                        || shown.len() > 32
-                        || !shown.chars().all(|c| c.is_ascii_digit())
-                    {
-                        "999"
-                    } else {
-                        shown
-                    };
-                    push(p, Inline::Field(k, cached.into()), &self.sheet.font(run));
+                    push(p, item, &self.sheet.font(run));
                     return Ok(());
                 }
             }
@@ -497,6 +523,17 @@ impl Parser<'_> {
                 }
                 return Ok(());
             }
+            (Ns::Word, "pgNum") => push(
+                p,
+                Inline::Field(
+                    Field {
+                        kind: FieldKind::Page,
+                        format: FieldFormat::Inherit,
+                    },
+                    "".into(),
+                ),
+                &font,
+            ),
             (Ns::Word, "tab") => push(p, Inline::Tab(None), &font),
             (Ns::Word, "ptab") => push(
                 p,
@@ -588,7 +625,10 @@ impl Parser<'_> {
                             width: frame.rect.w,
                             rules: self.model.rules,
                             pitch: 0.,
-                            label: "1",
+                            page: lines::PageNumber {
+                                value: 1,
+                                format: "decimal",
+                            },
                             x: 0.,
                             y: 0.,
                             obstacles: &[],

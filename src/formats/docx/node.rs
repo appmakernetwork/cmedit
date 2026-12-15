@@ -10,6 +10,7 @@ pub enum Ns {
     Word,
     Drawing,
     Math,
+    DublinCore,
     Markup,
     Other,
 }
@@ -22,6 +23,7 @@ fn namespace(uri: &str) -> Ns {
         | "http://purl.oclc.org/ooxml/drawingml/main" => Ns::Drawing,
         "http://schemas.openxmlformats.org/officeDocument/2006/math"
         | "http://purl.oclc.org/ooxml/officeDocument/math" => Ns::Math,
+        "http://purl.org/dc/elements/1.1/" => Ns::DublinCore,
         "http://schemas.openxmlformats.org/markup-compatibility/2006" => Ns::Markup,
         _ => Ns::Other,
     }

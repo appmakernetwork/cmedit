@@ -235,10 +235,38 @@ pub enum Break {
     Page,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Field {
+pub enum FieldKind {
     Page,
     Pages,
     SectionPages,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum FieldFormat {
+    #[default]
+    Inherit,
+    Decimal,
+    LowerRoman,
+    UpperRoman,
+    LowerLetter,
+    UpperLetter,
+}
+impl FieldFormat {
+    pub fn display(self, n: usize, default: &str) -> String {
+        let kind = match self {
+            Self::Inherit => default,
+            Self::Decimal => "decimal",
+            Self::LowerRoman => "lowerRoman",
+            Self::UpperRoman => "upperRoman",
+            Self::LowerLetter => "lowerLetter",
+            Self::UpperLetter => "upperLetter",
+        };
+        number::format(n, kind)
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Field {
+    pub kind: FieldKind,
+    pub format: FieldFormat,
 }
 #[derive(Clone, Copy, Default)]
 pub enum Wrap {

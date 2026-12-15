@@ -62,12 +62,12 @@ pub fn scene(
                 let text = counts.map_or_else(
                     || "…".to_owned(),
                     |(total, section)| {
-                        if *k == Field::SectionPages {
+                        let n = if k.kind == FieldKind::SectionPages {
                             section
                         } else {
                             total
-                        }
-                        .to_string()
+                        };
+                        k.format.display(n, "decimal")
                     },
                 );
                 p.text(m, font, &font.shape(&text), TextRole::Field(*band, *width))

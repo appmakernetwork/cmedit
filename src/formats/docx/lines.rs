@@ -271,7 +271,7 @@ impl Atom<'_> {
         false
     }
 }
-fn units<'a>(p: &'a Paragraph, label: &str, limit: &mut usize) -> Result<Vec<Atom<'a>>> {
+fn units<'a>(p: &'a Paragraph, page: PageNumber<'_>, limit: &mut usize) -> Result<Vec<Atom<'a>>> {
     let mut all = vec![];
     for run in &p.runs {
         let font = &run.font;
@@ -291,7 +291,13 @@ fn units<'a>(p: &'a Paragraph, label: &str, limit: &mut usize) -> Result<Vec<Ato
             Inline::Tab(t) => all.push(single(Unit::Tab(*t), 0)),
             Inline::Break(b) => all.push(single(Unit::Break(*b), 0)),
             Inline::Field(k, cached) => {
-                let txt = if *k == Field::Page { label } else { cached };
+                let number;
+                let txt = if k.kind == FieldKind::Page {
+                    number = page.label(k.format);
+                    number.as_str()
+                } else {
+                    cached.as_ref()
+                };
                 all.push(single(
                     Unit::Field(*k),
                     font.shape(txt).iter().map(Glyph::units).sum(),
@@ -355,11 +361,21 @@ fn measure(p: &Paragraph, atoms: &[Atom<'_>], last: bool, pitch: f32) -> (f32, f
     )
 }
 #[derive(Clone, Copy)]
+pub struct PageNumber<'a> {
+    pub value: usize,
+    pub format: &'a str,
+}
+impl PageNumber<'_> {
+    fn label(self, format: FieldFormat) -> String {
+        format.display(self.value, self.format)
+    }
+}
+#[derive(Clone, Copy)]
 pub struct Area<'a> {
     pub width: f32,
     pub rules: LineRules,
     pub pitch: f32,
-    pub label: &'a str,
+    pub page: PageNumber<'a>,
     pub x: f32,
     pub y: f32,
     pub obstacles: &'a [(Rect, Wrap)],
@@ -429,7 +445,7 @@ pub fn continuation(
     skip: usize,
 ) -> Result<Vec<Line>> {
     let st = &p.style;
-    let atoms = units(p, area.label, fuel)?;
+    let atoms = units(p, area.page, fuel)?;
     let mut rest = &atoms[skip.min(atoms.len())..];
     let mut stretch = None;
     let mut y = 0.;
@@ -505,12 +521,15 @@ pub fn continuation(
                     base - o.h + o.descent,
                     Op::Object((*o).clone()),
                 )),
-                Unit::Field(Field::Page) => ops.push(Item::new(
+                Unit::Field(Field {
+                    kind: FieldKind::Page,
+                    format,
+                }) => ops.push(Item::new(
                     pt(x),
                     base,
                     Op::Text(
                         font.clone(),
-                        font.shape(area.label).into(),
+                        font.shape(&area.page.label(format)).into(),
                         TextRole::Body(band),
                     ),
                 )),

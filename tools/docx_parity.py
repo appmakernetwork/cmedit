@@ -62,6 +62,18 @@ def reference_program():
             ++ map (\v -> showFFloat (Just 3) v "")
               [G.pgX0 g, G.pgX1 g, G.pgTop g, G.pgBot g]))
 '''
+    # The upstream raster harness deliberately passes no section counts.
+    # Leave that measurement alone. Render a second version after the
+    # same section totals used in the interactive selection check arrive.
+    save = "      r <- try (BS.writeFile (dir </> name) (encodePng img))"
+    if source.count(save) != 1:
+        raise SystemExit("DocLayoutCheck changed. Check the section-page adapter.")
+    completed = r'''      when (takeBaseName path == "t1_fields_page") $ do
+        let ready = pe { peSectPages = \s -> Just (length [() | c <- sts, psSect c == s]) }
+            (finished, _) = renderScene opts (fst (paintPage ready dm pl))
+        BS.writeFile (dir </> ("complete-" ++ name)) (encodePng finished)
+'''
+    source = source.replace(save, completed + save)
     path = root / "DocLayoutCheck.hs"
     path.write_text(source.replace(include, include + "\nimport qualified Cmedit.PageGlyph as G\nimport qualified Cmedit.Pdf as Pdf\nimport Cmedit.Geom (Rect(..))")
                     .replace(dump, dump + trace))
@@ -79,6 +91,8 @@ def create():
     for doc in sorted(fixtures.glob("*.docx")):
         name = root / "hs" / doc.stem
         name.mkdir(exist_ok=True)
+        for old in name.glob("complete-page-*.png"):
+            old.unlink()
         with (name / "run.log").open("w") as log:
             sp.run([root / "reference", "--dump", name.with_suffix(".json"), "--pages-dir", name,
                     "--dpi", "96", doc], check=True, stderr=log, stdout=log, timeout=90)
@@ -178,6 +192,12 @@ def score(stem, images=True, directory=root):
             # Same colour-distance criterion as svg_icons.py.
             diff = (a - b).astype("int32")
             n = np.count_nonzero(np.sum(diff * diff, axis=2) > 3 * (255 * 0.15) ** 2)
+            if stem == "t1_fields_page":
+                with Image.open(ref / ("complete-" + pair[0].name)) as completed:
+                    expected = np.asarray(completed.convert("RGB"), dtype=np.int32)
+                if expected.shape != b.shape or np.any(np.sum((expected-b)**2, axis=2) > 3 * (255 * 0.15) ** 2):
+                    raise SystemExit(f"Wrong completed section count on page {i}")
+                print(f"Section fields page {i} matched after pagination ({n} pixels over tolerance while pending)")
             changed += n
             size = a.shape[0] * a.shape[1]
             pixels += size

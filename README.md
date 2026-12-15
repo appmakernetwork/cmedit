@@ -244,6 +244,10 @@ initial view. Word pagination runs in the background. A request for a
 later page can wait for layout while the editor remains responsive.
 Word list items keep their indentation when the number is hidden.
 Linked lists continue numbering across paragraphs and honour explicit restarts.
+Page numbers follow the section's format unless a field asks for Roman,
+alphabetic or decimal numbering. Page totals update when pagination
+finishes. Title and author fields use the document's own properties,
+falling back to their saved text when properties are unavailable.
 The page view supports right, centred and decimal tab stops. Tab leaders
 are visible on the page and omitted when you copy a selection.
 Underlines can have their own colour, weight and pattern. Word's double

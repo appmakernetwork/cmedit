@@ -155,6 +155,8 @@ pub fn main_part<R: Read + Seek>(zip: &mut Archive<R>) -> Option<String> {
 #[derive(Default)]
 pub struct Package {
     pub main: String,
+    pub title: Option<Arc<str>>,
+    pub author: Option<Arc<str>>,
     files: HashMap<String, Arc<[u8]>>,
     rels: HashMap<String, Links>,
 }
@@ -267,6 +269,47 @@ impl Package {
         }
         if !package.files.contains_key(&main) {
             return Err("DOCX body could not be decoded");
+        }
+        // Optional properties come last. A large or malformed property
+        // part must not displace the body, styles or page resources.
+        if parts + 2 <= PARTS && !stop() {
+            let mut property = |name: &str| {
+                let (path, size) = index.get(&name.to_ascii_lowercase())?;
+                if *size > remaining.min(512 * 1024) as u64 {
+                    return None;
+                }
+                let text = zip.text(path).ok()?;
+                if text.len() > 512 * 1024 {
+                    return None;
+                }
+                remaining = remaining.checked_sub(text.len())?;
+                Some(text)
+            };
+            let path = property("_rels/.rels").and_then(|rels| {
+                links(&rels, "")
+                    .into_iter()
+                    .filter(|(_, r)| {
+                        r.kind == "core-properties"
+                            && index.contains_key(&r.path.to_ascii_lowercase())
+                    })
+                    .min_by(|(a, _), (b, _)| a.cmp(b))
+                    .map(|(_, r)| r.path)
+            });
+            if let Some(data) = property(path.as_deref().unwrap_or("docProps/core.xml"))
+                && let Some(core) = node::tree(&data)
+            {
+                let field = |name| {
+                    let value = core
+                        .children
+                        .iter()
+                        .find(|e| e.ns == node::Ns::DublinCore && e.name == name)?
+                        .text
+                        .trim();
+                    (!value.is_empty() && value.len() <= 4096).then(|| Arc::from(value))
+                };
+                package.title = field("title");
+                package.author = field("creator");
+            }
         }
         Ok(package)
     }

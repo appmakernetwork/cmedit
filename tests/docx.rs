@@ -990,3 +990,51 @@ fn word_decoration_patterns_keep_ink_colour_and_selectable_text_independent() {
     }
     assert!(dots && wave);
 }
+
+#[test]
+fn page_field_switches_use_the_section_number_and_completed_counts() {
+    let page_fields = r#"<w:p><w:r><w:pgNum/><w:t>|</w:t></w:r>
+        <w:fldSimple w:instr=" PAGE \* Arabic "><w:r><w:t>0</w:t></w:r></w:fldSimple>
+        <w:r><w:t>|</w:t><w:fldChar w:fldCharType="begin"/>
+        <w:instrText>PA</w:instrText><w:instrText>GE \* ROMAN</w:instrText>
+        <w:fldChar w:fldCharType="end"/><w:t>|</w:t></w:r>
+        <w:fldSimple w:instr="page \* alphabetic"><w:r><w:t>z</w:t></w:r></w:fldSimple></w:p>"#;
+    let counts = r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/><w:instrText> NUMPAGES \* roman </w:instrText>
+        <w:fldChar w:fldCharType="separate"/><w:t>8</w:t><w:fldChar w:fldCharType="end"/></w:r></w:p>
+        <w:p><w:fldSimple w:instr="SECTIONPAGES \* ALPHABETIC"><w:r><w:t>8</w:t></w:r></w:fldSimple></w:p>"#;
+    let section = r#"<w:sectPr><w:pgNumType w:start="4" w:fmt="lowerRoman"/></w:sectPr>"#;
+    let bytes = docx(&format!("{page_fields}{counts}{BR}{page_fields}{section}"));
+    let book = open(&bytes);
+    assert_eq!(book.count(), 2);
+    assert_eq!(text(&page(&book, 0)), "iv|4|IV|d\nii\nB");
+    assert_eq!(text(&page(&book, 1)), "v|5|V|e");
+}
+
+#[test]
+fn document_properties_use_internal_relationships_and_fallback_to_cached_results() {
+    let body = r#"<w:document><w:body>
+        <w:p><w:fldSimple w:instr="TITLE"><w:r><w:t>old title</w:t></w:r></w:fldSimple></w:p>
+        <w:p><w:r><w:fldChar w:fldCharType="begin"/><w:instrText>Author</w:instrText>
+        <w:fldChar w:fldCharType="separate"/><w:t>old author</w:t><w:fldChar w:fldCharType="end"/></w:r></w:p>
+        <w:p><w:fldSimple w:instr="STYLEREF Foo"><w:r><w:t>unresolved</w:t></w:r></w:fldSimple></w:p>
+    </w:body></w:document>"#;
+    let core = r#"<cp:coreProperties xmlns:d="http://purl.org/dc/elements/1.1/">
+        <cp:title>wrong namespace</cp:title><d:title>  Tide &amp; sky </d:title><d:creator>Bea</d:creator>
+        </cp:coreProperties>"#;
+    for (mode, want) in [
+        ("Internal", "Tide & sky\nBea\nunresolved"),
+        ("External", "old title\nold author\nunresolved"),
+    ] {
+        let rels = format!(
+            r#"<Relationships><Relationship Id="r1" Type="metadata/core-properties" Target="props/about.xml" TargetMode="{mode}"/></Relationships>"#
+        );
+        let bytes = zip(&[
+            ("word/document.xml", body),
+            ("_rels/.rels", &rels),
+            ("props/about.xml", core),
+        ]);
+        assert_eq!(text(&page(&open(&bytes), 0)), want);
+    }
+    let bytes = zip(&[("word/document.xml", body), ("docProps/core.xml", core)]);
+    assert_eq!(text(&page(&open(&bytes), 0)), "Tide & sky\nBea\nunresolved");
+}

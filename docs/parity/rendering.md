@@ -72,6 +72,14 @@ tests also compare layout data.
   font's decoration metrics. A coloured underline leaves the glyph colour
   alone. The tests inspect the paths and styles separately from selection
   text and bound the segment count of a wave.
+- `DocLayoutCheck` passes no section totals to the rasteriser. It draws
+  an ellipsis where the completed Rust page has a count. Each of the
+  three field pages has 44 pixels above tolerance in that footer. The
+  original result stays in the table. A second Haskell rendering supplies
+  the final section totals and agrees on all three pages with zero pixels
+  above tolerance. Tests also exercise placeholders before pagination
+  completes, field switches, section restarts, split instructions, legacy
+  page markers and cached results when document properties are missing.
 - [PDF selection](../../tools/pdf_selection.py) compares 42 synthetic
   one-page PDFs with the Haskell reader. It checks 2,561 character boxes,
   writing directions, baselines and sizes, then 474 sets of copied text

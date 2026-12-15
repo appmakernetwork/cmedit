@@ -202,7 +202,10 @@ impl<'a> Flow<'a> {
         if pos.within == 0 {
             pos.number = section.number.unwrap_or(pos.number)
         }
-        let label = number::format(pos.number, &section.format);
+        let page_number = lines::PageNumber {
+            value: pos.number,
+            format: &section.format,
+        };
         let [mt, mr, mb, ml] = section.margins;
         let width = (section.w - ml - mr).max(1.);
         let mut page = Page {
@@ -223,7 +226,7 @@ impl<'a> Flow<'a> {
             width,
             rules: doc.rules,
             pitch: section.pitch,
-            label: &label,
+            page: page_number,
             x: ml,
             y: 0.,
             obstacles: &[],
@@ -359,7 +362,7 @@ impl<'a> Flow<'a> {
                 width,
                 rules: doc.rules,
                 pitch: sec.pitch,
-                label: &label,
+                page: page_number,
                 x,
                 y: y + gap,
                 obstacles: &obstacles,
