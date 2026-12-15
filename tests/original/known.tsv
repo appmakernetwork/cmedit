@@ -835,3 +835,13 @@ id	reason	observed
 9783	A malformed transfer reply ending in an arrow sequence consumes that arrow with the unknown packet.	expected [Unknown, Nav(Up, Mods { shift: false, alt: false, ctrl: false })], saw [Unknown]
 9792	Rust remembers the normalized ~/Desktop path instead of the typed Desktop label.	expected "Desktop", saw "~/Desktop"
 9796	Esc sends transfer cancellation before clearing marks on the folder grid.	expected true, saw false
+9858	Mask keys include size, so another size can coexist with all 26 masks at the previous size.	expected 0, saw 26
+9862	The monospace mask cache shares 512 slots across sizes and faces. The original single-size cache caps at 256.	expected 256, saw 512
+9877	Rust renders an available combining glyph in the pixel strip instead of sending the row to terminal cells.	expected true, saw false
+9886	The insert caret takes its foreground from the text cell. A separate pink cursor colour is not carried in the strip key.	expected true, saw false
+9887	Overwrite mode draws the cell foreground along the baseline, without the requested orange block.	expected true, saw false
+9888	Underline ink comes from the current theme and diagnostic severity. A per-cell arbitrary RGB underline is not stored.	expected true, saw false
+9920	The CJK completion uses a graphical card in Rust, so there is no cell-only occluder to report.	expected true, saw false
+9921	With the card on its own image layer, Rust does not split the underlying text placements.	expected true, saw false
+9930	The strip cache shares a 512-row and 24 MiB budget across text, chrome and cards. More than 256 unique text rows remain.	expected true, saw false
+9968	The loading spinner animates on the status bar, not a popup card. The filename, definitions, About and Quick Open cards are present.	expected [true, true, true, true, true, true], saw [false, false, true, true, true, true]

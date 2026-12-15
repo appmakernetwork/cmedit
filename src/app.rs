@@ -8,6 +8,8 @@ pub(crate) use definitions::original as original_definitions;
 mod display;
 mod filter;
 mod folder;
+#[cfg(test)]
+pub(crate) use folder::Thumbs;
 mod follow;
 mod fonts;
 #[cfg(test)]

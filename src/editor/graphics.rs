@@ -145,14 +145,8 @@ impl Editor {
                     && !l.view.wrap
                     && lines > l.view.height
                 {
-                    let d = self.doc_mut();
                     let amount = if m.button == Button::WheelDown { 1 } else { -1 };
-                    let current = d.top.line as isize * th as isize + d.scroll_px as isize;
-                    let next = (current + amount * (th as isize / 2))
-                        .clamp(0, ((lines - l.view.height) * th) as isize)
-                        as usize;
-                    d.scroll((next / th) as isize - d.top.line as isize, l.view);
-                    d.scroll_px = next % th;
+                    self.scroll_text_pixels(amount * (th as isize / 2));
                     return true;
                 }
                 let (x, y) = self

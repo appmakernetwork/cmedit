@@ -9843,159 +9843,159 @@ id	source	rust	assertion
 9842	test/FileXferSpec.hs	-	xfer engine: more data than listed stops the session at once, nothing on disk
 9843	test/FileXferSpec.hs	-	xfer engine: a dangling link keeps its name; the upload goes beside it
 9844	test/FileXferSpec.hs	-	xfer engine: an unreadable file is reported and nothing of it is made there
-9845	test/TextOverlaySpec.hs	-	cfgTextRender defaults to False
-9846	test/TextOverlaySpec.hs	-	cfgTextFont defaults to builtin
-9847	test/TextOverlaySpec.hs	-	text-render = kitty parses cleanly
-9848	test/TextOverlaySpec.hs	-	text-render = graphics alias parses cleanly
-9849	test/TextOverlaySpec.hs	-	text-render = terminal parses cleanly
-9850	test/TextOverlaySpec.hs	-	text-render = invalid warns
-9851	test/TextOverlaySpec.hs	-	text-font custom family parses cleanly
-9852	test/TextOverlaySpec.hs	-	text-font = system parses cleanly
-9853	test/TextOverlaySpec.hs	-	text-render + text-font round-trip through renderConfig
-9854	test/TextOverlaySpec.hs	-	embedded monoFont parses cleanly
-9855	test/TextOverlaySpec.hs	-	builtinTextFaces is ready immediately
-9856	test/TextOverlaySpec.hs	-	SingleMaskCache populates missing glyphs from CMeDit Mono
-9857	test/TextOverlaySpec.hs	-	SingleMaskCache retains entries for same (face, ppem)
-9858	test/TextOverlaySpec.hs	-	SingleMaskCache drops entries on ppem change
-9859	test/TextOverlaySpec.hs	-	SingleMaskCache drops entries on faceKey change
-9860	test/TextOverlaySpec.hs	-	SingleMaskCache oblique populates and invalidates on flag change
-9861	test/TextOverlaySpec.hs	-	fitsPixelCap guards overflow safely
-9862	test/TextOverlaySpec.hs	-	maxSingleCacheGlyphs is bounded
-9863	test/TextOverlaySpec.hs	-	CMeDit Mono covers ASCII, box drawing, arrows, and built-in 2-cell emoji
-9864	test/TextOverlaySpec.hs	-	all 8 embedded Fine + Mono style fonts parse cleanly and cover full glyph set
-9865	test/TextOverlaySpec.hs	-	all embedded faces draw the editor's controls and every spinner frame
-9866	test/TextOverlaySpec.hs	-	Fine Italic and Fine Bold Italic slant wide proportional glyphs (u, n, h, m, w, H, M, N, U, W, O)
-9867	test/TextOverlaySpec.hs	-	builtinTextFaces wires real Mono Bold, Italic, and BoldItalic faces with distinct keys
-9868	test/TextOverlaySpec.hs	-	FineFont renderLabelCached uses real fineBoldFont and populates fcBoldMasks
-9869	test/TextOverlaySpec.hs	-	textMetrics 1x sensible
-9870	test/TextOverlaySpec.hs	-	textMetrics HiDPI sensible
-9871	test/TextOverlaySpec.hs	-	buildRowStripKey covers ASCII row with CMeDit Mono
-9872	test/TextOverlaySpec.hs	-	buildRowStripKey is deterministic
-9873	test/TextOverlaySpec.hs	-	buildRowStripKey distinguishes 1-char diff
-9874	test/TextOverlaySpec.hs	-	buildRowStripKey distinguishes cursor
-9875	test/TextOverlaySpec.hs	-	buildRowStripKey covers 2-cell wide emoji in CMeDit Mono
-9876	test/TextOverlaySpec.hs	-	buildRowStripKey falls back (Nothing) on uncovered emoji
-9877	test/TextOverlaySpec.hs	-	buildRowStripKey falls back (Nothing) on combining mark
-9878	test/TextOverlaySpec.hs	-	renderRowStrip exact byte size
-9879	test/TextOverlaySpec.hs	-	renderRowStrip output is fully opaque
-9880	test/TextOverlaySpec.hs	-	renderRowStrip warm matches cold bit-for-bit
-9881	test/TextOverlaySpec.hs	-	renderRowStrip caches glyphs on cold and reuses on warm
-9882	test/TextOverlaySpec.hs	-	renderRowStrip draws background RGB
-9883	test/TextOverlaySpec.hs	-	renderRowStrip synthetic Bold+Italic differs from Regular
-9884	test/TextOverlaySpec.hs	-	renderRowStrip renders 2-cell wide emoji with non-bg pixels
-9885	test/TextOverlaySpec.hs	-	multi-font fallback resolves glyph absent from primary face
-9886	test/TextOverlaySpec.hs	-	renderRowStrip paints bar cursor colour
-9887	test/TextOverlaySpec.hs	-	renderRowStrip paints block cursor colour
-9888	test/TextOverlaySpec.hs	-	renderRowStrip paints undercurl colour
-9889	test/TextOverlaySpec.hs	-	subtractIntervals with no occluders returns full span
-9890	test/TextOverlaySpec.hs	-	subtractIntervals splits cleanly around narrow middle occluder
-9891	test/TextOverlaySpec.hs	-	subtractIntervals handles multiple and overlapping occluders
-9892	test/TextOverlaySpec.hs	-	subtractIntervals returns empty on full occlusion
-9893	test/TextOverlaySpec.hs	-	View menu shows Full Graphics Mode toggle (off) in Kitty
-9894	test/TextOverlaySpec.hs	-	View menu shows Full Graphics Mode toggle (on) when enabled
-9895	test/TextOverlaySpec.hs	-	View menu prunes Full Graphics Mode on non-Kitty terminal
-9896	test/TextOverlaySpec.hs	-	View menu prunes Full Graphics Mode when cellPx unknown
-9897	test/TextOverlaySpec.hs	-	View menu -> Full Graphics Mode toggles cfgTextRender ON live
-9898	test/TextOverlaySpec.hs	-	Toggling Full Graphics Mode OFF resets edTextZoom and edScrollPx
-9899	test/TextOverlaySpec.hs	-	Ctrl+= zooms graphical cell size up monotonically
-9900	test/TextOverlaySpec.hs	-	Ctrl+- and Ctrl+0 zoom out and reset
-9901	test/TextOverlaySpec.hs	-	statusRightInfo shows zoom badge only when zoomed
-9902	test/TextOverlaySpec.hs	-	textPixelMouseWanted True when graphics mode active and False when off
-9903	test/TextOverlaySpec.hs	-	scrollTextPx updates sub-cell offset and rolls over edTop accurately
-9904	test/TextOverlaySpec.hs	-	SGR-Pixels click maps accurately to buffer (line, col) under zoom + smooth scroll
-9905	test/TextOverlaySpec.hs	-	textOverlayActive True when opted in + kitty + cellPx
-9906	test/TextOverlaySpec.hs	-	textOverlayActive False when cfgTextRender = False
-9907	test/TextOverlaySpec.hs	-	textOverlayActive False when edCellPx = Nothing
-9908	test/TextOverlaySpec.hs	-	newTextDrv starts immediately with embedded CMeDit Mono (frame-1 ready)
-9909	test/TextOverlaySpec.hs	-	cold frame emits Kitty text strips + UI chrome in active state with cursor covered
-9910	test/TextOverlaySpec.hs	-	text IDs in textFirstId..textLastId and chrome IDs in chromeFirstId..chromeLastId
-9911	test/TextOverlaySpec.hs	-	cold frame populates tdFontCache and tdFineCache
-9912	test/TextOverlaySpec.hs	-	steady-state frame emits Nothing (0 wire bytes)
-9913	test/TextOverlaySpec.hs	-	typing 1 character uploads exactly 1 new text strip
-9914	test/TextOverlaySpec.hs	-	scrolling down 1 line moves placements
-9915	test/TextOverlaySpec.hs	-	scrolling back to previously seen lines emits 0 new text uploads and moves placements
-9916	test/TextOverlaySpec.hs	-	smooth sub-cell scroll emits sub-cell Y= offset and vertical source crop
-9917	test/TextOverlaySpec.hs	-	smooth scroll back to 0 offset emits 0 new text uploads
-9918	test/TextOverlaySpec.hs	-	opening menu dropdown renders graphical z=2 popup without unplacing text strips
-9919	test/TextOverlaySpec.hs	-	closing graphical menu dropdown unplaces popup with 0 uploads
-9920	test/TextOverlaySpec.hs	-	textOccluders non-empty when cell-rendered autocomplete popup open
-9921	test/TextOverlaySpec.hs	-	narrow cell-rendered occluder horizontally clips text rows into left/right slices
-9922	test/TextOverlaySpec.hs	-	closing cell-rendered occluder restores all text placements with 0 new text uploads
-9923	test/TextOverlaySpec.hs	-	explorer sidebar renders graphical chrome strips
-9924	test/TextOverlaySpec.hs	-	Full Graphics: image keeps bars but owns its pixels, cursor and zoom
-9925	test/TextOverlaySpec.hs	-	Full Graphics: supported dropdown keeps the original image in place
-9926	test/TextOverlaySpec.hs	-	Full Graphics: folder view gets shared chrome after a wipe without text strips
-9927	test/TextOverlaySpec.hs	-	Full Graphics: returning from folder view restores text strips
-9928	test/TextOverlaySpec.hs	-	disabling text-render frees all Kitty images and clears all host caches
-9929	test/TextOverlaySpec.hs	-	non-Kitty terminal emits Nothing
-9930	test/TextOverlaySpec.hs	-	tdKitty respects maxTextKittyResident LRU bound
-9931	test/TextOverlaySpec.hs	-	defaultConfig has cfgProseMode = False
-9932	test/TextOverlaySpec.hs	-	config parses prose-mode = on
-9933	test/TextOverlaySpec.hs	-	config parses prose-mode = off
-9934	test/TextOverlaySpec.hs	-	prose-mode round-trips via updateConfigText
-9935	test/TextOverlaySpec.hs	-	isMarkdownPath detects .md/.markdown/.mdx
-9936	test/TextOverlaySpec.hs	-	proseLineKind classifies H1..H4, blockquote, bullet, rule, fence
-9937	test/TextOverlaySpec.hs	-	inFenceAt detects lines inside fenced code block only
-9938	test/TextOverlaySpec.hs	-	parseProseSpans preserves every single character losslessly
-9939	test/TextOverlaySpec.hs	-	parseProseSpans tags bold, italic, code pill, strike, and link spans
-9940	test/TextOverlaySpec.hs	-	proseLineHeight scales H1 > H2 > H3 > Normal
-9941	test/TextOverlaySpec.hs	-	H1 shaped glyphs use larger ppem than Normal prose
-9942	test/TextOverlaySpec.hs	-	proseColToX is monotonic and round-trips with proseXToCol on H1 and mixed inline prose
-9943	test/TextOverlaySpec.hs	-	buildProseStripKey succeeds for H1 and rich prose
-9944	test/TextOverlaySpec.hs	-	renderProseStrip produces exact W*H*4 opaque RGBA with visible ink
-9945	test/TextOverlaySpec.hs	-	ProseGlyphCache reuses cached phases on repeat render and stays bounded
-9946	test/TextOverlaySpec.hs	-	View menu exposes Prose View in Kitty plain-text and prunes it on non-Kitty
-9947	test/TextOverlaySpec.hs	-	View menu -> Prose View enables cfgProseMode + cfgTextRender, relabels item, shows Prose badge
-9948	test/TextOverlaySpec.hs	-	proseHitTest maps clicks inside H1 heading and normal paragraph to exact Pos
-9949	test/TextOverlaySpec.hs	-	TextOverlay in Prose View uploads mixed-size strips and covers cursor
-9950	test/TextOverlaySpec.hs	-	TextOverlay in Prose View emits zero uploads on unchanged frame
-9951	test/TextOverlaySpec.hs	-	TextOverlay in Prose View reuses cached strips on scrollback (0 new uploads)
-9952	test/TextOverlaySpec.hs	-	leaving Prose View frees tdProseKitty and clears tdProseCache
-9953	test/TextOverlaySpec.hs	-	Prose View still requests Python linting and reports the diagnostic
-9954	test/TextOverlaySpec.hs	-	Prose lint: one changed Kitty strip, stable repeats and zero new strips to clear
-9955	test/TextOverlaySpec.hs	-	Prose lint: severity controls squiggle and gutter, error wins overlaps
-9956	test/TextOverlaySpec.hs	-	Prose lint: diagnostic clips to wrapped rows and scrolls off the left edge
-9957	test/TextOverlaySpec.hs	-	renderGuiSurface (monospace) composites exact W*H*4 opaque RGBA with visible content
-9958	test/TextOverlaySpec.hs	-	GUI prose lint: delayed results change the code pixels and clearing restores the original
-9959	test/TextOverlaySpec.hs	-	renderGuiSurface (Prose View Markdown) composites mixed-size headings & differs from monospace
-9960	test/TextOverlaySpec.hs	-	renderGuiSurface (dropdown menu open) composites z=2 popup & populates backdrop cache
-9961	test/TextOverlaySpec.hs	-	renderGuiSurface (graphical dialog) composites exact W*H*4 opaque RGBA
-9962	test/TextOverlaySpec.hs	-	GUI: actual bitmap pixels, graphical bars, palette and clean restoration
-9963	test/TextOverlaySpec.hs	-	GUI: unchanged image needs no repaint
-9964	test/TextOverlaySpec.hs	-	graphical browser matches hit testing and changes with selection
-9965	test/TextOverlaySpec.hs	-	graphical dialogs: error, find, replace, settings and help, with explicit fallback
-9966	test/TextOverlaySpec.hs	-	graphical search: header and result rows with a confirmation above the search, never document text
-9967	test/TextOverlaySpec.hs	-	Kitty graphical search owns the caret and repeats without uploads
-9968	test/TextOverlaySpec.hs	-	loading animates and non-Fine filenames keep graphical cards
-9969	test/TextOverlaySpec.hs	-	dialog labels use an available fallback glyph instead of a missing-character marker
-9970	test/TextOverlaySpec.hs	-	settings dropdown: browse without applying, Escape dismisses just the list, Enter applies
-9971	test/TextOverlaySpec.hs	-	graphical settings: click selects the visible value
-9972	test/TextOverlaySpec.hs	-	Kitty: error card above proportional rows, quiet on repeat and gone on close
-9973	test/TextOverlaySpec.hs	-	graphical path completions track selection and disappear with the field
-9974	test/TextOverlaySpec.hs	-	GUI: native folder requests thumbnails and paints visible icons and labels
-9975	test/TextOverlaySpec.hs	-	GUI: thumbnail arrival invalidates backing cells once, dialog dismissal restores them
-9976	test/TextOverlaySpec.hs	-	guiEventToKey maps special keys, modifiers, mouse pixels, wheel, and focus
-9977	test/TextOverlaySpec.hs	-	defaultConfig has cfgProseLivePreview = True and config round-trips on/off
-9978	test/TextOverlaySpec.hs	-	parseProseSpans tags Markdown delimiters with psSyntax while keeping bullets visible
-9979	test/TextOverlaySpec.hs	-	live-preview hideSyntax shrinks width, shifts heading flush-left, and preserves click-to-column
-9980	test/TextOverlaySpec.hs	-	proseHideSyntaxFor reveals raw syntax on cursor line and hides it on other lines
-9981	test/TextOverlaySpec.hs	-	wrapProseLayout splits long prose paragraph cleanly into contiguous visual rows
-9982	test/TextOverlaySpec.hs	-	proseViewportItems emits multiple wrapped ProseVisItems and proseHitTest hits continuation row
-9983	test/TextOverlaySpec.hs	-	Down arrow in wrapped Prose View steps to wrapped continuation row of same buffer line
-9984	test/TextOverlaySpec.hs	-	proseRowSelection splits intra-line wrapped selection across visual rows
-9985	test/TextOverlaySpec.hs	-	Unwrapped Prose View honors horizontal scroll via ensureVisible, hit-test, and strip render
-9986	test/TextOverlaySpec.hs	-	Prose scrollTextPx steps cleanly by actual H1 pixel height and scrolls back symmetrically
-9987	test/TextOverlaySpec.hs	-	Prose ensureVisible advances edTop when tall H1 headings push cursor below viewport
-9988	test/TextOverlaySpec.hs	-	buildVScrollSpec tracks variable-height Prose View smooth scroll
-9989	test/TextOverlaySpec.hs	-	ProseStrip routes Regular, Bold, Italic, and Bold Italic to real embedded faces (no synthetic fallbacks)
-9990	test/TextOverlaySpec.hs	-	proseFaceTableWith & renderProseStripWith wire fallback faces cleanly
-9991	test/TextOverlaySpec.hs	-	renderGuiSurfaceIO returns full dirty rect on cold frame and Nothing on unchanged frame
-9992	test/TextOverlaySpec.hs	-	Incremental 1-char typing produces non-empty dirty rect and matches cold render byte-for-byte
-9993	test/TextOverlaySpec.hs	-	Incremental smooth scroll matches cold render byte-for-byte
-9994	test/TextOverlaySpec.hs	-	Incremental menu open matches cold render byte-for-byte
-9995	test/TextOverlaySpec.hs	-	Incremental menu hover matches cold render byte-for-byte (zero double-shadow)
-9996	test/TextOverlaySpec.hs	-	Incremental menu close matches cold render byte-for-byte (zero shadow ghosting)
-9997	test/TextOverlaySpec.hs	-	Incremental menu close restores exact pre-menu surface
+9845	test/TextOverlaySpec.hs	overlay	cfgTextRender defaults to False
+9846	test/TextOverlaySpec.hs	overlay	cfgTextFont defaults to builtin
+9847	test/TextOverlaySpec.hs	overlay	text-render = kitty parses cleanly
+9848	test/TextOverlaySpec.hs	overlay	text-render = graphics alias parses cleanly
+9849	test/TextOverlaySpec.hs	overlay	text-render = terminal parses cleanly
+9850	test/TextOverlaySpec.hs	overlay	text-render = invalid warns
+9851	test/TextOverlaySpec.hs	overlay	text-font custom family parses cleanly
+9852	test/TextOverlaySpec.hs	overlay	text-font = system parses cleanly
+9853	test/TextOverlaySpec.hs	overlay	text-render + text-font round-trip through renderConfig
+9854	test/TextOverlaySpec.hs	overlay	embedded monoFont parses cleanly
+9855	test/TextOverlaySpec.hs	overlay	builtinTextFaces is ready immediately
+9856	test/TextOverlaySpec.hs	overlay	SingleMaskCache populates missing glyphs from CMeDit Mono
+9857	test/TextOverlaySpec.hs	overlay	SingleMaskCache retains entries for same (face, ppem)
+9858	test/TextOverlaySpec.hs	overlay	SingleMaskCache drops entries on ppem change
+9859	test/TextOverlaySpec.hs	overlay	SingleMaskCache drops entries on faceKey change
+9860	test/TextOverlaySpec.hs	overlay	SingleMaskCache oblique populates and invalidates on flag change
+9861	test/TextOverlaySpec.hs	overlay	fitsPixelCap guards overflow safely
+9862	test/TextOverlaySpec.hs	overlay	maxSingleCacheGlyphs is bounded
+9863	test/TextOverlaySpec.hs	overlay	CMeDit Mono covers ASCII, box drawing, arrows, and built-in 2-cell emoji
+9864	test/TextOverlaySpec.hs	overlay	all 8 embedded Fine + Mono style fonts parse cleanly and cover full glyph set
+9865	test/TextOverlaySpec.hs	overlay	all embedded faces draw the editor's controls and every spinner frame
+9866	test/TextOverlaySpec.hs	overlay	Fine Italic and Fine Bold Italic slant wide proportional glyphs (u, n, h, m, w, H, M, N, U, W, O)
+9867	test/TextOverlaySpec.hs	overlay	builtinTextFaces wires real Mono Bold, Italic, and BoldItalic faces with distinct keys
+9868	test/TextOverlaySpec.hs	overlay	FineFont renderLabelCached uses real fineBoldFont and populates fcBoldMasks
+9869	test/TextOverlaySpec.hs	overlay	textMetrics 1x sensible
+9870	test/TextOverlaySpec.hs	overlay	textMetrics HiDPI sensible
+9871	test/TextOverlaySpec.hs	overlay	buildRowStripKey covers ASCII row with CMeDit Mono
+9872	test/TextOverlaySpec.hs	overlay	buildRowStripKey is deterministic
+9873	test/TextOverlaySpec.hs	overlay	buildRowStripKey distinguishes 1-char diff
+9874	test/TextOverlaySpec.hs	overlay	buildRowStripKey distinguishes cursor
+9875	test/TextOverlaySpec.hs	overlay	buildRowStripKey covers 2-cell wide emoji in CMeDit Mono
+9876	test/TextOverlaySpec.hs	overlay	buildRowStripKey falls back (Nothing) on uncovered emoji
+9877	test/TextOverlaySpec.hs	overlay	buildRowStripKey falls back (Nothing) on combining mark
+9878	test/TextOverlaySpec.hs	overlay	renderRowStrip exact byte size
+9879	test/TextOverlaySpec.hs	overlay	renderRowStrip output is fully opaque
+9880	test/TextOverlaySpec.hs	overlay	renderRowStrip warm matches cold bit-for-bit
+9881	test/TextOverlaySpec.hs	overlay	renderRowStrip caches glyphs on cold and reuses on warm
+9882	test/TextOverlaySpec.hs	overlay	renderRowStrip draws background RGB
+9883	test/TextOverlaySpec.hs	overlay	renderRowStrip synthetic Bold+Italic differs from Regular
+9884	test/TextOverlaySpec.hs	overlay	renderRowStrip renders 2-cell wide emoji with non-bg pixels
+9885	test/TextOverlaySpec.hs	overlay	multi-font fallback resolves glyph absent from primary face
+9886	test/TextOverlaySpec.hs	overlay	renderRowStrip paints bar cursor colour
+9887	test/TextOverlaySpec.hs	overlay	renderRowStrip paints block cursor colour
+9888	test/TextOverlaySpec.hs	overlay	renderRowStrip paints undercurl colour
+9889	test/TextOverlaySpec.hs	occlusion	subtractIntervals with no occluders returns full span
+9890	test/TextOverlaySpec.hs	occlusion	subtractIntervals splits cleanly around narrow middle occluder
+9891	test/TextOverlaySpec.hs	occlusion	subtractIntervals handles multiple and overlapping occluders
+9892	test/TextOverlaySpec.hs	occlusion	subtractIntervals returns empty on full occlusion
+9893	test/TextOverlaySpec.hs	overlay_kitty	View menu shows Full Graphics Mode toggle (off) in Kitty
+9894	test/TextOverlaySpec.hs	overlay_kitty	View menu shows Full Graphics Mode toggle (on) when enabled
+9895	test/TextOverlaySpec.hs	overlay_kitty	View menu prunes Full Graphics Mode on non-Kitty terminal
+9896	test/TextOverlaySpec.hs	overlay_kitty	View menu prunes Full Graphics Mode when cellPx unknown
+9897	test/TextOverlaySpec.hs	overlay_kitty	View menu -> Full Graphics Mode toggles cfgTextRender ON live
+9898	test/TextOverlaySpec.hs	overlay_kitty	Toggling Full Graphics Mode OFF resets edTextZoom and edScrollPx
+9899	test/TextOverlaySpec.hs	overlay_kitty	Ctrl+= zooms graphical cell size up monotonically
+9900	test/TextOverlaySpec.hs	overlay_kitty	Ctrl+- and Ctrl+0 zoom out and reset
+9901	test/TextOverlaySpec.hs	overlay_kitty	statusRightInfo shows zoom badge only when zoomed
+9902	test/TextOverlaySpec.hs	overlay_kitty	textPixelMouseWanted True when graphics mode active and False when off
+9903	test/TextOverlaySpec.hs	overlay_kitty	scrollTextPx updates sub-cell offset and rolls over edTop accurately
+9904	test/TextOverlaySpec.hs	overlay_kitty	SGR-Pixels click maps accurately to buffer (line, col) under zoom + smooth scroll
+9905	test/TextOverlaySpec.hs	overlay_kitty	textOverlayActive True when opted in + kitty + cellPx
+9906	test/TextOverlaySpec.hs	overlay_kitty	textOverlayActive False when cfgTextRender = False
+9907	test/TextOverlaySpec.hs	overlay_kitty	textOverlayActive False when edCellPx = Nothing
+9908	test/TextOverlaySpec.hs	overlay_kitty	newTextDrv starts immediately with embedded CMeDit Mono (frame-1 ready)
+9909	test/TextOverlaySpec.hs	overlay_kitty	cold frame emits Kitty text strips + UI chrome in active state with cursor covered
+9910	test/TextOverlaySpec.hs	overlay_kitty	text IDs in textFirstId..textLastId and chrome IDs in chromeFirstId..chromeLastId
+9911	test/TextOverlaySpec.hs	overlay_kitty	cold frame populates tdFontCache and tdFineCache
+9912	test/TextOverlaySpec.hs	overlay_kitty	steady-state frame emits Nothing (0 wire bytes)
+9913	test/TextOverlaySpec.hs	overlay_kitty	typing 1 character uploads exactly 1 new text strip
+9914	test/TextOverlaySpec.hs	overlay_kitty	scrolling down 1 line moves placements
+9915	test/TextOverlaySpec.hs	overlay_kitty	scrolling back to previously seen lines emits 0 new text uploads and moves placements
+9916	test/TextOverlaySpec.hs	overlay_kitty	smooth sub-cell scroll emits sub-cell Y= offset and vertical source crop
+9917	test/TextOverlaySpec.hs	overlay_kitty	smooth scroll back to 0 offset emits 0 new text uploads
+9918	test/TextOverlaySpec.hs	overlay_kitty	opening menu dropdown renders graphical z=2 popup without unplacing text strips
+9919	test/TextOverlaySpec.hs	overlay_kitty	closing graphical menu dropdown unplaces popup with 0 uploads
+9920	test/TextOverlaySpec.hs	overlay_kitty	textOccluders non-empty when cell-rendered autocomplete popup open
+9921	test/TextOverlaySpec.hs	overlay_kitty	narrow cell-rendered occluder horizontally clips text rows into left/right slices
+9922	test/TextOverlaySpec.hs	overlay_kitty	closing cell-rendered occluder restores all text placements with 0 new text uploads
+9923	test/TextOverlaySpec.hs	overlay_kitty	explorer sidebar renders graphical chrome strips
+9924	test/TextOverlaySpec.hs	overlay_kitty	Full Graphics: image keeps bars but owns its pixels, cursor and zoom
+9925	test/TextOverlaySpec.hs	overlay_kitty	Full Graphics: supported dropdown keeps the original image in place
+9926	test/TextOverlaySpec.hs	overlay_kitty	Full Graphics: folder view gets shared chrome after a wipe without text strips
+9927	test/TextOverlaySpec.hs	overlay_kitty	Full Graphics: returning from folder view restores text strips
+9928	test/TextOverlaySpec.hs	overlay_kitty	disabling text-render frees all Kitty images and clears all host caches
+9929	test/TextOverlaySpec.hs	overlay_kitty	non-Kitty terminal emits Nothing
+9930	test/TextOverlaySpec.hs	overlay_kitty	tdKitty respects maxTextKittyResident LRU bound
+9931	test/TextOverlaySpec.hs	overlay	defaultConfig has cfgProseMode = False
+9932	test/TextOverlaySpec.hs	overlay	config parses prose-mode = on
+9933	test/TextOverlaySpec.hs	overlay	config parses prose-mode = off
+9934	test/TextOverlaySpec.hs	overlay	prose-mode round-trips via updateConfigText
+9935	test/TextOverlaySpec.hs	prose_rows	isMarkdownPath detects .md/.markdown/.mdx
+9936	test/TextOverlaySpec.hs	prose_rows	proseLineKind classifies H1..H4, blockquote, bullet, rule, fence
+9937	test/TextOverlaySpec.hs	prose_rows	inFenceAt detects lines inside fenced code block only
+9938	test/TextOverlaySpec.hs	prose_rows	parseProseSpans preserves every single character losslessly
+9939	test/TextOverlaySpec.hs	prose_rows	parseProseSpans tags bold, italic, code pill, strike, and link spans
+9940	test/TextOverlaySpec.hs	prose_rows	proseLineHeight scales H1 > H2 > H3 > Normal
+9941	test/TextOverlaySpec.hs	prose_rows	H1 shaped glyphs use larger ppem than Normal prose
+9942	test/TextOverlaySpec.hs	prose_rows	proseColToX is monotonic and round-trips with proseXToCol on H1 and mixed inline prose
+9943	test/TextOverlaySpec.hs	prose_rows	buildProseStripKey succeeds for H1 and rich prose
+9944	test/TextOverlaySpec.hs	prose_rows	renderProseStrip produces exact W*H*4 opaque RGBA with visible ink
+9945	test/TextOverlaySpec.hs	prose_rows	ProseGlyphCache reuses cached phases on repeat render and stays bounded
+9946	test/TextOverlaySpec.hs	prose_rows	View menu exposes Prose View in Kitty plain-text and prunes it on non-Kitty
+9947	test/TextOverlaySpec.hs	prose_rows	View menu -> Prose View enables cfgProseMode + cfgTextRender, relabels item, shows Prose badge
+9948	test/TextOverlaySpec.hs	prose_rows	proseHitTest maps clicks inside H1 heading and normal paragraph to exact Pos
+9949	test/TextOverlaySpec.hs	prose_rows	TextOverlay in Prose View uploads mixed-size strips and covers cursor
+9950	test/TextOverlaySpec.hs	prose_rows	TextOverlay in Prose View emits zero uploads on unchanged frame
+9951	test/TextOverlaySpec.hs	prose_rows	TextOverlay in Prose View reuses cached strips on scrollback (0 new uploads)
+9952	test/TextOverlaySpec.hs	prose_rows	leaving Prose View frees tdProseKitty and clears tdProseCache
+9953	test/TextOverlaySpec.hs	prose_rows	Prose View still requests Python linting and reports the diagnostic
+9954	test/TextOverlaySpec.hs	prose_rows	Prose lint: one changed Kitty strip, stable repeats and zero new strips to clear
+9955	test/TextOverlaySpec.hs	prose_rows	Prose lint: severity controls squiggle and gutter, error wins overlaps
+9956	test/TextOverlaySpec.hs	prose_rows	Prose lint: diagnostic clips to wrapped rows and scrolls off the left edge
+9957	test/TextOverlaySpec.hs	gui_surface	renderGuiSurface (monospace) composites exact W*H*4 opaque RGBA with visible content
+9958	test/TextOverlaySpec.hs	gui_surface	GUI prose lint: delayed results change the code pixels and clearing restores the original
+9959	test/TextOverlaySpec.hs	gui_surface	renderGuiSurface (Prose View Markdown) composites mixed-size headings & differs from monospace
+9960	test/TextOverlaySpec.hs	gui_surface	renderGuiSurface (dropdown menu open) composites z=2 popup & populates backdrop cache
+9961	test/TextOverlaySpec.hs	gui_surface	renderGuiSurface (graphical dialog) composites exact W*H*4 opaque RGBA
+9962	test/TextOverlaySpec.hs	gui_surface	GUI: actual bitmap pixels, graphical bars, palette and clean restoration
+9963	test/TextOverlaySpec.hs	gui_surface	GUI: unchanged image needs no repaint
+9964	test/TextOverlaySpec.hs	gui_modals	graphical browser matches hit testing and changes with selection
+9965	test/TextOverlaySpec.hs	gui_modals	graphical dialogs: error, find, replace, settings and help, with explicit fallback
+9966	test/TextOverlaySpec.hs	gui_modals	graphical search: header and result rows with a confirmation above the search, never document text
+9967	test/TextOverlaySpec.hs	gui_modals	Kitty graphical search owns the caret and repeats without uploads
+9968	test/TextOverlaySpec.hs	gui_modals	loading animates and non-Fine filenames keep graphical cards
+9969	test/TextOverlaySpec.hs	gui_modals	dialog labels use an available fallback glyph instead of a missing-character marker
+9970	test/TextOverlaySpec.hs	gui_modals	settings dropdown: browse without applying, Escape dismisses just the list, Enter applies
+9971	test/TextOverlaySpec.hs	gui_modals	graphical settings: click selects the visible value
+9972	test/TextOverlaySpec.hs	gui_modals	Kitty: error card above proportional rows, quiet on repeat and gone on close
+9973	test/TextOverlaySpec.hs	gui_modals	graphical path completions track selection and disappear with the field
+9974	test/TextOverlaySpec.hs	gui_modals	GUI: native folder requests thumbnails and paints visible icons and labels
+9975	test/TextOverlaySpec.hs	gui_modals	GUI: thumbnail arrival invalidates backing cells once, dialog dismissal restores them
+9976	test/TextOverlaySpec.hs	gui_events	guiEventToKey maps special keys, modifiers, mouse pixels, wheel, and focus
+9977	test/TextOverlaySpec.hs	overlay	defaultConfig has cfgProseLivePreview = True and config round-trips on/off
+9978	test/TextOverlaySpec.hs	prose_rows	parseProseSpans tags Markdown delimiters with psSyntax while keeping bullets visible
+9979	test/TextOverlaySpec.hs	prose_rows	live-preview hideSyntax shrinks width, shifts heading flush-left, and preserves click-to-column
+9980	test/TextOverlaySpec.hs	prose_rows	proseHideSyntaxFor reveals raw syntax on cursor line and hides it on other lines
+9981	test/TextOverlaySpec.hs	prose_rows	wrapProseLayout splits long prose paragraph cleanly into contiguous visual rows
+9982	test/TextOverlaySpec.hs	prose_rows	proseViewportItems emits multiple wrapped ProseVisItems and proseHitTest hits continuation row
+9983	test/TextOverlaySpec.hs	prose_rows	Down arrow in wrapped Prose View steps to wrapped continuation row of same buffer line
+9984	test/TextOverlaySpec.hs	prose_rows	proseRowSelection splits intra-line wrapped selection across visual rows
+9985	test/TextOverlaySpec.hs	prose_rows	Unwrapped Prose View honors horizontal scroll via ensureVisible, hit-test, and strip render
+9986	test/TextOverlaySpec.hs	prose_rows	Prose scrollTextPx steps cleanly by actual H1 pixel height and scrolls back symmetrically
+9987	test/TextOverlaySpec.hs	prose_rows	Prose ensureVisible advances edTop when tall H1 headings push cursor below viewport
+9988	test/TextOverlaySpec.hs	prose_rows	buildVScrollSpec tracks variable-height Prose View smooth scroll
+9989	test/TextOverlaySpec.hs	prose_rows	ProseStrip routes Regular, Bold, Italic, and Bold Italic to real embedded faces (no synthetic fallbacks)
+9990	test/TextOverlaySpec.hs	prose_rows	proseFaceTableWith & renderProseStripWith wire fallback faces cleanly
+9991	test/TextOverlaySpec.hs	gui_surface	renderGuiSurfaceIO returns full dirty rect on cold frame and Nothing on unchanged frame
+9992	test/TextOverlaySpec.hs	gui_surface	Incremental 1-char typing produces non-empty dirty rect and matches cold render byte-for-byte
+9993	test/TextOverlaySpec.hs	gui_surface	Incremental smooth scroll matches cold render byte-for-byte
+9994	test/TextOverlaySpec.hs	gui_surface	Incremental menu open matches cold render byte-for-byte
+9995	test/TextOverlaySpec.hs	gui_surface	Incremental menu hover matches cold render byte-for-byte (zero double-shadow)
+9996	test/TextOverlaySpec.hs	gui_surface	Incremental menu close matches cold render byte-for-byte (zero shadow ghosting)
+9997	test/TextOverlaySpec.hs	gui_surface	Incremental menu close restores exact pre-menu surface
 9998	test/DocLayoutSpec.hs	-	doclayout: words wrap at the right margin, 18 per line
 9999	test/DocLayoutSpec.hs	-	doclayout: lines start at the left margin and keep their trailing space
 10000	test/DocLayoutSpec.hs	-	doclayout: single lines are 10 pt apart and the first baseline is 8 pt below the top

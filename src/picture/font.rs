@@ -29,6 +29,10 @@ pub(crate) struct CellMetrics {
 }
 
 impl CellMetrics {
+    #[cfg(test)]
+    pub(crate) fn ppem_baseline(&self) -> (f32, f32) {
+        (self.size, self.base)
+    }
     pub(crate) fn new(face: &Face, w: usize, h: usize, mono: bool) -> Self {
         let asc = face.metrics.ascent.max(0.5);
         let desc = (-face.metrics.descent).max(0.);

@@ -20,6 +20,7 @@ use std::{collections::HashMap, fmt::Write};
 pub(super) const IDS: u32 = 9_999_999;
 const MAX_BYTES: usize = 24 * 1024 * 1024;
 const MAX_ROWS: usize = 512;
+const MAX_MASKS: usize = 512;
 
 /// Draw one continuous anti-aliased wave in row coordinates. The phase
 /// does not restart at a diagnostic boundary, syntax change or selection.
@@ -238,7 +239,7 @@ impl Strips {
         } else {
             (id, c)
         };
-        if self.glyphs.len() >= 512 && !self.glyphs.contains_key(&(c, w, h, id)) {
+        if self.glyphs.len() >= MAX_MASKS && !self.glyphs.contains_key(&(c, w, h, id)) {
             self.glyphs.clear();
         }
         self.glyphs.entry((c, w, h, id)).or_insert_with(|| {
@@ -982,3 +983,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/overlay.rs"]
+pub(crate) mod original_overlay;

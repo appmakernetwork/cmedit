@@ -53,6 +53,10 @@ pub(super) struct Key {
     shift: usize,
 }
 impl Key {
+    #[cfg(test)]
+    pub(super) fn has_cursor(&self) -> bool {
+        self.cursor.is_some()
+    }
     pub fn bytes(&self) -> usize {
         self.height * self.metrics.width * 4
             + size_of_val(&*self.glyphs)
@@ -368,3 +372,7 @@ impl Painter {
         out
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/prose_rows.rs"]
+pub(crate) mod original_prose_rows;

@@ -248,6 +248,11 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    crate::render::gui::original_gui_surface::run(&mut t);
+    crate::platform::gui::original_gui_events::run(&mut t);
+    crate::render::original_prose_rows::run(&mut t);
+    crate::render::gui::original_occlusion::run(&mut t);
+    crate::render::original_overlay::run(&mut t);
     crate::render::original_render_cache::run(&mut t);
     crate::render::original_row_oracle::run(&mut t);
     vt_memory::run(&mut t);

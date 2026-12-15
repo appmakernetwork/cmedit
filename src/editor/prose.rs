@@ -53,10 +53,22 @@ impl Editor {
             .then_some(view)
     }
     pub fn scroll_text_pixels(&mut self, delta: isize) {
-        let Some(view) = self.prose_view() else {
-            return;
-        };
-        self.set_prose_position(view.scroll_by(delta), true);
+        if let Some(view) = self.prose_view() {
+            self.set_prose_position(view.scroll_by(delta), true);
+        } else if let Some((_, _, _, th)) = self.strip_metrics() {
+            let v = self.layout().view;
+            let d = self.doc_mut();
+            let lines = d.buffer.lines();
+            if v.wrap || lines <= v.height {
+                return;
+            }
+            let current = d.top.line.saturating_mul(th).saturating_add(d.scroll_px);
+            let next = current
+                .saturating_add_signed(delta)
+                .min((lines - v.height).saturating_mul(th));
+            d.scroll((next / th) as isize - d.top.line as isize, v);
+            d.scroll_px = next % th;
+        }
     }
     pub(super) fn set_prose_position(&mut self, p: Position, clamp: bool) {
         let cursor = if clamp {

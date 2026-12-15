@@ -73,6 +73,9 @@ impl Editor {
         if self.config.folder_follow != cfg.folder_follow {
             self.follow_override = None;
         }
+        if self.config.graphics && !cfg.graphics {
+            self.text_zoom = 100;
+        }
         let resize_terminal = self.config.terminal_height != cfg.terminal_height;
         self.config = cfg;
         if resize_terminal {

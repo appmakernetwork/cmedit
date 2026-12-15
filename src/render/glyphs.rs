@@ -120,6 +120,10 @@ pub(super) struct Painter {
     bytes: usize,
 }
 impl Painter {
+    #[cfg(test)]
+    pub(super) fn counts(&self) -> impl Iterator<Item = (Slot, usize)> + '_ {
+        self.slots.iter().map(|(&k, v)| (k, v.items.len()))
+    }
     pub fn get(&mut self, faces: &TextFaces, slot: Slot, c: char, phase: u8) -> &Mask {
         if self.bytes >= 8 * 1024 * 1024
             || self.slots.len() >= 16 && !self.slots.contains_key(&slot)

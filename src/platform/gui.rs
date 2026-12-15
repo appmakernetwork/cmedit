@@ -299,3 +299,7 @@ mod tests {
         assert_eq!((m.button, m.x, m.y), (Button::WheelRight, 10, 0));
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/gui_events.rs"]
+pub(crate) mod original_gui_events;

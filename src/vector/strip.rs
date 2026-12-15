@@ -204,7 +204,7 @@ impl Job {
         // the viewport is larger than the upload budget, scale once into
         // one contiguous placement so no seam can open between bands.
         let tiled = plan.protocol == Some(Protocol::Kitty) && (width, height) == device;
-        if width == 0 || height == 0 || width > MAX_SAMPLES / height {
+        if !crate::formats::image::fits_pixels(MAX_SAMPLES, width, height) {
             return Err("Page view too large");
         }
         let mut surface = super::raster::blank(width, height, [47, 49, 54, 255]);

@@ -16,10 +16,14 @@ mod pages;
 pub(crate) use pages::original_page_marks;
 mod preview;
 mod prose;
+#[cfg(test)]
+pub(crate) use prose::original_prose_rows;
 mod screen;
 mod search;
 mod settings;
 mod strips;
+#[cfg(test)]
+pub(crate) use strips::original_overlay;
 mod table;
 mod term_images;
 mod terminal;

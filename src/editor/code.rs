@@ -23,6 +23,19 @@ pub struct Completion {
     revision: u64,
 }
 
+impl Completion {
+    pub(crate) fn new(d: &Document, start: Pos, words: Vec<String>) -> Self {
+        Self {
+            start,
+            words,
+            selected: 0,
+            top: 0,
+            prefix: d.cursor.col.saturating_sub(start.col),
+            doc: d.id,
+            revision: d.revision,
+        }
+    }
+}
 impl Document {
     pub fn toggle_comment(&mut self) -> bool {
         let lang = Lang::path(self.syntax_path());
@@ -183,15 +196,7 @@ impl Editor {
             }
             1 => self.accept(start, &words[0]),
             _ => {
-                self.completion = Some(Completion {
-                    start,
-                    words,
-                    selected: 0,
-                    top: 0,
-                    prefix: p.col - start.col,
-                    doc: d.id,
-                    revision: d.revision,
-                });
+                self.completion = Some(Completion::new(d, start, words));
                 self.status.clear()
             }
         }

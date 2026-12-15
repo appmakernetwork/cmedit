@@ -594,3 +594,11 @@ impl Surface {
         if expose { vec![all] } else { damage }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/occlusion.rs"]
+pub(crate) mod original_occlusion;
+
+#[cfg(test)]
+#[path = "../../tests/original/gui_surface.rs"]
+pub(crate) mod original_gui_surface;

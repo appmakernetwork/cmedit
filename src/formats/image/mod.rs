@@ -35,6 +35,9 @@ mod write;
 pub use write::Encoding;
 pub const MAX_FILE: usize = 64 * 1024 * 1024;
 pub const MAX_PNG: usize = 192 * 1024 * 1024;
+pub(crate) fn fits_pixels(limit: usize, w: usize, h: usize) -> bool {
+    w > 0 && h > 0 && w <= limit / h
+}
 /// Keep the placement's aspect ratio and stay within the sample budget,
 /// even when the short side of a very thin frame rounds up to one pixel.
 pub(crate) fn fit_samples(w: usize, h: usize, cap: usize) -> (usize, usize) {
