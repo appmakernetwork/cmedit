@@ -8,20 +8,20 @@ This is one Cargo test that collects results for many original assertions.
 successful call to the Haskell test suite's central `check` callback at
 [the pinned revision](../../docs/parity/reference.txt), including generated
 checks. IDs follow the original execution order on Linux with the Word
-corpus available. Keep repeated labels separate. The Rust column names
-the test module in this directory, or `-` for an unported case. The list
-of literal check names in [checks.tsv](../../docs/parity/checks.tsv)
-has a different purpose and omits generated cases.
+corpus available. All 10,412 IDs have a Rust module in this directory.
+Keep repeated labels separate. The [static index](../../docs/parity/checks.tsv)
+lists literal check names and omits generated cases.
 
 The Make target writes `target/original.tsv` with the most recent result,
-the Rust test source line and any observed mismatch for each ID. A case
-that never ran stays pending. [Known failures](known.tsv) still execute
-and still count as failures. Each entry pins the observed difference and
-gives a reason. A new mismatch, changed failure, unexpected pass, missing
-test or duplicate ID fails the normal run. `make test-original-strict`
-also exits unsuccessfully for any known failure.
+the Rust test source line and any observed mismatch for each ID.
+[Known failures](known.tsv) still execute and count as failures. Each
+entry pins the observed difference and gives a reason. A new mismatch,
+changed failure, unexpected pass, missing test or duplicate ID fails the
+normal run. Checks requiring an unavailable OS or font have a separate
+status. `make test-original-strict` exits unsuccessfully for any known
+failure or unavailable test. `make map-original` requires a complete run.
 
-## Adding a case
+## Updating the mapping
 
 1. Find the original predicate using its ID, source file and label. Use
    the original inputs and expected outputs. Preserve differences in data
@@ -45,35 +45,58 @@ match lengths. The case-sensitive flag varies fastest, then whole-word.
 
 ## Reading a result
 
-The [module report](../../docs/parity/results.md) uses the actual Linux run.
+The [module report](../../docs/parity/results.md) uses the Linux run.
 Each ID has one result. A loop that generates four Haskell checks gets four
 IDs, and a single check that runs thousands of mutations gets one. Keep the
 Cargo test count and the external PTY and cross-language replays separate.
-They can overlap these checks. Pending means that no assertion has been
-registered here, even when another suite exercises that feature.
+They can overlap these checks.
 
-Run these commands from the Rust repository root to reproduce the report
-and locate the first pending cases and the first observed differences.
+Run these commands from the Rust repository root to check the report
+and locate differences. The final example looks up a particular ID.
 
 ```sh
 make test-original
 python3 -B tools/original_summary.py --check
-awk -F '\t' '$4 == "pending" {print $1, $2, $5}' target/original.tsv | head
-awk -F '\t' '$4 == "known failure" {print $1, $3, $7}' target/original.tsv | head
+awk -F '\t' '$4 != "pass" {print $1, $3, $4, $7}' target/original.tsv | head
+awk -F '\t' '$1 == 7975' target/original.tsv
 ```
 
 The [summary tool](../../tools/original_summary.py) checks every row against
 the inventory and recorded diagnostics. After registering a new batch, run
 `make test-original` and use `--write` in place of `--check` to refresh the
-Markdown. If you have the numbered Linux trace from the original run,
-`--trace PATH` also checks each source file and assertion label against it.
-The [baseline instructions](../../docs/parity/README.md#reproducing-the-haskell-test-count)
-describe the generated Word corpus and Haskell build. An ordinary Haskell
-run prints totals. The numbered trace came from recording each invocation
-of the central check callback in a disposable copy. Keep that ordering when
-adding coverage. Generated labels can include timings or long inputs.
+Markdown. The checker rejects missing or reordered IDs, changed labels,
+invalid source locations and drift in an expected failure.
 
-To investigate an ID, read the original predicate as well as its label.
+### Checking against Haskell
+
+`make audit-original` runs the Rust checks, verifies the [generated
+inputs](../data/README.md) and builds the Haskell suite in a disposable
+directory with private configuration, cache and runtime paths. It uses
+the commit in [reference.txt](../../docs/parity/reference.txt) from the
+local `REFERENCE` repository. Git, GHC, Make, Python 3 and the pinned
+reference sources are needed for the audit. See the
+[baseline instructions](../../docs/parity/README.md#reproducing-the-haskell-test-count)
+for the Word corpus generators and ordinary reference runs.
+
+[original_trace.py](../../tools/original_trace.py) checks the original
+source hashes before instrumenting the shared callback. It publishes the
+trace only after all the Haskell predicates have passed. Use `--unoptimized`
+to repeat the comparison with the `test-full` build.
+
+```sh
+python3 -B tools/original_trace.py --unoptimized
+python3 -B tools/original_summary.py --check --fresh-trace target/haskell-assertions.tsv
+```
+
+`--trace PATH` checks an archived trace exactly. `--fresh-trace PATH`
+also accepts changing measurements at specific IDs, including times,
+memory counts and a temporary shared-memory name. The check still
+compares input sizes, time limits, test order and the rest of each label.
+It does not change a Rust expected result.
+
+### Investigating a failure
+
+Read the original predicate as well as its label.
 The Rust results file gives the location and a compact expected/observed
 diagnostic. For a boolean predicate the diagnostic records the truth value.
 The notes in `known.tsv` give the observed cause. A change that still
@@ -94,6 +117,22 @@ then rerun the normal and strict commands.
   succeeding does not erase the original failure. Invalid input handling,
   wording and intentional data-preservation choices can all produce
   differences.
+- The [Word corpus](word_corpus.rs) exercises 37 clean and 34 hostile
+  packages, 222 file mutations and 420 individual part mutations. Set
+  `CMEDIT_ORIGINAL_VERBOSE=1` to print each discrepancy. The diagnostic
+  contains a count, a checksum over the ordered differences and the first
+  failing input. XML validation errors remain differences even when Rust
+  safely refuses the document.
+- The Word reader reduces shapes and equations to paths and positioned
+  text during layout. Checks inspect the resulting geometry and use
+  test-only observations for intermediate values such as section starts,
+  font declarations and chart axes. The VML tests pass real Word packages
+  through the reader. Missing VML, SmartArt and WordArt objects are visible
+  as failures. The declaration check covers font metadata that the reader
+  visits and makes no claim about installed substitutes.
+- The [render cache](row_oracle.rs) checks use the original styles, links
+  and combining marks. ID 7975 compares 250 seeded rows as one assertion.
+  The separate cache tests also compare cold and incremental Rust frames.
 - [RTF scrolling](rtf.rs) uses a 50 ms minimum time allowance. Machine load
   affects timing checks. [Process statistics](stats.rs) ID 7634 estimates
   retained storage from Rust collection capacities after 100,000 samples.
@@ -106,7 +145,11 @@ then rerun the normal and strict commands.
 - The Linux tests exercise real PTYs, subprocesses, a private control socket,
   shared memory, `/proc`, POSIX symlinks and disposable editor state. Use a
   normal Linux environment with `/bin/bash`, `/bin/sh`, `/usr/bin/setsid`,
-  Python 3 and GNU coreutils, including `stty` and `dd`. No interactive
-  terminal or live transfer peer is needed. Some platform-specific checks
-  are unavailable elsewhere. Windows cross-compilation alone cannot
-  establish a runtime pass.
+  Git, Python 3 and GNU coreutils, including `stty` and `dd`. The file
+  tests use disposable trees on a writable volume and exercise Linux
+  shared memory and file permissions. Run as an ordinary user. No
+  interactive terminal or live transfer peer is needed.
+- The installed-font cases use Liberation Serif, Sans and Mono, DejaVu
+  Sans, Noto Sans Symbols 2, Noto Sans CJK and Nimbus Sans. See the exact
+  paths in [fonts.rs](fonts.rs) and [word_shape.rs](word_shape.rs).
+  Windows cross-compilation alone cannot establish a runtime pass.

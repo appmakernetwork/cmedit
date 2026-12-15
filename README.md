@@ -617,18 +617,23 @@ and exclude the terminal emulator's display time.
 
 ### Original Haskell assertions
 
-Run `make test-original` on Linux to exercise the [ported checks](tests/original/README.md)
-offline. The [module report](docs/parity/results.md) covers 6,880 of the
-10,412 original assertions. Of these, 6,456 pass and 424 have a recorded
-difference. The remaining 3,532 have no result. The report counts the
-original generated cases separately, including 884 literal-search cases.
+Rust runs **all 10,412 assertions** from the pinned Linux reference suite,
+including the generated Word corpus. **9,209 pass (88.4%)** and **1,203 differ**. The [module report](docs/parity/results.md) links each of the 45
+Haskell modules to its original IDs. A generated loop can contribute many
+IDs, including 884 literal-search cases. A single assertion may also check
+hundreds of inputs. The pass rate measures this suite.
 
-`target/original.tsv` gives the ID, label, Rust source location, status and
-diagnostic for every case. The normal suite runs the same assertions in one
-Cargo test and rejects unexpected changes. `make test-original-strict` also
-fails on [known differences](tests/original/known.tsv). Both modes exercise
-the same code. To verify the published totals after a Linux run, use
-`python3 -B tools/original_summary.py --check`.
+Run `make test-original` to write `target/original.tsv` with each ID, label,
+Rust source location, result and diagnostic. The normal Cargo suite runs the
+same checks offline. It rejects a new difference, a changed diagnostic or
+an unexpected pass. `make test-original-strict` also fails on all
+[known differences](tests/original/known.tsv).
+
+Run `python3 -B tools/original_summary.py --check` to verify the published
+totals after a Linux run. `make audit-original` also rebuilds the reference
+suite from the pinned Git commit, checks generated fixtures byte for byte
+and compares every ID and label. See the [test notes](tests/original/README.md)
+for requirements, representation differences and known limitations.
 
 ### Comparison with the reference
 

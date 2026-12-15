@@ -9,9 +9,10 @@ only when deliberately updating the baseline.
 
 ## Original test results
 
-The [module report](results.md) counts the 10,412 checks executed in a
-Linux reference run with the Word corpus. [assertions.tsv](assertions.tsv)
-preserves their order, including repeated labels and generated cases.
+The [module report](results.md) covers all 10,412 checks executed in a
+Linux reference run with the Word corpus. Rust passes 9,209 and records
+1,203 differences. [assertions.tsv](assertions.tsv) preserves the original
+order, including repeated labels and generated cases.
 Use these IDs when comparing tests. The older static index is useful for
 looking up source lines but misses generated cases.
 
@@ -23,8 +24,24 @@ failures. `make test-original-strict` fails on them. Standalone PTY and
 differential tests retain their own denominators. The percentages here
 measure assertion coverage and do not measure feature completion.
 
+Run `make audit-original` to check the generated inputs and compare this
+inventory against a fresh Haskell execution. Both the optimized and
+unoptimized reference runs passed all 10,412 checks. The two builds can
+write different numeric timings or memory use in assertion names. The
+[comparison](../../tools/original_summary.py) identifies these fields by ID
+and still checks the surrounding text, thresholds and input sizes.
+
 ### First issues to investigate
 
+- **Image editing.** ImageEditSpec has 203 differences. IDs 5807 and 5959
+  illustrate two crop issues. Fitting loses fractional precision and an
+  untouched frame can mark a picture modified. Check both geometry and
+  history before changing the crop tool.
+- **Word documents.** IDs 10151–10157 exercise SmartArt, text boxes and
+  VML. IDs 10405–10412 include model structure, text ordinals, hostile files
+  and mutations. Use `CMEDIT_ORIGINAL_VERBOSE=1 make test-original` to list
+  individual Word corpus differences. A refusal to parse malformed input
+  can fail an assertion that expects a usable partial model.
 - **File handling.** IDs 266 and 8970 cover updates to inactive documents
   and directory listings. IDs 3929–3932 and 3978–4004 include recovery after
   a file changes on disk. Rust protects the newer file by recovering the
@@ -54,6 +71,13 @@ caret position on reload, VT control strings, picture annotations, terminal
 filter cancellation, hint-bar hit testing and folder naming. Journal delay
 uses the size-based write budget. Restoring an unnamed active tab favours
 the preceding named document.
+
+The final batches fixed clipped wide characters, stale sixel dropdowns,
+image brush and filled-shape edges, and cancellation of a drag after the
+button is released. File copies preserve modification times and refuse
+a source that has become a symlink. Word changes include line breaking,
+table pagination, embedded picture fallback, chart styles and shape
+geometry. Copy on a folder's parent tile now supplies its path (8986).
 
 Keep two user choices when comparing output. Cancelling or undoing a CSV
 edit beyond the end of a short row restores the original field count.
@@ -563,7 +587,7 @@ suites. `make test` and `make test-full` each reported **10,412 passed and
 zero failed**. The generated DOCX corpus was present for both test builds.
 `make windows-check` also passed there. Those 10,412 assertions exercise
 Haskell. The [Linux results for the Rust counterparts](results.md)
-give separate counts for passing, failing and pending checks.
+give the Rust pass and failure counts for the same set of IDs.
 
 One upstream test has an incompatible expectation. The older
 `pty_folderview.full_graphics` forbids graphical chrome on the folder view.
