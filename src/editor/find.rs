@@ -91,6 +91,18 @@ fn reader_match(
     })
 }
 
+fn replacement_status(count: usize) -> String {
+    if count == 1 {
+        return "Replaced 1 match".into();
+    }
+    let mut digits = count.to_string();
+    let len = digits.len();
+    for offset in (3..len).step_by(3) {
+        digits.insert(len - offset, ',');
+    }
+    format!("Replaced {digits} matches")
+}
+
 impl Editor {
     pub fn open_find(&mut self, replace: bool) {
         self.doc_mut().commit_table_edit();
@@ -197,9 +209,7 @@ impl Editor {
                     self.status = match doc.change_table(&mut table, None, |t, b| {
                         t.replace_all(b, &pat, &self.search.replacement)
                     }) {
-                        Ok(n) => {
-                            format!("Replaced {n} match{}", if n == 1 { "" } else { "es" })
-                        }
+                        Ok(n) => replacement_status(n),
                         Err(msg) => msg.into(),
                     };
                     doc.cursor = table.text_position(&doc.buffer);
@@ -330,11 +340,7 @@ impl Editor {
                 doc.buffer = Buffer::new(&r.text);
                 doc.cursor = doc.buffer.pos(r.end);
                 doc.anchor = None;
-                self.status = if r.count == 1 {
-                    "Replaced 1 match".into()
-                } else {
-                    format!("Replaced {} matches", r.count)
-                };
+                self.status = replacement_status(r.count);
                 self.ensure_visible();
             }
         }

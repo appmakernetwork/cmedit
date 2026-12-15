@@ -90,43 +90,43 @@ id	source	rust	assertion
 89	test/Spec.hs	input	mouse col
 90	test/Spec.hs	input	mouse row
 91	test/Spec.hs	input	mouse pressed
-92	test/Spec.hs	-	type chars
-93	test/Spec.hs	-	select all
-94	test/Spec.hs	-	copy effect
-95	test/Spec.hs	-	replace seeds find from selection
-96	test/Spec.hs	-	replace without selection leaves find empty
-97	test/Spec.hs	-	shift-enter inserts newline in field
-98	test/Spec.hs	-	paste keeps newlines in field
-99	test/Spec.hs	-	ctrl-v pastes clipboard into focused field
-100	test/Spec.hs	-	field visible height caps at 3
-101	test/Spec.hs	-	single-line field height is 1
-102	test/Spec.hs	-	field cursor at end of multi-line value
-103	test/Spec.hs	-	Home goes to start of the current line, not the whole field
-104	test/Spec.hs	-	Up moves to the previous line keeping the column
-105	test/Spec.hs	-	set cursor by line/col -> char index
-106	test/Spec.hs	-	set cursor by line/col clamps past the end
-107	test/Spec.hs	-	click lands cursor on the clicked cell (line 1, col 1)
-108	test/Spec.hs	-	multiline find selects across the line break
-109	test/Spec.hs	-	multiline find selection text
-110	test/Spec.hs	-	multiline replace-all collapses matches
-111	test/Spec.hs	-	multiline replace-all line 0
-112	test/Spec.hs	-	multiline replace-all line 1
-113	test/Spec.hs	-	replace-all case-sensitive
-114	test/Spec.hs	-	replace-all case-insensitive keeps surrounding text
-115	test/Spec.hs	-	replace-all case-insensitive stays aligned after U+0130
-116	test/Spec.hs	-	search offsets stay aligned after U+0130
-117	test/Spec.hs	-	replace-all whole-word skips substrings
-118	test/Spec.hs	-	replace-all multi-line term
-119	test/Spec.hs	-	replace-all with empty replacement deletes
-120	test/Spec.hs	-	replace-all no match reports Nothing
-121	test/Spec.hs	-	replace-all large-input count
-122	test/Spec.hs	-	replace-all large-input length
-123	test/Spec.hs	-	replace-all status: many
-124	test/Spec.hs	-	replace-all status: one
-125	test/Spec.hs	-	replace-all closes the dialog
-126	test/Spec.hs	-	replace-all moves cursor to the last replacement
-127	test/Spec.hs	-	replace-all sets the friendly status
-128	test/Spec.hs	-	replace-all applied to the buffer
+92	test/Spec.hs	editor	type chars
+93	test/Spec.hs	editor	select all
+94	test/Spec.hs	editor	copy effect
+95	test/Spec.hs	editor	replace seeds find from selection
+96	test/Spec.hs	editor	replace without selection leaves find empty
+97	test/Spec.hs	editor	shift-enter inserts newline in field
+98	test/Spec.hs	editor	paste keeps newlines in field
+99	test/Spec.hs	editor	ctrl-v pastes clipboard into focused field
+100	test/Spec.hs	editor	field visible height caps at 3
+101	test/Spec.hs	editor	single-line field height is 1
+102	test/Spec.hs	editor	field cursor at end of multi-line value
+103	test/Spec.hs	editor	Home goes to start of the current line, not the whole field
+104	test/Spec.hs	editor	Up moves to the previous line keeping the column
+105	test/Spec.hs	editor	set cursor by line/col -> char index
+106	test/Spec.hs	editor	set cursor by line/col clamps past the end
+107	test/Spec.hs	editor	click lands cursor on the clicked cell (line 1, col 1)
+108	test/Spec.hs	editor	multiline find selects across the line break
+109	test/Spec.hs	editor	multiline find selection text
+110	test/Spec.hs	editor	multiline replace-all collapses matches
+111	test/Spec.hs	editor	multiline replace-all line 0
+112	test/Spec.hs	editor	multiline replace-all line 1
+113	test/Spec.hs	editor	replace-all case-sensitive
+114	test/Spec.hs	editor	replace-all case-insensitive keeps surrounding text
+115	test/Spec.hs	editor	replace-all case-insensitive stays aligned after U+0130
+116	test/Spec.hs	editor	search offsets stay aligned after U+0130
+117	test/Spec.hs	editor	replace-all whole-word skips substrings
+118	test/Spec.hs	editor	replace-all multi-line term
+119	test/Spec.hs	editor	replace-all with empty replacement deletes
+120	test/Spec.hs	editor	replace-all no match reports Nothing
+121	test/Spec.hs	editor	replace-all large-input count
+122	test/Spec.hs	editor	replace-all large-input length
+123	test/Spec.hs	editor	replace-all status: many
+124	test/Spec.hs	editor	replace-all status: one
+125	test/Spec.hs	editor	replace-all closes the dialog
+126	test/Spec.hs	editor	replace-all moves cursor to the last replacement
+127	test/Spec.hs	editor	replace-all sets the friendly status
+128	test/Spec.hs	editor	replace-all applied to the buffer
 129	test/Spec.hs	-	choice focus order: 1 field + 1 option + 1 choice + 2 buttons
 130	test/Spec.hs	-	focus 0 is the field
 131	test/Spec.hs	-	focus 1 is the option
@@ -151,59 +151,59 @@ id	source	rust	assertion
 150	test/Spec.hs	-	focused choice's hint line is shown
 151	test/Spec.hs	-	section header is shown above the choice
 152	test/Spec.hs	-	cycling re-renders the new value
-153	test/Spec.hs	-	Find dialog still renders its title
-154	test/Spec.hs	-	Go-to-line confirm still works (dialog closed, cursor moved)
-155	test/Spec.hs	-	undo shrinks
-156	test/Spec.hs	-	modified after typing
-157	test/Spec.hs	-	not modified after undo to opened state
-158	test/Spec.hs	-	modified again after redo
-159	test/Spec.hs	-	modified after typing q
-160	test/Spec.hs	-	not modified after deleting back to original
-161	test/Spec.hs	-	vertical move
-162	test/Spec.hs	-	revert hidden on a clean just-loaded file
-163	test/Spec.hs	-	revert hidden on an untitled buffer
-164	test/Spec.hs	-	revert shown after an edit
-165	test/Spec.hs	-	noteDiskMtime flags a newer file
-166	test/Spec.hs	-	revert shown when the file changed on disk
-167	test/Spec.hs	-	noteDiskMtime: same mtime is unchanged
-168	test/Spec.hs	-	noteDiskMtime: missing file is treated as unchanged
-169	test/Spec.hs	-	onSaved clears disk-changed
-170	test/Spec.hs	-	onSaved updates disk mtime
+153	test/Spec.hs	editor	Find dialog still renders its title
+154	test/Spec.hs	editor	Go-to-line confirm still works (dialog closed, cursor moved)
+155	test/Spec.hs	editor	undo shrinks
+156	test/Spec.hs	editor	modified after typing
+157	test/Spec.hs	editor	not modified after undo to opened state
+158	test/Spec.hs	editor	modified again after redo
+159	test/Spec.hs	editor	modified after typing q
+160	test/Spec.hs	editor	not modified after deleting back to original
+161	test/Spec.hs	editor	vertical move
+162	test/Spec.hs	editor	revert hidden on a clean just-loaded file
+163	test/Spec.hs	editor	revert hidden on an untitled buffer
+164	test/Spec.hs	editor	revert shown after an edit
+165	test/Spec.hs	editor	noteDiskMtime flags a newer file
+166	test/Spec.hs	editor	revert shown when the file changed on disk
+167	test/Spec.hs	editor	noteDiskMtime: same mtime is unchanged
+168	test/Spec.hs	editor	noteDiskMtime: missing file is treated as unchanged
+169	test/Spec.hs	editor	onSaved clears disk-changed
+170	test/Spec.hs	editor	onSaved updates disk mtime
 171	test/Spec.hs	-	opening the menu requests a disk stat
 172	test/Spec.hs	-	no stat request for an untitled buffer
-173	test/Spec.hs	-	two files open
-174	test/Spec.hs	-	re-opening does not add a copy
-175	test/Spec.hs	-	re-opening switches to the file
-176	test/Spec.hs	-	re-opening keeps the existing buffer (ignores the reload)
-177	test/Spec.hs	-	re-opening the active file is a no-op
-178	test/Spec.hs	-	csv rows
-179	test/Spec.hs	-	csv cols
-180	test/Spec.hs	-	csv cell(1,1)
-181	test/Spec.hs	-	csv roundtrip
-182	test/Spec.hs	-	csv quoted comma
-183	test/Spec.hs	-	csv quoted newline
-184	test/Spec.hs	-	csv requote
-185	test/Spec.hs	-	csv edit cell
-186	test/Spec.hs	-	csv insert row
-187	test/Spec.hs	-	csv delete col
-188	test/Spec.hs	-	csv undo/redo
+173	test/Spec.hs	editor	two files open
+174	test/Spec.hs	editor	re-opening does not add a copy
+175	test/Spec.hs	editor	re-opening switches to the file
+176	test/Spec.hs	editor	re-opening keeps the existing buffer (ignores the reload)
+177	test/Spec.hs	editor	re-opening the active file is a no-op
+178	test/Spec.hs	csv	csv rows
+179	test/Spec.hs	csv	csv cols
+180	test/Spec.hs	csv	csv cell(1,1)
+181	test/Spec.hs	csv	csv roundtrip
+182	test/Spec.hs	csv	csv quoted comma
+183	test/Spec.hs	csv	csv quoted newline
+184	test/Spec.hs	csv	csv requote
+185	test/Spec.hs	csv	csv edit cell
+186	test/Spec.hs	csv	csv insert row
+187	test/Spec.hs	csv	csv delete col
+188	test/Spec.hs	csv	csv undo/redo
 189	test/Spec.hs	-	csv table-to-text clears a same-version highlight cache
-190	test/Spec.hs	-	csv cell line count
-191	test/Spec.hs	-	csv row height
-192	test/Spec.hs	-	csv row height capped
-193	test/Spec.hs	-	csv cursorLineCol
-194	test/Spec.hs	-	csv not modified initially
-195	test/Spec.hs	-	csv modified after edit
-196	test/Spec.hs	-	csv not modified after undo to saved
-197	test/Spec.hs	-	csv modified again after redo
-198	test/Spec.hs	-	csv hasSelection
-199	test/Spec.hs	-	csv selRect
-200	test/Spec.hs	-	csv copyText box
-201	test/Spec.hs	-	csv fill A1
-202	test/Spec.hs	-	csv fill B2
-203	test/Spec.hs	-	csv spread B2
-204	test/Spec.hs	-	csv mismatch unchanged
-205	test/Spec.hs	-	csv clearSelCells
+190	test/Spec.hs	csv	csv cell line count
+191	test/Spec.hs	csv	csv row height
+192	test/Spec.hs	csv	csv row height capped
+193	test/Spec.hs	csv	csv cursorLineCol
+194	test/Spec.hs	csv	csv not modified initially
+195	test/Spec.hs	csv	csv modified after edit
+196	test/Spec.hs	csv	csv not modified after undo to saved
+197	test/Spec.hs	csv	csv modified again after redo
+198	test/Spec.hs	csv	csv hasSelection
+199	test/Spec.hs	csv	csv selRect
+200	test/Spec.hs	csv	csv copyText box
+201	test/Spec.hs	csv	csv fill A1
+202	test/Spec.hs	csv	csv fill B2
+203	test/Spec.hs	csv	csv spread B2
+204	test/Spec.hs	csv	csv mismatch unchanged
+205	test/Spec.hs	csv	csv clearSelCells
 206	test/Spec.hs	-	explorer opens focused
 207	test/Spec.hs	-	explorer has a tree
 208	test/Spec.hs	-	sidebar width == content left

@@ -7,6 +7,7 @@ use std::{
 
 mod buffer;
 mod csv;
+mod editor;
 mod files;
 mod icons;
 mod images;
@@ -218,6 +219,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    editor::run(&mut t);
     jpeg::run(&mut t);
     images::run(&mut t);
     crate::formats::inflate::original::run(&mut t);

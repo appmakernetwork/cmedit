@@ -260,6 +260,7 @@ pub(super) fn run(t: &mut Checks) {
     sizes(t);
     tall_rows(t);
     wide_rows(t);
+    basics(t);
 }
 
 use crate::{
@@ -837,4 +838,70 @@ fn wide_rows(t: &mut Checks) {
     t.eq(2975, width_of("ℹ️"), 2);
     let s = draw(&editor("hdr,x\n\u{200b}Power,1\ncdxxx,2\n"));
     t.ok(2976, sep(&s, 3).is_some() && sep(&s, 3) == sep(&s, 4));
+}
+
+fn basics(t: &mut Checks) {
+    let source = "a,b,c\n1,2,3\n";
+    let mut d = doc(source);
+    let value = |d: &Document, r, c| tab(d).value(&d.buffer, Cell::new(r, c));
+    t.eq(178, tab(&d).rows(), 2);
+    t.eq(179, tab(&d).cols(), 3);
+    t.eq(180, value(&d, 1, 1), "2");
+    t.eq(181, saved(source), "a,b,c\n1,2,3");
+    let quoted = "\"x,y\",\"line\nbreak\",z\n";
+    let q = doc(quoted);
+    t.eq(182, value(&q, 0, 0), "x,y");
+    t.eq(183, value(&q, 0, 1), "line\nbreak");
+    t.eq(184, saved(quoted), "\"x,y\",\"line\nbreak\",z");
+    let mut e = editor(source);
+    for k in [Key::Char('Q'), Key::Char('Z'), Key::Enter] {
+        e.update(k);
+    }
+    t.eq(185, value(e.doc(), 0, 0), "QZ");
+    structure(&mut d, 0, 0, Row(true));
+    t.eq(186, tab(&d).rows(), 3);
+    let mut d = doc(source);
+    structure(&mut d, 0, 1, DeleteCol);
+    t.eq(187, value(&d, 0, 1), "c");
+    e.update(Key::Ctrl('z'));
+    e.update(Key::Ctrl('y'));
+    t.eq(188, value(e.doc(), 0, 0), "QZ");
+    let d = doc("a,\"x\ny\nz\"\n");
+    t.eq(190, tab(&d).line_count(0), 3);
+    t.eq(191, tab(&d).height(0), 3);
+    t.eq(192, tab(&doc("\"1\n2\n3\n4\n5\"\n")).height(0), 3);
+    let mut f = crate::dialog::Field::new("", "ab\ncde");
+    f.cursor = 5;
+    t.eq(193, f.line_col(), (1, 2));
+    let mut e = editor("a,b\n1,2\n");
+    t.ok(194, !e.doc().modified());
+    e.update(Key::Char('Z'));
+    e.doc_mut().commit_table_edit();
+    t.ok(195, e.doc().modified());
+    e.update(Key::Ctrl('z'));
+    t.ok(196, !e.doc().modified());
+    e.update(Key::Ctrl('y'));
+    t.ok(197, e.doc().modified());
+    let mut d = doc(BASE);
+    let tb = table(&mut d);
+    tb.navigate(Nav::Right, true, false, 20);
+    tb.navigate(Nav::Down, true, false, 20);
+    t.ok(198, tb.anchor.is_some());
+    t.eq(199, tb.rect(), (Cell::default(), Cell::new(1, 1)));
+    t.eq(200, tab(&d).copy(&d.buffer).unwrap(), "a,b\nd,e");
+    let mut tb = d.table.take().unwrap();
+    let _ = tb.paste(&mut d.buffer, "1,2,3");
+    t.eq(204, tb.value(&d.buffer, Cell::default()), "a");
+    d.table = Some(tb);
+    paste(&mut d, "X");
+    t.eq(201, value(&d, 0, 0), "X");
+    t.eq(202, value(&d, 1, 1), "X");
+    let mut d = doc(BASE);
+    paste(&mut d, "P,Q\nR,S");
+    t.eq(203, value(&d, 1, 1), "S");
+    let mut d = doc(BASE);
+    table(&mut d).anchor = Some(Cell::default());
+    table(&mut d).current = Cell::new(1, 1);
+    paste(&mut d, "");
+    t.eq(205, value(&d, 1, 1), "");
 }
