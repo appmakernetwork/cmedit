@@ -308,5 +308,154 @@ fn lifecycle(t: &mut Checks) {
 pub(super) fn run(t: &mut Checks) {
     fields(t);
     replacements(t);
-    lifecycle(t)
+    lifecycle(t);
+    regressions(t);
+    quit(t);
+}
+
+fn regressions(t: &mut Checks) {
+    use crate::input::Nav::{Down, Home, Left, Right, Up};
+    use Key::*;
+    let mouse = |x, y, pressed, drag| {
+        Mouse(crate::input::Mouse {
+            x,
+            y,
+            pressed,
+            drag,
+            button: Button::Left,
+            clicks: 1,
+            mods: Mods::default(),
+        })
+    };
+    let mut e = editor("");
+    e.open_error("blob.bin: binary file — cannot be edited".into());
+    t.ok(3178, e.dialog.is_some());
+    e.update(mouse(0, 0, true, false));
+    t.ok(3179, e.dialog.is_none());
+    let mut e = editor("");
+    keys(&mut e, [Char('z'), Ctrl('q')]);
+    t.ok(3180, e.dialog.is_some());
+    e.update(mouse(0, 0, true, false));
+    t.ok(3181, e.dialog.is_some());
+    let mut e = editor("");
+    keys(&mut e, [Ctrl('a'), Char('a'), Char('b'), Char('c')]);
+    t.eq(3185, e.doc().buffer.text(), "abc");
+    let m = Mods::default();
+    let sh = Mods { shift: true, ..m };
+    let mut e = editor("");
+    keys(
+        &mut e,
+        [
+            Char('h'),
+            Char('i'),
+            Nav(Left, sh),
+            Nav(Right, sh),
+            Char('!'),
+            Char('?'),
+        ],
+    );
+    t.eq(3186, e.doc().buffer.text(), "hi!?");
+    let mut e = editor("");
+    keys(
+        &mut e,
+        [
+            Char('a'),
+            Enter,
+            Char('b'),
+            Enter,
+            Char('c'),
+            Nav(Up, m),
+            Nav(Home, m),
+            Nav(Down, sh),
+            Nav(Down, Mods { alt: true, ..m }),
+        ],
+    );
+    t.eq(3187, e.doc().buffer.text(), "a\nc\nb");
+    t.ok(3188, e.doc().cursor.line < e.doc().buffer.lines());
+    let mut e = editor("");
+    for _ in 0..3 {
+        keys(&mut e, [Char('x'), Char('y'), Enter])
+    }
+    let l = e.layout();
+    keys(
+        &mut e,
+        [
+            mouse(l.left, l.top, true, false),
+            mouse(l.left + 1, l.top + 1, true, true),
+            mouse(l.left + 1, 23, false, false),
+        ],
+    );
+    t.ok(3189, !e.selecting_text());
+    let re = crate::regex::Regex::compile("[0-Z]", false).unwrap();
+    t.ok(3192, re.matches("_`^", 10).is_empty());
+    t.eq(3193, re.matches("aZ5", 10), [(0, 1), (1, 1), (2, 1)]);
+    let md = "see [the docs](http://example.com and **more**";
+    let mut runs = vec![];
+    crate::syntax::lex(
+        crate::syntax::Lang::Markdown,
+        Default::default(),
+        md,
+        &mut runs,
+    );
+    t.eq(3194, runs.last().map(|r| r.end), Some(md.len()));
+}
+fn quit(t: &mut Checks) {
+    use crate::dialog::Kind;
+    use Key::*;
+    let many = |n| {
+        let mut e = editor("");
+        for i in 1..=n {
+            load(&mut e, &format!("/proj/f{i}.txt"), "x");
+            e.update(Char('y'));
+        }
+        e.update(Ctrl('q'));
+        e
+    };
+    let kind = |e: &Editor, want| e.dialog.as_ref().is_some_and(|d| d.kind == want);
+    t.ok(3227, kind(&many(8), Kind::Unsaved));
+    let mut e = many(9);
+    t.ok(3228, kind(&e, Kind::QuitAll));
+    t.ok(
+        3229,
+        e.dialog
+            .as_ref()
+            .is_some_and(|d| d.message.contains("9 files")),
+    );
+    e.update(Tab);
+    t.ok(3230, e.update(Enter).contains(&Effect::Quit));
+    t.ok(
+        3231,
+        many(9)
+            .update(Enter)
+            .iter()
+            .any(|f| matches!(f,Effect::Batch(v) if v.len()==9)),
+    );
+    let mut e = many(9);
+    keys(&mut e, [Tab, Tab]);
+    let effs = e.update(Enter);
+    t.ok(
+        3232,
+        e.dialog.is_none() && !effs.contains(&Effect::Quit) && e.docs.len() == 9,
+    );
+    let has = |e: &Editor| e.menu_items(0).iter().any(|i| i.action == Action::SaveAll);
+    let mut e = editor("");
+    t.ok(3235, !has(&e));
+    e.update(Char('z'));
+    t.ok(3233, !has(&e));
+    load(&mut e, "/proj/n2.txt", "x");
+    e.update(Char('y'));
+    t.ok(3234, has(&e));
+    let fx = e.action(Action::SaveAll);
+    t.ok(3236, kind(&e, Kind::SaveAll));
+    t.ok(3237, fx.is_empty());
+    e.update(Tab);
+    let fx = e.update(Enter);
+    t.ok(3239, e.dialog.is_none() && fx.is_empty());
+    e.action(Action::SaveAll);
+    t.ok(
+        3238,
+        e.update(Enter)
+            .iter()
+            .any(|f| matches!(f, Effect::Batch(_))),
+    );
 }

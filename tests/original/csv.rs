@@ -261,6 +261,7 @@ pub(super) fn run(t: &mut Checks) {
     tall_rows(t);
     wide_rows(t);
     basics(t);
+    newline_edit(t);
 }
 
 use crate::{
@@ -904,4 +905,16 @@ fn basics(t: &mut Checks) {
     table(&mut d).current = Cell::new(1, 1);
     paste(&mut d, "");
     t.eq(205, value(&d, 1, 1), "");
+}
+
+fn newline_edit(t: &mut Checks) {
+    let mut e = editor("a,b\nc,d\ne,f");
+    for k in [Key::Enter, Key::Char('x'), Key::ModEnter, Key::Char('y')] {
+        e.update(k);
+    }
+    e.doc_mut().commit_table_edit();
+    t.eq(3182, tab(e.doc()).height(0), 2);
+    structure(e.doc_mut(), 0, 0, Row(true));
+    t.eq(3183, newlines(tab(e.doc())), [(0, 1)]);
+    t.eq(3184, position(e.doc_mut(), 2, 0).line, 3)
 }

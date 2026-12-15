@@ -3176,23 +3176,23 @@ id	source	rust	assertion
 3175	test/Spec.hs	workspace	second save cannot overtake a background write
 3176	test/Spec.hs	workspace	failure during bulk quit leaves dirty files open
 3177	test/Spec.hs	workspace	a clean .csv in the table view is not modified
-3178	test/Spec.hs	-	warning dialog present
-3179	test/Spec.hs	-	single-button dialog dismissed by outside click
-3180	test/Spec.hs	-	multi-button confirm present
-3181	test/Spec.hs	-	multi-button confirm NOT dismissed by outside click
-3182	test/Spec.hs	-	a newline edited into a loaded row grows the row
-3183	test/Spec.hs	-	and survives a recompute of the newline map
-3184	test/Spec.hs	-	so later cells map to the right buffer line
-3185	test/Spec.hs	-	typing after Ctrl+A on an empty buffer keeps every character
-3186	test/Spec.hs	-	typing after a selection collapsed by Shift+arrows keeps every character
-3187	test/Spec.hs	-	Alt+Down moved the line
-3188	test/Spec.hs	-	and left the cursor inside the buffer
-3189	test/Spec.hs	-	a drag-select released on the status bar ends the drag
+3178	test/Spec.hs	editor	warning dialog present
+3179	test/Spec.hs	editor	single-button dialog dismissed by outside click
+3180	test/Spec.hs	editor	multi-button confirm present
+3181	test/Spec.hs	editor	multi-button confirm NOT dismissed by outside click
+3182	test/Spec.hs	csv	a newline edited into a loaded row grows the row
+3183	test/Spec.hs	csv	and survives a recompute of the newline map
+3184	test/Spec.hs	csv	so later cells map to the right buffer line
+3185	test/Spec.hs	editor	typing after Ctrl+A on an empty buffer keeps every character
+3186	test/Spec.hs	editor	typing after a selection collapsed by Shift+arrows keeps every character
+3187	test/Spec.hs	editor	Alt+Down moved the line
+3188	test/Spec.hs	editor	and left the cursor inside the buffer
+3189	test/Spec.hs	editor	a drag-select released on the status bar ends the drag
 3190	test/Spec.hs	-	a zoom drag in the letterbox margin stays on the image
 3191	test/Spec.hs	-	and the result renders
-3192	test/Spec.hs	-	[0-Z] case-insensitively excludes _ ` ^
-3193	test/Spec.hs	-	but takes both cases of a letter
-3194	test/Spec.hs	-	an unclosed Markdown link lexes the whole line
+3192	test/Spec.hs	editor	[0-Z] case-insensitively excludes _ ` ^
+3193	test/Spec.hs	editor	but takes both cases of a letter
+3194	test/Spec.hs	editor	an unclosed Markdown link lexes the whole line
 3195	test/Spec.hs	search	rx literal
 3196	test/Spec.hs	search	rx dot-star
 3197	test/Spec.hs	search	rx digit+
@@ -3225,19 +3225,19 @@ id	source	rust	assertion
 3224	test/Spec.hs	workspace	regex search dispatched with regex flag
 3225	test/Spec.hs	workspace	regex seed finds identifiers
 3226	test/Spec.hs	workspace	bad regex reported
-3227	test/Spec.hs	-	8 unsaved files -> per-file prompt
-3228	test/Spec.hs	-	9 unsaved files -> single bulk prompt
-3229	test/Spec.hs	-	bulk quit dialog reports the count
-3230	test/Spec.hs	-	Discard All quits
-3231	test/Spec.hs	-	Save All emits EffSaveAll
-3232	test/Spec.hs	-	Cancel keeps the editor open
-3233	test/Spec.hs	-	Save All hidden with a single file
-3234	test/Spec.hs	-	Save All shown with >1 file and unsaved changes
-3235	test/Spec.hs	-	Save All hidden when nothing is modified
-3236	test/Spec.hs	-	Save All prompts before writing
-3237	test/Spec.hs	-	Save All prompt emits no effect yet
-3238	test/Spec.hs	-	confirming Save All emits the batch save
-3239	test/Spec.hs	-	cancelling Save All writes nothing
+3227	test/Spec.hs	editor	8 unsaved files -> per-file prompt
+3228	test/Spec.hs	editor	9 unsaved files -> single bulk prompt
+3229	test/Spec.hs	editor	bulk quit dialog reports the count
+3230	test/Spec.hs	editor	Discard All quits
+3231	test/Spec.hs	editor	Save All emits EffSaveAll
+3232	test/Spec.hs	editor	Cancel keeps the editor open
+3233	test/Spec.hs	editor	Save All hidden with a single file
+3234	test/Spec.hs	editor	Save All shown with >1 file and unsaved changes
+3235	test/Spec.hs	editor	Save All hidden when nothing is modified
+3236	test/Spec.hs	editor	Save All prompts before writing
+3237	test/Spec.hs	editor	Save All prompt emits no effect yet
+3238	test/Spec.hs	editor	confirming Save All emits the batch save
+3239	test/Spec.hs	editor	cancelling Save All writes nothing
 3240	test/Spec.hs	workspace	F4 opens Find in Files
 3241	test/Spec.hs	workspace	F6 opens Replace in Files
 3242	test/Spec.hs	-	image view hides in-file Find/Replace/GoTo

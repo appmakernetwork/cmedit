@@ -233,6 +233,10 @@ impl Editor {
             clipboard: String::new(),
         }
     }
+    #[cfg(test)]
+    pub(crate) fn selecting_text(&self) -> bool {
+        matches!(self.drag, mouse::Drag::Text(_))
+    }
     pub fn doc(&self) -> &Document {
         &self.docs[self.active]
     }
