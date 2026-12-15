@@ -94,6 +94,13 @@ id	reason	observed
 3316	Rust ignores the second unsolicited refinement while 1/2 already covers this view.	expected 2, saw 1
 3513	Go To records a two-line move as a navigation stop.	expected 1, saw 2
 3534	Typing replaces the selected filename. Haskell starts with the caret at the end.	expected true, saw false
+3625	Horizontal wheel scrolling keeps the caret at its original document position.	expected true, saw false
+3663	The scrollbar extends its logical total to include the viewport and current offset.	expected Some(30), saw Some(86)
+3665	Rust centres the thumb at a track click; Haskell anchors its leading edge.	expected 149, saw 112
+3667	Dragging preserves the centred grab offset from the initial track click.	expected 221, saw 187
+3670	Release retains the drag offset, which differs from Haskell’s leading-edge target.	expected 221, saw 187
+3673	Pressing within the CSV thumb captures it without jumping.	expected (0, 6), saw (0, 0)
+3674	The CSV offset remains zero until the captured thumb moves.	expected true, saw false
 5491	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
 5493	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)
 5496	Opaque PNG uses RGBA (6) instead of RGB (2); all decoded pixels match.	expected (Some(2), true), saw (Some(6), true)

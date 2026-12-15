@@ -3620,109 +3620,109 @@ id	source	rust	assertion
 3619	test/Spec.hs	cards	Save closes, keeps the setting, drops the stash
 3620	test/Spec.hs	cards	rows show session-effective values (word wrap)
 3621	test/Spec.hs	cards	Save persists session-effective values
-3622	test/Spec.hs	-	wheel-left decodes
-3623	test/Spec.hs	-	wheel-right decodes
-3624	test/Spec.hs	-	shift+wheel pans right
-3625	test/Spec.hs	-	pan pulls the cursor into view
-3626	test/Spec.hs	-	shift+wheel pans back
-3627	test/Spec.hs	-	plain wheel scrolls lines
-3628	test/Spec.hs	-	wheel-right pans
-3629	test/Spec.hs	-	wrap mode ignores pan
-3630	test/Spec.hs	-	csv shift+wheel moves column
-3631	test/Spec.hs	-	csv wheel-left moves back
-3632	test/Spec.hs	-	no bar when content fits
-3633	test/Spec.hs	-	bar in the reserved column
-3634	test/Spec.hs	-	bar spans the text area
-3635	test/Spec.hs	-	bar totals the buffer
-3636	test/Spec.hs	-	thumb at top, sane size
-3637	test/Spec.hs	-	click jumps deep
-3638	test/Spec.hs	-	click starts a drag
-3639	test/Spec.hs	-	drag to the top returns
-3640	test/Spec.hs	-	release ends the drag
-3641	test/Spec.hs	-	track+thumb drawn
-3642	test/Spec.hs	-	csv overflow shows a bar
-3643	test/Spec.hs	-	csv click jumps rows
-3644	test/Spec.hs	-	csv hScrollTo matches an independent reference across every offset
-3645	test/Spec.hs	-	csv hScrollTo X=0 is the origin
+3622	test/Spec.hs	scroll	wheel-left decodes
+3623	test/Spec.hs	scroll	wheel-right decodes
+3624	test/Spec.hs	scroll	shift+wheel pans right
+3625	test/Spec.hs	scroll	pan pulls the cursor into view
+3626	test/Spec.hs	scroll	shift+wheel pans back
+3627	test/Spec.hs	scroll	plain wheel scrolls lines
+3628	test/Spec.hs	scroll	wheel-right pans
+3629	test/Spec.hs	scroll	wrap mode ignores pan
+3630	test/Spec.hs	scroll	csv shift+wheel moves column
+3631	test/Spec.hs	scroll	csv wheel-left moves back
+3632	test/Spec.hs	scroll	no bar when content fits
+3633	test/Spec.hs	scroll	bar in the reserved column
+3634	test/Spec.hs	scroll	bar spans the text area
+3635	test/Spec.hs	scroll	bar totals the buffer
+3636	test/Spec.hs	scroll	thumb at top, sane size
+3637	test/Spec.hs	scroll	click jumps deep
+3638	test/Spec.hs	scroll	click starts a drag
+3639	test/Spec.hs	scroll	drag to the top returns
+3640	test/Spec.hs	scroll	release ends the drag
+3641	test/Spec.hs	scroll	track+thumb drawn
+3642	test/Spec.hs	scroll	csv overflow shows a bar
+3643	test/Spec.hs	scroll	csv click jumps rows
+3644	test/Spec.hs	scroll	csv hScrollTo matches an independent reference across every offset
+3645	test/Spec.hs	scroll	csv hScrollTo X=0 is the origin
 3646	test/Spec.hs	-	csv hScrollTo negative clamps to 0
-3647	test/Spec.hs	-	csv hScrollTo keeps the invariant 0 <= xoff <= effWidth(csvLeft)
-3648	test/Spec.hs	-	csv hScrollTo inverse relation: prefix-sum(widths+1)+xoff == X up to the last valid offset
-3649	test/Spec.hs	-	ensureVisible keeps a scrollbar sub-column offset when the cell is fully visible
-3650	test/Spec.hs	-	ensureVisible snaps to (scrollLeft, 0) when the cell is not fully visible
-3651	test/Spec.hs	-	no overflow, no scroll -> Nothing
-3652	test/Spec.hs	-	hbar row is loHBarRow
-3653	test/Spec.hs	-	hbar x0 is loTextLeft
-3654	test/Spec.hs	-	hbar spans to the vertical bar
-3655	test/Spec.hs	-	hbar total reflects colToDisplay, not char count
-3656	test/Spec.hs	-	hbar offset is edLeft
-3657	test/Spec.hs	-	edLeft > 0 with short lines still shows a bar
-3658	test/Spec.hs	-	hbar offset with edLeft > 0
-3659	test/Spec.hs	-	hbar track extends one column when the vertical bar is off
-3660	test/Spec.hs	-	csv hbar row is loHBarRow
-3661	test/Spec.hs	-	csv hbar x0 is loContentLeft+gutter
-3662	test/Spec.hs	-	csv hbar trackWidth stops short of the vertical bar
-3663	test/Spec.hs	-	csv hbar total is the sum of effWidth+1, including the override
-3664	test/Spec.hs	-	csv hbar offset carries the hScrollTo target through
-3665	test/Spec.hs	-	hbar press jumps edLeft to the track target
-3666	test/Spec.hs	-	hbar press starts a drag
-3667	test/Spec.hs	-	hbar drag moves edLeft again
-3668	test/Spec.hs	-	hbar drag actually changed the offset
-3669	test/Spec.hs	-	hbar release ends the drag
-3670	test/Spec.hs	-	hbar release doesn't move the scroll further
-3671	test/Spec.hs	-	hbar track+thumb drawn
-3672	test/Spec.hs	-	csv hbar press starts a drag
-3673	test/Spec.hs	-	csv hbar press matches Csv.hScrollTo applied directly
-3674	test/Spec.hs	-	csv hbar press produces a nonzero csvXOff
-3675	test/Spec.hs	-	csvColStartX for the scrolled-to column reflects the new xoff
-3676	test/Spec.hs	-	csv hbar drag matches Csv.hScrollTo applied directly
-3677	test/Spec.hs	-	csv hbar release ends the drag
-3678	test/Spec.hs	-	hbar on by default for a plain text view
-3679	test/Spec.hs	-	cfgScrollBarH off drops the reserved row
-3680	test/Spec.hs	-	the row returns to the text area
-3681	test/Spec.hs	-	word wrap also drops the horizontal bar
-3682	test/Spec.hs	-	CSV view keeps the horizontal bar even under word wrap
-3683	test/Spec.hs	-	cfgScrollBarV off -> loVBarW 0
-3684	test/Spec.hs	-	cfgScrollBarV off -> scrollBarInfo Nothing
-3685	test/Spec.hs	-	cfgScrollBarV off widens the text area by one column
-3686	test/Spec.hs	-	applySettingRow 7 toggles cfgScrollBarV live
-3687	test/Spec.hs	-	applySettingRow 7 back on restores it
-3688	test/Spec.hs	-	applySettingRow 8 toggles cfgScrollBarH live
-3689	test/Spec.hs	-	computeLayout reflects a row-7 toggle immediately
-3690	test/Spec.hs	-	computeLayout reflects a row-8 toggle immediately
-3691	test/Spec.hs	-	toggling settings rows 7/8 applies live
-3692	test/Spec.hs	-	Esc restores the original scrollbar config
-3693	test/Spec.hs	-	scrollbar-vertical = off parses
-3694	test/Spec.hs	-	scrollbar-horizontal = off parses
-3695	test/Spec.hs	-	scrollbar config keys parse without warnings
-3696	test/Spec.hs	-	scrollbar config round-trips through write+parse
-3697	test/Spec.hs	-	header row is frozen by default
-3698	test/Spec.hs	-	numeric ascending, header pinned
-3699	test/Spec.hs	-	sort marks modified
-3700	test/Spec.hs	-	second sort flips to descending
-3701	test/Spec.hs	-	cursor follows its row
-3702	test/Spec.hs	-	sort is undoable
-3703	test/Spec.hs	-	text sort, empties last
-3704	test/Spec.hs	-	plain text explains sort
-3705	test/Spec.hs	-	thousands-grouped numeric sorts numerically
-3706	test/Spec.hs	-	money column sorts by value, blanks last
-3707	test/Spec.hs	-	percent column sorts by value
-3708	test/Spec.hs	-	ISO date column sorts chronologically
-3709	test/Spec.hs	-	DD/MM/YYYY column sorts chronologically
-3710	test/Spec.hs	-	MM/DD/YYYY column sorts chronologically
-3711	test/Spec.hs	-	time column sorts by clock, 12h supported
-3712	test/Spec.hs	-	ISO timestamp column sorts chronologically
-3713	test/Spec.hs	-	mixed-format column falls back to alpha
-3714	test/Spec.hs	-	second sort on typed date column flips to descending
-3715	test/Spec.hs	-	'>' switches to command mode
-3716	test/Spec.hs	-	bare '>' lists all commands
-3717	test/Spec.hs	-	commands look like Menu: Item
-3718	test/Spec.hs	-	query filters to the command
-3719	test/Spec.hs	-	Enter runs the command
-3720	test/Spec.hs	-	palette closes after running
-3721	test/Spec.hs	-	command palette does not walk
-3722	test/Spec.hs	-	switching to file mode starts the walk
-3723	test/Spec.hs	-	Ctrl+Shift+P preseeds '>'
-3724	test/Spec.hs	-	deleting '>' returns to files
+3647	test/Spec.hs	scroll	csv hScrollTo keeps the invariant 0 <= xoff <= effWidth(csvLeft)
+3648	test/Spec.hs	scroll	csv hScrollTo inverse relation: prefix-sum(widths+1)+xoff == X up to the last valid offset
+3649	test/Spec.hs	scroll	ensureVisible keeps a scrollbar sub-column offset when the cell is fully visible
+3650	test/Spec.hs	scroll	ensureVisible snaps to (scrollLeft, 0) when the cell is not fully visible
+3651	test/Spec.hs	scroll	no overflow, no scroll -> Nothing
+3652	test/Spec.hs	scroll	hbar row is loHBarRow
+3653	test/Spec.hs	scroll	hbar x0 is loTextLeft
+3654	test/Spec.hs	scroll	hbar spans to the vertical bar
+3655	test/Spec.hs	scroll	hbar total reflects colToDisplay, not char count
+3656	test/Spec.hs	scroll	hbar offset is edLeft
+3657	test/Spec.hs	scroll	edLeft > 0 with short lines still shows a bar
+3658	test/Spec.hs	scroll	hbar offset with edLeft > 0
+3659	test/Spec.hs	scroll	hbar track extends one column when the vertical bar is off
+3660	test/Spec.hs	scroll	csv hbar row is loHBarRow
+3661	test/Spec.hs	scroll	csv hbar x0 is loContentLeft+gutter
+3662	test/Spec.hs	scroll	csv hbar trackWidth stops short of the vertical bar
+3663	test/Spec.hs	scroll	csv hbar total is the sum of effWidth+1, including the override
+3664	test/Spec.hs	scroll	csv hbar offset carries the hScrollTo target through
+3665	test/Spec.hs	scroll	hbar press jumps edLeft to the track target
+3666	test/Spec.hs	scroll	hbar press starts a drag
+3667	test/Spec.hs	scroll	hbar drag moves edLeft again
+3668	test/Spec.hs	scroll	hbar drag actually changed the offset
+3669	test/Spec.hs	scroll	hbar release ends the drag
+3670	test/Spec.hs	scroll	hbar release doesn't move the scroll further
+3671	test/Spec.hs	scroll	hbar track+thumb drawn
+3672	test/Spec.hs	scroll	csv hbar press starts a drag
+3673	test/Spec.hs	scroll	csv hbar press matches Csv.hScrollTo applied directly
+3674	test/Spec.hs	scroll	csv hbar press produces a nonzero csvXOff
+3675	test/Spec.hs	scroll	csvColStartX for the scrolled-to column reflects the new xoff
+3676	test/Spec.hs	scroll	csv hbar drag matches Csv.hScrollTo applied directly
+3677	test/Spec.hs	scroll	csv hbar release ends the drag
+3678	test/Spec.hs	scroll	hbar on by default for a plain text view
+3679	test/Spec.hs	scroll	cfgScrollBarH off drops the reserved row
+3680	test/Spec.hs	scroll	the row returns to the text area
+3681	test/Spec.hs	scroll	word wrap also drops the horizontal bar
+3682	test/Spec.hs	scroll	CSV view keeps the horizontal bar even under word wrap
+3683	test/Spec.hs	scroll	cfgScrollBarV off -> loVBarW 0
+3684	test/Spec.hs	scroll	cfgScrollBarV off -> scrollBarInfo Nothing
+3685	test/Spec.hs	scroll	cfgScrollBarV off widens the text area by one column
+3686	test/Spec.hs	scroll	applySettingRow 7 toggles cfgScrollBarV live
+3687	test/Spec.hs	scroll	applySettingRow 7 back on restores it
+3688	test/Spec.hs	scroll	applySettingRow 8 toggles cfgScrollBarH live
+3689	test/Spec.hs	scroll	computeLayout reflects a row-7 toggle immediately
+3690	test/Spec.hs	scroll	computeLayout reflects a row-8 toggle immediately
+3691	test/Spec.hs	scroll	toggling settings rows 7/8 applies live
+3692	test/Spec.hs	scroll	Esc restores the original scrollbar config
+3693	test/Spec.hs	scroll	scrollbar-vertical = off parses
+3694	test/Spec.hs	scroll	scrollbar-horizontal = off parses
+3695	test/Spec.hs	scroll	scrollbar config keys parse without warnings
+3696	test/Spec.hs	scroll	scrollbar config round-trips through write+parse
+3697	test/Spec.hs	scroll	header row is frozen by default
+3698	test/Spec.hs	scroll	numeric ascending, header pinned
+3699	test/Spec.hs	scroll	sort marks modified
+3700	test/Spec.hs	scroll	second sort flips to descending
+3701	test/Spec.hs	scroll	cursor follows its row
+3702	test/Spec.hs	scroll	sort is undoable
+3703	test/Spec.hs	scroll	text sort, empties last
+3704	test/Spec.hs	scroll	plain text explains sort
+3705	test/Spec.hs	scroll	thousands-grouped numeric sorts numerically
+3706	test/Spec.hs	scroll	money column sorts by value, blanks last
+3707	test/Spec.hs	scroll	percent column sorts by value
+3708	test/Spec.hs	scroll	ISO date column sorts chronologically
+3709	test/Spec.hs	scroll	DD/MM/YYYY column sorts chronologically
+3710	test/Spec.hs	scroll	MM/DD/YYYY column sorts chronologically
+3711	test/Spec.hs	scroll	time column sorts by clock, 12h supported
+3712	test/Spec.hs	scroll	ISO timestamp column sorts chronologically
+3713	test/Spec.hs	scroll	mixed-format column falls back to alpha
+3714	test/Spec.hs	scroll	second sort on typed date column flips to descending
+3715	test/Spec.hs	picker	'>' switches to command mode
+3716	test/Spec.hs	picker	bare '>' lists all commands
+3717	test/Spec.hs	picker	commands look like Menu: Item
+3718	test/Spec.hs	picker	query filters to the command
+3719	test/Spec.hs	picker	Enter runs the command
+3720	test/Spec.hs	picker	palette closes after running
+3721	test/Spec.hs	picker	command palette does not walk
+3722	test/Spec.hs	picker	switching to file mode starts the walk
+3723	test/Spec.hs	picker	Ctrl+Shift+P preseeds '>'
+3724	test/Spec.hs	picker	deleting '>' returns to files
 3725	test/Spec.hs	-	ruff count
 3726	test/Spec.hs	-	ruff line 0-based
 3727	test/Spec.hs	-	ruff col 0-based

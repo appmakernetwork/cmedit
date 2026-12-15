@@ -238,9 +238,9 @@ impl Editor {
             Button::WheelUp | Button::WheelLeft | Button::WheelDown | Button::WheelRight => {
                 if !v.wrap && !d.laid_out() {
                     let delta = if matches!(m.button, Button::WheelUp | Button::WheelLeft) {
-                        -4
+                        -6
                     } else {
-                        4
+                        6
                     };
                     let left = d.left.saturating_add_signed(delta);
                     let max = self.widest_visible().saturating_sub(v.width);

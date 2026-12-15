@@ -137,4 +137,49 @@ pub(crate) fn run(t: &mut Checks) {
             _ => t.ok(3507, e.picker.is_none()),
         }
     }
+    commands(t);
+}
+
+fn commands(t: &mut Checks) {
+    let start = || {
+        let mut e = editor("hello");
+        e.doc_mut().path = Some("/w/a.txt".into());
+        e
+    };
+    let cmd = || {
+        let mut e = start();
+        e.update(Key::Ctrl('p'));
+        e.update(Key::Char('>'));
+        e
+    };
+    let mut e = cmd();
+    let p = e.picker.as_ref().unwrap();
+    t.ok(3715, p.command_mode());
+    t.ok(3716, p.total > 30);
+    t.ok(3717, label(p).is_some_and(|s| s.starts_with("File: ")));
+    for c in "word wrap".chars() {
+        e.update(Key::Char(c));
+    }
+    t.ok(
+        3718,
+        e.picker
+            .as_ref()
+            .and_then(label)
+            .is_some_and(|s| s.contains("Word Wrap")),
+    );
+    e.update(Key::Enter);
+    t.ok(3719, e.config.wrap);
+    t.ok(3720, e.picker.is_none());
+    let mut e = start();
+    t.ok(3721, e.update(Key::CtrlShift('p')).is_empty());
+    t.ok(3723, e.picker.as_ref().is_some_and(Picker::command_mode));
+    t.ok(
+        3722,
+        e.update(Key::Backspace)
+            .iter()
+            .any(|f| matches!(f, Effect::Walk(_))),
+    );
+    let mut e = cmd();
+    e.update(Key::Backspace);
+    t.ok(3724, e.picker.as_ref().is_none_or(|p| !p.command_mode()));
 }

@@ -857,6 +857,7 @@ impl Editor {
                 doc.delete_lines();
                 desired = true;
             }
+            Key::Alt('s' | 'S') => self.status = "Sort by column is available in table view".into(),
             Key::Alt('j' | 'J') | Key::Ctrl('j') => {
                 doc.join_lines();
                 desired = revision != doc.revision;
@@ -1105,3 +1106,7 @@ impl Editor {
 #[cfg(test)]
 #[path = "../tests/original/picture_ui.rs"]
 pub(crate) mod original_picture_ui;
+
+#[cfg(test)]
+#[path = "../tests/original/scroll.rs"]
+pub(crate) mod original_scroll;
