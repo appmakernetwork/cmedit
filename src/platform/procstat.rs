@@ -13,10 +13,10 @@ pub(crate) struct Snapshot {
 pub(crate) fn tree(_: u32, _: &dyn Fn() -> bool) -> Snapshot {
     Snapshot::default()
 }
-#[cfg(all(test, target_os = "linux"))]
-pub(crate) use linux::stat;
 #[cfg(target_os = "linux")]
 pub(crate) use linux::tree;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use linux::{io_fields, stat, status_fields, ticks};
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
@@ -107,10 +107,24 @@ mod linux {
         result.sort_unstable();
         result
     }
-    pub(crate) fn tree(shell: u32, stop: &dyn Fn() -> bool) -> Snapshot {
+    pub(crate) fn ticks() -> u64 {
         // SAFETY: sysconf takes a fixed constant and has no pointer arguments.
         let hz = unsafe { cm_proc_clock_ticks() };
-        let hz = if hz > 0 { hz as u64 } else { 100 };
+        if hz > 0 { hz as u64 } else { 100 }
+    }
+    pub(crate) fn status_fields(proc: &mut Process, s: &str) {
+        proc.rss = field(s, "VmRSS:").unwrap_or(0).saturating_mul(1024);
+        proc.hwm = field(s, "VmHWM:").unwrap_or(0).saturating_mul(1024);
+        if let Some(n) = field(s, "Threads:").and_then(|n| u32::try_from(n).ok()) {
+            proc.threads = n.max(1);
+        }
+    }
+    pub(crate) fn io_fields(proc: &mut Process, s: &str) {
+        proc.read = field(s, "read_bytes:");
+        proc.written = field(s, "write_bytes:");
+    }
+    pub(crate) fn tree(shell: u32, stop: &dyn Fn() -> bool) -> Snapshot {
+        let hz = ticks();
         let mut buf = Vec::with_capacity(8192);
         let uptime = read("/proc/uptime", &mut buf, 128)
             .and_then(|s| s.split_ascii_whitespace().next()?.parse::<f64>().ok())
@@ -146,13 +160,11 @@ mod linux {
             }
             proc.depth = depth;
             if let Some(s) = read(&format!("/proc/{pid}/status"), &mut buf, 8192) {
-                proc.rss = field(&s, "VmRSS:").unwrap_or(0).saturating_mul(1024);
-                proc.hwm = field(&s, "VmHWM:").unwrap_or(0).saturating_mul(1024);
+                status_fields(&mut proc, &s);
             }
             if pid != shell {
                 if let Some(s) = read(&format!("/proc/{pid}/io"), &mut buf, 1024) {
-                    proc.read = field(&s, "read_bytes:");
-                    proc.written = field(&s, "write_bytes:");
+                    io_fields(&mut proc, &s);
                 }
                 if pid == proc.group
                     && let Some(s) = read(&format!("/proc/{pid}/cmdline"), &mut buf, 4096)

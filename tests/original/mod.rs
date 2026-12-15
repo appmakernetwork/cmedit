@@ -240,6 +240,8 @@ fn reference_assertions() {
     };
     search::run(&mut t);
     #[cfg(target_os = "linux")]
+    crate::platform::pty::original_pty::run(&mut t);
+    #[cfg(target_os = "linux")]
     crate::platform::control::original_shell::run(&mut t);
     control::run(&mut t);
     crate::terminal::original_stats::run(&mut t);

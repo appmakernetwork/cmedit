@@ -198,3 +198,7 @@ pub fn wait<'a>(
         _ => Ok(Input::Timeout),
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../tests/original/pty.rs"]
+pub(crate) mod original_pty;

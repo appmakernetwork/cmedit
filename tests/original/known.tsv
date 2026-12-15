@@ -285,6 +285,7 @@ id	reason	observed
 6555	The child emulator discards OSC 52 at the parser. The clipboard and screen stay untouched.	expected (1, 0, "keep-me", false), saw (0, 0, "keep-me", false)
 6593	Completion is clipped to the document area. The last row of the shorter popup remains clickable.	expected true, saw false
 6609	Rust lists individual tabs without a next-tab accelerator and hides command actions until authenticated integration.	expected [[Some("Ctrl+PgDn"), Some("")], [Some("Ctrl+Shift+↑"), Some("")]], saw [[Some(""), Some("")], [None, None]]
+6828	The bounded /proc walker reads argv for process group leaders only. A sleep child in the shell’s group has RSS and a name but no command line.	expected true, saw false
 7233	Vt::line reads the active alternate grid instead of the retained primary grid.	expected Some("prompt$"), saw Some("line")
 7254	SGR 58 is consumed without retaining the child terminal's underline colour.	expected ["\u{1b}[0;4:3;58:2::9:8:7m", "\u{1b}[0;58:5:4m", "\u{1b}[0;4m", "\u{1b}[0m", "\u{1b}[0;4m", "\u{1b}[0;4m"], saw ["\u{1b}[0;4:3m", "\u{1b}[0m", "\u{1b}[0;4m", "\u{1b}[0m", "\u{1b}[0;4m", "\u{1b}[0;4m"]
 7257	The emulator retains hidden glyphs in cell and line text with SGR 8.	expected true, saw false

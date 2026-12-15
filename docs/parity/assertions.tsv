@@ -6794,31 +6794,31 @@ id	source	rust	assertion
 6793	test/TermActivitySpec.hs	-	sampler: still outstanding until landed
 6794	test/TermActivitySpec.hs	-	sampler: landed counts down to none
 6795	test/TermActivitySpec.hs	-	sampler: once landed a new request starts a new worker
-6796	test/PtySpec.hs	-	procstat: parseStat handles comm with spaces and ')'
-6797	test/PtySpec.hs	-	procstat: parseStat rejects malformed input
-6798	test/PtySpec.hs	-	procstat: parseStatus fills VmRSS, VmHWM (kB->bytes), Threads
-6799	test/PtySpec.hs	-	procstat: parseIo fills read_bytes and write_bytes
-6800	test/PtySpec.hs	-	pty: ptySupported is True on POSIX
-6801	test/PtySpec.hs	-	pty: procClockTicks > 0
-6802	test/PtySpec.hs	-	pty: spawn of missing executable returns Left
-6803	test/PtySpec.hs	-	pty: hello output received until EOF
-6804	test/PtySpec.hs	-	pty: exit code 3 reaped
-6805	test/PtySpec.hs	-	pty: ptyReap is idempotent (cached)
-6806	test/PtySpec.hs	-	pty: ptyClose is idempotent
-6807	test/PtySpec.hs	-	pty: initial stty size is 30 100
-6808	test/PtySpec.hs	-	pty: resized stty size is 42 132
-6809	test/PtySpec.hs	-	pty: resized pixel size is 1320 x 840
-6810	test/PtySpec.hs	-	pty: tty reports /dev/pts/*
-6811	test/PtySpec.hs	-	pty: ptyForeground changes while sleep runs in sh -i
-6812	test/PtySpec.hs	-	pty: foreground returns to shell after PSInt (sleep 1)
-6813	test/PtySpec.hs	-	pty: sleep 30 enters foreground
-6814	test/PtySpec.hs	-	pty: ptySignal PSInt kills foreground sleep 30
-6815	test/PtySpec.hs	-	pty: sleep 100 child was visible before ptyClose
-6816	test/PtySpec.hs	-	pty: ptyClose leaves no shell or sleep 100 process in /proc
-6817	test/PtySpec.hs	-	pty: ptyClose wakes blocked ptyRead with EOF
-6818	test/PtySpec.hs	-	pty: PSKill yields 128 + SIGKILL (137)
-6819	test/PtySpec.hs	-	pty: 128 KiB ptyWrite arrives intact
-6820	test/PtySpec.hs	-	pty: 4 MB cat arrives complete with slow reader
+6796	test/PtySpec.hs	pty	procstat: parseStat handles comm with spaces and ')'
+6797	test/PtySpec.hs	pty	procstat: parseStat rejects malformed input
+6798	test/PtySpec.hs	pty	procstat: parseStatus fills VmRSS, VmHWM (kB->bytes), Threads
+6799	test/PtySpec.hs	pty	procstat: parseIo fills read_bytes and write_bytes
+6800	test/PtySpec.hs	pty	pty: ptySupported is True on POSIX
+6801	test/PtySpec.hs	pty	pty: procClockTicks > 0
+6802	test/PtySpec.hs	pty	pty: spawn of missing executable returns Left
+6803	test/PtySpec.hs	pty	pty: hello output received until EOF
+6804	test/PtySpec.hs	pty	pty: exit code 3 reaped
+6805	test/PtySpec.hs	pty	pty: ptyReap is idempotent (cached)
+6806	test/PtySpec.hs	pty	pty: ptyClose is idempotent
+6807	test/PtySpec.hs	pty	pty: initial stty size is 30 100
+6808	test/PtySpec.hs	pty	pty: resized stty size is 42 132
+6809	test/PtySpec.hs	pty	pty: resized pixel size is 1320 x 840
+6810	test/PtySpec.hs	pty	pty: tty reports /dev/pts/*
+6811	test/PtySpec.hs	pty	pty: ptyForeground changes while sleep runs in sh -i
+6812	test/PtySpec.hs	pty	pty: foreground returns to shell after PSInt (sleep 1)
+6813	test/PtySpec.hs	pty	pty: sleep 30 enters foreground
+6814	test/PtySpec.hs	pty	pty: ptySignal PSInt kills foreground sleep 30
+6815	test/PtySpec.hs	pty	pty: sleep 100 child was visible before ptyClose
+6816	test/PtySpec.hs	pty	pty: ptyClose leaves no shell or sleep 100 process in /proc
+6817	test/PtySpec.hs	pty	pty: ptyClose wakes blocked ptyRead with EOF
+6818	test/PtySpec.hs	pty	pty: PSKill yields 128 + SIGKILL (137)
+6819	test/PtySpec.hs	pty	pty: 128 KiB ptyWrite arrives intact
+6820	test/PtySpec.hs	pty	pty: 4 MB cat arrives complete with slow reader
 6821	test/PtySpec.hs	shell	ctl: socket file mode is 0600
 6822	test/PtySpec.hs	shell	ctl: server received client bytes
 6823	test/PtySpec.hs	shell	ctl: client received server reply
@@ -6826,9 +6826,9 @@ id	source	rust	assertion
 6825	test/PtySpec.hs	shell	ctl: ctlCloseServer unlinks socket file
 6826	test/PtySpec.hs	shell	ctl: ctlConnect to missing socket returns Left
 6827	test/PtySpec.hs	shell	ctl: ctlListen refuses existing regular file without unlinking it
-6828	test/PtySpec.hs	-	procstat: sampleTree finds shell and sleep child with sane RSS
+6828	test/PtySpec.hs	pty	procstat: sampleTree finds shell and sleep child with sane RSS
 6829	test/PtySpec.hs	-	procstat: sampleTreeScan fallback finds shell and sleep child
-6830	test/PtySpec.hs	-	procstat: sampleTree on missing pid returns empty list
+6830	test/PtySpec.hs	pty	procstat: sampleTree on missing pid returns empty list
 6831	test/VtKeysSpec.hs	vt_keys	vtkeys: char ascii a
 6832	test/VtKeysSpec.hs	vt_keys	vtkeys: char space
 6833	test/VtKeysSpec.hs	vt_keys	vtkeys: char utf8 e-acute
