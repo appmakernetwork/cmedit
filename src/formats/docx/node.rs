@@ -215,12 +215,29 @@ fn parse<'a>(
 ) -> Result<Element<'a>> {
     parse_with(s, stop, block, 160_000, supports)
 }
+pub(super) fn reflow_body<'a>(
+    s: &'a str,
+    stop: &dyn Fn() -> bool,
+    mut block: impl FnMut(Element<'a>) -> Result<()>,
+) -> Result<()> {
+    scoped(s, stop, Some(&mut block), 160_000, supports, true).map(|_| ())
+}
 fn parse_with<'a>(
+    s: &'a str,
+    stop: &dyn Fn() -> bool,
+    block: Option<Sink<'a, '_>>,
+    max_nodes: usize,
+    accept: impl Fn(Ns) -> bool,
+) -> Result<Element<'a>> {
+    scoped(s, stop, block, max_nodes, accept, false)
+}
+fn scoped<'a>(
     s: &'a str,
     stop: &dyn Fn() -> bool,
     mut block: Option<Sink<'a, '_>>,
     max_nodes: usize,
     accept: impl Fn(Ns) -> bool,
+    reflow: bool,
 ) -> Result<Element<'a>> {
     let mut stack: Vec<(Element<'a>, usize, bool)> = vec![];
     let mut scopes = vec![];
@@ -245,7 +262,20 @@ fn parse_with<'a>(
                         if scopes.len() >= 1024 {
                             return Err("DOCX namespace limit");
                         }
-                        scopes.push((prefix, namespace(&uri)))
+                        let mut ns = namespace(&uri);
+                        // As with an undeclared w prefix, the text-only reader
+                        // accepts abbreviated documents with a symbolic root
+                        // binding. Preserve real URIs and nested redeclarations.
+                        if reflow
+                            && stack.is_empty()
+                            && tag.qualified == "w:document"
+                            && prefix == "w"
+                            && ns == Ns::Other
+                            && uri.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                        {
+                            ns = Ns::Word;
+                        }
+                        scopes.push((prefix, ns))
                     }
                 }
                 if stack.is_empty() && implicit_word_root(tag.qualified, &scopes, block.is_some()) {

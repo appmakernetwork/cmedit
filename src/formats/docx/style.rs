@@ -15,6 +15,19 @@ pub fn key(s: &str) -> Arc<str> {
         s.into()
     }
 }
+/// Word's built-in headings when no matching paragraph style is supplied.
+pub(super) fn heading_size(name: &str) -> Option<f32> {
+    if name.is_empty() || name.len() > 512 {
+        return None;
+    }
+    match name.replace(' ', "").to_ascii_lowercase().as_str() {
+        "title" => Some(18.),
+        "subtitle" | "heading2" => Some(15.),
+        "heading1" => Some(16.),
+        name if name.starts_with("heading") => Some(14.),
+        _ => None,
+    }
+}
 pub fn rgb(s: &str) -> Option<Pixel> {
     let s = s.trim_start_matches('#');
     if s.len() != 6 {
@@ -419,10 +432,12 @@ impl<'a> Sheet<'a> {
         out
     }
     pub fn paragraph(&mut self, pr: Option<&E<'_>>) -> ParagraphStyle {
-        let id = pr
-            .map(|p| key(&p.get("pStyle")))
-            .filter(|s| !s.is_empty() && self.entries.contains_key(s))
-            .unwrap_or_else(|| self.default.clone());
+        let requested = pr.map(|p| key(&p.get("pStyle"))).unwrap_or_default();
+        let (id, fallback) = if !requested.is_empty() && self.entries.contains_key(&requested) {
+            (requested, None)
+        } else {
+            (self.default.clone(), heading_size(&requested))
+        };
         let mut p = if let Some(p) = self.paragraphs.get(&id) {
             p.clone()
         } else {
@@ -442,6 +457,11 @@ impl<'a> Sheet<'a> {
             }
             p
         };
+        // The cache key is the resolved style. Apply a missing heading's
+        // fallback to this paragraph only, before direct formatting.
+        if let Some(size) = fallback {
+            p.run.size = size;
+        }
         if let Some(pr) = pr {
             self.theme.paragraph(&mut p, pr)
         }

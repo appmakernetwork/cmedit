@@ -34,8 +34,7 @@ impl Word {
         if p.flag("pageBreakBefore") == Some(true) {
             self.page(table);
         }
-        let name = p.get("pStyle").replace(' ', "").to_ascii_lowercase();
-        self.heading = matches!(name.as_str(), "title" | "subtitle") || name.starts_with("heading");
+        self.heading = super::style::heading_size(&p.get("pStyle")).is_some();
         self.par.align = match p.get("jc").as_ref() {
             "center" => Align::Center,
             "right" | "end" => Align::Right,
@@ -77,7 +76,7 @@ impl Word {
         self.text.text(s, run);
     }
     fn walk(&mut self, e: &Element<'_>, table: bool, mut run: Run) {
-        if self.text.cut {
+        if self.text.cut || (e.ns == Ns::Markup && e.name == "Fallback") {
             return;
         }
         let mut in_table = table;
@@ -170,10 +169,35 @@ impl Word {
 }
 pub(in crate::formats) fn read(text: &str, stop: &dyn Fn() -> bool) -> Result<Section> {
     let mut book = Word::default();
-    node::body(text, stop, |e| {
+    node::reflow_body(text, stop, |e| {
         book.walk(&e, false, Run::default());
         Ok(())
     })?;
     book.close();
     Ok(book.text.finish("Document"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn shorthand_applies_to_reflow_only_and_honours_inner_namespaces() {
+        let doc = "<w:document xmlns:w='office'><w:body><w:p><w:r><w:t>read</w:t>\
+                   <w:t xmlns:w='urn:foreign'>skip</w:t></w:r></w:p></w:body></w:document>";
+        assert_eq!(read(doc, &|| false).unwrap().body.text(), "read");
+        assert!(node::body(doc, &|| false, |_| Ok(())).is_err());
+        assert!(read(&doc.replace("'office'", "'urn:foreign'"), &|| false).is_err());
+    }
+    #[test]
+    fn a_missing_heading_style_does_not_change_the_default() {
+        let pkg = super::super::package::Package::default();
+        let mut sheet = super::super::style::Sheet::new(&pkg, None, &|_, _, _| None);
+        let p = node::tree("<w:pPr><w:pStyle w:val='Heading 1'/></w:pPr>").unwrap();
+        let before = sheet.paragraph(None).run.size;
+        let heading = sheet.paragraph(Some(&p)).run;
+        assert_eq!(heading.size, 16.);
+        assert_eq!(sheet.paragraph(None).run.size, before);
+        let direct = node::tree("<w:rPr><w:sz w:val='20'/></w:rPr>").unwrap();
+        assert_eq!(sheet.run(&heading, Some(&direct)).size, 10.);
+    }
 }

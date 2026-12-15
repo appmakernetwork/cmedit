@@ -64,30 +64,6 @@ id	reason	observed
 1032	Rust rejects the reference's zero ZIP checksum for stored content.	expected Ok([102, 105, 114, 115, 116, 32, 109, 101, 109, 98, 101, 114]), saw Err("ZIP member checksum mismatch")
 1033	Rust rejects the reference's zero ZIP checksum after DEFLATE.	expected Ok([104, 101, 108, 108, 111, 32, 100, 101, 102, 108, 97, 116, 101, 32, 119, 111, 114, 108, 100, 44, 32, 104, 101, 108, 108, 111, 32, 100, 101, 102, 108, 97, 116, 101, 32, 119, 111, 114, 108, 100, 44, …, saw Err("ZIP member checksum mismatch")
 1038	After stub adjustment Rust still rejects the zero checksum.	expected Ok([102, 105, 114, 115, 116, 32, 109, 101, 109, 98, 101, 114]), saw Err("ZIP member checksum mismatch")
-1041	The reference document binds w to the placeholder URI x. The same assertion succeeds with the standard Word namespace.	expected [true, true], saw [false, true]
-1042	The reference document binds w to the placeholder URI x. The same assertion succeeds with the standard Word namespace.	expected [true, true], saw [false, true]
-1043	The reference document binds w to the placeholder URI x. The same assertion succeeds with the standard Word namespace.	expected [true, true], saw [false, true]
-1044	The reference document binds w to the placeholder URI x. The same assertion succeeds with the standard Word namespace.	expected [true, true], saw [false, true]
-1045	The reference document binds w to the placeholder URI x. The same assertion succeeds with the standard Word namespace.	expected [true, true], saw [false, true]
-1046	The reference document binds w to the placeholder URI x. The same assertion succeeds with the standard Word namespace.	expected [true, true], saw [false, true]
-1047	The reference document binds w to the placeholder URI x. The same assertion succeeds with the standard Word namespace.	expected [true, true], saw [false, true]
-1048	The reference document binds w to the placeholder URI x. The same assertion succeeds with the standard Word namespace.	expected [true, true], saw [false, true]
-1049	The reference document binds w to the placeholder URI x. The same assertion succeeds with the standard Word namespace.	expected [true, true], saw [false, true]
-1050	The reference document binds w to the placeholder URI x. The same assertion succeeds with the standard Word namespace.	expected [true, true], saw [false, true]
-1051	The reference document binds w to the placeholder URI x. The same assertion succeeds with the standard Word namespace.	expected [true, true], saw [false, true]
-1052	The dummy namespace is rejected. The standard URI works but Heading1 has no built-in 14pt size without a stylesheet.	expected [true, true], saw [false, false]
-1053	The reference document binds w to the placeholder URI x. The same assertion succeeds with the standard Word namespace.	expected [true, true], saw [false, true]
-1054	The reference document binds w to the placeholder URI x. The same assertion succeeds with the standard Word namespace.	expected [true, true], saw [false, true]
-1055	The reference document binds w to the placeholder URI x. The same assertion succeeds with the standard Word namespace.	expected [true, true], saw [false, true]
-1056	The reference document binds w to the placeholder URI x. The same assertion succeeds with the standard Word namespace.	expected [true, true], saw [false, true]
-1057	The reference document binds w to the placeholder URI x. The same assertion succeeds with the standard Word namespace.	expected [true, true], saw [false, true]
-1058	The reference document binds w to the placeholder URI x. The same assertion succeeds with the standard Word namespace.	expected [true, true], saw [false, true]
-1059	The reference document binds w to the placeholder URI x. The same assertion succeeds with the standard Word namespace.	expected [true, true], saw [false, true]
-1060	The reference document binds w to the placeholder URI x. The same assertion succeeds with the standard Word namespace.	expected [true, true], saw [false, true]
-1061	The reference document binds w to the placeholder URI x. The same assertion succeeds with the standard Word namespace.	expected [true, true], saw [false, true]
-1062	The reference document binds w to the placeholder URI x. The same assertion succeeds with the standard Word namespace.	expected [true, true], saw [false, true]
-1063	The reference document binds w to the placeholder URI x. The same assertion succeeds with the standard Word namespace.	expected [true, true], saw [false, true]
-1064	The reference document binds w to the placeholder URI x. The same assertion succeeds with the standard Word namespace.	expected [true, true], saw [false, true]
 1079	A cell past the sheet column bound rejects the sheet. Haskell skips that cell.	expected Ok("1"), saw Err("Invalid sheet cell or column")
 1096	The status reads Sheet 1 of 2. Haskell uses 1/2.	expected true, saw false
 1098	The Rust status retains wide sheet names and uses 1 of 1.	expected true, saw false
@@ -803,7 +779,6 @@ id	reason	observed
 8390	DrawingML percentage fields read integer thousandths. Strict percent strings do not parse.	expected [Some(50000), Some(50000), Some(-12500), None, None], saw [Some(50000), None, None, None, None]
 8391	Table widths accept integer fiftieths but no strict percent strings.	expected [Some(2500), Some(2500), Some(5000), None], saw [Some(2500), None, None, None]
 8393	The page model advances one source line per row, not per cell paragraph.	expected 5, saw 3
-8397	AlternateContent is resolved during XML parsing. A bare mc:Fallback outside it is traversed by reflow.	expected ([true, true, true, true, true, true, true], [false, false, false, false, false]), saw ([true, true, true, true, false, true, true], [false, false, false, false, false])
 8400	Unknown drawings and VML are represented by silent placeholders without individual warnings.	expected ((true, true), (true, true)), saw ((true, false), (true, false))
 8651	The JPEG reader extracts EXIF orientation only. The decoder receives the entire file.	expected true, saw false
 8652	At the embedded size Rust decodes the main image instead of the camera preview.	expected ((40, 30), (160, 120), true), saw ((40, 30), (160, 120), false)
