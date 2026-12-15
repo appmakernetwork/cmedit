@@ -26,30 +26,59 @@ def instrument(src):
         if sha256((src / path).read_bytes()).hexdigest() != digest:
             raise ValueError(f"Unexpected reference input {path}")
 
-    spec = src / "test/Spec.hs"
-    code = spec.read_text()
-    # Keep checkEq lazy. In particular, do not print an entire document
-    # or model via the diagnostic appended to the label on failure.
+    # Pass the location of each invocation through the callback's type.
+    # Check can be passed through several layers of helpers. GHC adds
+    # the forwarding sites to the front, so the last frame is the call.
+    sites = set()
+    for path in sorted((src / "test").glob("*Spec.hs")):
+        name = path.relative_to(src).as_posix()
+        code = path.read_text()
+        for line, text in enumerate(code.splitlines(), 1):
+            if re.search(r"\bcheck(?:Eq)?\b", text):
+                sites.add((name, line))
+        if path.name == "Spec.hs":
+            code = trace_callback(code)
+        code = code.replace(
+            "(String -> Bool -> IO ())",
+            "(Sites.HasCallStack => String -> Bool -> IO ())",
+        )
+        offset = code.index("\nimport ") + 1
+        lineno = code[:offset].count("\n") + 1
+        path.write_text(
+            "{-# LANGUAGE RankNTypes #-}\n"
+            + code[:offset]
+            + "import qualified GHC.Stack as Sites\n"
+            + f'{{-# LINE {lineno} "{name}" #-}}\n'
+            + code[offset:]
+        )
+    return sites
+
+
+def trace_callback(code):
     before = "  let check name cond = do\n        (p, f) <- readIORef results"
-    after = r"""  let check = traceCheck "Spec"
-      traceCheck src name cond = do
+    after = r"""  let check :: Sites.HasCallStack => String -> Bool -> IO ()
+      check name cond = do
         (p, f) <- readIORef results
         let label = map (\ch -> if ch `elem` ("\t\n\r" :: String) then ' ' else ch) (take 256 name)
-        putStrLn ("CMEDIT-CHECK\t" ++ show (p + f + 1) ++ "\ttest/" ++ src ++ ".hs\t" ++ label)"""
-    if code.count(before) != 1:
-        raise ValueError("Expected a single shared Haskell check callback")
-    code = code.replace(before, after)
-    modules = dict(re.findall(r"^import (\w+Spec) \((\w+Spec)\)$", code, re.M))
-    for name, entry in modules.items():
-        before = f"\n  {entry} check\n"
-        if code.count(before) != 1:
-            raise ValueError(f"Expected one entry point for {name}")
-        code = code.replace(before, f'\n  {entry} (traceCheck "{name}")\n')
-    if set(modules) != {path.stem for path in (src / "test").glob("*Spec.hs")} - {
-        "Spec"
-    }:
-        raise ValueError("A test module was not instrumented")
-    spec.write_text(code)
+            loc = snd (last (Sites.getCallStack Sites.callStack))
+        putStrLn ("CMEDIT-CHECK\t" ++ show (p + f + 1) ++ "\t" ++ Sites.srcLocFile loc
+                  ++ "\t" ++ show (Sites.srcLocStartLine loc) ++ "\t" ++ label)"""
+    eq = "      checkEq name a b = check "
+    if code.count(before) != 1 or code.count(eq) != 1:
+        raise ValueError("Expected the shared check and checkEq functions")
+    start = code.index(eq)
+    end = code.index("\n", start)
+    # Forward the call site of checkEq, not its definition.
+    lineno = code[:end].count("\n") + 2
+    wrapper = """      checkEq :: (Sites.HasCallStack, Eq a, Show a) => String -> a -> a -> IO ()
+      checkEq name a b = Sites.withFrozenCallStack $ check """
+    return (
+        code[:start].replace(before, after)
+        + wrapper
+        + code[start + len(eq) : end]
+        + f'\n{{-# LINE {lineno} "test/Spec.hs" #-}}'
+        + code[end:]
+    )
 
 
 def run(reference, root, target, jobs):
@@ -62,7 +91,7 @@ def run(reference, root, target, jobs):
     # Use the exact tree even if the adjacent checkout has local edits.
     archive = subprocess.check_output(["git", "-C", reference, "archive", commit])
     subprocess.run(["tar", "-xf", "-", "-C", src], input=archive, check=True)
-    instrument(src)
+    sites = instrument(src)
     env = dict(
         PATH=os.environ["PATH"],
         HOME=home,
@@ -96,20 +125,50 @@ def run(reference, root, target, jobs):
     result = subprocess.run(
         [src / target], cwd=src, env=env, encoding="utf-8", stdout=subprocess.PIPE
     )
+    if result.returncode:
+        print(
+            "\n".join(
+                line for line in result.stdout.splitlines() if not line.startswith(TAG)
+            )
+        )
+        result.check_returncode()
+    return numbered(result.stdout, sites)
+
+
+def numbered(output, sites):
     rows = []
-    for line in result.stdout.split("\n"):
+    calls = set()
+    for line in output.split("\n"):
         if not line.startswith(TAG):
             if line:
                 print(line)
             continue
-        number, source, label = line[len(TAG) :].split("\t")
+        number, source, lineno, label = line[len(TAG) :].split("\t")
+        if (source, int(lineno)) not in sites:
+            raise ValueError(
+                f"Invalid call site for assertion #{number} {source}:{lineno}"
+            )
+        calls.add((source, int(lineno)))
         if int(number) != len(rows) + 1:
             raise ValueError(f"Out-of-order Haskell assertion {number}")
-        rows.append("\t".join((number, source, label.partition(" (got ")[0])))
-    result.check_returncode()
-    if not rows or f"Passed {len(rows)}, failed 0\n" not in result.stdout:
+        rows.append("\t".join((number, source, lineno, label.partition(" (got ")[0])))
+    if not rows or f"Passed {len(rows)}, failed 0\n" not in output:
         raise ValueError("Incomplete trace or failing reference tests")
-    return "run_id\tsource\tassertion\n" + "\n".join(rows) + "\n"
+    # Also detect a forwarding site accidentally reported as the
+    # assertion itself. These two literal labels are conditional on
+    # unavailable shared memory or a separately installed math font.
+    expected = set()
+    for row in (PARITY / "checks.tsv").read_text().splitlines()[1:]:
+        source, line, _ = row.split("\t", 2)
+        expected.add((source, int(line)))
+    optional = {("test/GfxTransportSpec.hs", 550), ("test/TextShapeSpec.hs", 745)}
+    missing = expected - calls - optional
+    if missing:
+        raise ValueError(f"Missing literal assertion sites: {sorted(missing)[:5]}")
+    print(
+        f"{len(calls):,} distinct call sites, {len(calls & expected):,} in the static index"
+    )
+    return "run_id\tsource\tline\tassertion\n" + "\n".join(rows) + "\n"
 
 
 def main():

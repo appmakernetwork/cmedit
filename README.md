@@ -632,8 +632,10 @@ an unexpected pass. `make test-original-strict` also fails on all
 Run `python3 -B tools/original_summary.py --check` to verify the published
 totals after a Linux run. `make audit-original` also rebuilds the reference
 suite from the pinned Git commit, checks generated fixtures byte for byte
-and compares every ID and label. See the [test notes](tests/original/README.md)
-for requirements, representation differences and known limitations.
+and compares every ID and label. Open `target/original.html` after the
+audit to search results, diagnostics and both sets of source locations.
+See the [test notes](tests/original/README.md) for requirements and
+known limitations.
 
 ### Comparison with the reference
 

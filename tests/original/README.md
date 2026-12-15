@@ -9,7 +9,9 @@ successful call to the Haskell test suite's central `check` callback at
 [the pinned revision](../../docs/parity/reference.txt), including generated
 checks. IDs follow the original execution order on Linux with the Word
 corpus available. All 10,412 IDs have a Rust module in this directory.
-Keep repeated labels separate. The [static index](../../docs/parity/checks.tsv)
+The audit also records the original Haskell call site for each ID. Loops
+and helpers produce multiple results at the same source line. For example,
+884 literal searches share `test/Spec.hs:5070`. Keep repeated labels separate. The [static index](../../docs/parity/checks.tsv)
 lists literal check names and omits generated cases.
 
 The Make target writes `target/original.tsv` with the most recent result,
@@ -78,10 +80,20 @@ reference sources are needed for the audit. See the
 [baseline instructions](../../docs/parity/README.md#reproducing-the-haskell-test-count)
 for the Word corpus generators and ordinary reference runs.
 
+Open `target/original.html` after the audit. It contains a searchable copy
+of the results, with both source locations on every row. Select a module,
+filter by result or type an ID such as `#7975`. A source query such as
+`Spec.hs:5070` finds generated cases. The source links use the two local
+checkouts. Search and filtering work offline without either tree.
+
 [original_trace.py](../../tools/original_trace.py) checks the original
 source hashes before instrumenting the shared callback. It publishes the
-trace only after all the Haskell predicates have passed. Use `--unoptimized`
-to repeat the comparison with the `test-full` build.
+trace only after all the Haskell predicates have passed. It captures
+the original file and line by passing the GHC call stack through the test
+callbacks. The 10,412 calls come from 7,945 distinct sites. 7,709 of
+the 7,711 literal labels in the older index execute in this environment.
+The remaining two are conditional cases described below. Use
+`--unoptimized` to repeat the comparison with the `test-full` build.
 
 ```sh
 python3 -B tools/original_trace.py --unoptimized
@@ -93,6 +105,22 @@ also accepts changing measurements at specific IDs, including times,
 memory counts and a temporary shared-memory name. The check still
 compares input sizes, time limits, test order and the rest of each label.
 It does not change a Rust expected result.
+
+### Conditional cases outside the recorded IDs
+
+- [GfxTransportSpec](graphics_io.rs) has an alternative when a shared
+  memory write fails (lines 550 and 576). A separate Cargo test runs the
+  probe and both payload sizes in a subprocess with a zero file size
+  limit. The parent keeps its normal limits. The successful path still
+  runs under IDs 5462–5469.
+- [TextShapeSpec](word_shape.rs) line 745 tests STIX Two Math when present.
+  The pinned Linux run has no such face. To include this extra check
+  without installing a font, set `CMEDIT_TEST_STIX_MATH` to the OTF file
+  when running `make test-original`. Both readers pass the original
+  predicate on [2.13 build 171](https://github.com/stipub/stixfonts/releases/tag/v2.13b171)
+  and fail it on [2.12](https://ctan.org/pkg/stix2-otf). The latter file
+  lacks the `USE_TYPO_METRICS` bit required by the predicate. Neither
+  external font is shipped or installed by these tests.
 
 ### Investigating a failure
 

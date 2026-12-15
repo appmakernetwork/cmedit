@@ -30,6 +30,11 @@ unoptimized reference runs passed all 10,412 checks. The two builds can
 write different numeric timings or memory use in assertion names. The
 [comparison](../../tools/original_summary.py) identifies these fields by ID
 and still checks the surrounding text, thresholds and input sizes.
+The audit writes `target/haskell-assertions.tsv` with the actual Haskell
+call sites and `target/original.html` with a searchable comparison.
+Select a module or search for an assertion number or source location.
+The unnumbered conditional font and shared-memory checks are described
+in the [test notes](../../tests/original/README.md#conditional-cases-outside-the-recorded-ids).
 
 ### First issues to investigate
 

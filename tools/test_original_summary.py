@@ -1,5 +1,6 @@
 """Negative checks for the published assertion counts and trace comparison."""
 
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
@@ -54,6 +55,15 @@ class ReportTests(TestCase):
                 with self.assertRaises(ValueError):
                     summary.summarize(self.report)
 
+    def test_trace_preserves_generated_cases_at_one_location(self):
+        text = "run_id\tsource\tline\tassertion\n1\tSpec.hs\t5070\trepeated\n2\tSpec.hs\t5070\trepeated\n"
+        self.trace.write_text(text)
+        self.assertEqual(len(summary.trace_rows(self.trace)), 2)
+        summary.summarize(self.report, fresh_trace=self.trace)
+        self.trace.write_text(text.replace("5070", "0"))
+        with self.assertRaises(ValueError):
+            summary.summarize(self.report, fresh_trace=self.trace)
+
     def test_trace_source_and_name_are_checked_independently(self):
         trace = self.trace.read_text()
         for changed in (
@@ -63,6 +73,24 @@ class ReportTests(TestCase):
             self.trace.write_text(changed)
             with self.assertRaises(ValueError):
                 summary.summarize(self.report, fresh_trace=self.trace)
+
+    def test_escaped_html_with_source_locations(self):
+        # Unknown labels and observed diagnostics are never executable.
+        hostile = '</script><script>throw "injected"</script>'
+        (self.root / "reference.txt").write_text("abc1234\n")
+        self.trace.write_text(
+            "run_id\tsource\tline\tassertion\n1\tSpec.hs\t21\trepeated\n2\tSpec.hs\t21\trepeated\n"
+        )
+        self.report.write_text(self.report.read_text().replace("mismatch", hostile))
+        out = self.root / "index.html"
+        summary.write_html(self.report, self.trace, out)
+        text = out.read_text()
+        self.assertNotIn(hostile, text)
+        payload = json.loads(text.split('id="data">')[1].split("</script>")[0])
+        self.assertEqual(
+            payload["rows"][1],
+            [2, "Spec.hs", "21", "a.rs:2", "repeated", hostile, "gap"],
+        )
 
     def test_allow_renumbered_measurements_only_in_a_fresh_trace(self):
         label = "check under 50 ms (took 12 ms)"

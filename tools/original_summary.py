@@ -1,6 +1,8 @@
 """Validate a Linux test-original report and summarize original assertion IDs."""
 
 import argparse
+import json
+import os
 from collections import Counter, defaultdict
 from pathlib import Path
 import re
@@ -9,6 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PARITY = ROOT / "docs/parity"
 TESTS = ROOT / "tests/original"
 SUMMARY = PARITY / "results.md"
+RESULTS_HEADER = "id\tsource\trust\tstatus\tassertion\tdifference\treason"
 
 
 def read_rows(path, header):
@@ -62,11 +65,26 @@ def same_label(i, actual, expected):
     return pattern.split(actual) == pattern.split(expected)
 
 
+def trace_rows(path):
+    # Older traces predate call-site collection. Keep their strict check.
+    with path.open(encoding="utf-8") as source:
+        header = source.readline().rstrip("\n")
+    if header == "run_id\tsource\tassertion":
+        return {
+            i: (src, None, label) for i, (src, label) in read_rows(path, header).items()
+        }
+    rows = read_rows(path, "run_id\tsource\tline\tassertion")
+    for i, (_, lineno, _) in rows.items():
+        if not lineno.isdecimal() or int(lineno) == 0:
+            raise ValueError(f"#{i} has an invalid Haskell call site")
+    return rows
+
+
 def check_trace(checks, path, fresh):
-    original = read_rows(path, "run_id\tsource\tassertion")
+    original = trace_rows(path)
     if list(original) != list(checks):
         raise ValueError("the supplied Haskell trace has different IDs or ordering")
-    for i, (module, label) in original.items():
+    for i, (module, _, label) in original.items():
         source, _, expected = checks[i]
         if source != module or not (
             same_label(i, label, expected) if fresh else label == expected
@@ -80,9 +98,7 @@ def check_trace(checks, path, fresh):
 def summarize(report, trace=None, fresh_trace=None):
     checks = read_rows(PARITY / "assertions.tsv", "id\tsource\trust\tassertion")
     failures = read_rows(TESTS / "known.tsv", "id\treason\tobserved")
-    results = read_rows(
-        report, "id\tsource\trust\tstatus\tassertion\tdifference\treason"
-    )
+    results = read_rows(report, RESULTS_HEADER)
     if not checks or list(checks) != list(range(1, len(checks) + 1)):
         raise ValueError("the reference inventory has missing or out-of-order IDs")
     if list(results) != list(checks) or failures.keys() - checks.keys():
@@ -188,6 +204,38 @@ def markdown(counts):
     return "\n".join(lines) + "\n"
 
 
+def write_html(report, trace, output):
+    """Join validated reports without shipping the two source trees."""
+    if not trace:
+        raise ValueError(
+            "--html needs --fresh-trace with original Haskell line numbers"
+        )
+    sites = trace_rows(trace)
+    entries = []
+    for i, (src, location, _, label, diff, reason) in read_rows(
+        report, RESULTS_HEADER
+    ).items():
+        _, line, _ = sites[i]
+        if not line:
+            raise ValueError("Re-run original_trace.py to record source locations")
+        entries.append([i, src, line, location, label, diff, reason])
+    data = dict(
+        revision=(PARITY / "reference.txt").read_text().strip()[:7],
+        rows=entries,
+        haskell=os.path.relpath(
+            os.environ.get("REFERENCE", ROOT.parent / "cmedit"), output.parent
+        ),
+        rust=os.path.relpath(TESTS, output.parent),
+    )
+    # Original labels contain XML, raw controls and malformed input. Keep
+    # them in a non-executable data block and out of HTML attributes.
+    encoded = json.dumps(data, separators=(",", ":")).replace("<", r"\u003c")
+    template = (
+        Path(__file__).with_name("original_report.html").read_text(encoding="utf-8")
+    )
+    output.write_text(template.replace("__RESULTS__", encoded), encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path, default=ROOT / "target/original.tsv")
@@ -201,6 +249,7 @@ def main():
         type=Path,
         help="compare a new Haskell run, allowing variable measurements in names",
     )
+    parser.add_argument("--html", type=Path, help="write the searchable offline report")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--write", action="store_true", help="update docs/parity/results.md"
@@ -218,6 +267,9 @@ def main():
                 parser.error("the summary is stale. Re-run with --write")
         else:
             print(text, end="")
+        if args.html:
+            write_html(args.report, args.fresh_trace, args.html)
+            print(args.html)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
 
