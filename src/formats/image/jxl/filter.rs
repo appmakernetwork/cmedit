@@ -69,6 +69,22 @@ pub(super) fn restore(
     strength: Strength<'_>,
     stop: Stop<'_>,
 ) -> Result<()> {
+    let (w, h) = (img.w, img.h);
+    let band = if w * h >= 256 * 1024 && w <= 8192 && h >= 128 {
+        h.div_ceil(4)
+    } else {
+        h
+    };
+    restore_bands(img, f, strength, stop, band)
+}
+
+pub(super) fn restore_bands(
+    img: &mut Surface,
+    f: &Frame,
+    strength: Strength<'_>,
+    stop: Stop<'_>,
+    band: usize,
+) -> Result<()> {
     let (w, h, stride) = (img.w, img.h, img.stride);
     let [a, b, c] = img.colour.as_mut_slice() else {
         return Ok(());
@@ -107,11 +123,6 @@ pub(super) fn restore(
     const HEIGHT: usize = 16;
     // The final band can borrow up to three extra rows so bottom-edge
     // mirroring never needs an already overwritten input row.
-    let band = if w * h >= 256 * 1024 && w <= 8192 && h >= 128 {
-        h.div_ceil(4)
-    } else {
-        h
-    };
     for pass in [3, 0, 1, 2] {
         let mul = match pass {
             3 if f.gab.is_some() => 1.,

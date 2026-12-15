@@ -86,7 +86,10 @@ pub(super) fn stream(
     input: &mut &[u8],
     stop: &dyn Fn() -> bool,
 ) -> Result<Option<super::Image>> {
-    if scan.len() != 3 || frame.width * frame.height < 512 * 1024 || frame.den == 8 {
+    let large = frame.width * frame.height >= 512 * 1024;
+    #[cfg(test)]
+    let large = large || super::super::parallel::OVERRIDE.get().is_some();
+    if scan.len() != 3 || !large || frame.den == 8 {
         return Ok(None);
     }
     let cols = frame.width.div_ceil(8 * frame.h);
@@ -96,10 +99,10 @@ pub(super) fn stream(
     if count < 8 || per_row > 4096 {
         return Ok(None);
     }
-    let workers = thread::available_parallelism()
-        .map_or(1, |n| n.get())
-        .saturating_sub(1)
-        .min(3);
+    let cores = thread::available_parallelism().map_or(1, |n| n.get());
+    #[cfg(test)]
+    let cores = super::super::parallel::OVERRIDE.get().unwrap_or(cores);
+    let workers = cores.saturating_sub(1).min(3);
     if workers == 0 {
         return Ok(None);
     }
@@ -266,5 +269,9 @@ pub(super) fn stream(
         }
         Ok(true)
     })?;
+    #[cfg(test)]
+    if processed {
+        super::super::original_bands::STREAMED.set(true);
+    }
     Ok(processed.then_some(output.image))
 }

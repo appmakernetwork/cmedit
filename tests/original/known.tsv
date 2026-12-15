@@ -17,6 +17,7 @@ id	reason	observed
 331	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok([0, 255, 0, 255]), saw Err("Bad PNG checksum")
 332	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok([0, 0, 255, 255]), saw Err("Bad PNG checksum")
 333	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok([255, 255, 0, 255]), saw Err("Bad PNG checksum")
+368	The pool uses disjoint output slices with no rotating slot leases. A later job can reuse slot 0 before the first consumer returns.	expected true, saw false
 378	Rust returns an error on a truncated stream. The reference accepts the partial or padded result.	expected (Ok(0), true), saw (Err("Truncated DEFLATE stream"), true)
 379	Rust returns an error on a truncated stream. The reference accepts the partial or padded result.	expected (Ok(()), true), saw (Err("Truncated DEFLATE stream"), true)
 413	Rust rejects output over the limit. Haskell stops at the requested length.	expected Ok((1, None)), saw Err("DEFLATE output limit exceeded")

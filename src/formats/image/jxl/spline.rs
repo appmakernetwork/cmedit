@@ -280,6 +280,19 @@ fn erf(x: f32) -> f32 {
 }
 
 #[cfg(test)]
+pub(super) fn area_case(length: u64, coeffs: [[i32; 32]; 4], corr: [f32; 2]) -> (u128, u128) {
+    (
+        Curve {
+            length,
+            points: vec![],
+            coeffs,
+        }
+        .work(0, corr),
+        limit(1 << 30),
+    )
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]

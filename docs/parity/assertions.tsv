@@ -357,21 +357,21 @@ id	source	rust	assertion
 356	test/Spec.hs	images	jxl lossy samples
 357	test/Spec.hs	images	truncated JPEG XL -> error
 358	test/Spec.hs	images	corrupt JPEG XL never throws
-359	test/Spec.hs	-	parOrdered: results in index order
-360	test/Spec.hs	-	parOrdered: first failing job in index order
-361	test/Spec.hs	-	parOrdered (workers parked in jobs): caller dies of ThreadKilled
-362	test/Spec.hs	-	parOrdered (workers parked in jobs): no worker alive when the exception propagated
-363	test/Spec.hs	-	parOrdered (workers parked in jobs): no thread outlives the call
-364	test/Spec.hs	-	parOrdered (workers blocked on the lookahead gate): caller dies of ThreadKilled
-365	test/Spec.hs	-	parOrdered (workers blocked on the lookahead gate): no worker alive when the exception propagated
-366	test/Spec.hs	-	parOrdered (workers blocked on the lookahead gate): no thread outlives the call
-367	test/Spec.hs	-	parOrdered: works again after a killed call
-368	test/Spec.hs	-	parOrdered: lease retained until consumer returns
-369	test/Spec.hs	-	JPEG XL filter bands exact across (17,129)
-370	test/Spec.hs	-	JPEG XL filter bands exact across (513,9)
-371	test/Spec.hs	-	JPEG XL spline area: zero colour still costs its length
-372	test/Spec.hs	-	JPEG XL spline area: sigma 1 weighs 1, not (1+1)^2
-373	test/Spec.hs	-	JPEG XL spline area: huge coefficients do not wrap
+359	test/Spec.hs	bands	parOrdered: results in index order
+360	test/Spec.hs	bands	parOrdered: first failing job in index order
+361	test/Spec.hs	bands	parOrdered (workers parked in jobs): caller dies of ThreadKilled
+362	test/Spec.hs	bands	parOrdered (workers parked in jobs): no worker alive when the exception propagated
+363	test/Spec.hs	bands	parOrdered (workers parked in jobs): no thread outlives the call
+364	test/Spec.hs	bands	parOrdered (workers blocked on the lookahead gate): caller dies of ThreadKilled
+365	test/Spec.hs	bands	parOrdered (workers blocked on the lookahead gate): no worker alive when the exception propagated
+366	test/Spec.hs	bands	parOrdered (workers blocked on the lookahead gate): no thread outlives the call
+367	test/Spec.hs	bands	parOrdered: works again after a killed call
+368	test/Spec.hs	bands	parOrdered: lease retained until consumer returns
+369	test/Spec.hs	jxl_filters	JPEG XL filter bands exact across (17,129)
+370	test/Spec.hs	jxl_filters	JPEG XL filter bands exact across (513,9)
+371	test/Spec.hs	jxl_filters	JPEG XL spline area: zero colour still costs its length
+372	test/Spec.hs	jxl_filters	JPEG XL spline area: sigma 1 weighs 1, not (1+1)^2
+373	test/Spec.hs	jxl_filters	JPEG XL spline area: huge coefficients do not wrap
 374	test/Spec.hs	images	webp ALPH filter 1 alpha
 375	test/Spec.hs	images	webp ALPH filter 2 alpha
 376	test/Spec.hs	images	webp ALPH filter 3 alpha
@@ -704,9 +704,9 @@ id	source	rust	assertion
 703	test/Spec.hs	jpeg	jpeg: more than 1000 scans is refused
 704	test/Spec.hs	jpeg	jpeg: 1000 scans of a small picture decode
 705	test/Spec.hs	jpeg	jpeg: scans past the work limit are refused
-706	test/Spec.hs	-	jpeg cost hint: one baseline scan
-707	test/Spec.hs	-	jpeg cost hint: progressive has several scans
-708	test/Spec.hs	-	jpeg cost hint: the header of a big picture
+706	test/Spec.hs	jpeg	jpeg cost hint: one baseline scan
+707	test/Spec.hs	jpeg	jpeg cost hint: progressive has several scans
+708	test/Spec.hs	jpeg	jpeg cost hint: the header of a big picture
 709	test/Spec.hs	jpeg	async: a small baseline JPEG crosses at the image threshold
 710	test/Spec.hs	jpeg	async: a tiny file declaring 40 MP decodes in the background
 711	test/Spec.hs	jpeg	async: a multi-scan JPEG decodes in the background
@@ -720,15 +720,15 @@ id	source	rust	assertion
 719	test/Spec.hs	jpeg	jpeg restart: decodes
 720	test/Spec.hs	jpeg	jpeg: segments after EOI are ignored
 721	test/Spec.hs	jpeg	jpeg synthetic: decodes at 512x512
-722	test/Spec.hs	-	jpeg parallel bands (streamed): same bytes at 4 capabilities as at 1
+722	test/Spec.hs	bands	jpeg parallel bands (streamed): same bytes at 4 capabilities as at 1
 723	test/Spec.hs	jpeg	jpeg parallel bands (whole-image): same bytes as the streamed decode
-724	test/Spec.hs	-	jpeg streamed: a decode killed at 3/10 resumes when forced again
-725	test/Spec.hs	-	jpeg streamed: a decode killed at 6/10 resumes when forced again
-726	test/Spec.hs	-	jpeg whole-image: a decode killed at 3/10 resumes when forced again
-727	test/Spec.hs	-	jpeg whole-image: a decode killed at 6/10 resumes when forced again
-728	test/Spec.hs	-	parOrderedResumable: the killed forcer dies of ThreadKilled
-729	test/Spec.hs	-	parOrderedResumable: the same thunk resumes instead of re-raising
-730	test/Spec.hs	-	parOrderedResumable: an uninterrupted stage reports True
+724	test/Spec.hs	bands	jpeg streamed: a decode killed at 3/10 resumes when forced again
+725	test/Spec.hs	bands	jpeg streamed: a decode killed at 6/10 resumes when forced again
+726	test/Spec.hs	bands	jpeg whole-image: a decode killed at 3/10 resumes when forced again
+727	test/Spec.hs	bands	jpeg whole-image: a decode killed at 6/10 resumes when forced again
+728	test/Spec.hs	bands	parOrderedResumable: the killed forcer dies of ThreadKilled
+729	test/Spec.hs	bands	parOrderedResumable: the same thunk resumes instead of re-raising
+730	test/Spec.hs	bands	parOrderedResumable: an uninterrupted stage reports True
 731	test/Spec.hs	files	pager index plain lf: line count
 732	test/Spec.hs	files	pager window plain lf: content
 733	test/Spec.hs	files	pager index no final newline: line count

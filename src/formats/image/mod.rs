@@ -16,6 +16,17 @@ pub use jpeg::{
     scaled as jpeg_scaled, stored as jpeg_stored,
 };
 mod parallel;
+
+/// Pixel and scan estimate for a JPEG or its leading bytes. Like the
+/// original hint, this counts SOS markers without decoding coefficients.
+/// The loader can still schedule JPEGs conservatively, even with a short header.
+pub fn jpeg_cost_hint(bytes: &[u8]) -> Option<(usize, usize)> {
+    let (w, h) = jpeg_dimensions(bytes)?;
+    Some((
+        w.checked_mul(h)?,
+        bytes.windows(2).filter(|m| *m == [0xff, 0xda]).count(),
+    ))
+}
 pub(crate) mod png;
 pub(crate) use png::unfilter;
 mod prefix;
@@ -501,3 +512,7 @@ mod tests {
         assert!(read(b"P6\n99999 99999\n255\n").is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/original/bands.rs"]
+pub(crate) mod original_bands;

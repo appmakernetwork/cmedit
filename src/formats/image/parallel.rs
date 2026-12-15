@@ -10,43 +10,74 @@ use std::{
 static CORES: LazyLock<usize> =
     LazyLock::new(|| thread::available_parallelism().map_or(1, |n| n.get().min(4)));
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static OVERRIDE:std::cell::Cell<Option<usize>>=const{std::cell::Cell::new(None)};
+}
+
+fn cores() -> usize {
+    #[cfg(test)]
+    if let Some(n) = OVERRIDE.get() {
+        return n;
+    }
+    *CORES
+}
+
 pub(super) fn run<T: Send>(
     mut tasks: impl ExactSizeIterator<Item = T> + Send,
     large: bool,
     f: impl Fn(T) -> Result<()> + Sync,
 ) -> Result<()> {
-    if !large || tasks.len() < 2 || *CORES == 1 {
+    if !large || tasks.len() < 2 || cores() == 1 {
         return tasks.try_for_each(f);
     }
-    let workers = tasks.len().min(*CORES);
-    let queue = Mutex::new(Ok(tasks));
+    let workers = tasks.len().min(cores());
+    // An earlier task may still be running when a later one fails. Stop
+    // taking work immediately, but report the earliest failing input.
+    let queue = Mutex::new((tasks.enumerate(), None));
     let work = || loop {
-        let task = {
+        let (index, task) = {
             let mut q = queue.lock().unwrap();
-            let Ok(ref mut tasks) = *q else {
+            if q.1.is_some() {
                 return;
-            };
-            let Some(task) = tasks.next() else {
+            }
+            let Some(task) = q.0.next() else {
                 return;
             };
             task
         };
         if let Err(e) = f(task) {
-            *queue.lock().unwrap() = Err(e);
+            let mut q = queue.lock().unwrap();
+            if q.1.is_none_or(|(old, _)| index < old) {
+                q.1 = Some((index, e));
+            }
             return;
         }
     };
     thread::scope(|scope| {
+        // A scope alone may finish before thread-local destructors run.
+        // Join explicitly so cancellation also waits for that cleanup.
+        let mut helpers = Vec::with_capacity(workers - 1);
         for _ in 1..workers {
             // The decoding thread drains remaining work if a helper
             // cannot be started, e.g. near a process's thread limit.
-            if thread::Builder::new().spawn_scoped(scope, work).is_err() {
+            let Ok(helper) = thread::Builder::new().spawn_scoped(scope, work) else {
                 break;
+            };
+            helpers.push(helper);
+        }
+        work();
+        for handle in helpers {
+            if let Err(panic) = handle.join() {
+                std::panic::resume_unwind(panic);
             }
         }
-        work()
     });
-    queue.into_inner().unwrap().map(|_| ())
+    queue
+        .into_inner()
+        .unwrap()
+        .1
+        .map_or(Ok(()), |(_, err)| Err(err))
 }
 
 #[cfg(test)]

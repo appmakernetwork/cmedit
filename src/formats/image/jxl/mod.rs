@@ -258,3 +258,7 @@ pub(super) fn read(bytes: &[u8], stop: Stop<'_>) -> Result<Image> {
 }
 mod layers;
 mod render;
+
+#[cfg(test)]
+#[path = "../../../../tests/original/jxl_filters.rs"]
+pub(super) mod original_filters;

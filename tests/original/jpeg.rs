@@ -382,6 +382,16 @@ fn limits(t: &mut Checks) {
         reason(many(8000, 4000, 100), "work limit"),
         Some("work limit"),
     );
+    t.eq(706, image::jpeg_cost_hint(BASE), Some((32 * 24, 1)));
+    t.ok(
+        707,
+        image::jpeg_cost_hint(PROG).is_some_and(|(_, scans)| scans > 1),
+    );
+    t.eq(
+        708,
+        image::jpeg_cost_hint(&many(6300, 6300, 1)).map(|h| h.0),
+        Some(6300 * 6300),
+    );
     let tmp = Scratch::new();
     let async_load = |s: &[u8]| crate::app::asynchronous(&tmp.file("a.jpg", s));
     let mut padded = BASE.to_vec();
