@@ -62,7 +62,7 @@ fn reference_rectangles() {
     let mut t = Table::build(&b, ',').unwrap();
     t.anchor = Some(Cell::default());
     t.current = Cell::new(1, 1);
-    assert_eq!(t.copy(&b), "a,b\nd,e");
+    assert_eq!(t.copy(&b).unwrap(), "a,b\nd,e");
     assert!(t.paste(&mut b, "A,B,C").is_err());
     assert_eq!(b.text(), "a,b,c\nd,e,f");
     t.paste(&mut b, "X").unwrap();
@@ -71,6 +71,42 @@ fn reference_rectangles() {
     t.paste(&mut b, "P,Q\nR,S").unwrap();
     assert_eq!(b.text(), "P,Q,c\nR,S,f");
 }
+#[test]
+fn sparse_rectangles_count_virtual_cells_before_copy_or_cut() {
+    let source = format!("{}\n{}", ",".repeat(4095), "x\n".repeat(3000));
+    let mut e = editor("sparse.csv", &source);
+    e.clipboard = "keep this".into();
+    keys(&mut e, "Z\r\x1a\x01");
+    let before = e.doc().history_depths();
+    assert_eq!(before, (0, 1));
+    for action in ['c', 'x'] {
+        assert!(e.update(Key::Ctrl(action)).is_empty());
+        assert!(e.status.contains("table limits"));
+        assert_eq!(e.clipboard, "keep this");
+        assert_eq!(e.doc().buffer.text(), source);
+        assert_eq!(e.doc().history_depths(), before);
+        assert_eq!(
+            e.doc().table.as_ref().unwrap().anchor,
+            Some(Cell::default())
+        );
+        assert!(!e.doc().modified());
+    }
+}
+
+#[test]
+fn ragged_copy_encodes_missing_fields_and_keeps_old_clipboard_if_cut_fails() {
+    let mut e = editor("ends.csv", "x,a,b,c\nx\nx,y,z\nx,\"unfinished");
+    keys(&mut e, "\x1b[C\x1b[1;6F\x03");
+    assert_eq!(e.clipboard, "a,b,c\n,,\ny,z,\nunfinished,,");
+    let original = e.clipboard.clone();
+    e.update(Key::Esc);
+    assert!(e.update(Key::Ctrl('x')).is_empty());
+    assert!(e.status.contains("unterminated"));
+    assert_eq!(e.clipboard, original);
+    assert_eq!(e.doc().history_depths(), (0, 0));
+    assert!(!e.doc().modified());
+}
+
 #[test]
 fn table_live_edit_cancel_and_save() {
     let mut e = editor("a.csv", "name,age\nAlex,20");
@@ -218,6 +254,45 @@ fn unclosed_last_field_cannot_swallow_an_inserted_record() {
     t.set(&mut b, t.current, "complete").unwrap();
     t.structure(&mut b, Structure::Row(true)).unwrap();
     assert_eq!(b.text(), "a,b\nc,complete\n,");
+}
+
+#[test]
+fn sorting_or_extending_cannot_hide_cells_in_an_unclosed_field() {
+    let source = "key,b,c\nz,2,3\n\"a";
+    let mut b = Buffer::new(source);
+    let mut t = Table::build(&b, ',').unwrap();
+    t.current = Cell::new(2, 1);
+    t.top = 2;
+    let before = t.widths.clone();
+    for op in [Structure::Col(true), Structure::Col(false)] {
+        assert!(t.structure(&mut b, op).is_err());
+    }
+    for clip in ["new,next", "new\nnext"] {
+        assert!(t.paste(&mut b, clip).is_err());
+    }
+    t.current = Cell::new(2, 0);
+    assert!(t.sort(&mut b, true).is_err());
+    assert_eq!(t.widths, before);
+    assert_eq!(t.top, 2);
+    assert_eq!(b.text(), source);
+    // Explicitly writing the field is safe, even if its value is unchanged.
+    t.paste(&mut b, "a,b,c\nx,y,z").unwrap();
+    assert_eq!(b.text(), "key,b,c\nz,2,3\na,b,c\nx,y,z");
+    assert_eq!((t.rows(), t.cols()), (4, 3));
+}
+
+#[test]
+fn unclosed_fields_allow_operations_that_keep_them_last() {
+    let mut b = Buffer::new("a,b,c\nz,y,\"t");
+    let mut t = Table::build(&b, ',').unwrap();
+    t.current = Cell::new(1, 0);
+    t.structure(&mut b, Structure::Col(true)).unwrap();
+    assert_eq!(b.text(), "a,,b,c\nz,,y,\"t");
+    t.current = Cell::new(1, 0);
+    t.paste(&mut b, "X,Y").unwrap();
+    assert_eq!(b.text(), "a,,b,c\nX,Y,y,\"t");
+    t.sort(&mut b, true).unwrap();
+    assert_eq!(t.value(&b, Cell::new(1, 3)), "t");
 }
 
 #[test]

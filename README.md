@@ -202,6 +202,11 @@ values agree on a format. Mixed columns recognise ordinary numbers,
 including scientific notation, and use Unicode case folding for text.
 Empty cells stay last in either direction. In a mixed column `NaN` stays
 in the text group to give sorting a consistent order.
+Ctrl+A selects the grid. Copy and Cut check the full rectangle, including
+empty positions in short rows, against the 12 million cell and 32 MiB
+clipboard limits. A rejected cut preserves the file and clipboard. Close
+an unterminated final quote in source view before moving the field away
+from the end or appending to that row.
 Drag the header borders to change column widths and the gutter `+` to
 expand a multiline row. Double-click to reset. Live Find highlights
 individual cells and counts each once in tables up to 20,000 grid

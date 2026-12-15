@@ -79,7 +79,7 @@ pub enum Key {
     Unknown,
 }
 
-const PASTE_LIMIT: usize = 32 * 1024 * 1024;
+pub(crate) const CLIPBOARD_LIMIT: usize = 32 * 1024 * 1024;
 const PASTE_END: &[u8] = b"\x1b[201~";
 
 #[derive(Default)]
@@ -108,7 +108,7 @@ impl Decoder {
             if let Some(paste) = self.paste.as_mut() {
                 let end = b.windows(PASTE_END.len()).position(|s| s == PASTE_END);
                 let n = end.unwrap_or_else(|| b.len().saturating_sub(PASTE_END.len() - 1));
-                let take = n.min(PASTE_LIMIT - paste.len());
+                let take = n.min(CLIPBOARD_LIMIT - paste.len());
                 paste.extend_from_slice(&b[..take]);
                 self.truncated |= take < n;
                 pos += n;

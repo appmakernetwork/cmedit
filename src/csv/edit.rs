@@ -1,4 +1,4 @@
-use super::{Cell, MAX_FIELDS, MAX_ROWS, Result, Table, quote, unquote};
+use super::{Cell, MAX_FIELDS, MAX_ROWS, Result, Table, UNCLOSED, quote, unquote};
 use crate::{
     buffer::{Buffer, Pos},
     input::Nav,
@@ -195,6 +195,15 @@ impl Table {
                 if matches!(action, Col(_)) && self.cols() >= MAX_FIELDS {
                     return Err("Too many columns");
                 }
+                if matches!(action, Col(_))
+                    && let Some(last) = self.records.last()
+                    && last.unclosed
+                    && (col >= last.fields.len() || self.cols() > last.fields.len())
+                {
+                    // Inserting a column pads shorter rows out to the table
+                    // width. Any trailing separator would become field data.
+                    return Err(UNCLOSED);
+                }
                 let mut output = String::new();
                 for r in 0..self.rows() {
                     if r > 0 {
@@ -299,6 +308,11 @@ impl Table {
             // The bounding rectangle checks compatibility. Missing cells in
             // a ragged clipboard row leave existing destination cells alone.
             let write_cols = if single { cols } else { clip.row_len(j) };
+            let extend_unclosed =
+                n != 0 && self.records[r].unclosed && (a.col + write_cols > n || j + 1 < rows);
+            if extend_unclosed && !(a.col..a.col + write_cols).contains(&(n - 1)) {
+                return Err(UNCLOSED);
+            }
             for c in 0..n.max(a.col + write_cols) {
                 if c > 0 {
                     text.push(self.sep)
@@ -310,13 +324,18 @@ impl Table {
                         unquote(clip.raw(&data, Cell::new(j, c - a.col)))
                     };
                     let previous = (c < n).then(|| self.raw(&source, Cell::new(r, c)));
-                    if let Some(raw) = previous.filter(|s| unquote(s) == value) {
+                    if let Some(raw) =
+                        previous.filter(|s| !(extend_unclosed && c + 1 == n) && unquote(s) == value)
+                    {
                         text.push_str(raw)
                     } else {
                         text.push_str(&quote(&value, self.sep))
                     }
                 } else if c < n {
                     text.push_str(self.raw(&source, Cell::new(r, c)))
+                }
+                if text.len() - start > super::MAX_RECORD {
+                    return Err("Record exceeds 16 MiB table limit");
                 }
                 if text.len() > 128 * 1024 * 1024 {
                     return Err("Paste exceeds table limits");
@@ -335,6 +354,11 @@ impl Table {
     pub fn sort(&mut self, buf: &mut Buffer, freeze: bool) -> Result<bool> {
         let first = usize::from(freeze && self.rows() > 1);
         let (order, descending) = super::sort::order(self, buf, first)?;
+        if self.records.last().unwrap().unclosed
+            && order.last().is_some_and(|&row| row + 1 != self.rows())
+        {
+            return Err("Close the unterminated CSV field before sorting");
+        }
         let mut out = String::with_capacity(buf.bytes());
         let mut heights = std::collections::BTreeMap::new();
         let mut cell = self.current;

@@ -86,6 +86,7 @@ impl Editor {
         let mut eff = Vec::new();
         let mut structure = None;
         let mut paste = None;
+        let mut copied = None;
         let mut allow_follow = true;
         let handled = if t.edit.is_some() && !matches!(key, Mouse(_)) {
             match edit_key(t, doc, key) {
@@ -101,11 +102,14 @@ impl Editor {
         if !handled {
             match key {
                 Ctrl('c' | 'x') if *key == Ctrl('c') || !doc.readonly => {
-                    self.clipboard = t.copy(&doc.buffer);
-                    eff.push(Effect::Copy);
-                    self.status = "Copied".into();
-                    if *key == Ctrl('x') {
-                        paste = Some("")
+                    match t.copy(&doc.buffer) {
+                        Ok(text) => {
+                            copied = Some(text);
+                            if *key == Ctrl('x') {
+                                paste = Some("")
+                            }
+                        }
+                        Err(msg) => self.status = msg.into(),
                     }
                 }
                 Ctrl('a') => {
@@ -167,10 +171,16 @@ impl Editor {
             let change =
                 (a == b && !value.contains([t.sep, '\n', '\r'])).then_some(RowChange::Edit(a.row));
             if let Err(msg) = doc.change_table(t, change, |t, b| t.paste(b, value)) {
+                copied = None;
                 self.status = msg.into()
             } else if !value.is_empty() {
                 self.status = "Pasted".into()
             }
+        }
+        if let Some(text) = copied {
+            self.clipboard = text;
+            eff.push(Effect::Copy);
+            self.status = "Copied".into();
         }
         if allow_follow {
             t.ensure_visible(l.view.width, l.view.height, freeze)

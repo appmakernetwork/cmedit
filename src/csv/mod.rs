@@ -26,6 +26,7 @@ pub const MAX_FIELDS: usize = 4096;
 const MAX_RECORD: usize = (1 << 24) - 1;
 const MAX_ROWS: usize = 1_000_000;
 const MAX_CELLS: usize = 12_000_000;
+const UNCLOSED: &str = "Close the unterminated CSV field before extending this row";
 type Result<T> = std::result::Result<T, &'static str>;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -419,26 +420,48 @@ impl Table {
             Cell::new(p.row.max(q.row), p.col.max(q.col)),
         )
     }
-    pub fn copy(&self, b: &Buffer) -> String {
+    pub fn copy(&self, b: &Buffer) -> Result<String> {
+        self.copy_bounded(b, crate::input::CLIPBOARD_LIMIT)
+    }
+    fn copy_bounded(&self, b: &Buffer, limit: usize) -> Result<String> {
+        const TOO_LARGE: &str = "Selection exceeds clipboard limit";
         let (a, z) = self.rect();
-        if a == z {
-            return self.value(b, a);
+        if z.row >= self.rows() || z.col >= self.cols() {
+            return Err("Selection outside table");
         }
-        let mut out = String::new();
+        if a == z {
+            let value = self.value(b, a);
+            return (value.len() <= limit).then_some(value).ok_or(TOO_LARGE);
+        }
+        // A tiny ragged file can select billions of virtual empty cells.
+        // Check the rectangle before allocating even its delimiters.
+        let cols = z.col - a.col + 1;
+        let cells = (z.row - a.row + 1)
+            .checked_mul(cols)
+            .filter(|&n| n <= MAX_CELLS)
+            .ok_or("Selection exceeds table limits")?;
+        let mut remaining = limit.checked_sub(cells - 1).ok_or(TOO_LARGE)?;
+        let mut out = String::with_capacity(cells - 1);
         for row in a.row..=z.row {
             if row > a.row {
                 out.push('\n')
             }
-            let text = self.row_text(b, row);
-            for col in a.col..=z.col {
-                if col > a.col {
-                    out.push(self.sep)
+            let present = self.row_len(row).min(z.col + 1).saturating_sub(a.col);
+            if present > 0 {
+                let text = self.row_text(b, row);
+                for col in a.col..a.col + present {
+                    if col > a.col {
+                        out.push(self.sep)
+                    }
+                    let value = unquote(self.raw(&text, Cell::new(row, col)));
+                    let encoded = quote(&value, self.sep);
+                    remaining = remaining.checked_sub(encoded.len()).ok_or(TOO_LARGE)?;
+                    out.push_str(&encoded);
                 }
-                let value = unquote(self.raw(&text, Cell::new(row, col)));
-                out.push_str(&quote(&value, self.sep));
             }
+            out.extend(std::iter::repeat_n(self.sep, cols - present.max(1)));
         }
-        out
+        Ok(out)
     }
     fn account(&mut self, row: usize, record: Record) -> (usize, usize) {
         let prev = std::mem::replace(&mut self.records[row], record);
@@ -572,7 +595,7 @@ impl Table {
             return Err("Record exceeds 16 MiB table limit");
         }
         if self.records[row].unclosed && col >= self.row_len(row) {
-            return Err("Close the unterminated CSV field before extending this row");
+            return Err(UNCLOSED);
         }
         let text = self.row_text(buf, row);
         let (a, b) = self.records[row].bounds(col);
@@ -602,5 +625,26 @@ impl Table {
         );
         self.update_record(row, rec);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clipboard_limit_includes_escaping_delimiters_and_utf8() {
+        let source = "\"α,b\",\"a\"\"b\",c\nx";
+        let buf = Buffer::new(source);
+        let mut table = Table::build(&buf, ',').unwrap();
+        table.anchor = Some(Cell::default());
+        table.current = Cell::new(1, 2);
+        let expected = format!("{source},,");
+        assert_eq!(table.copy_bounded(&buf, expected.len()).unwrap(), expected);
+        assert!(table.copy_bounded(&buf, expected.len() - 1).is_err());
+        assert!(table.copy_bounded(&buf, 4).is_err());
+        table.current = Cell::default();
+        assert_eq!(table.copy_bounded(&buf, 4).unwrap(), "α,b");
+        assert!(table.copy_bounded(&buf, 3).is_err());
     }
 }

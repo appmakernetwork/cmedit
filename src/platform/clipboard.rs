@@ -1,6 +1,7 @@
 //! Clipboard helpers own no terminal descriptors and never use a shell.
 //! Transfer bounded UTF-8 data over non-blocking pipes, with a deadline even
 //! when a desktop helper (or its selection-serving child) stops responding.
+use crate::input::CLIPBOARD_LIMIT as LIMIT;
 use std::{
     env,
     io::{self, Read, Write},
@@ -8,7 +9,6 @@ use std::{
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
-const LIMIT: usize = 32 * 1024 * 1024;
 unsafe extern "C" {
     fn cm_nonblocking(fd: i32) -> i32;
 }

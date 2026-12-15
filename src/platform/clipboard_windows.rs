@@ -1,9 +1,9 @@
 //! Windows Unicode clipboard. After a successful SetClipboardData the system
 //! owns the movable allocation. No pointer outlives its lock.
+use crate::input::CLIPBOARD_LIMIT as LIMIT;
 use std::ffi::c_void;
 type Handle = *mut c_void;
 const UNICODE: u32 = 13;
-const LIMIT: usize = 32 * 1024 * 1024;
 #[link(name = "user32")]
 unsafe extern "system" {
     fn RegisterClipboardFormatW(name: *const u16) -> u32;

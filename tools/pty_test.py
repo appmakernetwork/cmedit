@@ -789,6 +789,13 @@ else:
         self.exit()
         self.assertEqual(path.read_bytes(), original)
 
+    def test_csv_rejected_sparse_cut_leaves_the_document_clean(self):
+        original = b"," * 4095 + b"\n" + b"x\n" * 3000
+        path = self.start_table(original)
+        self.send(ALL + CUT, "Selection exceeds table limits")
+        self.exit()
+        self.assertEqual(path.read_bytes(), original)
+
     def test_csv_cell_find_typed_sort_and_resize(self):
         path = self.start_table(b'price,description\n$100,"one\ntwo\nthree\nfour\nfive\nsix"\n$9,Paris\n$50,Paris Paris\n')
         s = self.s
