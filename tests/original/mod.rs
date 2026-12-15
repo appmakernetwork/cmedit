@@ -240,6 +240,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    crate::folder::original_dir_sort::run(&mut t);
     crate::editor::original_hint_bar::run(&mut t);
     crate::editor::original_activity::run(&mut t);
     crate::app::original_couple_io::run(&mut t);

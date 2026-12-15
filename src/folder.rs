@@ -648,3 +648,7 @@ pub fn natural(a: &str, b: &str) -> Ordering {
     }
     x.len().cmp(&y.len()).then_with(|| a.cmp(b))
 }
+
+#[cfg(test)]
+#[path = "../tests/original/dir_sort.rs"]
+pub(crate) mod original_dir_sort;

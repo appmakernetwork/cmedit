@@ -119,7 +119,7 @@ fn objects<'a>(bytes: &'a [u8], stop: &dyn Fn() -> bool) -> Result<BTreeMap<usiz
             return Err("PDF object limit");
         }
         if word == b"/Encrypt" {
-            return Err("Cannot read an encrypted PDF");
+            return Err("Encrypted PDF is unsupported");
         }
         if word != b"obj" || previous[0].is_none() || previous[1].is_none() {
             previous = [previous[1], number::<usize>(word)];
@@ -141,7 +141,7 @@ fn objects<'a>(bytes: &'a [u8], stop: &dyn Fn() -> bool) -> Result<BTreeMap<usiz
                 return Err("PDF object limit");
             }
             if tok == b"/Encrypt" {
-                return Err("Cannot read an encrypted PDF");
+                return Err("Encrypted PDF is unsupported");
             }
             if tok == b"stream" {
                 obj.dict = &bytes[start..lex.at - tok.len()];

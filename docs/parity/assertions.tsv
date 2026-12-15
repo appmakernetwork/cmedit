@@ -9617,118 +9617,118 @@ id	source	rust	assertion
 9616	test/DirNavSpec.hs	-	dirnav: and lands once the field is closed
 9617	test/DirNavSpec.hs	-	dirnav: a held move is dropped when following is turned off
 9618	test/DirNavSpec.hs	-	dirnav: the menu toggle leaves the config (and so a Settings save) alone
-9619	test/DirSortSpec.hs	-	natural: file2 before file10
-9620	test/DirSortSpec.hs	-	natural: case-insensitive
-9621	test/DirSortSpec.hs	-	natural: equal-valued runs fall back to the exact name (total order)
-9622	test/DirSortSpec.hs	-	natural: a name is its own equal only
-9623	test/DirSortSpec.hs	-	natural: long digit runs compare by value, not overflow
-9624	test/DirSortSpec.hs	-	natural: digits before letters
-9625	test/DirSortSpec.hs	-	natural: a list
-9626	test/DirSortSpec.hs	-	sort: name, natural, folders first, parent first
-9627	test/DirSortSpec.hs	-	sort: name descending keeps folders first and the parent first
-9628	test/DirSortSpec.hs	-	sort: folders mixed in when folders-first is off
-9629	test/DirSortSpec.hs	-	sort: date ascending (oldest first)
-9630	test/DirSortSpec.hs	-	sort: date descending (newest first)
-9631	test/DirSortSpec.hs	-	sort: size descending (largest first), folders first
-9632	test/DirSortSpec.hs	-	sort: size ascending, folders mixed in count as smallest
-9633	test/DirSortSpec.hs	-	sort: type is the kind (Image, Markdown, Text), then the name
-9634	test/DirSortSpec.hs	-	sort: type descending
-9635	test/DirSortSpec.hs	-	sort: type groups by kind label, then extension, then name
-9636	test/DirSortSpec.hs	-	sort: a listing lands in the view's order
-9637	test/DirSortSpec.hs	-	sort: picking another order starts in its natural direction
-9638	test/DirSortSpec.hs	-	sort: picking the order in use reverses it
-9639	test/DirSortSpec.hs	-	sort: Alt+S cycles name, date, size, type, name
-9640	test/DirSortSpec.hs	-	sort: reverse flips only the direction
-9641	test/DirSortSpec.hs	-	sort: the selection stays on its entry
-9642	test/DirSortSpec.hs	-	sort: marks are kept by path
-9643	test/DirSortSpec.hs	-	sort: the range anchor follows its entry
-9644	test/DirSortSpec.hs	-	sort: hidden files sort with the rest when shown
-9645	test/DirSortSpec.hs	-	sort: a refresh puts a touched file first by date and keeps it selected
+9619	test/DirSortSpec.hs	dir_sort	natural: file2 before file10
+9620	test/DirSortSpec.hs	dir_sort	natural: case-insensitive
+9621	test/DirSortSpec.hs	dir_sort	natural: equal-valued runs fall back to the exact name (total order)
+9622	test/DirSortSpec.hs	dir_sort	natural: a name is its own equal only
+9623	test/DirSortSpec.hs	dir_sort	natural: long digit runs compare by value, not overflow
+9624	test/DirSortSpec.hs	dir_sort	natural: digits before letters
+9625	test/DirSortSpec.hs	dir_sort	natural: a list
+9626	test/DirSortSpec.hs	dir_sort	sort: name, natural, folders first, parent first
+9627	test/DirSortSpec.hs	dir_sort	sort: name descending keeps folders first and the parent first
+9628	test/DirSortSpec.hs	dir_sort	sort: folders mixed in when folders-first is off
+9629	test/DirSortSpec.hs	dir_sort	sort: date ascending (oldest first)
+9630	test/DirSortSpec.hs	dir_sort	sort: date descending (newest first)
+9631	test/DirSortSpec.hs	dir_sort	sort: size descending (largest first), folders first
+9632	test/DirSortSpec.hs	dir_sort	sort: size ascending, folders mixed in count as smallest
+9633	test/DirSortSpec.hs	dir_sort	sort: type is the kind (Image, Markdown, Text), then the name
+9634	test/DirSortSpec.hs	dir_sort	sort: type descending
+9635	test/DirSortSpec.hs	dir_sort	sort: type groups by kind label, then extension, then name
+9636	test/DirSortSpec.hs	dir_sort	sort: a listing lands in the view's order
+9637	test/DirSortSpec.hs	dir_sort	sort: picking another order starts in its natural direction
+9638	test/DirSortSpec.hs	dir_sort	sort: picking the order in use reverses it
+9639	test/DirSortSpec.hs	dir_sort	sort: Alt+S cycles name, date, size, type, name
+9640	test/DirSortSpec.hs	dir_sort	sort: reverse flips only the direction
+9641	test/DirSortSpec.hs	dir_sort	sort: the selection stays on its entry
+9642	test/DirSortSpec.hs	dir_sort	sort: marks are kept by path
+9643	test/DirSortSpec.hs	dir_sort	sort: the range anchor follows its entry
+9644	test/DirSortSpec.hs	dir_sort	sort: hidden files sort with the rest when shown
+9645	test/DirSortSpec.hs	dir_sort	sort: a refresh puts a touched file first by date and keeps it selected
 9646	test/DirSortSpec.hs	-	sort: a truncated folder keeps the same entries in any order
-9647	test/DirSortSpec.hs	-	sort: search hits are not re-sorted
-9648	test/DirSortSpec.hs	-	details: one column, one row per entry, under a header row
-9649	test/DirSortSpec.hs	-	details: a row is the whole width and its icon two cells by one
-9650	test/DirSortSpec.hs	-	details: hit-testing by row
-9651	test/DirSortSpec.hs	-	details: zoom does nothing
-9652	test/DirSortSpec.hs	-	details: the grid's zoom still applies there
-9653	test/DirSortSpec.hs	-	details: wide rows show every column
-9654	test/DirSortSpec.hs	-	details: narrower rows drop type, then modified, then size
-9655	test/DirSortSpec.hs	-	details: the name keeps at least 14 cells while other columns show
-9656	test/DirSortSpec.hs	-	details: columns never overlap and stay inside the row
-9657	test/DirSortSpec.hs	-	details: a sliver of an area has no columns; every column stays inside it
-9658	test/DirSortSpec.hs	-	details: the icon stays inside a narrow row and has no picture there
-9659	test/DirSortSpec.hs	-	details: search hits show their folder and type, no size or date
-9660	test/DirSortSpec.hs	-	details: a header click finds its column (and the cells around it)
+9647	test/DirSortSpec.hs	dir_sort	sort: search hits are not re-sorted
+9648	test/DirSortSpec.hs	dir_sort	details: one column, one row per entry, under a header row
+9649	test/DirSortSpec.hs	dir_sort	details: a row is the whole width and its icon two cells by one
+9650	test/DirSortSpec.hs	dir_sort	details: hit-testing by row
+9651	test/DirSortSpec.hs	dir_sort	details: zoom does nothing
+9652	test/DirSortSpec.hs	dir_sort	details: the grid's zoom still applies there
+9653	test/DirSortSpec.hs	dir_sort	details: wide rows show every column
+9654	test/DirSortSpec.hs	dir_sort	details: narrower rows drop type, then modified, then size
+9655	test/DirSortSpec.hs	dir_sort	details: the name keeps at least 14 cells while other columns show
+9656	test/DirSortSpec.hs	dir_sort	details: columns never overlap and stay inside the row
+9657	test/DirSortSpec.hs	dir_sort	details: a sliver of an area has no columns; every column stays inside it
+9658	test/DirSortSpec.hs	dir_sort	details: the icon stays inside a narrow row and has no picture there
+9659	test/DirSortSpec.hs	dir_sort	details: search hits show their folder and type, no size or date
+9660	test/DirSortSpec.hs	dir_sort	details: a header click finds its column (and the cells around it)
 9661	test/DirSortSpec.hs	-	details: column headers sort by their order; the folder column does not
-9662	test/DirSortSpec.hs	-	details: size is human-readable, a folder's blank
-9663	test/DirSortSpec.hs	-	details: today shows the time, older the date
+9662	test/DirSortSpec.hs	dir_sort	details: size is human-readable, a folder's blank
+9663	test/DirSortSpec.hs	dir_sort	details: today shows the time, older the date
 9664	test/DirSortSpec.hs	-	details: the date is the local one at the entry's offset
-9665	test/DirSortSpec.hs	-	details: type is the kind
+9665	test/DirSortSpec.hs	dir_sort	details: type is the kind
 9666	test/DirSortSpec.hs	-	details: wide names are cut in cells with an ellipsis
-9667	test/DirSortSpec.hs	-	keys: Ctrl+2 shows the details list, Ctrl+1 the grid
-9668	test/DirSortSpec.hs	-	keys: Down moves one row in the details list
-9669	test/DirSortSpec.hs	-	keys: PgDn moves a page of rows
-9670	test/DirSortSpec.hs	-	keys: End and Home
-9671	test/DirSortSpec.hs	-	keys: type-ahead in the details list
-9672	test/DirSortSpec.hs	-	keys: Shift+Down marks a range
-9673	test/DirSortSpec.hs	-	keys: Alt+S is the next order and says so
-9674	test/DirSortSpec.hs	-	keys: Alt+Shift+S reverses
-9675	test/DirSortSpec.hs	-	keys: zoom keys leave the details list alone
-9676	test/DirSortSpec.hs	-	mouse: a header click sorts by its column, in its natural direction
-9677	test/DirSortSpec.hs	-	mouse: a second click reverses
-9678	test/DirSortSpec.hs	-	mouse: a row click selects its entry
-9679	test/DirSortSpec.hs	-	mouse: a double click on a folder row goes in
-9680	test/DirSortSpec.hs	-	mouse: Ctrl+click marks rows
-9681	test/DirSortSpec.hs	-	render: the header row names the columns, the order's arrow on its own
-9682	test/DirSortSpec.hs	-	render: a row shows its size, date and type
-9683	test/DirSortSpec.hs	-	render: details names are terminal text, never Fine pictures
-9684	test/DirSortSpec.hs	-	scroll bar: a long details list has a bar
-9685	test/DirSortSpec.hs	-	menus: the folder's context menu offers the layout and the orders
-9686	test/DirSortSpec.hs	-	menus: the grid's context menu offers Details View
-9687	test/DirSortSpec.hs	-	menus: a sort row of the context menu sorts
-9688	test/DirSortSpec.hs	-	menus: the View menu has the folder view's rows only with one in front
-9689	test/DirSortSpec.hs	-	menus: the View menu's mnemonics stay unique in the folder view
-9690	test/DirSortSpec.hs	-	menus: the order in use shows its direction; the layout row what it switches to
-9691	test/DirSortSpec.hs	-	menus: View > Sort by Date sorts newest first
-9692	test/DirSortSpec.hs	-	menus: the Fine face sets the sort arrows, so the empty-area menu stays a picture
-9693	test/DirSortSpec.hs	-	menus: Folders First toggles
-9694	test/DirSortSpec.hs	-	menus: the layout row switches
-9695	test/DirSortSpec.hs	-	hints: no ^1 / ^2 on a terminal that cannot send them
-9696	test/DirSortSpec.hs	-	hints: without the protocol, a Details button whose press switches to details
-9697	test/DirSortSpec.hs	-	hints: and a Grid button in details whose press switches back
-9698	test/DirSortSpec.hs	-	menus: no Ctrl+1 / Ctrl+2 labels on such a terminal
-9699	test/DirSortSpec.hs	-	hints: A+S Sort hides while searching
-9700	test/DirSortSpec.hs	-	keys: Alt+Shift+Z toggles word wrap, as Alt+Z does
-9701	test/DirSortSpec.hs	-	keys: Alt+Shift+F opens the File menu, as Alt+F does
-9702	test/DirSortSpec.hs	-	keys: Alt+Shift+S still reverses in the folder view; Alt+Shift+D is Alt+D
-9703	test/DirSortSpec.hs	-	hints: the details list has Sort and Grid, no zoom
-9704	test/DirSortSpec.hs	-	hints: the grid has Details and zoom
-9705	test/DirSortSpec.hs	-	layout: switching keeps the first entry that showed on screen
-9706	test/DirSortSpec.hs	-	status: one file: kind, size, modified
-9707	test/DirSortSpec.hs	-	status: a folder: kind and date
-9708	test/DirSortSpec.hs	-	status: the parent tile: the folder's counts and bytes
-9709	test/DirSortSpec.hs	-	status: files marked: their count and total
-9710	test/DirSortSpec.hs	-	status: folders counted, not walked
-9711	test/DirSortSpec.hs	-	status: only folders
-9712	test/DirSortSpec.hs	-	totals: kept with the marks (all, a range, toggles, clearing)
-9713	test/DirSortSpec.hs	-	totals: a re-list with new sizes or a file gone updates them
-9714	test/DirSortSpec.hs	-	totals: a search clears them with the marks
-9715	test/DirSortSpec.hs	-	totals: the status line reads the kept totals
-9716	test/DirSortSpec.hs	-	anchor: a re-list that adds an entry before it keeps it on its entry
-9717	test/DirSortSpec.hs	-	anchor: extending after the re-list runs from the same entry
-9718	test/DirSortSpec.hs	-	status: still says FOLDER and the position
-9719	test/DirSortSpec.hs	-	status bar: the date shows beside a short message
-9720	test/DirSortSpec.hs	-	status bar: a long message (a copy's progress) keeps its room; the date goes
-9721	test/DirSortSpec.hs	-	status bar: the view's own Folder note repeats the breadcrumbs: it is cut, the date stays
-9722	test/DirSortSpec.hs	-	status: a sort says what it is now
-9723	test/DirSortSpec.hs	-	config: defaults are the grid, by name, ascending, folders first
-9724	test/DirSortSpec.hs	-	config: the four keys parse
-9725	test/DirSortSpec.hs	-	config: size, type and bad values
-9726	test/DirSortSpec.hs	-	config: written back and read again
-9727	test/DirSortSpec.hs	-	config: a new folder view takes them
-9728	test/DirSortSpec.hs	-	settings: four rows after Follow Terminal and git status, the lint rows after them
-9729	test/DirSortSpec.hs	-	settings: the rows set the keys
-9730	test/DirSortSpec.hs	-	settings: the rows read the config
+9667	test/DirSortSpec.hs	dir_sort	keys: Ctrl+2 shows the details list, Ctrl+1 the grid
+9668	test/DirSortSpec.hs	dir_sort	keys: Down moves one row in the details list
+9669	test/DirSortSpec.hs	dir_sort	keys: PgDn moves a page of rows
+9670	test/DirSortSpec.hs	dir_sort	keys: End and Home
+9671	test/DirSortSpec.hs	dir_sort	keys: type-ahead in the details list
+9672	test/DirSortSpec.hs	dir_sort	keys: Shift+Down marks a range
+9673	test/DirSortSpec.hs	dir_sort	keys: Alt+S is the next order and says so
+9674	test/DirSortSpec.hs	dir_sort	keys: Alt+Shift+S reverses
+9675	test/DirSortSpec.hs	dir_sort	keys: zoom keys leave the details list alone
+9676	test/DirSortSpec.hs	dir_sort	mouse: a header click sorts by its column, in its natural direction
+9677	test/DirSortSpec.hs	dir_sort	mouse: a second click reverses
+9678	test/DirSortSpec.hs	dir_sort	mouse: a row click selects its entry
+9679	test/DirSortSpec.hs	dir_sort	mouse: a double click on a folder row goes in
+9680	test/DirSortSpec.hs	dir_sort	mouse: Ctrl+click marks rows
+9681	test/DirSortSpec.hs	dir_sort	render: the header row names the columns, the order's arrow on its own
+9682	test/DirSortSpec.hs	dir_sort	render: a row shows its size, date and type
+9683	test/DirSortSpec.hs	dir_sort	render: details names are terminal text, never Fine pictures
+9684	test/DirSortSpec.hs	dir_sort	scroll bar: a long details list has a bar
+9685	test/DirSortSpec.hs	dir_sort	menus: the folder's context menu offers the layout and the orders
+9686	test/DirSortSpec.hs	dir_sort	menus: the grid's context menu offers Details View
+9687	test/DirSortSpec.hs	dir_sort	menus: a sort row of the context menu sorts
+9688	test/DirSortSpec.hs	dir_sort	menus: the View menu has the folder view's rows only with one in front
+9689	test/DirSortSpec.hs	dir_sort	menus: the View menu's mnemonics stay unique in the folder view
+9690	test/DirSortSpec.hs	dir_sort	menus: the order in use shows its direction; the layout row what it switches to
+9691	test/DirSortSpec.hs	dir_sort	menus: View > Sort by Date sorts newest first
+9692	test/DirSortSpec.hs	dir_sort	menus: the Fine face sets the sort arrows, so the empty-area menu stays a picture
+9693	test/DirSortSpec.hs	dir_sort	menus: Folders First toggles
+9694	test/DirSortSpec.hs	dir_sort	menus: the layout row switches
+9695	test/DirSortSpec.hs	dir_sort	hints: no ^1 / ^2 on a terminal that cannot send them
+9696	test/DirSortSpec.hs	dir_sort	hints: without the protocol, a Details button whose press switches to details
+9697	test/DirSortSpec.hs	dir_sort	hints: and a Grid button in details whose press switches back
+9698	test/DirSortSpec.hs	dir_sort	menus: no Ctrl+1 / Ctrl+2 labels on such a terminal
+9699	test/DirSortSpec.hs	dir_sort	hints: A+S Sort hides while searching
+9700	test/DirSortSpec.hs	dir_sort	keys: Alt+Shift+Z toggles word wrap, as Alt+Z does
+9701	test/DirSortSpec.hs	dir_sort	keys: Alt+Shift+F opens the File menu, as Alt+F does
+9702	test/DirSortSpec.hs	dir_sort	keys: Alt+Shift+S still reverses in the folder view; Alt+Shift+D is Alt+D
+9703	test/DirSortSpec.hs	dir_sort	hints: the details list has Sort and Grid, no zoom
+9704	test/DirSortSpec.hs	dir_sort	hints: the grid has Details and zoom
+9705	test/DirSortSpec.hs	dir_sort	layout: switching keeps the first entry that showed on screen
+9706	test/DirSortSpec.hs	dir_sort	status: one file: kind, size, modified
+9707	test/DirSortSpec.hs	dir_sort	status: a folder: kind and date
+9708	test/DirSortSpec.hs	dir_sort	status: the parent tile: the folder's counts and bytes
+9709	test/DirSortSpec.hs	dir_sort	status: files marked: their count and total
+9710	test/DirSortSpec.hs	dir_sort	status: folders counted, not walked
+9711	test/DirSortSpec.hs	dir_sort	status: only folders
+9712	test/DirSortSpec.hs	dir_sort	totals: kept with the marks (all, a range, toggles, clearing)
+9713	test/DirSortSpec.hs	dir_sort	totals: a re-list with new sizes or a file gone updates them
+9714	test/DirSortSpec.hs	dir_sort	totals: a search clears them with the marks
+9715	test/DirSortSpec.hs	dir_sort	totals: the status line reads the kept totals
+9716	test/DirSortSpec.hs	dir_sort	anchor: a re-list that adds an entry before it keeps it on its entry
+9717	test/DirSortSpec.hs	dir_sort	anchor: extending after the re-list runs from the same entry
+9718	test/DirSortSpec.hs	dir_sort	status: still says FOLDER and the position
+9719	test/DirSortSpec.hs	dir_sort	status bar: the date shows beside a short message
+9720	test/DirSortSpec.hs	dir_sort	status bar: a long message (a copy's progress) keeps its room; the date goes
+9721	test/DirSortSpec.hs	dir_sort	status bar: the view's own Folder note repeats the breadcrumbs: it is cut, the date stays
+9722	test/DirSortSpec.hs	dir_sort	status: a sort says what it is now
+9723	test/DirSortSpec.hs	dir_sort	config: defaults are the grid, by name, ascending, folders first
+9724	test/DirSortSpec.hs	dir_sort	config: the four keys parse
+9725	test/DirSortSpec.hs	dir_sort	config: size, type and bad values
+9726	test/DirSortSpec.hs	dir_sort	config: written back and read again
+9727	test/DirSortSpec.hs	dir_sort	config: a new folder view takes them
+9728	test/DirSortSpec.hs	dir_sort	settings: four rows after Follow Terminal and git status, the lint rows after them
+9729	test/DirSortSpec.hs	dir_sort	settings: the rows set the keys
+9730	test/DirSortSpec.hs	dir_sort	settings: the rows read the config
 9731	test/FileXferSpec.hs	-	xfer codec: a file command in the spec's key order, base64 name, no padding
 9732	test/FileXferSpec.hs	-	xfer codec: the OSC frame is ESC ] 5113 ; ... ESC \
 9733	test/FileXferSpec.hs	-	xfer codec: commands round-trip

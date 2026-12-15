@@ -726,3 +726,13 @@ fn terminal_palette(t: &mut Checks) {
             }),
     );
 }
+pub(crate) fn tiles(e: &Editor) -> Vec<(usize, bool, crate::dialog::Rect)> {
+    super::tiles::Tiles::plan(e, e.doc().folder.as_ref().unwrap(), e.layout())
+        .into_iter()
+        .filter(|tile| tile.visible())
+        .map(|t| (t.index, t.label, t.rect))
+        .collect()
+}
+pub(crate) fn popup(e: &Editor) -> bool {
+    super::folder_menu::plan(e).is_some()
+}

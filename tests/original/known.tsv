@@ -67,6 +67,7 @@ id	reason	observed
 705	The synthetic scan has no entropy data. Rust rejects it before the scan count or work limit is reached.	expected Some("work limit"), saw Some("Invalid JPEG Huffman code")
 709	The Rust loader runs every recognized JPEG on a worker, even below 64 KiB.	expected true, saw false
 856	The reference Flate stream ends with a dummy Adler checksum. The corrected copy decodes.	expected ["Compressed", "Compressed"], saw ["[No extractable text on this page]", "Compressed"]
+862	Both readers reject encrypted PDFs. The Rust CLI’s existing test requires “Encrypted PDF” while this check searches for “encrypted” in lowercase.	expected true, saw false
 871	The text reader retains all PDF page slots after its decoded-byte budget runs out.	expected true, saw false
 872	The reader uses per-page placeholders and provides no document-level decoding warning.	expected true, saw false
 874	No document-level decoding warning on a repeated Contents array.	expected true, saw false
@@ -340,3 +341,17 @@ id	reason	observed
 7938	The Rust cache helper also narrows an owner-controlled 0755 directory.	expected true, saw false
 7942	A regular file is refused but the operating-system error does not say it is not a directory.	expected true, saw false
 7947	The private writer refuses to replace a planted symlink. The victim remains untouched. The reference replaces the symlink.	expected true, saw false
+9654	The Rust column thresholds leave a size column at 25 cells.	expected true, saw false
+9655	Some narrow details layouts give the name fewer than 14 usable cells.	expected true, saw false
+9656	The Rust details renderer uses a single separating cell. The reference reserves two.	expected true, saw false
+9657	Rust retains a zero-width name column even in the smallest geometry.	expected true, saw false
+9659	The search header offers Name and Folder but omits Type.	expected true, saw false
+9660	The last padding cell before Date belongs to Size in Rust.	expected [Some(Size), Some(Date), Some(Name), None], saw [Some(Size), Some(Size), Some(Name), None]
+9665	The parent entry has a visible Parent folder type. The reference leaves it blank.	expected ["Image", ""], saw ["Image", "Parent folder"]
+9685	The context menu omits sort direction and folders-first hints and calls the grid Icon View.	expected true, saw false
+9686	Details View in the context menu omits its Ctrl+2 shortcut.	expected true, saw false
+9718	The folder status displays Folder with the position. Haskell displays FOLDER.	expected true, saw false
+9719	The Rust status hides the date whenever a status message is present.	expected true, saw false
+9720	The long progress message leaves room for the size, with a mixed-case Folder suffix.	expected true, saw false
+9721	At 70 columns the Rust status always drops the date, including beside repeated folder paths.	expected [true, true, false], saw [false, false, false]
+9722	The sort message gives order and direction without an explicit folders-first suffix.	expected ("Sorted by size, largest first (folders first)", "Sorted by type, A to Z"), saw ("Sorted by size, largest first", "Sorted by type, A to Z")
