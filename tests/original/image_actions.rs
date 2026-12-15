@@ -204,6 +204,8 @@ pub(super) fn run(t: &mut Checks) {
     hints(t);
     review::run(t);
     baked::run(t);
+    hover::run(t);
+    sizes::run(t);
 }
 
 use crate::app::original_picture_output::{cancel_raster, stale_raster};
@@ -754,3 +756,9 @@ mod review;
 
 #[path = "baked_history.rs"]
 mod baked;
+
+#[path = "hover.rs"]
+mod hover;
+
+#[path = "brush_size.rs"]
+mod sizes;

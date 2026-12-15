@@ -40,6 +40,15 @@ enum Target<'a> {
     Visitor(&'a mut dyn FnMut(usize, usize, Pixel)),
 }
 
+impl Shape {
+    pub(crate) fn stroke_radius(&self, scale: f32) -> f32 {
+        let r = (self.style.width * scale * 0.5).clamp(0.5, 512.);
+        if self.tool == Tool::Marker { r * 4. } else { r }
+    }
+    pub(crate) fn badge_radius(&self, scale: f32) -> f32 {
+        (self.style.size * 0.60 * scale).max(4.)
+    }
+}
 impl<'a> Canvas<'a> {
     pub fn new(img: &'a mut Image) -> Self {
         Self {
@@ -259,7 +268,7 @@ impl<'a> Canvas<'a> {
         use Tool::*;
         let a = self.project(s.a());
         let b = self.project(s.b());
-        let r = (s.style.width * self.scale.y * 0.5).clamp(0.5, 512.);
+        let r = s.stroke_radius(self.scale.y);
         let mut color = s.style.color;
         match s.tool {
             Clone | Heal => {
@@ -278,7 +287,6 @@ impl<'a> Canvas<'a> {
                 if s.tool == Marker {
                     color[3] = 90
                 }
-                let r = if s.tool == Marker { r * 4. } else { r };
                 if s.points.len() < 2 {
                     self.line(a, a, r, color)
                 }
@@ -326,7 +334,7 @@ impl<'a> Canvas<'a> {
                 })
             }
             Number => {
-                let radius = (s.style.size * 0.60 * self.scale.y).max(4.);
+                let radius = s.badge_radius(self.scale.y);
                 self.scan(a, a, radius + 1., color, |p| p.distance(a) - radius);
                 let mut label = s.clone();
                 label.style.size = radius * 1.2 / self.scale.y;

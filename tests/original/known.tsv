@@ -591,6 +591,31 @@ id	reason	observed
 6142	The crossing is found but scanning the upper outline first exceeds the 64 Ki sample limit.	expected (Ok([0, 1]), true, true), saw (Ok([0, 1]), true, false)
 6148	The embedded fallback face allows the overlapping half-sized text edit.	expected true, saw false
 6149	The GIF timeline and current index remain attached during pixel edits. Undo restores pixels and vector identities.	expected ([(3, 1), (1, 0), (3, 1), (1, 0)], true, true), saw ([(3, 1), (3, 1), (3, 1), (3, 1)], true, true)
+6154	Marker previews use four times the pen diameter. Rust sizes reduced-image retouch brushes in decoded pixels.	expected ([Some(6), Some(6), Some(6), Some(6), None, None, None, None, None, None], Some(8)), saw ([Some(6), Some(24), Some(6), Some(6), None, None, None, None, None, None], Some(12))
+6156	The Marker ring follows the wider Rust marker stroke.	expected [[(Ring(6), 80, 60)], [(Ring(6), 80, 60)]], saw [[(Ring(6), 80, 60)], [(Ring(24), 80, 60)]]
+6162	Moving to the hint bar leaves the old hover point set.	expected [true, true, true, true, true], saw [true, true, false, true, true]
+6163	Picking another brush tool clears the current hover.	expected [true, true, true, true], saw [true, false, false, false]
+6164	Motion updates the hover point for non-brush tools even though no ring is painted.	expected true, saw false
+6165	Opening menus, opening Resize and leaving edit mode retain the old hover point.	expected [true, true, true, true, true, true], saw [false, false, false, true, true, false]
+6166	Idle picture hover requests the default pointer instead of the crosshair.	expected true, saw false
+6167	Sixel redraws the old and new marker rectangles independently even when the rectangles touch.	expected (2, true, true, 2, true), saw (2, false, false, 2, true)
+6169	Esc and Ctrl+Z clear normal drags but cancelling a draft with a stale hover retains that point.	expected [true, true, true, true], saw [true, true, true, false]
+6171	The diameter is in decoded pixels. A 3px brush on a 1/4 preview has a full-resolution radius of 6 instead of 4.	expected ([Some(40), Some(40)], true, Some(4.0)), saw ([Some(60), Some(60)], true, Some(6.0))
+6173	Releasing a stroke or sampling a source leaves hover empty even after motion reports.	expected ([true, true, true, true], true, true), saw ([true, false, false, false], true, true)
+6174	Clicking the toolbar size control changes the size without clearing hover.	expected true, saw false
+6175	Dispatching a large inverse turn leaves hover active for both undo and redo.	expected [true, true], saw [false, false]
+6178	Marker ink and preview are four times the stroke width. The reference uses the shared diameter.	expected [true, true, true, true, true, true], saw [false, false, false, false, false, false]
+6179	The Rust text tool and number badge keep independent sizing when the brush width changes.	expected [[Some(6.0), Some(4.0)], [Some(18.0), Some(12.0)], [Some(60.0), Some(40.0)], [Some(300.0), Some(200.0)], [Some(600.0), Some(400.0)]], saw [[Some(22.0), Some(13.200001)], [Some(22.0), Some(13.200001)], [Some(22.0), Some(13.200001)], [Some(22.0), Some(13.200001)], [Some(22.0), Some(13.200001)]]
+6180	Zoom preserves source sizes but the marker, text and badge use different factors.	expected [true, true, true, true, true, true, true, true], saw [true, false, true, true, true, true, false, false]
+6181	The Rust draft is in decoded image units. Full-resolution stroke widths vary with the preview denominator.	expected [true, true, true, true, true, true, true], saw [false, false, false, false, false, false, false]
+6182	A 20-pixel brush on a reduced image scales with the denominator instead of keeping its full-size radius.	expected [[Some(10.0), Some(10.0), Some(10.0)], [Some(10.0), Some(10.0), Some(10.0)], [Some(1.5), Some(2.0), Some(4.0)]], saw [[Some(10.0), Some(10.0), Some(10.0)], [Some(10.0), Some(20.0), Some(40.0)], [Some(1.5), Some(3.0), Some(6.0)]]
+6185	The keyboard and toolbar use the correct ladder. Status includes tool and colour before Size.	expected (true, [(true, true), (true, true), (true, true), (true, true)], [(true, true), (true, true)]), saw (true, [(true, false), (true, false), (true, false), (true, false)], [(true, false), (true, false)])
+6186	Wheel input changes size without zooming but status includes the tool and colour.	expected ((4, false), true, (3, false), true), saw ((4, false), false, (3, false), false)
+6189	The toolbar swallows plain wheel events without changing the size.	expected [(4, false), (3, false)], saw [(3, false), (3, false)]
+6190	Only Ctrl+wheel and the keyboard zoom the crop. Plain wheel leaves zoom unchanged.	expected [(3, true), (3, true), (3, true)], saw [(3, false), (3, true), (3, true)]
+6191	Alt+wheel does not rotate the frame.	expected true, saw false
+6192	In picture view, the wheel scrolls vertically instead of zooming.	expected (3, true), saw (3, false)
+6194	The pen has the expected hints. Clone, Heal and Crop use the generic footer.	expected [true, true, true, true], saw [true, false, false, false]
 6334	The aspect-locked resize dialog leaves zero width for validation on submit.	expected Some((1, 1)), saw Some((0, 50))
 6335	Negative height leaves width unchanged until validation.	expected Some((2, 1)), saw Some((100, -10))
 6336	A negative height is not clamped when linked fields refresh.	expected Some((1, 1)), saw Some((10, -10))

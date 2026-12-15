@@ -803,3 +803,7 @@ pub(crate) fn stroke_info(p: &Picture) -> Option<(&[Point], f64)> {
 
 #[path = "presented.rs"]
 pub(crate) mod presented;
+
+pub(crate) fn stroke_radius(p: &Picture) -> Option<f64> {
+    Some(p.strokes.back()?.tip.radius())
+}

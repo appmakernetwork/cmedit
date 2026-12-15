@@ -96,11 +96,14 @@ impl From<usize> for Tip {
     }
 }
 impl Tip {
+    fn radius(self) -> f64 {
+        (self.diameter * 0.5).max(1.)
+    }
     fn radii(self) -> Result<(f64, f64), &'static str> {
         if !(self.diameter > 0. && self.diameter <= 1024. && (0.0..=1.0).contains(&self.hardness)) {
             return Err("Invalid brush size or hardness");
         }
-        let r = (self.diameter * 0.5).max(1.);
+        let r = self.radius();
         Ok((self.hardness * (r - 0.5), r + self.hardness * 0.5))
     }
 }

@@ -216,11 +216,14 @@ impl Sprites {
                 edit.brush
             };
             let diameter = (size.max(2) as f32 * sx).round().clamp(2., 1020.) as usize;
-            let radius = diameter / 2;
+            // Centre on the same pixel as Icon::image, including the
+            // padding before division for odd brush diameters.
+            let icon = Icon::Ring(diameter);
+            let centre = (icon.size().0 / 2) as i32;
             wanted[0] = Some(Mark {
-                icon: Icon::Ring(diameter),
-                x: x - radius as i32 - 2,
-                y: y - radius as i32 - 2,
+                icon,
+                x: x - centre,
+                y: y - centre,
             });
         }
         if matches!(edit.tool, Tool::Heal | Tool::Clone) && edit.text.is_none() {

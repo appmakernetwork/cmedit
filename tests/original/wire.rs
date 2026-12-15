@@ -199,6 +199,7 @@ pub(crate) fn run(t: &mut Checks) {
         5461,
         (1..=2).all(|i| swap.contains(&format!("a=t,f=32,q=2,o=z,i={i},s=4,v=4,m=0;"))),
     );
+    brush::run(t);
 }
 pub(crate) fn image_placed(e: &crate::editor::Editor) -> bool {
     super::Placement::active(e).is_some()
@@ -229,3 +230,6 @@ pub(crate) fn marks(e: &crate::editor::Editor) -> Vec<(&'static str, usize, crat
         })
         .collect()
 }
+
+#[path = "brush.rs"]
+pub(crate) mod brush;

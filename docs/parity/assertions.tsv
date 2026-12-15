@@ -6151,48 +6151,48 @@ id	source	rust	assertion
 6150	test/ImageEditSpec.hs	baked_history	presented: queued stroke 2 intersecting already-baked item from stroke 1 bakes 0 items, keeps A1 vector, and undoes/redoes cleanly
 6151	test/ImageEditSpec.hs	baked_history	presented: Save right after a baking stroke writes expected pixels and tracks dirty -> clean -> undo(dirty) -> redo(clean)
 6152	test/ImageEditSpec.hs	baked_history	presented: undo baking stroke then draw new annotation clears redo and leaves nothing dangling
-6153	test/ImageEditSpec.hs	-	hover: toolHasBrush matches exactly Pen, Marker, Clone, Heal
-6154	test/ImageEditSpec.hs	-	hover: toolBrushRadius matches actual painted radius per tool
-6155	test/ImageEditSpec.hs	-	hover: Spot Heal hover includes brush outline only (no crosshair)
-6156	test/ImageEditSpec.hs	-	hover: Pen and Marker hover include brush outline at painted width
-6157	test/ImageEditSpec.hs	-	hover: Clone with fixed pin shows stationary pin crosshair + brush outline
-6158	test/ImageEditSpec.hs	-	hover: Clone with aligned source shows brush outline + offset crosshair at hover + offset
-6159	test/ImageEditSpec.hs	-	hover: suppressed for non-brush tool, active drag, crop, pick-source, or outside edit mode
-6160	test/ImageEditSpec.hs	-	hover: outside edit mode motion does not set adHover or bump adHoverGen
-6161	test/ImageEditSpec.hs	-	hover: motion over picture sets adHover and bumps adHoverGen without bumping adGen
-6162	test/ImageEditSpec.hs	-	hover: leaving picture (toolbar, menu bar, hint bar, scrollbar, letterbox) clears adHover
-6163	test/ImageEditSpec.hs	-	hover: changing size or switching between brush tools keeps adHover and bumps adHoverGen only
-6164	test/ImageEditSpec.hs	-	hover: non-brush tools clear hover and ignore hover motion
-6165	test/ImageEditSpec.hs	-	hover: menu, context menu, dialog, crop, pick-source, and exiting edit mode clear adHover
-6166	test/ImageEditSpec.hs	-	hover: pointer shape is crosshair over picture and not over toolbar or context menu
-6167	test/ImageEditSpec.hs	-	hover: sixel hoverCellBoxes keeps distant brush & crosshair separate; mergeCellBoxes merges touching boxes
-6168	test/ImageEditSpec.hs	-	hover: clipHoverPlace tracks consecutive 1 px moves without jitter (interior and edges)
-6169	test/ImageEditSpec.hs	-	hover: starting a drag clears adHover and Esc/Ctrl+Z cancel does not resurrect it
-6170	test/ImageEditSpec.hs	-	hover: KFocus False clears adHover (idle and busy) while KFocus True keeps it
-6171	test/ImageEditSpec.hs	-	hover: reduced-scale JPEG (idDen > 1) floors hover and live drag retouch radius at den full-res px
-6172	test/ImageEditSpec.hs	-	hover: without ?1003 motion, release / Alt+click / G+click do not leave stuck adHover
-6173	test/ImageEditSpec.hs	-	hover: with ?1003 motion, release / Alt+click / G+click restore hover, but context-menu Set Source never does
-6174	test/ImageEditSpec.hs	-	hover: direct left-press on toolbar '+' clears adHover and bumps size
-6175	test/ImageEditSpec.hs	-	hover: starting async undo/redo (EffUndoStep) clears adHover
-6176	test/ImageEditSpec.hs	-	size: default is 3, range is 1..250
-6177	test/ImageEditSpec.hs	-	size: Pen/Line/Arrow/Rect/Oval stroke width equals size px
-6178	test/ImageEditSpec.hs	-	size: Marker/Clone/Heal diameter equals size px (radius = size/2)
-6179	test/ImageEditSpec.hs	-	size: Text (6x) and Num badge (4x radius) scale proportionally from size px
-6180	test/ImageEditSpec.hs	-	size: stroke/marker/text/counter widths are independent of zoom scale (0.25, 1, 4)
-6181	test/ImageEditSpec.hs	-	size: vector widths are independent of idDen (1, 2, 4)
-6182	test/ImageEditSpec.hs	-	size: retouch radius is independent of zoom scale and floored at idDen
-6183	test/ImageEditSpec.hs	-	size: stepSize ladder is [1..10, 12..20, 25..50, 60..100, 125..250] and symmetric
-6184	test/ImageEditSpec.hs	-	size: off-ladder values step to the nearest strict neighbour
-6185	test/ImageEditSpec.hs	-	size: [ ] and toolbar -/+ share ladder and show 'Size N px' even when clamped
-6186	test/ImageEditSpec.hs	-	wheel: edit mode plain wheel changes size (not zoom), status 'Size N px'
-6187	test/ImageEditSpec.hs	-	wheel: edit mode Ctrl+wheel zooms without changing size
-6188	test/ImageEditSpec.hs	-	wheel: edit mode keyboard +/=/-/0 zoom without changing size
-6189	test/ImageEditSpec.hs	-	wheel: toolbar row plain wheel changes size, never zooms (plain or Ctrl)
-6190	test/ImageEditSpec.hs	-	wheel: crop mode plain wheel and Ctrl+wheel both zoom (size unchanged)
-6191	test/ImageEditSpec.hs	-	wheel: crop mode Alt+wheel still turns the frame (no zoom, size unchanged)
-6192	test/ImageEditSpec.hs	-	wheel: outside edit mode plain wheel zooms as before
-6193	test/ImageEditSpec.hs	-	hover: size 100 at high zoom (500 px display radius) renders clipped layers cleanly
-6194	test/ImageEditSpec.hs	-	hints: edit mode shows inert 'wheel Size' and '^wheel Zoom' and fits Done in 120 cols
+6153	test/ImageEditSpec.hs	brush	hover: toolHasBrush matches exactly Pen, Marker, Clone, Heal
+6154	test/ImageEditSpec.hs	brush	hover: toolBrushRadius matches actual painted radius per tool
+6155	test/ImageEditSpec.hs	brush	hover: Spot Heal hover includes brush outline only (no crosshair)
+6156	test/ImageEditSpec.hs	brush	hover: Pen and Marker hover include brush outline at painted width
+6157	test/ImageEditSpec.hs	brush	hover: Clone with fixed pin shows stationary pin crosshair + brush outline
+6158	test/ImageEditSpec.hs	brush	hover: Clone with aligned source shows brush outline + offset crosshair at hover + offset
+6159	test/ImageEditSpec.hs	brush	hover: suppressed for non-brush tool, active drag, crop, pick-source, or outside edit mode
+6160	test/ImageEditSpec.hs	hover	hover: outside edit mode motion does not set adHover or bump adHoverGen
+6161	test/ImageEditSpec.hs	hover	hover: motion over picture sets adHover and bumps adHoverGen without bumping adGen
+6162	test/ImageEditSpec.hs	hover	hover: leaving picture (toolbar, menu bar, hint bar, scrollbar, letterbox) clears adHover
+6163	test/ImageEditSpec.hs	hover	hover: changing size or switching between brush tools keeps adHover and bumps adHoverGen only
+6164	test/ImageEditSpec.hs	hover	hover: non-brush tools clear hover and ignore hover motion
+6165	test/ImageEditSpec.hs	hover	hover: menu, context menu, dialog, crop, pick-source, and exiting edit mode clear adHover
+6166	test/ImageEditSpec.hs	hover	hover: pointer shape is crosshair over picture and not over toolbar or context menu
+6167	test/ImageEditSpec.hs	brush	hover: sixel hoverCellBoxes keeps distant brush & crosshair separate; mergeCellBoxes merges touching boxes
+6168	test/ImageEditSpec.hs	brush	hover: clipHoverPlace tracks consecutive 1 px moves without jitter (interior and edges)
+6169	test/ImageEditSpec.hs	hover	hover: starting a drag clears adHover and Esc/Ctrl+Z cancel does not resurrect it
+6170	test/ImageEditSpec.hs	hover	hover: KFocus False clears adHover (idle and busy) while KFocus True keeps it
+6171	test/ImageEditSpec.hs	hover	hover: reduced-scale JPEG (idDen > 1) floors hover and live drag retouch radius at den full-res px
+6172	test/ImageEditSpec.hs	hover	hover: without ?1003 motion, release / Alt+click / G+click do not leave stuck adHover
+6173	test/ImageEditSpec.hs	hover	hover: with ?1003 motion, release / Alt+click / G+click restore hover, but context-menu Set Source never does
+6174	test/ImageEditSpec.hs	hover	hover: direct left-press on toolbar '+' clears adHover and bumps size
+6175	test/ImageEditSpec.hs	hover	hover: starting async undo/redo (EffUndoStep) clears adHover
+6176	test/ImageEditSpec.hs	brush_size	size: default is 3, range is 1..250
+6177	test/ImageEditSpec.hs	brush_size	size: Pen/Line/Arrow/Rect/Oval stroke width equals size px
+6178	test/ImageEditSpec.hs	brush_size	size: Marker/Clone/Heal diameter equals size px (radius = size/2)
+6179	test/ImageEditSpec.hs	brush_size	size: Text (6x) and Num badge (4x radius) scale proportionally from size px
+6180	test/ImageEditSpec.hs	brush_size	size: stroke/marker/text/counter widths are independent of zoom scale (0.25, 1, 4)
+6181	test/ImageEditSpec.hs	brush_size	size: vector widths are independent of idDen (1, 2, 4)
+6182	test/ImageEditSpec.hs	brush_size	size: retouch radius is independent of zoom scale and floored at idDen
+6183	test/ImageEditSpec.hs	brush_size	size: stepSize ladder is [1..10, 12..20, 25..50, 60..100, 125..250] and symmetric
+6184	test/ImageEditSpec.hs	brush_size	size: off-ladder values step to the nearest strict neighbour
+6185	test/ImageEditSpec.hs	brush_size	size: [ ] and toolbar -/+ share ladder and show 'Size N px' even when clamped
+6186	test/ImageEditSpec.hs	brush_size	wheel: edit mode plain wheel changes size (not zoom), status 'Size N px'
+6187	test/ImageEditSpec.hs	brush_size	wheel: edit mode Ctrl+wheel zooms without changing size
+6188	test/ImageEditSpec.hs	brush_size	wheel: edit mode keyboard +/=/-/0 zoom without changing size
+6189	test/ImageEditSpec.hs	brush_size	wheel: toolbar row plain wheel changes size, never zooms (plain or Ctrl)
+6190	test/ImageEditSpec.hs	brush_size	wheel: crop mode plain wheel and Ctrl+wheel both zoom (size unchanged)
+6191	test/ImageEditSpec.hs	brush_size	wheel: crop mode Alt+wheel still turns the frame (no zoom, size unchanged)
+6192	test/ImageEditSpec.hs	brush_size	wheel: outside edit mode plain wheel zooms as before
+6193	test/ImageEditSpec.hs	brush	hover: size 100 at high zoom (500 px display radius) renders clipped layers cleanly
+6194	test/ImageEditSpec.hs	brush_size	hints: edit mode shows inert 'wheel Size' and '^wheel Zoom' and fits Done in 120 cols
 6195	test/ImageRetouchSpec.hs	retouch	retouch sourceOffset
 6196	test/ImageRetouchSpec.hs	retouch	retouch sourcePointForOffset
 6197	test/ImageRetouchSpec.hs	retouch	retouch sourcePointAt OpClone

@@ -310,3 +310,9 @@ pub(crate) fn prepared(
         .unwrap()
         .undo_prepared(img, redo, Some(base.clone()))
 }
+
+pub(crate) fn shift_turn(p: &mut Picture) {
+    let step = p.history.pop_back().unwrap();
+    p.retained -= step.bytes();
+    p.future.push(step);
+}
