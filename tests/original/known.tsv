@@ -579,6 +579,18 @@ id	reason	observed
 6112	The picture popup says Undo without the Number label.	expected true, saw false
 6114	After 2,501 steps the history trims to 2,500 but Undo omits the step and byte limits.	expected true, saw false
 6115	Percent still shows the ratio of the last edited field when unlocked dimensions disagree.	expected [["40", "60", ""], ["40", "30", "50"]], saw [["40", "60", "50"], ["40", "30", "50"]]
+6121	Rust identifies the merge count and Ctrl+Z with shorter wording.	expected true, saw false
+6124	The singular merge status omits into the picture (Ctrl+Z restores it).	expected true, saw false
+6125	Redo swaps the saved layer vector without checking the identities of removed items.	expected true, saw false
+6126	The prepared undo and redo restore layer order but do not reject changed layer identities.	expected [true, true, true], saw [true, true, false]
+6128	Rust has a built-in font and draws and retouches text without an application-supplied face.	expected true, saw false
+6131	With the synthetic test face Rust finds no painted glyph under the dab above the text origin, so the label stays editable.	expected (0, true), saw (1, false)
+6134	The corner edit restores exactly under 64 KiB. History charges one reversible block list and layer handles, not two sets of patches.	expected true, saw false
+6135	Rust retains one swappable block list rather than two whole-image patches for a full fill.	expected true, saw false
+6141	Rust scans the outer outline and lower layer for actual paint overlap even for disjoint nested outlines.	expected (Ok([1]), 0), saw (Ok([1]), 37424201)
+6142	The crossing is found but scanning the upper outline first exceeds the 64 Ki sample limit.	expected (Ok([0, 1]), true, true), saw (Ok([0, 1]), true, false)
+6148	The embedded fallback face allows the overlapping half-sized text edit.	expected true, saw false
+6149	The GIF timeline and current index remain attached during pixel edits. Undo restores pixels and vector identities.	expected ([(3, 1), (1, 0), (3, 1), (1, 0)], true, true), saw ([(3, 1), (3, 1), (3, 1), (3, 1)], true, true)
 6334	The aspect-locked resize dialog leaves zero width for validation on submit.	expected Some((1, 1)), saw Some((0, 50))
 6335	Negative height leaves width unchanged until validation.	expected Some((2, 1)), saw Some((100, -10))
 6336	A negative height is not clamped when linked fields refresh.	expected Some((1, 1)), saw Some((10, -10))

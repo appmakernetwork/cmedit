@@ -54,3 +54,10 @@ pub(crate) fn frame_count(d: &crate::document::Document) -> usize {
 pub(crate) fn initial(p: &Photo) -> usize {
     p.first
 }
+
+pub(crate) fn timeline(d: &crate::document::Document) -> (usize, usize) {
+    (
+        frame_count(d),
+        d.animation.as_ref().map_or(0, |a| a.index()),
+    )
+}

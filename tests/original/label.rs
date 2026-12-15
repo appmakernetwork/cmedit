@@ -20,7 +20,7 @@ pub(super) fn capture(ch: char, at: Point, color: Pixel) {
         }
     });
 }
-pub(crate) fn draw(s: &Shape) -> Vec<Glyph> {
+pub(crate) fn with_face<T>(f: impl FnOnce() -> T) -> T {
     struct Clear;
     impl Drop for Clear {
         fn drop(&mut self) {
@@ -39,7 +39,12 @@ pub(crate) fn draw(s: &Shape) -> Vec<Glyph> {
         face,
         glyphs: vec![],
     }));
-    let mut img = crate::original::encode::solid(280, 132, [0; 4]);
-    Canvas::new(&mut img).shape(s, None);
-    ACTIVE.take().unwrap().glyphs
+    f()
+}
+pub(crate) fn draw(s: &Shape) -> Vec<Glyph> {
+    with_face(|| {
+        let mut img = crate::original::encode::solid(280, 132, [0; 4]);
+        Canvas::new(&mut img).shape(s, None);
+        ACTIVE.take().unwrap().glyphs
+    })
 }

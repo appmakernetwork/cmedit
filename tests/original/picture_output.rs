@@ -353,3 +353,17 @@ pub(crate) fn cancel_raster(e: &mut Editor, effects: Vec<Effect>) -> bool {
     apply(e, stop, &mut jobs);
     cancelled && !e.picture_busy && !jobs.raster.running()
 }
+
+pub(crate) fn save_baked(e: &mut Editor) -> Option<image::Image> {
+    let scratch = Scratch::new();
+    let path = scratch.0.join("pres-after-bake.png");
+    let fx = save_as(e, &path);
+    if !out(&fx, &path) {
+        return None;
+    }
+    let mut jobs = Jobs::default();
+    let signal = wake(&mut jobs);
+    started(e, fx, &mut jobs);
+    finish(e, &mut jobs, signal);
+    image::read(&fs::read(path).ok()?).ok()
+}

@@ -207,7 +207,7 @@ fn visit(
 /// or keeping it as a vector would place it *above* that ink after commit.
 /// A one-bit map records actual painted pixels, including glyphs and
 /// antialiasing. Empty space inside an outline doesn't count as an overlap.
-fn baked(
+pub(super) fn baked(
     dims: (usize, usize),
     layers: &[Arc<Shape>],
     write: Rect,

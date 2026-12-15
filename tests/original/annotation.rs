@@ -294,3 +294,19 @@ pub(crate) fn trim_history(p: &mut Picture) -> usize {
     }
     n
 }
+
+// Equivalent of the finishUndoWithBase callback. Rust's prepared and
+// immediate routes meet in undo_prepared. Only inverse turns normally
+// require a prepared raster. Exercise the patch branch explicitly.
+pub(crate) fn prepared(
+    e: &mut crate::editor::Editor,
+    redo: bool,
+    base: &crate::formats::image::Image,
+) -> String {
+    let d = e.doc_mut();
+    let img = Arc::make_mut(d.image.as_mut().unwrap());
+    d.picture
+        .as_mut()
+        .unwrap()
+        .undo_prepared(img, redo, Some(base.clone()))
+}

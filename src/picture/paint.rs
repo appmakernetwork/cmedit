@@ -2,6 +2,10 @@
 use super::{Point, Shape, Tool, font::Font};
 use crate::{dialog::Rect, formats::image::Image};
 type Pixel = [u8; 4];
+#[cfg(test)]
+thread_local! {
+    pub(super) static SAMPLES:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};
+}
 
 pub(crate) fn rounded(img: &mut Image, b: Rect, radius: usize, color: Pixel) {
     let r = radius.min(b.w / 2).min(b.h / 2);
@@ -124,6 +128,9 @@ impl<'a> Canvas<'a> {
         if left >= right {
             return;
         }
+        #[cfg(test)]
+        SAMPLES
+            .set(SAMPLES.get() + (right - left) * bottom.min(r.y + r.h).saturating_sub(y.max(r.y)));
         for yy in y.max(r.y)..bottom.min(r.y + r.h) {
             for xx in left..right {
                 let v = 0.5 - sdf(Point::new(xx as f32 + 0.5, yy as f32 + 0.5));
@@ -309,7 +316,13 @@ impl<'a> Canvas<'a> {
                     } else {
                         (x - w).max(y - h)
                     };
-                    (if filled { distance } else { distance.abs() }) - edge
+                    // A filled shape has no additional outline. Extending
+                    // the fill by a stroke radius also changes heal samples.
+                    if filled {
+                        distance
+                    } else {
+                        distance.abs() - edge
+                    }
                 })
             }
             Number => {

@@ -203,6 +203,7 @@ pub(super) fn run(t: &mut Checks) {
     context(t);
     hints(t);
     review::run(t);
+    baked::run(t);
 }
 
 use crate::app::original_picture_output::{cancel_raster, stale_raster};
@@ -750,3 +751,6 @@ fn hints(t: &mut Checks) {
 
 #[path = "image_review.rs"]
 mod review;
+
+#[path = "baked_history.rs"]
+mod baked;

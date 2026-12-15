@@ -6114,43 +6114,43 @@ id	source	rust	assertion
 6113	test/ImageEditSpec.hs	image_review	labels #15: Backspace with the pen and no source says nothing about retouching
 6114	test/ImageEditSpec.hs	image_review	undo #16: the trimmed-history note names the 2500-step limit
 6115	test/ImageEditSpec.hs	image_review	resize #18: with Keep aspect off, Percent clears when the sides disagree and follows when they agree
-6116	test/ImageEditSpec.hs	-	presented: OpHeal over an annotation bakes only [A0], keeps [A1] vector, and matches P bit-exactly
-6117	test/ImageEditSpec.hs	-	presented: Spot Heal over a small drawing removes it, keeps distant drawing vector, and matches P bit-exactly
-6118	test/ImageEditSpec.hs	-	presented: Clone from an annotation copies its pixels, bakes nothing (the source drawing stays a vector) and matches P bit-exactly
-6119	test/ImageEditSpec.hs	-	presented: hitting middle item A1 in [A0, A1, A2] bakes only [A1], keeps [A0, A2] vectors in order, and matches P
-6120	test/ImageEditSpec.hs	-	presented: non-intersecting retouch bakes 0 annotations and keeps all vectors
-6121	test/ImageEditSpec.hs	-	presented: merging the drawing under the stroke shows a plain status note and leaves the others
-6122	test/ImageEditSpec.hs	-	presented: single-step undo restores original base pixels AND all 3 annotations in order
-6123	test/ImageEditSpec.hs	-	presented: single-step redo re-bakes the same drawing and restores retouched pixels bit-exactly
-6124	test/ImageEditSpec.hs	-	presented: merging 1 drawing uses singular status wording
-6125	test/ImageEditSpec.hs	-	presented: redo refuses defensively if adItems ids do not match baked items
-6126	test/ImageEditSpec.hs	-	presented: async finishUndoWithBase restores baked items on undo and re-strips on redo (with mismatch guard)
-6127	test/ImageEditSpec.hs	-	presented: savedKey tracks clean -> bake-retouch (dirty) -> undo (clean) -> redo (dirty)
-6128	test/ImageEditSpec.hs	-	presented: missing font refuses retouch overlapping text or badge (leaving picture and items intact)
-6129	test/ImageEditSpec.hs	-	presented: missing font ALLOWS retouch far from text or badge without baking them
-6130	test/ImageEditSpec.hs	-	presented: missing font allows [SText far, SRect hit] and [SRect hit, SText far], baking only the rect
-6131	test/ImageEditSpec.hs	-	presented: text annotation WITH loaded font bakes and heals cleanly
-6132	test/ImageEditSpec.hs	-	presented: queued strokes bake sequentially (stroke 1 bakes A0, stroke 2 bakes A1) and undo restores both
-6133	test/ImageEditSpec.hs	-	presented: reduced-scale JPEG (idDen=2) bakes full-res annotation at 1/2 scale matching flattenOnto
-6134	test/ImageEditSpec.hs	-	presented: baking a tiny corner drawing on a >1 MP picture stores small patches and restores exactly
-6135	test/ImageEditSpec.hs	-	presented: a change covering most of a >1 MP picture shares whole-image patches and accounts honestly
-6136	test/ImageEditSpec.hs	-	presented: Spot Heal on the newest of ten small dots bakes only that dot, with patches the size of the dab
-6137	test/ImageEditSpec.hs	-	presented: a Clone dab inside a diagonal arrow's box but far from its shaft bakes nothing
-6138	test/ImageEditSpec.hs	-	presented: a Clone dab in the empty centre of eight nested box outlines bakes nothing
-6139	test/ImageEditSpec.hs	-	presented: that dab merges no drawing and keeps the whole undo history
-6140	test/ImageEditSpec.hs	-	presented: Heal over the innermost of eight nested outlines bakes only that outline
-6141	test/ImageEditSpec.hs	-	presented: overlap of two 24 MP nested outlines is decided without rendering
-6142	test/ImageEditSpec.hs	-	presented: a line across an outline overlaps it, rendering only the cells both reach
-6143	test/ImageEditSpec.hs	-	presented: closure bakes the drawing under a baked one that overlaps it, not one whose paint does not
-6144	test/ImageEditSpec.hs	-	presented: the tile-rendered presented picture matches flattenOnto
-6145	test/ImageEditSpec.hs	-	presented: over-cap Heal/Spot with annotations returns exact same Left as applyRetouch (never silent base edit)
-6146	test/ImageEditSpec.hs	-	presented: over-cap Clone with annotations returns exact same Left as applyRetouch (never silent base edit)
-6147	test/ImageEditSpec.hs	-	presented: reduced-scale decode (idDen=2) with text annotation bakes at 1/2 scale matching flattenOnto
-6148	test/ImageEditSpec.hs	-	presented: reduced-scale decode (idDen=2) with missing font refuses overlapping text and allows far stroke
-6149	test/ImageEditSpec.hs	-	presented: animated GIF baking retouch collapses frames; undo restores all frames, idFrame, pixels, and items; redo re-collapses
-6150	test/ImageEditSpec.hs	-	presented: queued stroke 2 intersecting already-baked item from stroke 1 bakes 0 items, keeps A1 vector, and undoes/redoes cleanly
-6151	test/ImageEditSpec.hs	-	presented: Save right after a baking stroke writes expected pixels and tracks dirty -> clean -> undo(dirty) -> redo(clean)
-6152	test/ImageEditSpec.hs	-	presented: undo baking stroke then draw new annotation clears redo and leaves nothing dangling
+6116	test/ImageEditSpec.hs	presented	presented: OpHeal over an annotation bakes only [A0], keeps [A1] vector, and matches P bit-exactly
+6117	test/ImageEditSpec.hs	presented	presented: Spot Heal over a small drawing removes it, keeps distant drawing vector, and matches P bit-exactly
+6118	test/ImageEditSpec.hs	presented	presented: Clone from an annotation copies its pixels, bakes nothing (the source drawing stays a vector) and matches P bit-exactly
+6119	test/ImageEditSpec.hs	presented	presented: hitting middle item A1 in [A0, A1, A2] bakes only [A1], keeps [A0, A2] vectors in order, and matches P
+6120	test/ImageEditSpec.hs	presented	presented: non-intersecting retouch bakes 0 annotations and keeps all vectors
+6121	test/ImageEditSpec.hs	baked_history	presented: merging the drawing under the stroke shows a plain status note and leaves the others
+6122	test/ImageEditSpec.hs	baked_history	presented: single-step undo restores original base pixels AND all 3 annotations in order
+6123	test/ImageEditSpec.hs	baked_history	presented: single-step redo re-bakes the same drawing and restores retouched pixels bit-exactly
+6124	test/ImageEditSpec.hs	baked_history	presented: merging 1 drawing uses singular status wording
+6125	test/ImageEditSpec.hs	baked_history	presented: redo refuses defensively if adItems ids do not match baked items
+6126	test/ImageEditSpec.hs	baked_history	presented: async finishUndoWithBase restores baked items on undo and re-strips on redo (with mismatch guard)
+6127	test/ImageEditSpec.hs	baked_history	presented: savedKey tracks clean -> bake-retouch (dirty) -> undo (clean) -> redo (dirty)
+6128	test/ImageEditSpec.hs	baked_history	presented: missing font refuses retouch overlapping text or badge (leaving picture and items intact)
+6129	test/ImageEditSpec.hs	baked_history	presented: missing font ALLOWS retouch far from text or badge without baking them
+6130	test/ImageEditSpec.hs	presented	presented: missing font allows [SText far, SRect hit] and [SRect hit, SText far], baking only the rect
+6131	test/ImageEditSpec.hs	baked_history	presented: text annotation WITH loaded font bakes and heals cleanly
+6132	test/ImageEditSpec.hs	baked_history	presented: queued strokes bake sequentially (stroke 1 bakes A0, stroke 2 bakes A1) and undo restores both
+6133	test/ImageEditSpec.hs	presented	presented: reduced-scale JPEG (idDen=2) bakes full-res annotation at 1/2 scale matching flattenOnto
+6134	test/ImageEditSpec.hs	presented	presented: baking a tiny corner drawing on a >1 MP picture stores small patches and restores exactly
+6135	test/ImageEditSpec.hs	presented	presented: a change covering most of a >1 MP picture shares whole-image patches and accounts honestly
+6136	test/ImageEditSpec.hs	presented	presented: Spot Heal on the newest of ten small dots bakes only that dot, with patches the size of the dab
+6137	test/ImageEditSpec.hs	presented	presented: a Clone dab inside a diagonal arrow's box but far from its shaft bakes nothing
+6138	test/ImageEditSpec.hs	presented	presented: a Clone dab in the empty centre of eight nested box outlines bakes nothing
+6139	test/ImageEditSpec.hs	baked_history	presented: that dab merges no drawing and keeps the whole undo history
+6140	test/ImageEditSpec.hs	presented	presented: Heal over the innermost of eight nested outlines bakes only that outline
+6141	test/ImageEditSpec.hs	presented	presented: overlap of two 24 MP nested outlines is decided without rendering
+6142	test/ImageEditSpec.hs	presented	presented: a line across an outline overlaps it, rendering only the cells both reach
+6143	test/ImageEditSpec.hs	presented	presented: closure bakes the drawing under a baked one that overlaps it, not one whose paint does not
+6144	test/ImageEditSpec.hs	presented	presented: the tile-rendered presented picture matches flattenOnto
+6145	test/ImageEditSpec.hs	presented	presented: over-cap Heal/Spot with annotations returns exact same Left as applyRetouch (never silent base edit)
+6146	test/ImageEditSpec.hs	presented	presented: over-cap Clone with annotations returns exact same Left as applyRetouch (never silent base edit)
+6147	test/ImageEditSpec.hs	presented	presented: reduced-scale decode (idDen=2) with text annotation bakes at 1/2 scale matching flattenOnto
+6148	test/ImageEditSpec.hs	presented	presented: reduced-scale decode (idDen=2) with missing font refuses overlapping text and allows far stroke
+6149	test/ImageEditSpec.hs	baked_history	presented: animated GIF baking retouch collapses frames; undo restores all frames, idFrame, pixels, and items; redo re-collapses
+6150	test/ImageEditSpec.hs	baked_history	presented: queued stroke 2 intersecting already-baked item from stroke 1 bakes 0 items, keeps A1 vector, and undoes/redoes cleanly
+6151	test/ImageEditSpec.hs	baked_history	presented: Save right after a baking stroke writes expected pixels and tracks dirty -> clean -> undo(dirty) -> redo(clean)
+6152	test/ImageEditSpec.hs	baked_history	presented: undo baking stroke then draw new annotation clears redo and leaves nothing dangling
 6153	test/ImageEditSpec.hs	-	hover: toolHasBrush matches exactly Pen, Marker, Clone, Heal
 6154	test/ImageEditSpec.hs	-	hover: toolBrushRadius matches actual painted radius per tool
 6155	test/ImageEditSpec.hs	-	hover: Spot Heal hover includes brush outline only (no crosshair)

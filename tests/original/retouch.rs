@@ -302,6 +302,7 @@ pub(crate) fn run(t: &mut Checks) {
     rejections(t);
     limits(t);
     windows(t);
+    presented::run(t);
 }
 
 // Inclusive region, RGB only, as in regionRgbMae and regionRgbMaxErr.
@@ -799,3 +800,6 @@ pub(crate) fn stroke_info(p: &Picture) -> Option<(&[Point], f64)> {
     let s = p.strokes.back()?;
     Some((&s.shape.points, s.tip.diameter / 2.))
 }
+
+#[path = "presented.rs"]
+pub(crate) mod presented;
