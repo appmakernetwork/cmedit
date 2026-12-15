@@ -9,6 +9,7 @@ mod buffer;
 mod csv;
 mod editor;
 mod files;
+mod globs;
 mod icons;
 mod images;
 mod input;
@@ -221,6 +222,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    globs::run(&mut t);
     width::run(&mut t);
     tree::run(&mut t);
     editor::run(&mut t);

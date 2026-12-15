@@ -9,6 +9,8 @@ use crate::{
     regex::Regex,
     search::Pattern,
 };
+#[cfg(test)]
+pub(crate) use scope::patterns;
 pub use scope::{Scope, glob};
 use std::path::{Path, PathBuf};
 

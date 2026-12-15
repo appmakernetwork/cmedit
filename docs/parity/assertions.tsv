@@ -3085,31 +3085,31 @@ id	source	rust	assertion
 3084	test/Spec.hs	definitions	jump target recorded
 3085	test/Spec.hs	definitions	Esc closes the picker
 3086	test/Spec.hs	definitions	F12 with no identifier stays in the editor
-3087	test/Spec.hs	-	glob matches the reference on 400 random cases
-3088	test/Spec.hs	-	glob with many stars is linear (miss)
-3089	test/Spec.hs	-	glob with many stars is linear (hit)
-3090	test/Spec.hs	-	glob *.hs matches basename
-3091	test/Spec.hs	-	glob **/ matches zero directories
-3092	test/Spec.hs	-	glob **/ still needs a segment boundary
-3093	test/Spec.hs	-	a !pattern in the include list excludes
-3094	test/Spec.hs	-	glob *.hs rejects .js
-3095	test/Spec.hs	-	glob ** spans segments
-3096	test/Spec.hs	-	glob ? single char
-3097	test/Spec.hs	-	glob dir name
-3098	test/Spec.hs	-	parseGlobs splits
-3099	test/Spec.hs	-	pathIncluded default-excludes node_modules
-3100	test/Spec.hs	-	pathIncluded honours include
-3101	test/Spec.hs	-	pathIncluded rejects non-include
-3102	test/Spec.hs	-	pathIncluded honours exclude
-3103	test/Spec.hs	-	dirPruned prunes .git
-3104	test/Spec.hs	-	dirPruned prunes dotdirs
-3105	test/Spec.hs	-	dirPruned keeps src
-3106	test/Spec.hs	-	binaryExtension skips images
-3107	test/Spec.hs	-	binaryExtension skips archives
-3108	test/Spec.hs	-	binaryExtension skips objects
-3109	test/Spec.hs	-	binaryExtension keeps source files
-3110	test/Spec.hs	-	binaryExtension keeps extensionless files
-3111	test/Spec.hs	-	binaryExtension keeps dotfiles
+3087	test/Spec.hs	globs	glob matches the reference on 400 random cases
+3088	test/Spec.hs	globs	glob with many stars is linear (miss)
+3089	test/Spec.hs	globs	glob with many stars is linear (hit)
+3090	test/Spec.hs	globs	glob *.hs matches basename
+3091	test/Spec.hs	globs	glob **/ matches zero directories
+3092	test/Spec.hs	globs	glob **/ still needs a segment boundary
+3093	test/Spec.hs	globs	a !pattern in the include list excludes
+3094	test/Spec.hs	globs	glob *.hs rejects .js
+3095	test/Spec.hs	globs	glob ** spans segments
+3096	test/Spec.hs	globs	glob ? single char
+3097	test/Spec.hs	globs	glob dir name
+3098	test/Spec.hs	globs	parseGlobs splits
+3099	test/Spec.hs	globs	pathIncluded default-excludes node_modules
+3100	test/Spec.hs	globs	pathIncluded honours include
+3101	test/Spec.hs	globs	pathIncluded rejects non-include
+3102	test/Spec.hs	globs	pathIncluded honours exclude
+3103	test/Spec.hs	globs	dirPruned prunes .git
+3104	test/Spec.hs	globs	dirPruned prunes dotdirs
+3105	test/Spec.hs	globs	dirPruned keeps src
+3106	test/Spec.hs	globs	binaryExtension skips images
+3107	test/Spec.hs	globs	binaryExtension skips archives
+3108	test/Spec.hs	globs	binaryExtension skips objects
+3109	test/Spec.hs	globs	binaryExtension keeps source files
+3110	test/Spec.hs	globs	binaryExtension keeps extensionless files
+3111	test/Spec.hs	globs	binaryExtension keeps dotfiles
 3112	test/Spec.hs	-	Ctrl+Shift+F opens the search view
 3113	test/Spec.hs	-	search panel state exists
 3114	test/Spec.hs	-	Enter starts one search

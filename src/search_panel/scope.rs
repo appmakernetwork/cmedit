@@ -85,7 +85,7 @@ pub fn glob(pattern: &str, path: &str) -> bool {
     Glob::new(pattern).matches(&lowered(path))
 }
 
-fn patterns(field: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn patterns(field: &str) -> impl Iterator<Item = &str> {
     field
         .split([',', '\n'])
         .map(|p| p.trim_matches(break_space))
