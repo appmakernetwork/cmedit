@@ -110,6 +110,14 @@ impl Request {
 
 impl Highlight {
     #[cfg(test)]
+    pub(super) fn cached_runs(&self, index: usize) -> Option<(*const Run, usize)> {
+        self.visible
+            .get(&index)
+            .filter(|v| !v.runs.is_empty())
+            .map(|v| (v.runs.as_ptr(), v.scans))
+    }
+
+    #[cfg(test)]
     pub(crate) fn retains_buffer(&self) -> bool {
         self.buffer.is_some()
     }

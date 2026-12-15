@@ -7959,188 +7959,188 @@ id	source	rust	assertion
 7958	test/TermCoupleSpec.hs	terminal_io	pty writer: past the cap the input is dropped and said
 7959	test/TermCoupleSpec.hs	terminal_io	pty writer: closing a blocked terminal is prompt (3.054765984416008e-3 s)
 7960	test/TermCoupleSpec.hs	terminal_io	pty writer: a closed terminal takes nothing, quietly
-7961	test/RenderCacheSpec.hs	-	theme remap contract (ThemeDark: no remap)
-7962	test/RenderCacheSpec.hs	-	theme remap contract (ThemeLight: no remap)
-7963	test/RenderCacheSpec.hs	-	theme remap exact pass-through (ThemeCherryBlossom)
-7964	test/RenderCacheSpec.hs	-	theme remap idempotent (ThemeCherryBlossom)
-7965	test/RenderCacheSpec.hs	-	theme remap emits exact fg/bg on text-area styles (ThemeCherryBlossom)
-7966	test/RenderCacheSpec.hs	-	theme remap exact pass-through (ThemeFlashbang)
-7967	test/RenderCacheSpec.hs	-	theme remap idempotent (ThemeFlashbang)
-7968	test/RenderCacheSpec.hs	-	theme remap emits exact fg/bg on text-area styles (ThemeFlashbang)
-7969	test/RenderCacheSpec.hs	-	theme remap exact pass-through (ThemeMidnight)
-7970	test/RenderCacheSpec.hs	-	theme remap idempotent (ThemeMidnight)
-7971	test/RenderCacheSpec.hs	-	theme remap emits exact fg/bg on text-area styles (ThemeMidnight)
-7972	test/RenderCacheSpec.hs	-	theme remap exact pass-through (ThemeGraphite)
-7973	test/RenderCacheSpec.hs	-	theme remap idempotent (ThemeGraphite)
-7974	test/RenderCacheSpec.hs	-	theme remap emits exact fg/bg on text-area styles (ThemeGraphite)
-7975	test/RenderCacheSpec.hs	-	randomized expandLineCellsDirect vs expandLineCellsFrom (250 cases)
-7976	test/RenderCacheSpec.hs	-	directWrite vs expandLineCells (tabs+ascii left=0)
-7977	test/RenderCacheSpec.hs	-	directWrite vs expandLineCells (tabs+ascii left=1)
-7978	test/RenderCacheSpec.hs	-	directWrite vs expandLineCells (tabs+ascii left=2)
-7979	test/RenderCacheSpec.hs	-	directWrite vs expandLineCells (tabs+ascii left=3)
-7980	test/RenderCacheSpec.hs	-	directWrite vs expandLineCells (tabs+ascii left=5)
-7981	test/RenderCacheSpec.hs	-	directWrite vs expandLineCells (tabs+showWS left=0)
-7982	test/RenderCacheSpec.hs	-	directWrite vs expandLineCells (tabs+showWS left=1)
-7983	test/RenderCacheSpec.hs	-	directWrite vs expandLineCells (tabs+showWS left=2)
-7984	test/RenderCacheSpec.hs	-	directWrite vs expandLineCells (tabs+showWS left=3)
-7985	test/RenderCacheSpec.hs	-	directWrite vs expandLineCells (tabs+showWS left=5)
-7986	test/RenderCacheSpec.hs	-	directWrite vs expandLineCells (wide+comb+ctrl left=0)
-7987	test/RenderCacheSpec.hs	-	directWrite vs expandLineCells (wide+comb+ctrl left=1)
-7988	test/RenderCacheSpec.hs	-	directWrite vs expandLineCells (wide+comb+ctrl left=2)
-7989	test/RenderCacheSpec.hs	-	directWrite vs expandLineCells (wide+comb+ctrl left=3)
-7990	test/RenderCacheSpec.hs	-	directWrite vs expandLineCells (wide+comb+ctrl left=5)
-7991	test/RenderCacheSpec.hs	-	directWrite vs expandLineCells (leading-comb left=0)
-7992	test/RenderCacheSpec.hs	-	directWrite vs expandLineCells (leading-comb left=1)
-7993	test/RenderCacheSpec.hs	-	directWrite vs expandLineCells (leading-comb left=2)
-7994	test/RenderCacheSpec.hs	-	directWrite vs expandLineCells (leading-comb left=3)
-7995	test/RenderCacheSpec.hs	-	directWrite vs expandLineCells (leading-comb left=5)
-7996	test/RenderCacheSpec.hs	-	directWrite vs expandLineCells (url+selEOL left=0)
-7997	test/RenderCacheSpec.hs	-	directWrite vs expandLineCells (url+selEOL left=1)
-7998	test/RenderCacheSpec.hs	-	directWrite vs expandLineCells (url+selEOL left=2)
-7999	test/RenderCacheSpec.hs	-	directWrite vs expandLineCells (url+selEOL left=3)
-8000	test/RenderCacheSpec.hs	-	directWrite vs expandLineCells (url+selEOL left=5)
-8001	test/RenderCacheSpec.hs	-	cache hit pointer reuse (plain ThemeDark)
-8002	test/RenderCacheSpec.hs	-	cache hit pointer reuse (plain ThemeGraphite)
-8003	test/RenderCacheSpec.hs	-	cache hit pointer reuse (wrap ThemeDark)
-8004	test/RenderCacheSpec.hs	-	cache hit pointer reuse (wrap ThemeGraphite)
-8005	test/RenderCacheSpec.hs	-	plain-edit-scroll: initial frame
-8006	test/RenderCacheSpec.hs	-	plain-edit-scroll: type a
-8007	test/RenderCacheSpec.hs	-	plain-edit-scroll: type b
-8008	test/RenderCacheSpec.hs	-	plain-edit-scroll: enter splits line
-8009	test/RenderCacheSpec.hs	-	plain-edit-scroll: backspace rejoins
-8010	test/RenderCacheSpec.hs	-	plain-edit-scroll: move down 1
-8011	test/RenderCacheSpec.hs	-	plain-edit-scroll: move down 5
-8012	test/RenderCacheSpec.hs	-	plain-edit-scroll: scroll down via PageDown
-8013	test/RenderCacheSpec.hs	-	plain-edit-scroll: scroll down 1 line (top changes)
-8014	test/RenderCacheSpec.hs	-	plain-edit-scroll: scroll up 1 line
-8015	test/RenderCacheSpec.hs	-	plain-edit-scroll: move to long line 15 & End (hscroll)
-8016	test/RenderCacheSpec.hs	-	plain-edit-scroll: type at end of long line (widest grows)
-8017	test/RenderCacheSpec.hs	-	plain-edit-scroll: backspace at end of long line (widest shrinks)
-8018	test/RenderCacheSpec.hs	-	plain-edit-scroll: Home resets hscroll
-8019	test/RenderCacheSpec.hs	-	plain-edit-scroll: undo
-8020	test/RenderCacheSpec.hs	-	plain-edit-scroll: redo
-8021	test/RenderCacheSpec.hs	-	plain-edit-scroll: toggle line numbers off
-8022	test/RenderCacheSpec.hs	-	plain-edit-scroll: toggle line numbers on
-8023	test/RenderCacheSpec.hs	-	plain-edit-scroll: toggle whitespace on
-8024	test/RenderCacheSpec.hs	-	plain-edit-scroll: toggle whitespace off
-8025	test/RenderCacheSpec.hs	-	plain-edit-scroll: toggle h-scrollbar off
-8026	test/RenderCacheSpec.hs	-	plain-edit-scroll: toggle h-scrollbar on
-8027	test/RenderCacheSpec.hs	-	plain-edit-scroll: toggle v-scrollbar off
-8028	test/RenderCacheSpec.hs	-	plain-edit-scroll: toggle v-scrollbar on
-8029	test/RenderCacheSpec.hs	-	plain-edit-scroll: change tab width to 2
-8030	test/RenderCacheSpec.hs	-	plain-edit-scroll: change tab width to 8
-8031	test/RenderCacheSpec.hs	-	multiline-comment: initial frame
-8032	test/RenderCacheSpec.hs	-	multiline-comment: type / at start of line 0
-8033	test/RenderCacheSpec.hs	-	multiline-comment: type * opens block comment over lines 1..4
-8034	test/RenderCacheSpec.hs	-	multiline-comment: move down into commented line 2
-8035	test/RenderCacheSpec.hs	-	multiline-comment: insert */ at line 2 closes comment for lines 3..4
-8036	test/RenderCacheSpec.hs	-	multiline-comment: undo removes */
-8037	test/RenderCacheSpec.hs	-	multiline-comment: go back to top and remove /*
-8038	test/RenderCacheSpec.hs	-	sel-find-bracket: initial frame
-8039	test/RenderCacheSpec.hs	-	sel-find-bracket: select right 5 chars
-8040	test/RenderCacheSpec.hs	-	sel-find-bracket: extend selection down 2 lines (multi-line selEOL)
-8041	test/RenderCacheSpec.hs	-	sel-find-bracket: shrink selection up 1 line
-8042	test/RenderCacheSpec.hs	-	sel-find-bracket: clear selection with Right
-8043	test/RenderCacheSpec.hs	-	sel-find-bracket: select all (Ctrl+A)
-8044	test/RenderCacheSpec.hs	-	sel-find-bracket: clear select all
-8045	test/RenderCacheSpec.hs	-	sel-find-bracket: move onto opening ( at (0,12)
-8046	test/RenderCacheSpec.hs	-	sel-find-bracket: move onto opening { at (0,26) -> matches line 5 }
-8047	test/RenderCacheSpec.hs	-	sel-find-bracket: move onto inner { at (1,17) -> matches line 3 }
-8048	test/RenderCacheSpec.hs	-	sel-find-bracket: move off bracket
-8049	test/RenderCacheSpec.hs	-	sel-find-bracket: open Find dialog (Ctrl+F)
-8050	test/RenderCacheSpec.hs	-	sel-find-bracket: type 'alpha' in Find
-8051	test/RenderCacheSpec.hs	-	sel-find-bracket: edit Find term to 'beta'
-8052	test/RenderCacheSpec.hs	-	sel-find-bracket: close Find (Esc)
-8053	test/RenderCacheSpec.hs	-	sel-find-bracket: open Replace dialog (Ctrl+R)
-8054	test/RenderCacheSpec.hs	-	sel-find-bracket: type 'return' in Replace Find field
-8055	test/RenderCacheSpec.hs	-	sel-find-bracket: close Replace (Esc)
-8056	test/RenderCacheSpec.hs	-	themes-remap: initial frame
-8057	test/RenderCacheSpec.hs	-	themes-remap: switch to ThemeGraphite
-8058	test/RenderCacheSpec.hs	-	themes-remap: type in ThemeGraphite (cache hits on lines 1..4)
-8059	test/RenderCacheSpec.hs	-	themes-remap: move onto bracket in ThemeGraphite
-8060	test/RenderCacheSpec.hs	-	themes-remap: select across lines in ThemeGraphite
-8061	test/RenderCacheSpec.hs	-	themes-remap: open Find in ThemeGraphite
-8062	test/RenderCacheSpec.hs	-	themes-remap: close Find in ThemeGraphite
-8063	test/RenderCacheSpec.hs	-	themes-remap: switch to ThemeMidnight
-8064	test/RenderCacheSpec.hs	-	themes-remap: type in ThemeMidnight
-8065	test/RenderCacheSpec.hs	-	themes-remap: switch to ThemeCherryBlossom
-8066	test/RenderCacheSpec.hs	-	themes-remap: move down in ThemeCherryBlossom
-8067	test/RenderCacheSpec.hs	-	themes-remap: switch to ThemeFlashbang
-8068	test/RenderCacheSpec.hs	-	themes-remap: type in ThemeFlashbang
-8069	test/RenderCacheSpec.hs	-	themes-remap: switch to ThemeLight
-8070	test/RenderCacheSpec.hs	-	themes-remap: type in ThemeLight
-8071	test/RenderCacheSpec.hs	-	themes-remap: switch back to ThemeDark
-8072	test/RenderCacheSpec.hs	-	themes-remap: open Theme picker dialog (live preview)
-8073	test/RenderCacheSpec.hs	-	themes-remap: cycle theme preview right x3 (CherryBlossom)
-8074	test/RenderCacheSpec.hs	-	themes-remap: cycle theme preview right x2 (Graphite)
-8075	test/RenderCacheSpec.hs	-	themes-remap: cancel Theme picker (restores Dark)
-8076	test/RenderCacheSpec.hs	-	themes-remap: menu open over ThemeGraphite
-8077	test/RenderCacheSpec.hs	-	themes-remap: menu close over ThemeGraphite
-8078	test/RenderCacheSpec.hs	-	diags-overlays: initial frame
-8079	test/RenderCacheSpec.hs	-	diags-overlays: diagnostics arrive
-8080	test/RenderCacheSpec.hs	-	diags-overlays: cursor moves to diagnostic line
-8081	test/RenderCacheSpec.hs	-	diags-overlays: type on line 0 while diags sit on lines 1..3
-8082	test/RenderCacheSpec.hs	-	diags-overlays: update diagnostic severity
-8083	test/RenderCacheSpec.hs	-	diags-overlays: clear diagnostics
-8084	test/RenderCacheSpec.hs	-	diags-overlays: open explorer sidebar
-8085	test/RenderCacheSpec.hs	-	diags-overlays: explorer wider than window (L5)
-8086	test/RenderCacheSpec.hs	-	diags-overlays: restore normal size after wide explorer
-8087	test/RenderCacheSpec.hs	-	diags-overlays: collapse explorer sidebar
-8088	test/RenderCacheSpec.hs	-	diags-overlays: expand explorer sidebar
-8089	test/RenderCacheSpec.hs	-	diags-overlays: open top menu bar
-8090	test/RenderCacheSpec.hs	-	diags-overlays: close menu bar
-8091	test/RenderCacheSpec.hs	-	diags-overlays: open QuickOpen
-8092	test/RenderCacheSpec.hs	-	diags-overlays: close QuickOpen
-8093	test/RenderCacheSpec.hs	-	unicode-wide-tabs-urls: initial frame
-8094	test/RenderCacheSpec.hs	-	unicode-wide-tabs-urls: showWhitespace = True
-8095	test/RenderCacheSpec.hs	-	unicode-wide-tabs-urls: hscroll left=1 (splits tab/wide)
-8096	test/RenderCacheSpec.hs	-	unicode-wide-tabs-urls: hscroll left=2 (splits CJK wide)
-8097	test/RenderCacheSpec.hs	-	unicode-wide-tabs-urls: hscroll left=3
-8098	test/RenderCacheSpec.hs	-	unicode-wide-tabs-urls: hscroll left=10 (mid-URL)
-8099	test/RenderCacheSpec.hs	-	unicode-wide-tabs-urls: hscroll left=20 (mid-URL)
-8100	test/RenderCacheSpec.hs	-	unicode-wide-tabs-urls: hscroll left=0 + showWhitespace=False
-8101	test/RenderCacheSpec.hs	-	unicode-wide-tabs-urls: select across CJK & combining lines
-8102	test/RenderCacheSpec.hs	-	unicode-wide-tabs-urls: ThemeCherryBlossom on unicode+selection
-8103	test/RenderCacheSpec.hs	-	unicode-wide-tabs-urls: type CJK char into cached line
-8104	test/RenderCacheSpec.hs	-	word-wrap: initial frame
-8105	test/RenderCacheSpec.hs	-	word-wrap: type on short 0
-8106	test/RenderCacheSpec.hs	-	word-wrap: scroll down so longA is bottom-clipped (cwrComplete=False)
-8107	test/RenderCacheSpec.hs	-	word-wrap: hide menu+status+hints at same edSize (textHeight grows -> must rebuild clipped longA)
-8108	test/RenderCacheSpec.hs	-	word-wrap: restore menu+status+hints
-8109	test/RenderCacheSpec.hs	-	word-wrap: scroll down 1 more -> exposes rest of longA (must rebuild!)
-8110	test/RenderCacheSpec.hs	-	word-wrap: scroll down 1 more -> longB bottom-clipped
-8111	test/RenderCacheSpec.hs	-	word-wrap: scroll down 1 more -> exposes rest of longB
-8112	test/RenderCacheSpec.hs	-	word-wrap: scroll down into longB
-8113	test/RenderCacheSpec.hs	-	word-wrap: select multi-line across wrapped lines (selEOL)
-8114	test/RenderCacheSpec.hs	-	word-wrap: wrap with vertical scrollbar off (L5)
-8115	test/RenderCacheSpec.hs	-	word-wrap: wrap with vertical scrollbar back on
-8116	test/RenderCacheSpec.hs	-	word-wrap: clear selection & edit inside wrapped line
-8117	test/RenderCacheSpec.hs	-	word-wrap: toggle showWhitespace in wrap mode
-8118	test/RenderCacheSpec.hs	-	word-wrap: switch to ThemeGraphite in wrap mode
-8119	test/RenderCacheSpec.hs	-	word-wrap: type in ThemeGraphite wrap mode
-8120	test/RenderCacheSpec.hs	-	word-wrap: open Find in wrap mode
-8121	test/RenderCacheSpec.hs	-	word-wrap: close Find in wrap mode
-8122	test/RenderCacheSpec.hs	-	word-wrap: resize narrower in wrap mode
-8123	test/RenderCacheSpec.hs	-	word-wrap: toggle wrap off then back on
-8124	test/RenderCacheSpec.hs	-	word-wrap: toggle wrap back on
-8125	test/RenderCacheSpec.hs	-	view-switch-resize: initial frame
-8126	test/RenderCacheSpec.hs	-	view-switch-resize: toggle CSV table -> text (Alt+T)
-8127	test/RenderCacheSpec.hs	-	view-switch-resize: type in CSV text view
-8128	test/RenderCacheSpec.hs	-	view-switch-resize: toggle text -> CSV table (Alt+T)
-8129	test/RenderCacheSpec.hs	-	view-switch-resize: toggle CSV table -> text again
-8130	test/RenderCacheSpec.hs	-	view-switch-resize: open second file
-8131	test/RenderCacheSpec.hs	-	view-switch-resize: type in second file
-8132	test/RenderCacheSpec.hs	-	view-switch-resize: resize to tiny 5x10
-8133	test/RenderCacheSpec.hs	-	view-switch-resize: resize to 1x1
-8134	test/RenderCacheSpec.hs	-	view-switch-resize: resize back to 24x80
-8135	test/RenderCacheSpec.hs	-	pager-rtf-pdf: initial frame
-8136	test/RenderCacheSpec.hs	-	pager-rtf-pdf: enter Pager view
-8137	test/RenderCacheSpec.hs	-	pager-rtf-pdf: scroll Pager right
-8138	test/RenderCacheSpec.hs	-	pager-rtf-pdf: enter RTF view
-8139	test/RenderCacheSpec.hs	-	pager-rtf-pdf: enter PDF view
-8140	test/RenderCacheSpec.hs	-	pager-rtf-pdf: return to plain text
-8141	test/RenderCacheSpec.hs	-	render cache drops closed 7.5 MB buffer (retained 0 MB, keepalive=160)
-8142	test/RenderCacheSpec.hs	-	render cache Revert/reload does not pin old buffer (1-copy=9 MB, after-reload=9 MB, keepalive=160)
+7961	test/RenderCacheSpec.hs	row_oracle	theme remap contract (ThemeDark: no remap)
+7962	test/RenderCacheSpec.hs	row_oracle	theme remap contract (ThemeLight: no remap)
+7963	test/RenderCacheSpec.hs	row_oracle	theme remap exact pass-through (ThemeCherryBlossom)
+7964	test/RenderCacheSpec.hs	row_oracle	theme remap idempotent (ThemeCherryBlossom)
+7965	test/RenderCacheSpec.hs	row_oracle	theme remap emits exact fg/bg on text-area styles (ThemeCherryBlossom)
+7966	test/RenderCacheSpec.hs	row_oracle	theme remap exact pass-through (ThemeFlashbang)
+7967	test/RenderCacheSpec.hs	row_oracle	theme remap idempotent (ThemeFlashbang)
+7968	test/RenderCacheSpec.hs	row_oracle	theme remap emits exact fg/bg on text-area styles (ThemeFlashbang)
+7969	test/RenderCacheSpec.hs	row_oracle	theme remap exact pass-through (ThemeMidnight)
+7970	test/RenderCacheSpec.hs	row_oracle	theme remap idempotent (ThemeMidnight)
+7971	test/RenderCacheSpec.hs	row_oracle	theme remap emits exact fg/bg on text-area styles (ThemeMidnight)
+7972	test/RenderCacheSpec.hs	row_oracle	theme remap exact pass-through (ThemeGraphite)
+7973	test/RenderCacheSpec.hs	row_oracle	theme remap idempotent (ThemeGraphite)
+7974	test/RenderCacheSpec.hs	row_oracle	theme remap emits exact fg/bg on text-area styles (ThemeGraphite)
+7975	test/RenderCacheSpec.hs	row_oracle	randomized expandLineCellsDirect vs expandLineCellsFrom (250 cases)
+7976	test/RenderCacheSpec.hs	row_oracle	directWrite vs expandLineCells (tabs+ascii left=0)
+7977	test/RenderCacheSpec.hs	row_oracle	directWrite vs expandLineCells (tabs+ascii left=1)
+7978	test/RenderCacheSpec.hs	row_oracle	directWrite vs expandLineCells (tabs+ascii left=2)
+7979	test/RenderCacheSpec.hs	row_oracle	directWrite vs expandLineCells (tabs+ascii left=3)
+7980	test/RenderCacheSpec.hs	row_oracle	directWrite vs expandLineCells (tabs+ascii left=5)
+7981	test/RenderCacheSpec.hs	row_oracle	directWrite vs expandLineCells (tabs+showWS left=0)
+7982	test/RenderCacheSpec.hs	row_oracle	directWrite vs expandLineCells (tabs+showWS left=1)
+7983	test/RenderCacheSpec.hs	row_oracle	directWrite vs expandLineCells (tabs+showWS left=2)
+7984	test/RenderCacheSpec.hs	row_oracle	directWrite vs expandLineCells (tabs+showWS left=3)
+7985	test/RenderCacheSpec.hs	row_oracle	directWrite vs expandLineCells (tabs+showWS left=5)
+7986	test/RenderCacheSpec.hs	row_oracle	directWrite vs expandLineCells (wide+comb+ctrl left=0)
+7987	test/RenderCacheSpec.hs	row_oracle	directWrite vs expandLineCells (wide+comb+ctrl left=1)
+7988	test/RenderCacheSpec.hs	row_oracle	directWrite vs expandLineCells (wide+comb+ctrl left=2)
+7989	test/RenderCacheSpec.hs	row_oracle	directWrite vs expandLineCells (wide+comb+ctrl left=3)
+7990	test/RenderCacheSpec.hs	row_oracle	directWrite vs expandLineCells (wide+comb+ctrl left=5)
+7991	test/RenderCacheSpec.hs	row_oracle	directWrite vs expandLineCells (leading-comb left=0)
+7992	test/RenderCacheSpec.hs	row_oracle	directWrite vs expandLineCells (leading-comb left=1)
+7993	test/RenderCacheSpec.hs	row_oracle	directWrite vs expandLineCells (leading-comb left=2)
+7994	test/RenderCacheSpec.hs	row_oracle	directWrite vs expandLineCells (leading-comb left=3)
+7995	test/RenderCacheSpec.hs	row_oracle	directWrite vs expandLineCells (leading-comb left=5)
+7996	test/RenderCacheSpec.hs	row_oracle	directWrite vs expandLineCells (url+selEOL left=0)
+7997	test/RenderCacheSpec.hs	row_oracle	directWrite vs expandLineCells (url+selEOL left=1)
+7998	test/RenderCacheSpec.hs	row_oracle	directWrite vs expandLineCells (url+selEOL left=2)
+7999	test/RenderCacheSpec.hs	row_oracle	directWrite vs expandLineCells (url+selEOL left=3)
+8000	test/RenderCacheSpec.hs	row_oracle	directWrite vs expandLineCells (url+selEOL left=5)
+8001	test/RenderCacheSpec.hs	render_cache	cache hit pointer reuse (plain ThemeDark)
+8002	test/RenderCacheSpec.hs	render_cache	cache hit pointer reuse (plain ThemeGraphite)
+8003	test/RenderCacheSpec.hs	render_cache	cache hit pointer reuse (wrap ThemeDark)
+8004	test/RenderCacheSpec.hs	render_cache	cache hit pointer reuse (wrap ThemeGraphite)
+8005	test/RenderCacheSpec.hs	render_cache	plain-edit-scroll: initial frame
+8006	test/RenderCacheSpec.hs	render_cache	plain-edit-scroll: type a
+8007	test/RenderCacheSpec.hs	render_cache	plain-edit-scroll: type b
+8008	test/RenderCacheSpec.hs	render_cache	plain-edit-scroll: enter splits line
+8009	test/RenderCacheSpec.hs	render_cache	plain-edit-scroll: backspace rejoins
+8010	test/RenderCacheSpec.hs	render_cache	plain-edit-scroll: move down 1
+8011	test/RenderCacheSpec.hs	render_cache	plain-edit-scroll: move down 5
+8012	test/RenderCacheSpec.hs	render_cache	plain-edit-scroll: scroll down via PageDown
+8013	test/RenderCacheSpec.hs	render_cache	plain-edit-scroll: scroll down 1 line (top changes)
+8014	test/RenderCacheSpec.hs	render_cache	plain-edit-scroll: scroll up 1 line
+8015	test/RenderCacheSpec.hs	render_cache	plain-edit-scroll: move to long line 15 & End (hscroll)
+8016	test/RenderCacheSpec.hs	render_cache	plain-edit-scroll: type at end of long line (widest grows)
+8017	test/RenderCacheSpec.hs	render_cache	plain-edit-scroll: backspace at end of long line (widest shrinks)
+8018	test/RenderCacheSpec.hs	render_cache	plain-edit-scroll: Home resets hscroll
+8019	test/RenderCacheSpec.hs	render_cache	plain-edit-scroll: undo
+8020	test/RenderCacheSpec.hs	render_cache	plain-edit-scroll: redo
+8021	test/RenderCacheSpec.hs	render_cache	plain-edit-scroll: toggle line numbers off
+8022	test/RenderCacheSpec.hs	render_cache	plain-edit-scroll: toggle line numbers on
+8023	test/RenderCacheSpec.hs	render_cache	plain-edit-scroll: toggle whitespace on
+8024	test/RenderCacheSpec.hs	render_cache	plain-edit-scroll: toggle whitespace off
+8025	test/RenderCacheSpec.hs	render_cache	plain-edit-scroll: toggle h-scrollbar off
+8026	test/RenderCacheSpec.hs	render_cache	plain-edit-scroll: toggle h-scrollbar on
+8027	test/RenderCacheSpec.hs	render_cache	plain-edit-scroll: toggle v-scrollbar off
+8028	test/RenderCacheSpec.hs	render_cache	plain-edit-scroll: toggle v-scrollbar on
+8029	test/RenderCacheSpec.hs	render_cache	plain-edit-scroll: change tab width to 2
+8030	test/RenderCacheSpec.hs	render_cache	plain-edit-scroll: change tab width to 8
+8031	test/RenderCacheSpec.hs	render_cache	multiline-comment: initial frame
+8032	test/RenderCacheSpec.hs	render_cache	multiline-comment: type / at start of line 0
+8033	test/RenderCacheSpec.hs	render_cache	multiline-comment: type * opens block comment over lines 1..4
+8034	test/RenderCacheSpec.hs	render_cache	multiline-comment: move down into commented line 2
+8035	test/RenderCacheSpec.hs	render_cache	multiline-comment: insert */ at line 2 closes comment for lines 3..4
+8036	test/RenderCacheSpec.hs	render_cache	multiline-comment: undo removes */
+8037	test/RenderCacheSpec.hs	render_cache	multiline-comment: go back to top and remove /*
+8038	test/RenderCacheSpec.hs	render_cache	sel-find-bracket: initial frame
+8039	test/RenderCacheSpec.hs	render_cache	sel-find-bracket: select right 5 chars
+8040	test/RenderCacheSpec.hs	render_cache	sel-find-bracket: extend selection down 2 lines (multi-line selEOL)
+8041	test/RenderCacheSpec.hs	render_cache	sel-find-bracket: shrink selection up 1 line
+8042	test/RenderCacheSpec.hs	render_cache	sel-find-bracket: clear selection with Right
+8043	test/RenderCacheSpec.hs	render_cache	sel-find-bracket: select all (Ctrl+A)
+8044	test/RenderCacheSpec.hs	render_cache	sel-find-bracket: clear select all
+8045	test/RenderCacheSpec.hs	render_cache	sel-find-bracket: move onto opening ( at (0,12)
+8046	test/RenderCacheSpec.hs	render_cache	sel-find-bracket: move onto opening { at (0,26) -> matches line 5 }
+8047	test/RenderCacheSpec.hs	render_cache	sel-find-bracket: move onto inner { at (1,17) -> matches line 3 }
+8048	test/RenderCacheSpec.hs	render_cache	sel-find-bracket: move off bracket
+8049	test/RenderCacheSpec.hs	render_cache	sel-find-bracket: open Find dialog (Ctrl+F)
+8050	test/RenderCacheSpec.hs	render_cache	sel-find-bracket: type 'alpha' in Find
+8051	test/RenderCacheSpec.hs	render_cache	sel-find-bracket: edit Find term to 'beta'
+8052	test/RenderCacheSpec.hs	render_cache	sel-find-bracket: close Find (Esc)
+8053	test/RenderCacheSpec.hs	render_cache	sel-find-bracket: open Replace dialog (Ctrl+R)
+8054	test/RenderCacheSpec.hs	render_cache	sel-find-bracket: type 'return' in Replace Find field
+8055	test/RenderCacheSpec.hs	render_cache	sel-find-bracket: close Replace (Esc)
+8056	test/RenderCacheSpec.hs	render_cache	themes-remap: initial frame
+8057	test/RenderCacheSpec.hs	render_cache	themes-remap: switch to ThemeGraphite
+8058	test/RenderCacheSpec.hs	render_cache	themes-remap: type in ThemeGraphite (cache hits on lines 1..4)
+8059	test/RenderCacheSpec.hs	render_cache	themes-remap: move onto bracket in ThemeGraphite
+8060	test/RenderCacheSpec.hs	render_cache	themes-remap: select across lines in ThemeGraphite
+8061	test/RenderCacheSpec.hs	render_cache	themes-remap: open Find in ThemeGraphite
+8062	test/RenderCacheSpec.hs	render_cache	themes-remap: close Find in ThemeGraphite
+8063	test/RenderCacheSpec.hs	render_cache	themes-remap: switch to ThemeMidnight
+8064	test/RenderCacheSpec.hs	render_cache	themes-remap: type in ThemeMidnight
+8065	test/RenderCacheSpec.hs	render_cache	themes-remap: switch to ThemeCherryBlossom
+8066	test/RenderCacheSpec.hs	render_cache	themes-remap: move down in ThemeCherryBlossom
+8067	test/RenderCacheSpec.hs	render_cache	themes-remap: switch to ThemeFlashbang
+8068	test/RenderCacheSpec.hs	render_cache	themes-remap: type in ThemeFlashbang
+8069	test/RenderCacheSpec.hs	render_cache	themes-remap: switch to ThemeLight
+8070	test/RenderCacheSpec.hs	render_cache	themes-remap: type in ThemeLight
+8071	test/RenderCacheSpec.hs	render_cache	themes-remap: switch back to ThemeDark
+8072	test/RenderCacheSpec.hs	render_cache	themes-remap: open Theme picker dialog (live preview)
+8073	test/RenderCacheSpec.hs	render_cache	themes-remap: cycle theme preview right x3 (CherryBlossom)
+8074	test/RenderCacheSpec.hs	render_cache	themes-remap: cycle theme preview right x2 (Graphite)
+8075	test/RenderCacheSpec.hs	render_cache	themes-remap: cancel Theme picker (restores Dark)
+8076	test/RenderCacheSpec.hs	render_cache	themes-remap: menu open over ThemeGraphite
+8077	test/RenderCacheSpec.hs	render_cache	themes-remap: menu close over ThemeGraphite
+8078	test/RenderCacheSpec.hs	render_cache	diags-overlays: initial frame
+8079	test/RenderCacheSpec.hs	render_cache	diags-overlays: diagnostics arrive
+8080	test/RenderCacheSpec.hs	render_cache	diags-overlays: cursor moves to diagnostic line
+8081	test/RenderCacheSpec.hs	render_cache	diags-overlays: type on line 0 while diags sit on lines 1..3
+8082	test/RenderCacheSpec.hs	render_cache	diags-overlays: update diagnostic severity
+8083	test/RenderCacheSpec.hs	render_cache	diags-overlays: clear diagnostics
+8084	test/RenderCacheSpec.hs	render_cache	diags-overlays: open explorer sidebar
+8085	test/RenderCacheSpec.hs	render_cache	diags-overlays: explorer wider than window (L5)
+8086	test/RenderCacheSpec.hs	render_cache	diags-overlays: restore normal size after wide explorer
+8087	test/RenderCacheSpec.hs	render_cache	diags-overlays: collapse explorer sidebar
+8088	test/RenderCacheSpec.hs	render_cache	diags-overlays: expand explorer sidebar
+8089	test/RenderCacheSpec.hs	render_cache	diags-overlays: open top menu bar
+8090	test/RenderCacheSpec.hs	render_cache	diags-overlays: close menu bar
+8091	test/RenderCacheSpec.hs	render_cache	diags-overlays: open QuickOpen
+8092	test/RenderCacheSpec.hs	render_cache	diags-overlays: close QuickOpen
+8093	test/RenderCacheSpec.hs	render_cache	unicode-wide-tabs-urls: initial frame
+8094	test/RenderCacheSpec.hs	render_cache	unicode-wide-tabs-urls: showWhitespace = True
+8095	test/RenderCacheSpec.hs	render_cache	unicode-wide-tabs-urls: hscroll left=1 (splits tab/wide)
+8096	test/RenderCacheSpec.hs	render_cache	unicode-wide-tabs-urls: hscroll left=2 (splits CJK wide)
+8097	test/RenderCacheSpec.hs	render_cache	unicode-wide-tabs-urls: hscroll left=3
+8098	test/RenderCacheSpec.hs	render_cache	unicode-wide-tabs-urls: hscroll left=10 (mid-URL)
+8099	test/RenderCacheSpec.hs	render_cache	unicode-wide-tabs-urls: hscroll left=20 (mid-URL)
+8100	test/RenderCacheSpec.hs	render_cache	unicode-wide-tabs-urls: hscroll left=0 + showWhitespace=False
+8101	test/RenderCacheSpec.hs	render_cache	unicode-wide-tabs-urls: select across CJK & combining lines
+8102	test/RenderCacheSpec.hs	render_cache	unicode-wide-tabs-urls: ThemeCherryBlossom on unicode+selection
+8103	test/RenderCacheSpec.hs	render_cache	unicode-wide-tabs-urls: type CJK char into cached line
+8104	test/RenderCacheSpec.hs	render_cache	word-wrap: initial frame
+8105	test/RenderCacheSpec.hs	render_cache	word-wrap: type on short 0
+8106	test/RenderCacheSpec.hs	render_cache	word-wrap: scroll down so longA is bottom-clipped (cwrComplete=False)
+8107	test/RenderCacheSpec.hs	render_cache	word-wrap: hide menu+status+hints at same edSize (textHeight grows -> must rebuild clipped longA)
+8108	test/RenderCacheSpec.hs	render_cache	word-wrap: restore menu+status+hints
+8109	test/RenderCacheSpec.hs	render_cache	word-wrap: scroll down 1 more -> exposes rest of longA (must rebuild!)
+8110	test/RenderCacheSpec.hs	render_cache	word-wrap: scroll down 1 more -> longB bottom-clipped
+8111	test/RenderCacheSpec.hs	render_cache	word-wrap: scroll down 1 more -> exposes rest of longB
+8112	test/RenderCacheSpec.hs	render_cache	word-wrap: scroll down into longB
+8113	test/RenderCacheSpec.hs	render_cache	word-wrap: select multi-line across wrapped lines (selEOL)
+8114	test/RenderCacheSpec.hs	render_cache	word-wrap: wrap with vertical scrollbar off (L5)
+8115	test/RenderCacheSpec.hs	render_cache	word-wrap: wrap with vertical scrollbar back on
+8116	test/RenderCacheSpec.hs	render_cache	word-wrap: clear selection & edit inside wrapped line
+8117	test/RenderCacheSpec.hs	render_cache	word-wrap: toggle showWhitespace in wrap mode
+8118	test/RenderCacheSpec.hs	render_cache	word-wrap: switch to ThemeGraphite in wrap mode
+8119	test/RenderCacheSpec.hs	render_cache	word-wrap: type in ThemeGraphite wrap mode
+8120	test/RenderCacheSpec.hs	render_cache	word-wrap: open Find in wrap mode
+8121	test/RenderCacheSpec.hs	render_cache	word-wrap: close Find in wrap mode
+8122	test/RenderCacheSpec.hs	render_cache	word-wrap: resize narrower in wrap mode
+8123	test/RenderCacheSpec.hs	render_cache	word-wrap: toggle wrap off then back on
+8124	test/RenderCacheSpec.hs	render_cache	word-wrap: toggle wrap back on
+8125	test/RenderCacheSpec.hs	render_cache	view-switch-resize: initial frame
+8126	test/RenderCacheSpec.hs	render_cache	view-switch-resize: toggle CSV table -> text (Alt+T)
+8127	test/RenderCacheSpec.hs	render_cache	view-switch-resize: type in CSV text view
+8128	test/RenderCacheSpec.hs	render_cache	view-switch-resize: toggle text -> CSV table (Alt+T)
+8129	test/RenderCacheSpec.hs	render_cache	view-switch-resize: toggle CSV table -> text again
+8130	test/RenderCacheSpec.hs	render_cache	view-switch-resize: open second file
+8131	test/RenderCacheSpec.hs	render_cache	view-switch-resize: type in second file
+8132	test/RenderCacheSpec.hs	render_cache	view-switch-resize: resize to tiny 5x10
+8133	test/RenderCacheSpec.hs	render_cache	view-switch-resize: resize to 1x1
+8134	test/RenderCacheSpec.hs	render_cache	view-switch-resize: resize back to 24x80
+8135	test/RenderCacheSpec.hs	render_cache	pager-rtf-pdf: initial frame
+8136	test/RenderCacheSpec.hs	render_cache	pager-rtf-pdf: enter Pager view
+8137	test/RenderCacheSpec.hs	render_cache	pager-rtf-pdf: scroll Pager right
+8138	test/RenderCacheSpec.hs	render_cache	pager-rtf-pdf: enter RTF view
+8139	test/RenderCacheSpec.hs	render_cache	pager-rtf-pdf: enter PDF view
+8140	test/RenderCacheSpec.hs	render_cache	pager-rtf-pdf: return to plain text
+8141	test/RenderCacheSpec.hs	render_cache	render cache drops closed 7.5 MB buffer (retained 0 MB, keepalive=160)
+8142	test/RenderCacheSpec.hs	render_cache	render cache Revert/reload does not pin old buffer (1-copy=9 MB, after-reload=9 MB, keepalive=160)
 8143	test/DocModelSpec.hs	-	docmodel: a point is 1280 units in every OOXML unit
 8144	test/DocModelSpec.hs	-	docmodel: an inch is 92160 units (1440 twips, 914400 EMU)
 8145	test/DocModelSpec.hs	-	docmodel: 635 EMU are exactly 64 units

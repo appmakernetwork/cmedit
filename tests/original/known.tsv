@@ -743,6 +743,16 @@ id	reason	observed
 7938	The Rust cache helper also narrows an owner-controlled 0755 directory.	expected true, saw false
 7942	A regular file is refused but the operating-system error does not say it is not a directory.	expected true, saw false
 7947	The private writer refuses to replace a planted symlink. The victim remains untouched. The reference replaces the symlink.	expected true, saw false
+7975	Seeded rows differ on the mark cap, whitespace style, overlapping spans and links over caret pairs. CMEDIT_ORIGINAL_ROWS=1 prints the first differing column of each case.	expected (0, None), saw (132, Some((0, 0)))
+7981	Rust applies marker ink to tab padding and visible spaces and shows an end-of-line mark.	expected None, saw Some(1)
+7982	Rust applies marker ink to tab padding and visible spaces and shows an end-of-line mark.	expected None, saw Some(0)
+7983	Rust applies marker ink to tab padding and visible spaces and shows an end-of-line mark.	expected None, saw Some(0)
+7984	Rust applies marker ink to tab padding and visible spaces and shows an end-of-line mark.	expected None, saw Some(0)
+7985	Rust applies marker ink to tab padding and visible spaces and shows an end-of-line mark.	expected None, saw Some(6)
+8001	The row reuses its syntax run allocation without rescanning, but Rust owns independent cells on successive screens.	expected true, saw false
+8002	The row reuses its syntax run allocation without rescanning, but Rust owns independent cells on successive screens.	expected true, saw false
+8003	The row reuses its syntax run allocation without rescanning, but Rust owns independent cells on successive screens.	expected true, saw false
+8004	The row reuses its syntax run allocation without rescanning, but Rust owns independent cells on successive screens.	expected true, saw false
 8800	The preview starts one row higher and occupies the counts line under the folder header.	expected (1, 4, 98, 26), saw (1, 3, 98, 27)
 8860	Without graphics, a picture with no facts falls back to its file name. It does not include the generic word picture.	expected true, saw false
 8922	Sorting from the menu dismisses the preview instead of retargeting it to the same file.	expected true, saw false

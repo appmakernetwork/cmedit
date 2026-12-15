@@ -248,6 +248,8 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    crate::render::original_render_cache::run(&mut t);
+    crate::render::original_row_oracle::run(&mut t);
     vt_memory::run(&mut t);
     crate::file::original_stream_png::run(&mut t);
     crate::formats::image::original_bands::run(&mut t);

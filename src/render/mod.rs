@@ -201,6 +201,179 @@ fn popups(e: &Editor, s: &mut Screen) {
     }
 }
 
+/// A clipped line and its character-indexed decorations. Display columns
+/// are absolute so tabs have the same width on either side of a clipped
+/// edge. The caller provides only the characters needed for this row.
+struct TextRow<'a> {
+    start: Pos,
+    display: usize,
+    window: std::ops::Range<usize>,
+    tab: usize,
+    markers: bool,
+    selection: Option<(Pos, Pos)>,
+    selected_eol: Option<bool>,
+    brackets: Option<(Pos, Pos)>,
+    tokens: &'a [crate::syntax::Run],
+    spans: &'a [crate::formats::Span],
+    base: usize,
+    issues: &'a [crate::lint::Diagnostic],
+    matches: Vec<std::ops::Range<usize>>,
+    links: Vec<crate::link::Span>,
+}
+
+impl TextRow<'_> {
+    fn draw(
+        self,
+        s: &mut Screen,
+        y: usize,
+        left: usize,
+        chars: impl Iterator<Item = char>,
+    ) -> (usize, bool) {
+        let Self {
+            start: Pos {
+                line: i,
+                col: start,
+            },
+            display: mut x,
+            window,
+            tab,
+            markers,
+            selection,
+            selected_eol,
+            brackets,
+            mut tokens,
+            mut spans,
+            base,
+            issues,
+            matches,
+            links,
+        } = self;
+        let (offset, max) = (window.start, window.end);
+        let mut active_link = None;
+        let mut mark_at = None;
+        let mut links = links.into_iter().peekable();
+        let mut matches = matches.into_iter().peekable();
+        let mut finished = true;
+        for (j, c) in chars.enumerate() {
+            let a = width::advance(tab, x, c);
+            if x >= max && a > 0 {
+                finished = false;
+                break;
+            }
+            if a == 0 {
+                if let Some(col) = mark_at {
+                    s.mark(y, col, c);
+                }
+                continue;
+            }
+            mark_at = None;
+            if x + a <= offset {
+                x += a;
+                continue;
+            }
+            let p = Pos::new(i, start + j);
+            while tokens.first().is_some_and(|run| run.end <= p.col) {
+                tokens = &tokens[1..]
+            }
+            while spans.first().is_some_and(|run| run.end <= base + p.col) {
+                spans = &spans[1..]
+            }
+            while matches.peek().is_some_and(|span| span.end <= p.col) {
+                matches.next();
+            }
+            let style = if selection.is_some_and(|(a, b)| p >= a && p < b) {
+                Style::Selected
+            } else if matches.peek().is_some_and(|span| span.start <= p.col) {
+                Style::Find
+            } else if brackets.is_some_and(|(a, b)| p == a || p == b) {
+                Style::Bracket
+            } else if let Some(span) = spans.first()
+                && span.start <= base + p.col
+            {
+                Style::Rich(span.style, span.color)
+            } else if markers && width::break_space(c) {
+                Style::Marker
+            } else {
+                tokens
+                    .first()
+                    .map_or(Style::Text, |run| s.theme.syntax(run.token))
+            };
+            // Apply diagnostics last so a selection, find match, bracket
+            // or syntax run keeps its own foreground and background.
+            let style = match crate::editor::covering(issues, p.col) {
+                Some(level) => Style::Issue(level, s.theme.paint(style)),
+                None => style,
+            };
+            let screen_x = left + x.saturating_sub(offset);
+            if c == '\t' {
+                let len = (x + a).min(max).saturating_sub(x.max(offset));
+                s.fill(y, screen_x, len, ' ', style);
+                if markers && x >= offset {
+                    s.put(y, screen_x, '→', style)
+                }
+            } else if c.is_control() {
+                if x >= offset {
+                    s.put(y, screen_x, '^', style)
+                }
+                if x + 1 >= offset && x + 1 < max {
+                    s.put(y, left + x + 1 - offset, width::caret(c), style)
+                }
+            } else if max > offset {
+                // The visible half of a cut wide glyph keeps its selection,
+                // diagnostics and hyperlink. Only intact glyphs take marks.
+                let clipped = x < offset || x + a > max;
+                if clipped {
+                    s.put(y, screen_x, ' ', style)
+                } else if a == 2 {
+                    s.wide(y, screen_x, c, style)
+                } else if width::combining(c) {
+                    s.put(y, screen_x, ' ', style);
+                    s.mark(y, screen_x, c)
+                } else if c == ' ' && markers {
+                    s.put(y, screen_x, '·', style)
+                } else if width::invisible(c) {
+                    s.put(y, screen_x, '\u{fffd}', style)
+                } else {
+                    s.put(y, screen_x, c, style)
+                }
+                if !clipped {
+                    mark_at = Some(screen_x);
+                }
+                if let Some((to, _)) = active_link
+                    && p.col >= to
+                {
+                    active_link = None
+                }
+                if active_link.is_none() {
+                    while let Some(link) = links.next_if(|u| u.start <= p.col) {
+                        if link.end > p.col {
+                            active_link = Some((link.end, s.register(link.uri)));
+                            break;
+                        }
+                    }
+                }
+                if let Some((_, index)) = active_link {
+                    s.link_cells(y, screen_x, if clipped { 1 } else { a }, index)
+                }
+            }
+            x += a;
+        }
+        if finished
+            && (offset..max).contains(&x)
+            && let Some(selected) = selected_eol
+            && (markers || selected)
+        {
+            let style = if selected {
+                Style::Selected
+            } else {
+                Style::Marker
+            };
+            s.put(y, left + x - offset, if markers { '¶' } else { ' ' }, style)
+        }
+        (x, finished)
+    }
+}
+
 fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
     let d = e.doc();
     let v = l.view;
@@ -282,7 +455,7 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
                 s.put(y, l.sidebar, '◆', Style::Key)
             }
         }
-        let (start, mut x) = if !v.wrap && d.buffer.simple() {
+        let (start, x) = if !v.wrap && d.buffer.simple() {
             (offset.min(end), offset.min(end))
         } else if !v.wrap && offset >= 1024 && end >= 1024 {
             let col = d.column(i, offset, v.tab).saturating_sub(1);
@@ -297,23 +470,16 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
         if info.is_some_and(|line| line.rule) {
             s.fill(y, l.left, v.width, '─', Style::Gutter);
         }
-        let mut finished = true;
-        let mut links = crate::link::window(&d.buffer, i, start, end.min(start + v.width + 128))
-            .into_iter()
-            .peekable();
-        let mut matches = find
-            .map_or_else(Vec::new, |p| {
-                p.visible_spans(
-                    &d.buffer,
-                    i,
-                    start,
-                    end.min(start + v.width + offset.saturating_sub(x) + 128),
-                )
-            })
-            .into_iter()
-            .peekable();
-        let mut active_link = None;
-        let mut tokens = cache.line(&d.buffer, i);
+        let links = crate::link::window(&d.buffer, i, start, end.min(start + v.width + 128));
+        let matches = find.map_or_else(Vec::new, |p| {
+            p.visible_spans(
+                &d.buffer,
+                i,
+                start,
+                end.min(start + v.width + offset.saturating_sub(x) + 128),
+            )
+        });
+        let tokens = cache.line(&d.buffer, i);
         let mut spans = d
             .reader
             .as_ref()
@@ -327,104 +493,29 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
             d.buffer.offset(Pos::start(i))
         };
         spans = &spans[spans.partition_point(|run| run.end <= base + start)..];
-        for (j, c) in d
-            .buffer
-            .chars_from(Pos::new(i, start))
-            .take(end - start)
-            .enumerate()
-        {
-            let a = width::advance(v.tab, x, c);
-            if x >= max && a > 0 {
-                finished = false;
-                break;
-            }
-            if x + a < offset {
-                x += a;
-                continue;
-            }
-            let p = Pos::new(i, start + j);
-            while tokens.first().is_some_and(|run| run.end <= p.col) {
-                tokens = &tokens[1..]
-            }
-            while spans.first().is_some_and(|run| run.end <= base + p.col) {
-                spans = &spans[1..]
-            }
-            while matches.peek().is_some_and(|span| span.end <= p.col) {
-                matches.next();
-            }
-            let style = if selection.is_some_and(|(a, b)| p >= a && p < b) {
-                Style::Selected
-            } else if matches.peek().is_some_and(|span| span.start <= p.col) {
-                Style::Find
-            } else if brackets.is_some_and(|(a, b)| p == a || p == b) {
-                Style::Bracket
-            } else if let Some(span) = spans.first()
-                && span.start <= base + p.col
-            {
-                Style::Rich(span.style, span.color)
-            } else if markers && width::break_space(c) {
-                Style::Marker
-            } else {
-                tokens
-                    .first()
-                    .map_or(Style::Text, |run| s.theme.syntax(run.token))
-            };
-            // Apply diagnostics last so a selection, find match, bracket
-            // or syntax run keeps its own foreground and background.
-            let style = match crate::editor::covering(issues, p.col) {
-                Some(level) => Style::Issue(level, s.theme.paint(style)),
-                None => style,
-            };
-            let screen_x = left + x.saturating_sub(offset);
-            if c == '\t' {
-                let len = (x + a).min(max).saturating_sub(x.max(offset));
-                s.fill(y, screen_x, len, ' ', style);
-                if markers && x >= offset {
-                    s.put(y, screen_x, '→', style)
-                }
-            } else if c.is_control() {
-                if x >= offset {
-                    s.put(y, screen_x, '^', style)
-                }
-                if x + 1 >= offset && x + 1 < max {
-                    s.put(y, left + x + 1 - offset, width::caret(c), style)
-                }
-            } else if a == 0 {
-                if x > offset {
-                    s.mark(y, screen_x - 1, c)
-                }
-            } else if x >= offset && x + a <= max {
-                if a == 2 {
-                    s.wide(y, screen_x, c, style)
-                } else if width::combining(c) {
-                    s.put(y, screen_x, ' ', style);
-                    s.mark(y, screen_x, c)
-                } else if c == ' ' && markers {
-                    s.put(y, screen_x, '·', style)
-                } else if width::invisible(c) {
-                    s.put(y, screen_x, '\u{fffd}', style)
-                } else {
-                    s.put(y, screen_x, c, style)
-                }
-                if let Some((to, _)) = active_link
-                    && p.col >= to
-                {
-                    active_link = None
-                }
-                if active_link.is_none() {
-                    while let Some(link) = links.next_if(|u| u.start <= p.col) {
-                        if link.end > p.col {
-                            active_link = Some((link.end, s.register(link.uri)));
-                            break;
-                        }
-                    }
-                }
-                if let Some((_, index)) = active_link {
-                    s.link_cells(y, screen_x, a, index)
-                }
-            }
-            x += a;
-        }
+        let line = TextRow {
+            start: Pos::new(i, start),
+            display: x,
+            window: offset..max,
+            tab: v.tab,
+            markers,
+            selection,
+            brackets,
+            tokens,
+            spans,
+            base,
+            issues,
+            matches,
+            links,
+            selected_eol: (end == d.buffer.len(i) && !info.is_some_and(|line| line.rule))
+                .then(|| selection.is_some_and(|(a, b)| i >= a.line && i < b.line)),
+        };
+        let (x, finished) = line.draw(
+            s,
+            y,
+            left,
+            d.buffer.chars_from(Pos::new(i, start)).take(end - start),
+        );
         if !finished && l.hbar {
             // Only the horizontal thumb needs the tail. Bound scanning on a
             // pathological single line and use character count as an estimate.
@@ -435,16 +526,6 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
             });
         } else {
             widest = widest.max(x)
-        }
-        if finished && x >= offset && x < max && end == d.buffer.len(i) {
-            let style = if selection.is_some_and(|(a, b)| i >= a.line && i < b.line) {
-                Style::Selected
-            } else {
-                Style::Marker
-            };
-            if !info.is_some_and(|line| line.rule) && (markers || style == Style::Selected) {
-                s.put(y, left + x - offset, if markers { '¶' } else { ' ' }, style)
-            }
         }
         if row == cursor_row && (d.reader.is_none() || (info.is_some() && d.anchor.is_some())) {
             let col = d.display(d.cursor, v.tab);
@@ -1143,3 +1224,11 @@ pub(crate) mod original_cards;
 #[cfg(test)]
 #[path = "../../tests/original/frames.rs"]
 pub(crate) mod original_frames;
+
+#[cfg(test)]
+#[path = "../../tests/original/row_oracle.rs"]
+pub(crate) mod original_row_oracle;
+
+#[cfg(test)]
+#[path = "../../tests/original/render_cache.rs"]
+pub(crate) mod original_render_cache;

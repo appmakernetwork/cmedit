@@ -91,6 +91,7 @@ impl Default for Cell {
 }
 
 #[derive(Default, Debug)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 pub struct Screen {
     pub cols: usize,
     pub rows: usize,
