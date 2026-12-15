@@ -213,7 +213,7 @@ impl Theme {
                         p.numbering = (i > 0).then_some(i)
                     }
                     if let Some(i) = c.num("ilvl") {
-                        p.level = i.clamp(0, 8) as usize
+                        p.level = Some(i.clamp(0, 8) as usize)
                     }
                 }
                 "tabs" => {

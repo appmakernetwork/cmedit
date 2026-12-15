@@ -237,6 +237,8 @@ Ctrl+Shift+S exports reader text or a sheet into a separate file.
 on pixel displays. Set either option to `page` or `reflow` to choose the
 initial view. Word pagination runs in the background. A request for a
 later page can wait for layout while the editor remains responsive.
+Word list items keep their indentation when the number is hidden.
+Linked lists continue numbering across paragraphs and honour explicit restarts.
 
 In page view, `w` alternates between one page and a continuous column fit
 to width. Use `+` and `-` to zoom or drag a rectangle around a detail.

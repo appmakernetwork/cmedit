@@ -15,11 +15,13 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
     let styles = pkg.tree("styles");
     let numbering = pkg.tree("numbering");
     let settings = pkg.tree("settings");
+    let sheet = Sheet::new(pkg, styles.as_ref(), resolve);
+    let list = Numbers::new(numbering.as_ref(), &sheet);
     let mut cx = Parser {
         pkg,
         base: &pkg.main,
-        sheet: Sheet::new(pkg, styles.as_ref(), resolve),
-        list: Numbers::new(numbering.as_ref()),
+        sheet,
+        list,
         model: Model {
             tab: settings
                 .as_ref()

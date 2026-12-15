@@ -145,6 +145,68 @@ fn resolved_styles_numbering_and_read_only_graphics() {
     assert!(output.image.pixels.iter().any(|p| p[0] < 120))
 }
 #[test]
+fn hidden_list_numbers_keep_the_level_indent_and_tab() {
+    let nums = r#"<w:numbering><w:abstractNum w:abstractNumId="1">
+      <w:lvl w:ilvl="0"><w:numFmt w:val="none"/><w:lvlText w:val=""/>
+        <w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr>
+      </w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>"#;
+    let body = r#"<w:body><w:p><w:r><w:t>X</w:t></w:r></w:p>
+      <w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Y</w:t></w:r></w:p>
+      <w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr><w:ind w:left="1080"/></w:pPr><w:r><w:t>Z</w:t></w:r></w:p>
+      </w:body>"#;
+    let file = zip(&[("word/document.xml", body), ("word/numbering.xml", nums)]);
+    let scene = page(&open(&file), 0);
+    assert_eq!(text(&scene), "X\nY\nZ");
+    let [x, y, z] = &*scene.glyphs else {
+        panic!("unexpected glyphs")
+    };
+    assert_eq!(y.bounds.x - x.bounds.x, 36.);
+    assert_eq!(z.bounds.x - x.bounds.x, 54.);
+}
+
+#[test]
+fn numbering_styles_and_overrides_resolve_before_pagination() {
+    let styles = r#"<w:styles>
+      <w:style w:styleId="Base"><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style>
+      <w:style w:styleId="Alias" w:type="numbering"><w:basedOn w:val="Base"/></w:style>
+      <w:style w:styleId="Nested"><w:basedOn w:val="Base"/></w:style>
+    </w:styles>"#;
+    let nums = r#"<w:numbering>
+      <w:abstractNum w:abstractNumId="0">
+        <w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:suff w:val="space"/></w:lvl>
+        <w:lvl w:ilvl="1"><w:pStyle w:val="Nested"/><w:numFmt w:val="lowerLetter"/><w:lvlText w:val="%1.%2)"/><w:suff w:val="space"/></w:lvl>
+      </w:abstractNum>
+      <w:abstractNum w:abstractNumId="3"><w:numStyleLink w:val="Alias"/></w:abstractNum>
+      <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+      <w:num w:numId="2"><w:abstractNumId w:val="0"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="10"/></w:lvlOverride></w:num>
+      <w:num w:numId="3"><w:abstractNumId w:val="3"/></w:num>
+    </w:numbering>"#;
+    let list = |id| {
+        format!(
+            r#"<w:p><w:pPr><w:numPr><w:numId w:val="{id}"/></w:numPr></w:pPr><w:r><w:t>X</w:t></w:r></w:p>"#
+        )
+    };
+    let sub = r#"<w:p><w:pPr><w:pStyle w:val="Nested"/></w:pPr><w:r><w:t>Y</w:t></w:r></w:p>"#;
+    let body = format!(
+        "<w:body>{}{sub}{sub}{}{sub}{}{}{}</w:body>",
+        list(1),
+        list(2),
+        list(1),
+        list(2),
+        list(3)
+    );
+    let file = zip(&[
+        ("word/document.xml", &body),
+        ("word/styles.xml", styles),
+        ("word/numbering.xml", nums),
+    ]);
+    assert_eq!(
+        text(&page(&open(&file), 0)),
+        "1. X\n1.a) Y\n1.b) Y\n10. X\n10.a) Y\n11. X\n12. X\n13. X"
+    );
+}
+
+#[test]
 fn malformed_table_and_font_sizes_stay_bounded() {
     let data = docx(
         r#"<w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val="10000000000"/></w:tcPr><w:p><w:r><w:rPr><w:sz w:val="0"/></w:rPr><w:t>word</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:sectPr><w:pgSz w:w="0" w:h="0"/></w:sectPr>"#,

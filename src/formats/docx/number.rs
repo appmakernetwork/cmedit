@@ -1,16 +1,22 @@
-//! List numbers are resolved in document order, before pagination. Each
-//! concrete w:num has its own nine counters and restart overrides.
-use super::{model::*, node::Element as E, style::Theme, *};
+//! Numbering continues across instances of the same abstract list. Each
+//! instance can restart specific levels on first use, before pagination.
+use super::{
+    model::*,
+    node::Element as E,
+    style::{Sheet, Theme},
+    *,
+};
+use std::collections::HashSet;
 
 pub fn format(n: usize, kind: &str) -> String {
     let n = n.min(99_999_999);
     match kind {
-        "lowerLetter" | "upperLetter" if n > 0 => {
+        "lowerLetter" | "upperLetter" if (1..=780).contains(&n) => {
             let base = if kind == "lowerLetter" { b'a' } else { b'A' };
             let c = (base + ((n - 1) % 26) as u8) as char;
-            c.to_string().repeat(n.div_ceil(26).min(64))
+            c.to_string().repeat(n.div_ceil(26))
         }
-        "lowerRoman" | "upperRoman" if n > 0 && n <= 3999 => {
+        "lowerRoman" | "upperRoman" if (1..=32767).contains(&n) => {
             let mut x = n;
             let mut text = String::new();
             for (value, s) in [
@@ -39,7 +45,10 @@ pub fn format(n: usize, kind: &str) -> String {
             text
         }
         "decimalZero" => format!("{n:02}"),
-        "none" => String::new(),
+        "chicago" if (1..=16).contains(&n) => {
+            ["*", "†", "‡", "`"][(n - 1) % 4].repeat(n.div_ceil(4))
+        }
+        "none" | "bullet" => String::new(),
         _ => n.to_string(),
     }
 }
@@ -49,32 +58,72 @@ pub struct Numbers<'a> {
     nums: HashMap<i32, i32>,
     overrides: HashMap<(i32, usize), Override<'a>>,
     counters: HashMap<i32, [Option<usize>; 9]>,
+    used: HashSet<i32>,
 }
 impl<'a> Numbers<'a> {
-    pub fn new(root: Option<&'a E<'a>>) -> Self {
+    pub fn new(root: Option<&'a E<'a>>, sheet: &Sheet<'_>) -> Self {
         let mut out = Self {
             levels: HashMap::new(),
             nums: HashMap::new(),
             overrides: HashMap::new(),
             counters: HashMap::new(),
+            used: HashSet::new(),
         };
         if let Some(root) = root {
+            let mut definitions = HashSet::new();
+            let mut linked = HashMap::new();
             for n in root.children.iter().take(8192) {
                 if n.name == "abstractNum"
                     && let Some(id) = n.int("abstractNumId")
+                    && definitions.insert(id)
                 {
+                    let style = n.get("numStyleLink");
+                    if !style.is_empty()
+                        && style.len() <= 512
+                        && let Some(num) = sheet
+                            .chain(style.trim())
+                            .into_iter()
+                            .rev()
+                            .find_map(|s| s.child("pPr")?.child("numPr")?.num("numId"))
+                    {
+                        linked.insert(id, num);
+                    }
                     for lv in n.all("lvl").take(9) {
-                        let i = lv.int("ilvl").unwrap_or(0).clamp(0, 8) as usize;
-                        out.levels.insert((id, i), lv);
+                        if let Some(i @ 0..=8) = lv.int("ilvl") {
+                            out.levels.entry((id, i as usize)).or_insert(lv);
+                        }
                     }
                 } else if n.name == "num"
                     && let (Some(id), Some(a)) = (n.int("numId"), n.num("abstractNumId"))
+                    && !out.nums.contains_key(&id)
                 {
                     out.nums.insert(id, a);
                     for lv in n.all("lvlOverride").take(9) {
-                        let i = lv.int("ilvl").unwrap_or(0).clamp(0, 8) as usize;
+                        let Some(i @ 0..=8) = lv.int("ilvl") else {
+                            continue;
+                        };
                         out.overrides
-                            .insert((id, i), (lv.num("startOverride"), lv.child("lvl")));
+                            .insert((id, i as usize), (lv.num("startOverride"), lv.child("lvl")));
+                    }
+                }
+            }
+            // Follow numbering styles once, never once per paragraph. Resolve
+            // all the links against the original map so cycles are deterministic.
+            out.nums.retain(|_, id| definitions.contains(id));
+            if !linked.is_empty() {
+                let targets = linked
+                    .into_iter()
+                    .filter_map(|(id, num)| Some((id, *out.nums.get(&num)?)))
+                    .collect::<HashMap<_, _>>();
+                for id in out.nums.values_mut() {
+                    let mut seen = [0; 32];
+                    for i in 0..seen.len() {
+                        let Some(&next) = targets.get(id) else { break };
+                        if seen[..i].contains(id) {
+                            break;
+                        }
+                        seen[i] = *id;
+                        *id = next;
                     }
                 }
             }
@@ -93,7 +142,7 @@ impl<'a> Numbers<'a> {
             .and_then(|v| v.0)
             .or_else(|| self.level(id, i)?.num("start"))
             .unwrap_or(1)
-            .max(0) as usize
+            .clamp(0, 32767) as usize
     }
     pub fn label(
         &mut self,
@@ -101,9 +150,27 @@ impl<'a> Numbers<'a> {
         theme: &Theme,
     ) -> Option<(String, Format, Option<char>)> {
         let id = p.numbering?;
-        let level = p.level;
+        let source = *self.nums.get(&id)?;
+        let level = p.level.unwrap_or_else(|| {
+            if p.key.is_empty() {
+                return 0;
+            }
+            (0..9)
+                .find(|&i| {
+                    self.level(id, i)
+                        .is_some_and(|e| e.get("pStyle") == p.key.as_ref())
+                })
+                .unwrap_or(0)
+        });
         let n = self.level(id, level)?;
-        let mut counters = self.counters.get(&id).copied().unwrap_or_default();
+        let mut counters = self.counters.get(&source).copied().unwrap_or_default();
+        if self.used.insert(id) {
+            for (i, c) in counters.iter_mut().enumerate() {
+                if self.overrides.get(&(id, i)).is_some_and(|o| o.0.is_some()) {
+                    *c = None;
+                }
+            }
+        }
         let count = counters[level].map_or_else(|| self.first(id, level), |x| x + 1);
         counters[level] = Some(count);
         for (j, x) in counters.iter_mut().enumerate().skip(level + 1) {
@@ -115,10 +182,9 @@ impl<'a> Numbers<'a> {
                 *x = None
             }
         }
-        self.counters.insert(id, counters);
-        if n.get("numFmt") == "none" {
-            return None;
-        }
+        self.counters.insert(source, counters);
+        // A missing or hidden number still owns its indentation, tab stop
+        // and suffix. Only the placeholder's text is empty for numFmt=none.
         if let Some(pr) = n.child("pPr") {
             theme.paragraph(p, pr)
         }
@@ -126,7 +192,14 @@ impl<'a> Numbers<'a> {
         if let Some(pr) = n.child("rPr") {
             theme.character(&mut r, pr)
         }
-        let pattern = n.get("lvlText");
+        let pattern = if n
+            .child("lvlText")
+            .is_some_and(|t| matches!(t.attr("null").as_ref(), "true" | "1" | "on"))
+        {
+            "".into()
+        } else {
+            n.get("lvlText")
+        };
         if pattern.len() > 1024 {
             return None;
         }
@@ -139,14 +212,18 @@ impl<'a> Numbers<'a> {
                 chars.next();
                 let j = i as usize - 1;
                 let num = counters[j].unwrap_or_else(|| self.first(id, j));
-                let kind = self
-                    .level(id, j)
-                    .map(|v| v.get("numFmt"))
-                    .unwrap_or_default();
+                let def = self.level(id, j);
+                let kind = def.map(|v| v.get("numFmt")).unwrap_or_default();
                 s += &format(
                     num,
                     if n.flag("isLgl") == Some(true) {
                         "decimal"
+                    } else if kind == "custom"
+                        && def
+                            .and_then(|v| v.child("numFmt"))
+                            .is_some_and(|f| f.attr("format").trim().starts_with('0'))
+                    {
+                        "decimalZero"
                     } else {
                         &kind
                     },

@@ -104,7 +104,7 @@ pub struct ParagraphStyle {
     pub borders: Borders,
     pub tabs: Vec<Tab>,
     pub numbering: Option<i32>,
-    pub level: usize,
+    pub level: Option<usize>,
     pub key: Arc<str>,
 }
 #[derive(Clone, Copy)]
@@ -132,7 +132,7 @@ impl Default for ParagraphStyle {
             borders: Default::default(),
             tabs: vec![],
             numbering: None,
-            level: 0,
+            level: None,
             key: "".into(),
         }
     }
