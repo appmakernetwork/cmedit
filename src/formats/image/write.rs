@@ -86,7 +86,7 @@ fn write_png(img: &Image, out: &mut impl Write, stop: impl Fn() -> bool) -> io::
             pending.push(1);
             pending.reserve(3 * img.width);
             let mut left = [0; 3];
-            for pixel in row.chunks_exact(4) {
+            for pixel in row.as_chunks::<4>().0 {
                 let rgb = [pixel[0], pixel[1], pixel[2]];
                 pending.extend_from_slice(&[
                     rgb[0].wrapping_sub(left[0]),
