@@ -150,7 +150,8 @@ impl Checks {
             let case = self.results[i].as_ref();
             // This inventory comes from the Linux build. Shared memory, Unix
             // sockets, shell integration and /proc checks run on that host.
-            let platform_skip = (!cfg!(unix) && matches!(id, 9129..=9131))
+            let platform_skip = crate::vector::font::original_fonts::absent(id)
+                || (!cfg!(unix) && matches!(id, 9129..=9131))
                 || !cfg!(target_os = "linux")
                     && matches!(id,5462..=5469|6796..=6830|7677..=7699|7811..=7812|7814..=7815|7844..=7845|7865..=7882|7910..=7913|7921..=7960|9203..=9206);
             let module = if platform_skip {
@@ -244,6 +245,7 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    crate::vector::font::original_fonts::run(&mut t);
     crate::vector::original_raster::run(&mut t);
     quick_look::run(&mut t);
     xfer::run(&mut t);

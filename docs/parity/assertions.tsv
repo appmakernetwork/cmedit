@@ -4269,47 +4269,47 @@ id	source	rust	assertion
 4268	test/RasterSpec.hs	raster	raster: a singular matrix draws nothing
 4269	test/RasterSpec.hs	raster	raster: huge but finite coordinates still clip correctly
 4270	test/RasterSpec.hs	raster_fuzz	raster: random and degenerate scenes never throw (160 scenes, fully evaluated)
-4271	test/FontSpec.hs	-	TT: format, glyph count, matrix
-4272	test/FontSpec.hs	-	TT: name table (UTF-16 family, subfamily, Mac Roman full name)
-4273	test/FontSpec.hs	-	TT: bold from macStyle/subfamily; ascent/descent in ems
-4274	test/FontSpec.hs	-	TT: simple square outline
-4275	test/FontSpec.hs	-	TT: all-off-curve contour starts at the implied midpoint; off-first contour starts at its last point
-4276	test/FontSpec.hs	-	TT: composite with scale + word offset, 2x2 + negative byte offset
-4277	test/FontSpec.hs	-	TT: point-matched component lands on the anchor
-4278	test/FontSpec.hs	-	TT: self-referencing composite terminates (depth-capped)
-4279	test/FontSpec.hs	-	TT: a composite fanning out to itself is bounded
-4280	test/FontSpec.hs	-	TT: 1024 point-matched components: all placed, staircase ends at the last anchor
-4281	test/FontSpec.hs	-	TT: hmtx advances, last metric repeated
-4282	test/FontSpec.hs	-	TT: cmap format 4 delta and glyph-array segments
-4283	test/FontSpec.hs	-	TT: Mac Roman (1,0) subtable via cmapLookup
-4284	test/FontSpec.hs	-	TT: post format 2 names, both directions
-4285	test/FontSpec.hs	-	TT: kern format 0 pair
-4286	test/FontSpec.hs	-	TT: identity CID mapping, out of range is Nothing
-4287	test/FontSpec.hs	-	TTC: face count and both faces parse
-4288	test/FontSpec.hs	-	metrics: TT with no OS/2 and a zero-thickness post gets the defaults
-4289	test/FontSpec.hs	-	metrics: hhea line gap, OS/2 typo and win (win descent negated), USE_TYPO_METRICS
-4290	test/FontSpec.hs	-	metrics: post underline and OS/2 strikeout converted from the stroke's top to its centre
-4291	test/FontSpec.hs	-	metrics: fsSelection bit 7 clear reads False
-4292	test/FontSpec.hs	-	metrics: without hhea the line gap follows the OS/2 ascent
-4293	test/FontSpec.hs	-	metrics: bare CFF derives from its FontBBox, CFF underline defaults
-4294	test/FontSpec.hs	-	metrics: CFF Top DICT UnderlinePosition/Thickness (already the centre)
-4295	test/FontSpec.hs	-	metrics: Type 1 without FontInfo underline gets the defaults, bbox ascent
-4296	test/FontSpec.hs	-	metrics: Type 1 FontInfo UnderlinePosition/Thickness
-4297	test/FontSpec.hs	-	metrics: /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf matches its raw hhea/OS/2/post
-4298	test/FontSpec.hs	-	metrics: /usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf matches its raw hhea/OS/2/post
-4299	test/FontSpec.hs	-	metrics: /usr/share/fonts/opentype/urw-base35/NimbusSans-Regular.otf matches its raw hhea/OS/2/post
-4300	test/FontSpec.hs	-	metrics: /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc matches its raw hhea/OS/2/post
-4301	test/FontSpec.hs	-	GPOS: format 1 pairs, XPlacement skipped, second record stepped over, lookups summed
-4302	test/FontSpec.hs	-	GPOS: within a lookup the first subtable listing the pair wins
-4303	test/FontSpec.hs	-	GPOS: format 2 classes via Extension, coverage format 2, ClassDef formats 1 and 2
-4304	test/FontSpec.hs	-	GPOS: a lookup named by two kern features applies once; liga lookups never
-4305	test/FontSpec.hs	-	GPOS: the latn script's default LangSys when there is no DFLT
-4306	test/FontSpec.hs	-	GPOS: latn's default LangSys is preferred over DFLT's
-4307	test/FontSpec.hs	-	GPOS: another script only as the last resort; empty or foreign tables kern nothing
-4308	test/FontSpec.hs	-	GPOS: reached through glyphGposKerning; glyphKerning stays the kern table's
-4309	test/FontSpec.hs	-	GPOS: fonts without GPOS kern nothing through it
-4310	test/FontSpec.hs	-	GPOS: truncations, bit flips and 0x00/0xFF bytes are total
-4311	test/FontSpec.hs	-	GPOS: DejaVu Sans kerns A-V negatively, and not V-V
+4271	test/FontSpec.hs	fonts	TT: format, glyph count, matrix
+4272	test/FontSpec.hs	fonts	TT: name table (UTF-16 family, subfamily, Mac Roman full name)
+4273	test/FontSpec.hs	fonts	TT: bold from macStyle/subfamily; ascent/descent in ems
+4274	test/FontSpec.hs	fonts	TT: simple square outline
+4275	test/FontSpec.hs	fonts	TT: all-off-curve contour starts at the implied midpoint; off-first contour starts at its last point
+4276	test/FontSpec.hs	fonts	TT: composite with scale + word offset, 2x2 + negative byte offset
+4277	test/FontSpec.hs	fonts	TT: point-matched component lands on the anchor
+4278	test/FontSpec.hs	fonts	TT: self-referencing composite terminates (depth-capped)
+4279	test/FontSpec.hs	fonts	TT: a composite fanning out to itself is bounded
+4280	test/FontSpec.hs	fonts	TT: 1024 point-matched components: all placed, staircase ends at the last anchor
+4281	test/FontSpec.hs	fonts	TT: hmtx advances, last metric repeated
+4282	test/FontSpec.hs	fonts	TT: cmap format 4 delta and glyph-array segments
+4283	test/FontSpec.hs	fonts	TT: Mac Roman (1,0) subtable via cmapLookup
+4284	test/FontSpec.hs	fonts	TT: post format 2 names, both directions
+4285	test/FontSpec.hs	fonts	TT: kern format 0 pair
+4286	test/FontSpec.hs	fonts	TT: identity CID mapping, out of range is Nothing
+4287	test/FontSpec.hs	fonts	TTC: face count and both faces parse
+4288	test/FontSpec.hs	fonts	metrics: TT with no OS/2 and a zero-thickness post gets the defaults
+4289	test/FontSpec.hs	fonts	metrics: hhea line gap, OS/2 typo and win (win descent negated), USE_TYPO_METRICS
+4290	test/FontSpec.hs	fonts	metrics: post underline and OS/2 strikeout converted from the stroke's top to its centre
+4291	test/FontSpec.hs	fonts	metrics: fsSelection bit 7 clear reads False
+4292	test/FontSpec.hs	fonts	metrics: without hhea the line gap follows the OS/2 ascent
+4293	test/FontSpec.hs	fonts	metrics: bare CFF derives from its FontBBox, CFF underline defaults
+4294	test/FontSpec.hs	fonts	metrics: CFF Top DICT UnderlinePosition/Thickness (already the centre)
+4295	test/FontSpec.hs	fonts	metrics: Type 1 without FontInfo underline gets the defaults, bbox ascent
+4296	test/FontSpec.hs	fonts	metrics: Type 1 FontInfo UnderlinePosition/Thickness
+4297	test/FontSpec.hs	fonts	metrics: /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf matches its raw hhea/OS/2/post
+4298	test/FontSpec.hs	fonts	metrics: /usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf matches its raw hhea/OS/2/post
+4299	test/FontSpec.hs	fonts	metrics: /usr/share/fonts/opentype/urw-base35/NimbusSans-Regular.otf matches its raw hhea/OS/2/post
+4300	test/FontSpec.hs	fonts	metrics: /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc matches its raw hhea/OS/2/post
+4301	test/FontSpec.hs	fonts	GPOS: format 1 pairs, XPlacement skipped, second record stepped over, lookups summed
+4302	test/FontSpec.hs	fonts	GPOS: within a lookup the first subtable listing the pair wins
+4303	test/FontSpec.hs	fonts	GPOS: format 2 classes via Extension, coverage format 2, ClassDef formats 1 and 2
+4304	test/FontSpec.hs	fonts	GPOS: a lookup named by two kern features applies once; liga lookups never
+4305	test/FontSpec.hs	fonts	GPOS: the latn script's default LangSys when there is no DFLT
+4306	test/FontSpec.hs	fonts	GPOS: latn's default LangSys is preferred over DFLT's
+4307	test/FontSpec.hs	fonts	GPOS: another script only as the last resort; empty or foreign tables kern nothing
+4308	test/FontSpec.hs	fonts	GPOS: reached through glyphGposKerning; glyphKerning stays the kern table's
+4309	test/FontSpec.hs	fonts	GPOS: fonts without GPOS kern nothing through it
+4310	test/FontSpec.hs	fonts	GPOS: truncations, bit flips and 0x00/0xFF bytes are total
+4311	test/FontSpec.hs	fonts	GPOS: DejaVu Sans kerns A-V negatively, and not V-V
 4312	test/FontSpec.hs	-	PUA: Word's bullets
 4313	test/FontSpec.hs	-	PUA: byte codes too (Symbol text is Greek), and the table ends where it should
 4314	test/FontSpec.hs	-	PUA: no mapping outside the ranges, for empty codes, and for fonts without a table
@@ -4324,55 +4324,55 @@ id	source	rust	assertion
 4323	test/FontSpec.hs	-	keys: system loads and reservations never share a key
 4324	test/FontSpec.hs	-	keys: n <= 0 reserves nothing; a call is capped; maxFaceKey is never passed
 4325	test/FontSpec.hs	-	keys: distinct keys pack to distinct glyph keys, even at the bound
-4326	test/FontSpec.hs	-	CFF: recursive subrs, stack overflow, runaway hintmask, bad subr index all terminate
-4327	test/FontSpec.hs	-	CFF: a self-calling subr keeps what it drew before the depth limit
-4328	test/FontSpec.hs	-	CFF: an out-of-range subr ends the glyph with its outline closed
-4329	test/FontSpec.hs	-	CFF: format, count, names, matrix
-4330	test/FontSpec.hs	-	CFF: hintmask bytes counted (incl. implicit vstem), local + global subrs
-4331	test/FontSpec.hs	-	CFF: width = nominalWidthX + arg; defaultWidthX otherwise
-4332	test/FontSpec.hs	-	CFF: endchar seac composes base and offset accent
-4333	test/FontSpec.hs	-	CFF: arithmetic operators and hflex
-4334	test/FontSpec.hs	-	CFF: charset names (standard and custom strings), both directions
-4335	test/FontSpec.hs	-	CFF: built-in StandardEncoding limited to present glyphs
-4336	test/FontSpec.hs	-	CFF: glyphForChar through glyph names
-4337	test/FontSpec.hs	-	CFF: parseFontAs HintCFF and a wrong hint both succeed
-4338	test/FontSpec.hs	-	CID: format and CID flag
-4339	test/FontSpec.hs	-	CID: charset maps CID to GID
-4340	test/FontSpec.hs	-	CID: FD 0 glyph in font units
-4341	test/FontSpec.hs	-	CID: FD 1 glyph folded through its own FontMatrix
-4342	test/FontSpec.hs	-	CID: no glyph names
-4343	test/FontSpec.hs	-	Tables: 391 CFF standard strings, 258 Mac names, StandardEncoding
-4344	test/FontSpec.hs	-	T1: eexec decryption inverts encryption
-4345	test/FontSpec.hs	-	T1 PFA: metadata
-4346	test/FontSpec.hs	-	T1 PFA: .notdef is GID 0, names round-trip
-4347	test/FontSpec.hs	-	T1 PFA: hsbw side bearing + lines + closepath
-4348	test/FontSpec.hs	-	T1 PFA: flex OtherSubrs become two curves; hint replacement pops its subr
-4349	test/FontSpec.hs	-	T1 PFA: seac places the accent from the composite's side bearing
-4350	test/FontSpec.hs	-	T1 PFA: div
-4351	test/FontSpec.hs	-	T1 PFA: a self-calling subr stops at the depth limit
-4352	test/FontSpec.hs	-	T1 PFA: explicit Encoding
-4353	test/FontSpec.hs	-	T1 PFA: glyphForChar through names
-4354	test/FontSpec.hs	-	T1 hex PFA: metadata
-4355	test/FontSpec.hs	-	T1 hex PFA: .notdef is GID 0, names round-trip
-4356	test/FontSpec.hs	-	T1 hex PFA: hsbw side bearing + lines + closepath
-4357	test/FontSpec.hs	-	T1 hex PFA: flex OtherSubrs become two curves; hint replacement pops its subr
-4358	test/FontSpec.hs	-	T1 hex PFA: seac places the accent from the composite's side bearing
-4359	test/FontSpec.hs	-	T1 hex PFA: div
-4360	test/FontSpec.hs	-	T1 hex PFA: a self-calling subr stops at the depth limit
-4361	test/FontSpec.hs	-	T1 hex PFA: explicit Encoding
-4362	test/FontSpec.hs	-	T1 hex PFA: glyphForChar through names
-4363	test/FontSpec.hs	-	T1 PFB: metadata
-4364	test/FontSpec.hs	-	T1 PFB: .notdef is GID 0, names round-trip
-4365	test/FontSpec.hs	-	T1 PFB: hsbw side bearing + lines + closepath
-4366	test/FontSpec.hs	-	T1 PFB: flex OtherSubrs become two curves; hint replacement pops its subr
-4367	test/FontSpec.hs	-	T1 PFB: seac places the accent from the composite's side bearing
-4368	test/FontSpec.hs	-	T1 PFB: div
-4369	test/FontSpec.hs	-	T1 PFB: a self-calling subr stops at the depth limit
-4370	test/FontSpec.hs	-	T1 PFB: explicit Encoding
-4371	test/FontSpec.hs	-	T1 PFB: glyphForChar through names
-4372	test/FontSpec.hs	-	T1: large upper-case CRLF hex section decodes to the same font
-4373	test/FontSpec.hs	-	T1: PDF Length1/Length2 used when there is no eexec keyword
-4374	test/FontSpec.hs	-	T1: StandardEncoding built-in when the font says so
+4326	test/FontSpec.hs	fonts	CFF: recursive subrs, stack overflow, runaway hintmask, bad subr index all terminate
+4327	test/FontSpec.hs	fonts	CFF: a self-calling subr keeps what it drew before the depth limit
+4328	test/FontSpec.hs	fonts	CFF: an out-of-range subr ends the glyph with its outline closed
+4329	test/FontSpec.hs	fonts	CFF: format, count, names, matrix
+4330	test/FontSpec.hs	fonts	CFF: hintmask bytes counted (incl. implicit vstem), local + global subrs
+4331	test/FontSpec.hs	fonts	CFF: width = nominalWidthX + arg; defaultWidthX otherwise
+4332	test/FontSpec.hs	fonts	CFF: endchar seac composes base and offset accent
+4333	test/FontSpec.hs	fonts	CFF: arithmetic operators and hflex
+4334	test/FontSpec.hs	fonts	CFF: charset names (standard and custom strings), both directions
+4335	test/FontSpec.hs	fonts	CFF: built-in StandardEncoding limited to present glyphs
+4336	test/FontSpec.hs	fonts	CFF: glyphForChar through glyph names
+4337	test/FontSpec.hs	fonts	CFF: parseFontAs HintCFF and a wrong hint both succeed
+4338	test/FontSpec.hs	fonts	CID: format and CID flag
+4339	test/FontSpec.hs	fonts	CID: charset maps CID to GID
+4340	test/FontSpec.hs	fonts	CID: FD 0 glyph in font units
+4341	test/FontSpec.hs	fonts	CID: FD 1 glyph folded through its own FontMatrix
+4342	test/FontSpec.hs	fonts	CID: no glyph names
+4343	test/FontSpec.hs	fonts	Tables: 391 CFF standard strings, 258 Mac names, StandardEncoding
+4344	test/FontSpec.hs	fonts	T1: eexec decryption inverts encryption
+4345	test/FontSpec.hs	fonts	T1 PFA: metadata
+4346	test/FontSpec.hs	fonts	T1 PFA: .notdef is GID 0, names round-trip
+4347	test/FontSpec.hs	fonts	T1 PFA: hsbw side bearing + lines + closepath
+4348	test/FontSpec.hs	fonts	T1 PFA: flex OtherSubrs become two curves; hint replacement pops its subr
+4349	test/FontSpec.hs	fonts	T1 PFA: seac places the accent from the composite's side bearing
+4350	test/FontSpec.hs	fonts	T1 PFA: div
+4351	test/FontSpec.hs	fonts	T1 PFA: a self-calling subr stops at the depth limit
+4352	test/FontSpec.hs	fonts	T1 PFA: explicit Encoding
+4353	test/FontSpec.hs	fonts	T1 PFA: glyphForChar through names
+4354	test/FontSpec.hs	fonts	T1 hex PFA: metadata
+4355	test/FontSpec.hs	fonts	T1 hex PFA: .notdef is GID 0, names round-trip
+4356	test/FontSpec.hs	fonts	T1 hex PFA: hsbw side bearing + lines + closepath
+4357	test/FontSpec.hs	fonts	T1 hex PFA: flex OtherSubrs become two curves; hint replacement pops its subr
+4358	test/FontSpec.hs	fonts	T1 hex PFA: seac places the accent from the composite's side bearing
+4359	test/FontSpec.hs	fonts	T1 hex PFA: div
+4360	test/FontSpec.hs	fonts	T1 hex PFA: a self-calling subr stops at the depth limit
+4361	test/FontSpec.hs	fonts	T1 hex PFA: explicit Encoding
+4362	test/FontSpec.hs	fonts	T1 hex PFA: glyphForChar through names
+4363	test/FontSpec.hs	fonts	T1 PFB: metadata
+4364	test/FontSpec.hs	fonts	T1 PFB: .notdef is GID 0, names round-trip
+4365	test/FontSpec.hs	fonts	T1 PFB: hsbw side bearing + lines + closepath
+4366	test/FontSpec.hs	fonts	T1 PFB: flex OtherSubrs become two curves; hint replacement pops its subr
+4367	test/FontSpec.hs	fonts	T1 PFB: seac places the accent from the composite's side bearing
+4368	test/FontSpec.hs	fonts	T1 PFB: div
+4369	test/FontSpec.hs	fonts	T1 PFB: a self-calling subr stops at the depth limit
+4370	test/FontSpec.hs	fonts	T1 PFB: explicit Encoding
+4371	test/FontSpec.hs	fonts	T1 PFB: glyphForChar through names
+4372	test/FontSpec.hs	fonts	T1: large upper-case CRLF hex section decodes to the same font
+4373	test/FontSpec.hs	fonts	T1: PDF Length1/Length2 used when there is no eexec keyword
+4374	test/FontSpec.hs	fonts	T1: StandardEncoding built-in when the font says so
 4375	test/FontSpec.hs	-	Sys: family names parse (subset tag, vendor suffix, style)
 4376	test/FontSpec.hs	-	Sys: standard 14 on Linux map to URW base35, style from the name
 4377	test/FontSpec.hs	-	Sys: OpenType preferred over the Type 1 twin; non-fonts never returned
@@ -4383,30 +4383,30 @@ id	source	rust	assertion
 4382	test/FontSpec.hs	-	Sys: Windows core font names
 4383	test/FontSpec.hs	-	Sys: empty list gives no candidates
 4384	test/FontSpec.hs	-	Sys: font directories per OS
-4385	test/FontSpec.hs	-	fuzz TrueType: truncations are total
-4386	test/FontSpec.hs	-	fuzz TrueType: bit flips are total
-4387	test/FontSpec.hs	-	fuzz TrueType: 0x00/0xFF bytes are total
-4388	test/FontSpec.hs	-	fuzz TTC: truncations are total
-4389	test/FontSpec.hs	-	fuzz TTC: bit flips are total
-4390	test/FontSpec.hs	-	fuzz TTC: 0x00/0xFF bytes are total
-4391	test/FontSpec.hs	-	fuzz CFF: truncations are total
-4392	test/FontSpec.hs	-	fuzz CFF: bit flips are total
-4393	test/FontSpec.hs	-	fuzz CFF: 0x00/0xFF bytes are total
-4394	test/FontSpec.hs	-	fuzz CID CFF: truncations are total
-4395	test/FontSpec.hs	-	fuzz CID CFF: bit flips are total
-4396	test/FontSpec.hs	-	fuzz CID CFF: 0x00/0xFF bytes are total
-4397	test/FontSpec.hs	-	fuzz CFF hostile: truncations are total
-4398	test/FontSpec.hs	-	fuzz CFF hostile: bit flips are total
-4399	test/FontSpec.hs	-	fuzz CFF hostile: 0x00/0xFF bytes are total
-4400	test/FontSpec.hs	-	fuzz Type1 PFA: truncations are total
-4401	test/FontSpec.hs	-	fuzz Type1 PFA: bit flips are total
-4402	test/FontSpec.hs	-	fuzz Type1 PFA: 0x00/0xFF bytes are total
-4403	test/FontSpec.hs	-	fuzz Type1 hex: truncations are total
-4404	test/FontSpec.hs	-	fuzz Type1 hex: bit flips are total
-4405	test/FontSpec.hs	-	fuzz Type1 hex: 0x00/0xFF bytes are total
-4406	test/FontSpec.hs	-	fuzz Type1 PFB: truncations are total
-4407	test/FontSpec.hs	-	fuzz Type1 PFB: bit flips are total
-4408	test/FontSpec.hs	-	fuzz Type1 PFB: 0x00/0xFF bytes are total
+4385	test/FontSpec.hs	fonts	fuzz TrueType: truncations are total
+4386	test/FontSpec.hs	fonts	fuzz TrueType: bit flips are total
+4387	test/FontSpec.hs	fonts	fuzz TrueType: 0x00/0xFF bytes are total
+4388	test/FontSpec.hs	fonts	fuzz TTC: truncations are total
+4389	test/FontSpec.hs	fonts	fuzz TTC: bit flips are total
+4390	test/FontSpec.hs	fonts	fuzz TTC: 0x00/0xFF bytes are total
+4391	test/FontSpec.hs	fonts	fuzz CFF: truncations are total
+4392	test/FontSpec.hs	fonts	fuzz CFF: bit flips are total
+4393	test/FontSpec.hs	fonts	fuzz CFF: 0x00/0xFF bytes are total
+4394	test/FontSpec.hs	fonts	fuzz CID CFF: truncations are total
+4395	test/FontSpec.hs	fonts	fuzz CID CFF: bit flips are total
+4396	test/FontSpec.hs	fonts	fuzz CID CFF: 0x00/0xFF bytes are total
+4397	test/FontSpec.hs	fonts	fuzz CFF hostile: truncations are total
+4398	test/FontSpec.hs	fonts	fuzz CFF hostile: bit flips are total
+4399	test/FontSpec.hs	fonts	fuzz CFF hostile: 0x00/0xFF bytes are total
+4400	test/FontSpec.hs	fonts	fuzz Type1 PFA: truncations are total
+4401	test/FontSpec.hs	fonts	fuzz Type1 PFA: bit flips are total
+4402	test/FontSpec.hs	fonts	fuzz Type1 PFA: 0x00/0xFF bytes are total
+4403	test/FontSpec.hs	fonts	fuzz Type1 hex: truncations are total
+4404	test/FontSpec.hs	fonts	fuzz Type1 hex: bit flips are total
+4405	test/FontSpec.hs	fonts	fuzz Type1 hex: 0x00/0xFF bytes are total
+4406	test/FontSpec.hs	fonts	fuzz Type1 PFB: truncations are total
+4407	test/FontSpec.hs	fonts	fuzz Type1 PFB: bit flips are total
+4408	test/FontSpec.hs	fonts	fuzz Type1 PFB: 0x00/0xFF bytes are total
 4409	test/PdfImageSpec.hs	-	pdfobj: parsePdfFile finds the page tree
 4410	test/PdfImageSpec.hs	-	pdfobj: parsePdfFile refuses a non-PDF
 4411	test/PdfImageSpec.hs	-	pdfobj: an encrypted file is refused with the text view's message

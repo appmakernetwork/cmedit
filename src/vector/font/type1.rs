@@ -7,7 +7,7 @@ use super::{
 use crate::vector::Matrix;
 use std::collections::HashMap;
 
-fn decrypt(bytes: &[u8], mut key: u16, skip: usize) -> Vec<u8> {
+pub(super) fn decrypt(bytes: &[u8], mut key: u16, skip: usize) -> Vec<u8> {
     bytes
         .iter()
         .map(|&byte| {

@@ -1,6 +1,7 @@
 # Preserve the raw PTY control bytes and CR/LF sequences on every checkout.
 tests/fixtures/vt/* binary
 tests/fixtures/images/* binary
+tests/data/font/* binary
 assets/*.ttf binary
 
 # These files are embedded verbatim and sourced by POSIX shells.

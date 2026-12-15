@@ -453,3 +453,7 @@ impl Face {
         glyf::Outline::read(self, gid).map_or_else(Path::default, |o| o.path(self.units))
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/original/fonts.rs"]
+pub(crate) mod original_fonts;
