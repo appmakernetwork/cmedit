@@ -1126,95 +1126,95 @@ id	source	rust	assertion
 1125	test/Spec.hs	office	epub drops empty blocks
 1126	test/Spec.hs	office	epub degrades broken markup to its text
 1127	test/Spec.hs	office	epub yields nothing from a chapter with no text
-1128	test/Spec.hs	-	container doc is read-only
-1129	test/Spec.hs	-	container doc has an empty buffer
-1130	test/Spec.hs	-	container doc is not a plain document
-1131	test/Spec.hs	-	workbook is not a plain document
-1132	test/Spec.hs	-	container view is recognised
-1133	test/Spec.hs	-	an rtf file is not a container view
-1134	test/Spec.hs	-	a container view never goes stale
-1135	test/Spec.hs	-	doc refuses MASave
-1136	test/Spec.hs	-	doc refuses MASaveAll
-1137	test/Spec.hs	-	doc refuses MARevert
-1138	test/Spec.hs	-	doc refuses MAPaste
-1139	test/Spec.hs	-	doc refuses MACut
-1140	test/Spec.hs	-	workbook refuses MASave
-1141	test/Spec.hs	-	workbook refuses MASaveAll
-1142	test/Spec.hs	-	workbook refuses MARevert
-1143	test/Spec.hs	-	workbook refuses MAPaste
-1144	test/Spec.hs	-	workbook refuses MACut
+1128	test/Spec.hs	readers	container doc is read-only
+1129	test/Spec.hs	readers	container doc has an empty buffer
+1130	test/Spec.hs	readers	container doc is not a plain document
+1131	test/Spec.hs	readers	workbook is not a plain document
+1132	test/Spec.hs	readers	container view is recognised
+1133	test/Spec.hs	readers	an rtf file is not a container view
+1134	test/Spec.hs	readers	a container view never goes stale
+1135	test/Spec.hs	readers	doc refuses MASave
+1136	test/Spec.hs	readers	doc refuses MASaveAll
+1137	test/Spec.hs	readers	doc refuses MARevert
+1138	test/Spec.hs	readers	doc refuses MAPaste
+1139	test/Spec.hs	readers	doc refuses MACut
+1140	test/Spec.hs	readers	workbook refuses MASave
+1141	test/Spec.hs	readers	workbook refuses MASaveAll
+1142	test/Spec.hs	readers	workbook refuses MARevert
+1143	test/Spec.hs	readers	workbook refuses MAPaste
+1144	test/Spec.hs	readers	workbook refuses MACut
 1145	test/Spec.hs	-	syncCsvToBuffer leaves a workbook alone
-1146	test/Spec.hs	-	an e-book's Go To is titled for chapters
-1147	test/Spec.hs	-	a workbook's Go To is titled for sheets
-1148	test/Spec.hs	-	a docx has no Go To
-1149	test/Spec.hs	-	go to sheet switches the showing grid
-1150	test/Spec.hs	-	go to sheet clamps
-1151	test/Spec.hs	-	go to chapter moves the viewport
-1152	test/Spec.hs	-	Alt+T from a container view asks for the archive
-1153	test/Spec.hs	-	the archive listing offers the document back
-1154	test/Spec.hs	-	Alt+T from the listing asks for the document
-1155	test/Spec.hs	-	the container views offer the archive entry
-1156	test/Spec.hs	-	a plain document does not
-1157	test/Spec.hs	-	a workbook drops the sort and table-toggle entries
-1158	test/Spec.hs	-	a workbook keeps the freeze-header entry
-1159	test/Spec.hs	-	an e-book keeps Go To in the Find menu
-1160	test/Spec.hs	-	a docx does not
-1161	test/Spec.hs	-	sections are counted
-1162	test/Spec.hs	-	the first section is section one
-1163	test/Spec.hs	-	turning forward reaches the second
-1164	test/Spec.hs	-	turning forward again stays at the last
-1165	test/Spec.hs	-	turning back returns to the first
-1166	test/Spec.hs	-	turning back from mid-section returns to its start
-1167	test/Spec.hs	-	the section title follows the viewport
-1168	test/Spec.hs	-	a document with no sections reports none
-1169	test/Spec.hs	-	the status bar names the container format
-1170	test/Spec.hs	-	a wide chapter title keeps the status block one cell per character
-1171	test/Spec.hs	-	and the chapter number still shows
-1172	test/Spec.hs	-	formatted view lays each paragraph on one line
-1173	test/Spec.hs	-	formatted view reads a laid-out line
-1174	test/Spec.hs	-	a fresh formatted view has no selection
-1175	test/Spec.hs	-	a fresh formatted view has no anchor
-1176	test/Spec.hs	-	a fresh formatted view copies nothing
-1177	test/Spec.hs	-	selecting within a line
-1178	test/Spec.hs	-	selecting across lines joins them with newlines
-1179	test/Spec.hs	-	a backwards selection is the same text
-1180	test/Spec.hs	-	an empty range is no selection
-1181	test/Spec.hs	-	select all takes the whole document
-1182	test/Spec.hs	-	clearing drops the selection
-1183	test/Spec.hs	-	a position past the end clamps
-1184	test/Spec.hs	-	a negative position clamps
-1185	test/Spec.hs	-	double-click takes the word under it
-1186	test/Spec.hs	-	double-click off a word selects nothing
-1187	test/Spec.hs	-	triple-click takes the line
-1188	test/Spec.hs	-	shift+movement starts a selection from the caret
-1189	test/Spec.hs	-	extending again grows the same selection
-1190	test/Spec.hs	-	shift+end takes to the end of the line
-1191	test/Spec.hs	-	shift+ctrl+end takes to the end of the document
-1192	test/Spec.hs	-	the caret moves down a line
-1193	test/Spec.hs	-	the caret at a line's end steps to the next
-1194	test/Spec.hs	-	the caret at a line's start steps back to the previous
-1195	test/Spec.hs	-	the laid-out line carries its pad
-1196	test/Spec.hs	-	a click in a line's indent lands at its first character
-1197	test/Spec.hs	-	a click past the pad lands on the character under it
-1198	test/Spec.hs	-	the cell of a position undoes the mapping
-1199	test/Spec.hs	-	a re-wrap drops the selection
-1200	test/Spec.hs	-	re-laying out to the same width keeps the selection
-1201	test/Spec.hs	-	scrolling to a caret below the window brings it on
-1202	test/Spec.hs	-	scrolling to a caret already on the window does nothing
-1203	test/Spec.hs	-	Ctrl+C copies the formatted view's selection
-1204	test/Spec.hs	-	the copied text is on the editor's clipboard
-1205	test/Spec.hs	-	copying nothing says so rather than copying
-1206	test/Spec.hs	-	Select All works in the formatted view
-1207	test/Spec.hs	-	the formatted view offers Copy and Select All
-1208	test/Spec.hs	-	the formatted view still offers nothing that writes
-1209	test/Spec.hs	-	the selected cell holds the selected character
-1210	test/Spec.hs	-	the selection is painted
-1211	test/Spec.hs	-	the character before it is not
-1212	test/Spec.hs	-	the character after it is not
-1213	test/Spec.hs	-	the formatted view shows a caret while selecting
-1214	test/Spec.hs	-	an untouched formatted view shows no cursor
-1215	test/Spec.hs	-	Esc clears the formatted view's selection
-1216	test/Spec.hs	-	a plain arrow scrolls without disturbing the selection
+1146	test/Spec.hs	readers	an e-book's Go To is titled for chapters
+1147	test/Spec.hs	readers	a workbook's Go To is titled for sheets
+1148	test/Spec.hs	readers	a docx has no Go To
+1149	test/Spec.hs	readers	go to sheet switches the showing grid
+1150	test/Spec.hs	readers	go to sheet clamps
+1151	test/Spec.hs	readers	go to chapter moves the viewport
+1152	test/Spec.hs	readers	Alt+T from a container view asks for the archive
+1153	test/Spec.hs	readers	the archive listing offers the document back
+1154	test/Spec.hs	readers	Alt+T from the listing asks for the document
+1155	test/Spec.hs	readers	the container views offer the archive entry
+1156	test/Spec.hs	readers	a plain document does not
+1157	test/Spec.hs	readers	a workbook drops the sort and table-toggle entries
+1158	test/Spec.hs	readers	a workbook keeps the freeze-header entry
+1159	test/Spec.hs	readers	an e-book keeps Go To in the Find menu
+1160	test/Spec.hs	readers	a docx does not
+1161	test/Spec.hs	readers	sections are counted
+1162	test/Spec.hs	readers	the first section is section one
+1163	test/Spec.hs	readers	turning forward reaches the second
+1164	test/Spec.hs	readers	turning forward again stays at the last
+1165	test/Spec.hs	readers	turning back returns to the first
+1166	test/Spec.hs	readers	turning back from mid-section returns to its start
+1167	test/Spec.hs	readers	the section title follows the viewport
+1168	test/Spec.hs	readers	a document with no sections reports none
+1169	test/Spec.hs	readers	the status bar names the container format
+1170	test/Spec.hs	readers	a wide chapter title keeps the status block one cell per character
+1171	test/Spec.hs	readers	and the chapter number still shows
+1172	test/Spec.hs	readers	formatted view lays each paragraph on one line
+1173	test/Spec.hs	readers	formatted view reads a laid-out line
+1174	test/Spec.hs	readers	a fresh formatted view has no selection
+1175	test/Spec.hs	readers	a fresh formatted view has no anchor
+1176	test/Spec.hs	readers	a fresh formatted view copies nothing
+1177	test/Spec.hs	readers	selecting within a line
+1178	test/Spec.hs	readers	selecting across lines joins them with newlines
+1179	test/Spec.hs	readers	a backwards selection is the same text
+1180	test/Spec.hs	readers	an empty range is no selection
+1181	test/Spec.hs	readers	select all takes the whole document
+1182	test/Spec.hs	readers	clearing drops the selection
+1183	test/Spec.hs	readers	a position past the end clamps
+1184	test/Spec.hs	readers	a negative position clamps
+1185	test/Spec.hs	readers	double-click takes the word under it
+1186	test/Spec.hs	readers	double-click off a word selects nothing
+1187	test/Spec.hs	readers	triple-click takes the line
+1188	test/Spec.hs	readers	shift+movement starts a selection from the caret
+1189	test/Spec.hs	readers	extending again grows the same selection
+1190	test/Spec.hs	readers	shift+end takes to the end of the line
+1191	test/Spec.hs	readers	shift+ctrl+end takes to the end of the document
+1192	test/Spec.hs	readers	the caret moves down a line
+1193	test/Spec.hs	readers	the caret at a line's end steps to the next
+1194	test/Spec.hs	readers	the caret at a line's start steps back to the previous
+1195	test/Spec.hs	readers	the laid-out line carries its pad
+1196	test/Spec.hs	readers	a click in a line's indent lands at its first character
+1197	test/Spec.hs	readers	a click past the pad lands on the character under it
+1198	test/Spec.hs	readers	the cell of a position undoes the mapping
+1199	test/Spec.hs	readers	a re-wrap drops the selection
+1200	test/Spec.hs	readers	re-laying out to the same width keeps the selection
+1201	test/Spec.hs	readers	scrolling to a caret below the window brings it on
+1202	test/Spec.hs	readers	scrolling to a caret already on the window does nothing
+1203	test/Spec.hs	readers	Ctrl+C copies the formatted view's selection
+1204	test/Spec.hs	readers	the copied text is on the editor's clipboard
+1205	test/Spec.hs	readers	copying nothing says so rather than copying
+1206	test/Spec.hs	readers	Select All works in the formatted view
+1207	test/Spec.hs	readers	the formatted view offers Copy and Select All
+1208	test/Spec.hs	readers	the formatted view still offers nothing that writes
+1209	test/Spec.hs	readers	the selected cell holds the selected character
+1210	test/Spec.hs	readers	the selection is painted
+1211	test/Spec.hs	readers	the character before it is not
+1212	test/Spec.hs	readers	the character after it is not
+1213	test/Spec.hs	readers	the formatted view shows a caret while selecting
+1214	test/Spec.hs	readers	an untouched formatted view shows no cursor
+1215	test/Spec.hs	readers	Esc clears the formatted view's selection
+1216	test/Spec.hs	readers	a plain arrow scrolls without disturbing the selection
 1217	test/Spec.hs	formula	sum of a range (=SUM(A1:A5))
 1218	test/Spec.hs	formula	precedence (=(2+3)*4^2-10/4)
 1219	test/Spec.hs	formula	left-associative ^ (=2^3^2)

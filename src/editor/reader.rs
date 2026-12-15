@@ -542,6 +542,9 @@ impl Editor {
                     .field(&format!("{unit}:"), ""),
                 )
             }
+            // The Find menu only offers Go To for readers with a unit.
+            // Do not fall through to the editable buffer's line dialog.
+            Key::Ctrl('g' | 'l') => {}
             Key::Nav(nav @ (Nav::PageDown | Nav::PageUp), m)
                 if !m.ctrl && !m.shift && d.table.is_none() =>
             {

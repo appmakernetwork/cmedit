@@ -145,6 +145,9 @@ impl Editor {
                     ))
                 }
             }
+            Action::Revert if self.doc().source_document().reader.is_some() => {
+                self.status = "This reading view is read-only".into()
+            }
             Action::Revert
                 if self.doc().pager.is_some()
                     || self.doc().image.is_some() && self.doc().stamp.is_none() =>

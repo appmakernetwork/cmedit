@@ -1118,3 +1118,7 @@ pub(crate) mod original_doc_search;
 #[cfg(test)]
 #[path = "../tests/original/rtf.rs"]
 pub(crate) mod original_rtf;
+
+#[cfg(test)]
+#[path = "../tests/original/readers.rs"]
+pub(crate) mod original_readers;
