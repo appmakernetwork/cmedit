@@ -640,6 +640,14 @@ impl Parser<'_> {
                                 Block::Para(p) => Some(p.line),
                                 _ => None,
                             }));
+                        #[cfg(test)]
+                        self.model
+                            .trace
+                            .box_marks
+                            .extend(story.iter().filter_map(|b| match b {
+                                Block::Para(p) => Some(p.mark.fmt.color),
+                                _ => None,
+                            }));
                         (self.line, self.field) = save;
                         let area = lines::Area {
                             width: frame.rect.w,
@@ -653,6 +661,8 @@ impl Parser<'_> {
                             y: 0.,
                             obstacles: &[],
                         };
+                        #[cfg(test)]
+                        self.model.trace.box_widths.push(area.width);
                         let mut budget = 128 * 1024;
                         let layout = table::story(&story, area, &mut budget, true)?;
                         let y = frame.rect.y + frame.align * (frame.rect.h - layout.height).max(0.);

@@ -6,7 +6,8 @@ use super::{
     *,
 };
 use crate::vector::{
-    Brush, Gradient, GradientKind, Kind, Matrix, Node, Path, Pen, Pixel, Point, Rect, Spread, Verb,
+    Brush, Cap, Gradient, GradientKind, Join, Kind, Matrix, Node, Path, Pen, Pixel, Point, Rect,
+    Spread, Verb,
 };
 
 pub(super) const SHAPE_DEPTH: u8 = 16;
@@ -39,6 +40,19 @@ pub fn color(e: &E<'_>, theme: &Theme) -> Option<Pixel> {
         match effect.name {
             "alpha" => c[3] = (v * 255.) as u8,
             "alphaMod" => c[3] = (v * c[3] as f32) as u8,
+            "satMod" => {
+                // At fixed HSL hue and lightness, saturation scales each
+                // channel's distance from the midpoint of the extrema.
+                let [r, g, b, _] = c.map(f32::from);
+                let (lo, hi) = (r.min(g).min(b), r.max(g).max(b));
+                if hi > lo {
+                    let mid = (lo + hi) * 0.5;
+                    let k = v.clamp(0., 2. * mid.min(255. - mid) / (hi - lo));
+                    for x in &mut c[..3] {
+                        *x = (mid + (*x as f32 - mid) * k).round() as u8;
+                    }
+                }
+            }
             "tint" | "lumOff" | "lumMod" | "shade" => {
                 for x in &mut c[..3] {
                     *x = match effect.name {
@@ -169,7 +183,7 @@ fn arrow(e: &E<'_>, a: Point, b: Point, w: f32, color: Pixel) -> Option<Node> {
     };
     Some(Node::fill(path, color))
 }
-pub(super) fn dash_pattern(name: &str) -> &'static [f32] {
+fn dash_pattern(name: &str) -> &'static [f32] {
     match name {
         "dot" | "sysDot" => &[1., 2.],
         "dash" | "sysDash" => &[4., 3.],
@@ -178,6 +192,46 @@ pub(super) fn dash_pattern(name: &str) -> &'static [f32] {
         "lgDashDot" => &[8., 3., 1., 3.],
         "lgDashDotDot" | "sysDashDotDot" => &[8., 3., 1., 3., 1., 3.],
         _ => &[],
+    }
+}
+pub(super) fn line_pen(ln: &E<'_>, width: f32) -> Pen {
+    let cap = match ln.attr("cap").as_ref() {
+        "rnd" => Cap::Round,
+        "sq" => Cap::Square,
+        _ => Cap::Butt,
+    };
+    let join = if ln.child("round").is_some() {
+        Join::Round
+    } else if ln.child("bevel").is_some() {
+        Join::Bevel
+    } else {
+        Join::Miter
+    };
+    let dash = if let Some(pattern) = ln.child("custDash") {
+        // Both lengths are in thousandths of a percent of line width.
+        // A zero-length dash is a dot with a round or square cap.
+        pattern
+            .all("ds")
+            .take(32)
+            .filter_map(|pair| {
+                let (d, gap) = (pair.number("d")?, pair.number("sp")?);
+                (d >= 0. && gap >= 0. && d + gap > 0.)
+                    .then(|| [d, gap].map(|v| v / 100_000. * width))
+            })
+            .flatten()
+            .collect()
+    } else {
+        dash_pattern(&ln.get("prstDash"))
+            .iter()
+            .map(|v| v * width)
+            .collect()
+    };
+    Pen {
+        width,
+        cap,
+        join,
+        dash,
+        ..Pen::default()
     }
 }
 fn stroke(out: &mut Vec<Node>, e: &E<'_>, theme: &Theme, path: Arc<Path>, m: Matrix) {
@@ -193,13 +247,10 @@ fn stroke(out: &mut Vec<Node>, e: &E<'_>, theme: &Theme, path: Arc<Path>, m: Mat
         return;
     }
     let color = solid(e, theme).unwrap_or(BLACK);
-    let dash = dash_pattern(&e.get("prstDash"));
-    let pen = Pen {
-        width,
-        dash: dash.iter().map(|n| n * width).collect(),
-        ..Default::default()
-    };
-    if let [Verb::Move(a), Verb::Line(b), ..] = path.0[..] {
+    let pen = line_pen(e, width);
+    if let [Verb::Move(a), Verb::Line(b), ..] = path.0[..]
+        && !path.0.contains(&Verb::Close)
+    {
         for (k, p, q) in [("headEnd", b, a), ("tailEnd", a, b)] {
             if let Some(node) = e.child(k).and_then(|desc| arrow(desc, p, q, width, color)) {
                 out.push(node.at(m))
@@ -267,10 +318,11 @@ impl<'a> Drawing<'a, '_> {
                 }
                 if let Some(ext) = t.child("chExt") {
                     let (cx, cy) = (emu(ext, "cx"), emu(ext, "cy"));
-                    if cx > 0. && cy > 0. {
-                        source.w = cx;
-                        source.h = cy
+                    if cx <= 0. || cy <= 0. {
+                        return;
                     }
+                    source.w = cx;
+                    source.h = cy;
                 }
             }
             let child = m * source.fit(local, "none");
@@ -318,6 +370,17 @@ impl<'a> Drawing<'a, '_> {
             }
         }
         if let Some(body) = e.child("txbx").and_then(|b| b.child("txbxContent")) {
+            // A single reflection of the shape must not mirror text. Undo
+            // it around the preset text rectangle before applying insets.
+            let reflected = xfrm.is_some_and(|xf| {
+                let flipped = |k| matches!(xf.attr(k).as_ref(), "1" | "true");
+                flipped("flipH") != flipped("flipV")
+            });
+            let transform = if reflected {
+                m * Matrix::scale(-1., 1.).around(Point::new(text.x + text.w * 0.5, 0.))
+            } else {
+                m
+            };
             let props = e.child("bodyPr");
             let side = |k, def| props.and_then(|p| p.number(k)).map_or(def, |v| v / 12700.);
             let (l, t) = (side("lIns", 7.2), side("tIns", 3.6));
@@ -333,7 +396,7 @@ impl<'a> Drawing<'a, '_> {
             self.frames.push(Frame {
                 body,
                 rect: text,
-                transform: m,
+                transform,
                 align,
             })
         }
@@ -354,6 +417,13 @@ pub fn drawing<'a>(
         warn("unsupported drawing element");
         return vec![];
     };
+    // A horizontal or vertical line may legitimately have one zero extent.
+    obj.w = obj.w.max(0.);
+    obj.h = obj.h.max(0.);
+    if obj.w == 0. && obj.h == 0. {
+        obj.graphic = model::Graphic::Shape(vec![]);
+        return vec![];
+    }
     let mut d = Drawing {
         layers: vec![],
         theme,

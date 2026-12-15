@@ -23,6 +23,8 @@ pub(super) struct Trace {
     pub(super) bytes: usize,
     pub(super) body_lines: usize,
     pub(super) box_lines: Vec<usize>,
+    pub(super) box_widths: Vec<f32>,
+    pub(super) box_marks: Vec<[u8; 4]>,
 }
 fn bytes(name: &str) -> Vec<u8> {
     std::fs::read(

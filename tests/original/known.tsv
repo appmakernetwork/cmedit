@@ -1099,6 +1099,26 @@ id	reason	observed
 10121	The shape text is wrapped to the box and clipped vertically. There is no per-line truncation note, and the following paragraph is lost.	expected (2, true, true, true), saw (316, false, false, false)
 10122	Text-box content is limited by layout work and clipping, without a separate 20,000-character cap and warning.	expected (true, true), saw (false, false)
 10123	Inside and outside both resolve to the top of the page regardless of page parity.	expected [Some(960000), Some(0), Some(0), Some(960000)], saw [Some(0), Some(0), Some(0), Some(0)]
+10142	Rust paints a pattern brush. Haskell approximates the pattern with a solid fill and reports a warning.	expected (true, true, true, true), saw (true, true, false, false)
+10143	Word shape styling does not resolve fillRef, lnRef and fontRef through the theme format scheme.	expected (true, true, true), saw (false, false, false)
+10147	The Word reader uses the image path for rotated, flipped, outlined, non-rectangular and effect-bearing pictures and for EMF and WMF parts. External and missing links are rejected.	expected [false, false, false, false, false, false, false, false, false, false], saw [true, true, true, true, true, true, true, true, false, false]
+10148	An EMF part becomes an image until decoding fails, so the reader does not return the expected placeholder and warning.	expected (true, true, true), saw (true, false, true)
+10151	The package resolves both diagram parts but the Word drawing reader does not follow SmartArt dataModelExt for the picture or text.	expected (true, true), saw (false, false)
+10152	A single related diagramDrawing is not used for the SmartArt fallback. A missing drawing has no SmartArt diagnostic.	expected (true, true), saw (false, false)
+10153	A vertical text box uses the horizontal width of 80 pt instead of 40 pt, wraps, and lacks the clip and vertical-text notice.	expected (true, [40.0], true, true, true, (100.0, 50.0)), saw (false, [80.0], false, true, false, (100.0, 50.0))
+10154	VML shape types and custom paths become placeholders, including a type-202 text box whose definition is in a different picture.	expected (true, true), saw (false, false)
+10155	VML primitives and groups are placeholders. The OLE image resolves but uses the default 96 x 64 pt extent instead of its CSS dimensions.	expected ([true, true, true, true, true], true, (90.0, 30.0), true), saw ([false, false, false, false, false], true, (96.0, 64.0), true)
+10156	The Word reader has no VML textpath layout. The rotated behind-text watermark becomes an inline placeholder.	expected (true, true, "CONFIDENTIAL", true), saw (false, false, "", true)
+10157	Multiple VML children produce a placeholder without a diagnostic identifying the extra shapes.	expected (true, true), saw (false, false)
+10182	None of the four VML coordsize fallback cases produces a path from the VML shape.	expected [Some(Rect { x: 0.0, y: 0.0, w: 80.0, h: 40.0 }), Some(Rect { x: 0.0, y: 0.0, w: 80.0, h: 40.0 }), Some(Rect { x: 0.0, y: 0.0, w: 80.0, h: 40.0 }), Some(Rect { x: 0.0, y: 0.0, w: 80.0, h: 40.0 })], saw [None, None, None, None]
+10183	The custom DrawingML path stays within 64 times the bounds. VML coordinates cannot be checked because the reader emits no path.	expected (true, true), saw (false, true)
+10184	Unknown names collapse to a constant message. Rust limits the model to 16 distinct warnings while Haskell retains 32 for one drawing.	expected (true, true, 500, true, 32), saw (true, true, 500, true, 16)
+10185	The reader produces a placeholder for the long VML textpath. No text or truncation warning reaches either the model or painted glyphs.	expected (1024, true, true, true), saw (0, false, false, false)
+10186	Word frame width and text layout are retained, but wrap='none' still creates soft line breaks when the text exceeds that width.	expected ([100.0], true, "hello", true), saw ([100.0], false, "hello", true)
+10187	The VML reader does not construct the line or move and arc for the ae and al commands.	expected [true, true], saw [false, false]
+10188	The VML reader does not construct quadratic curves, implied midpoints or automatic closure from qb.	expected [true, true, true], saw [false, false, false]
+10189	Multiple diagramDrawing targets produce a generic placeholder without the ambiguity warning.	expected (true, true), saw (false, false)
+10191	DrawingML stroke widths and expanded arcs stay bounded. The VML rectangle does not yield a stroke.	expected (true, true, true), saw (false, true, true)
 10200	All four 3D charts render as 2D projections. The parser and page scene omit the projection warnings.	expected [(true, true, true), (true, true, true), (true, true, true), (true, true, true)], saw [(true, false, false), (true, false, false), (true, false, false), (true, false, false)]
 10201	Surface and stock charts draw a crossed placeholder without the type-specific label or notes.	expected [(true, true, true), (true, true, true)], saw [(false, true, false), (false, true, false)]
 10202	The chart stays finite and ignores the picture fill, but emits no picture-fill warning.	expected true, saw false

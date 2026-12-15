@@ -10138,30 +10138,30 @@ id	source	rust	assertion
 10137	test/DocxDrawSpec.hs	word_presets	geom: 90-degree rotation maps corners correctly
 10138	test/DocxDrawSpec.hs	word_presets	geom: flipH mirrors x coordinates about box centre
 10139	test/DocxDrawSpec.hs	word_presets	geom: flipV mirrors y coordinates about box centre
-10140	test/DocxDrawSpec.hs	-	dml: parses wps:wsp fill, line dash/cap/join, and arrowheads
-10141	test/DocxDrawSpec.hs	-	dml: parses custom a:custDash
-10142	test/DocxDrawSpec.hs	-	dml: parses linear and radial gradients and pattern fill note
-10143	test/DocxDrawSpec.hs	-	dml: resolves wps:style fillRef/lnRef/fontRef via theme fmtScheme & colour transforms
-10144	test/DocxDrawSpec.hs	-	dml: colour transforms tint/shade/lumMod/lumOff/satMod
-10145	test/DocxDrawSpec.hs	-	dml: wpg:wgp group scales chOff/chExt into ext via CTransform
-10146	test/DocxDrawSpec.hs	-	pic: parsePicture returns Just for plain rect with crop, alpha & svgBlip
-10147	test/DocxDrawSpec.hs	-	pic: parsePicture returns Nothing for rot, flip, outline, non-rect, effects, EMF/WMF, external/missing
-10148	test/DocxDrawSpec.hs	-	pic: parseDrawing handles clipped/outlined pic and placeholders for EMF/external
-10149	test/DocxDrawSpec.hs	-	pic: renderDrawing prefers deSvg over deImage and applies imCrop and imAlpha
-10150	test/DocxDrawSpec.hs	-	dml: lc:lockedCanvas parses and renders children
-10151	test/DocxDrawSpec.hs	-	dml: SmartArt two-hop via dataModelExt uses cached drawing's own rels
-10152	test/DocxDrawSpec.hs	-	dml: SmartArt fallback via dpRelsOfKind and placeholder when missing
-10153	test/DocxDrawSpec.hs	-	dml: text box passes BoxSpec, clips layout, notes vertical text, ignores spAutoFit
-10154	test/DocxDrawSpec.hs	-	vml: v:shape resolves o:spt across separate w:pict and parses path commands
-10155	test/DocxDrawSpec.hs	-	vml: v:rect, v:roundrect, v:oval, v:line, v:group, v:imagedata (OLE preview)
-10156	test/DocxDrawSpec.hs	-	vml: rotated v:textpath watermark floats with CSS style and renders glyph outlines
-10157	test/DocxDrawSpec.hs	-	vml: multiple shapes in w:pict returns first showable with note
-10158	test/DocxDrawSpec.hs	-	hostile: chExt of zero in group produces finite empty result without throwing
-10159	test/DocxDrawSpec.hs	-	hostile: deep group nesting bounded by maxShapeNestDepth in parser and renderer
+10140	test/DocxDrawSpec.hs	word_draw	dml: parses wps:wsp fill, line dash/cap/join, and arrowheads
+10141	test/DocxDrawSpec.hs	word_draw	dml: parses custom a:custDash
+10142	test/DocxDrawSpec.hs	word_draw	dml: parses linear and radial gradients and pattern fill note
+10143	test/DocxDrawSpec.hs	word_draw	dml: resolves wps:style fillRef/lnRef/fontRef via theme fmtScheme & colour transforms
+10144	test/DocxDrawSpec.hs	word_draw	dml: colour transforms tint/shade/lumMod/lumOff/satMod
+10145	test/DocxDrawSpec.hs	word_draw	dml: wpg:wgp group scales chOff/chExt into ext via CTransform
+10146	test/DocxDrawSpec.hs	word_draw	pic: parsePicture returns Just for plain rect with crop, alpha & svgBlip
+10147	test/DocxDrawSpec.hs	word_draw	pic: parsePicture returns Nothing for rot, flip, outline, non-rect, effects, EMF/WMF, external/missing
+10148	test/DocxDrawSpec.hs	word_draw	pic: parseDrawing handles clipped/outlined pic and placeholders for EMF/external
+10149	test/DocxDrawSpec.hs	word_draw	pic: renderDrawing prefers deSvg over deImage and applies imCrop and imAlpha
+10150	test/DocxDrawSpec.hs	word_draw	dml: lc:lockedCanvas parses and renders children
+10151	test/DocxDrawSpec.hs	word_draw	dml: SmartArt two-hop via dataModelExt uses cached drawing's own rels
+10152	test/DocxDrawSpec.hs	word_draw	dml: SmartArt fallback via dpRelsOfKind and placeholder when missing
+10153	test/DocxDrawSpec.hs	word_draw	dml: text box passes BoxSpec, clips layout, notes vertical text, ignores spAutoFit
+10154	test/DocxDrawSpec.hs	word_draw	vml: v:shape resolves o:spt across separate w:pict and parses path commands
+10155	test/DocxDrawSpec.hs	word_draw	vml: v:rect, v:roundrect, v:oval, v:line, v:group, v:imagedata (OLE preview)
+10156	test/DocxDrawSpec.hs	word_draw	vml: rotated v:textpath watermark floats with CSS style and renders glyph outlines
+10157	test/DocxDrawSpec.hs	word_draw	vml: multiple shapes in w:pict returns first showable with note
+10158	test/DocxDrawSpec.hs	word_draw	hostile: chExt of zero in group produces finite empty result without throwing
+10159	test/DocxDrawSpec.hs	word_draw	hostile: deep group nesting bounded by maxShapeNestDepth in parser and renderer
 10160	test/DocxDrawSpec.hs	word_presets	hostile: NaN/Inf/div0/sqrt-neg/cyclic guide formulas stay finite
-10161	test/DocxDrawSpec.hs	-	hostile: huge path command count and huge shape count are bounded
-10162	test/DocxDrawSpec.hs	-	hostile: negative and zero extents clamp cleanly to non-negative box
-10163	test/DocxDrawSpec.hs	-	model: forceDocModel, Eq and Show work on rich Drawing
+10161	test/DocxDrawSpec.hs	word_draw	hostile: huge path command count and huge shape count are bounded
+10162	test/DocxDrawSpec.hs	word_draw	hostile: negative and zero extents clamp cleanly to non-negative box
+10163	test/DocxDrawSpec.hs	word_draw	model: forceDocModel, Eq and Show work on rich Drawing
 10164	test/DocxDrawSpec.hs	word_presets	raster: every preset (130 presets) lands ink inside its extent
 10165	test/DocxDrawSpec.hs	word_presets	audit: pieWedge has corner at bottom-right (w,h) and arc from (0,h) to (w,0)
 10166	test/DocxDrawSpec.hs	word_presets	audit: brackets and braces emit separate fill (no-stroke) and stroke (no-fill) paths
@@ -10180,16 +10180,16 @@ id	source	rust	assertion
 10179	test/DocxDrawSpec.hs	word_presets	audit: ribbon and ribbon2 emit 3 paths (norm, darkenLess folds, stroke)
 10180	test/DocxDrawSpec.hs	word_presets	audit: wedgeRectCallout, wedgeRoundRectCallout, and teardrop match adjusted ECMA-376 geometry
 10181	test/DocxDrawSpec.hs	word_presets	audit: arcTo near 2*pi avoids full-turn wraparound
-10182	test/DocxDrawSpec.hs	-	r3 S5: missing, zero, negative, or garbage VML coordsize defaults to 1000,1000
-10183	test/DocxDrawSpec.hs	-	r3 S5: extreme VML and custom path coordinates are clamped to +/-64x shape box
-10184	test/DocxDrawSpec.hs	-	r3 S4: unknown preset note is constant, deduplicated via Set, and notes capped per object
-10185	test/DocxDrawSpec.hs	-	r3 S3: VML textpath and SkWordArt truncate long text at 1024 chars with note
-10186	test/DocxDrawSpec.hs	-	r3 S3: renderTextBox and drawingTextBoxes pass wrap=False through BoxSpec without bypassing layout
-10187	test/DocxDrawSpec.hs	-	r3 NIT(a): VML ae draws line to arc start; al implies move to arc start
-10188	test/DocxDrawSpec.hs	-	r3 NIT(b): VML qb emits quadratic Bezier chain with implied TrueType midpoints
-10189	test/DocxDrawSpec.hs	-	r3 NIT(c): SmartArt fallback returns placeholder with note when multiple diagramDrawing rels exist
-10190	test/DocxDrawSpec.hs	-	r3 NIT(d): flipped shape text keeps flipH upright and rotates flipV / flipH+flipV by 180 deg
-10191	test/DocxDrawSpec.hs	-	r3 S5: stroke widths are clamped to 1584 pt and arc bombs stay within maxPathCmds segments
+10182	test/DocxDrawSpec.hs	word_draw	r3 S5: missing, zero, negative, or garbage VML coordsize defaults to 1000,1000
+10183	test/DocxDrawSpec.hs	word_draw	r3 S5: extreme VML and custom path coordinates are clamped to +/-64x shape box
+10184	test/DocxDrawSpec.hs	word_draw	r3 S4: unknown preset note is constant, deduplicated via Set, and notes capped per object
+10185	test/DocxDrawSpec.hs	word_draw	r3 S3: VML textpath and SkWordArt truncate long text at 1024 chars with note
+10186	test/DocxDrawSpec.hs	word_draw	r3 S3: renderTextBox and drawingTextBoxes pass wrap=False through BoxSpec without bypassing layout
+10187	test/DocxDrawSpec.hs	word_draw	r3 NIT(a): VML ae draws line to arc start; al implies move to arc start
+10188	test/DocxDrawSpec.hs	word_draw	r3 NIT(b): VML qb emits quadratic Bezier chain with implied TrueType midpoints
+10189	test/DocxDrawSpec.hs	word_draw	r3 NIT(c): SmartArt fallback returns placeholder with note when multiple diagramDrawing rels exist
+10190	test/DocxDrawSpec.hs	word_draw	r3 NIT(d): flipped shape text keeps flipH upright and rotates flipV / flipH+flipV by 180 deg
+10191	test/DocxDrawSpec.hs	word_draw	r3 S5: stroke widths are clamped to 1584 pt and arc bombs stay within maxPathCmds segments
 10192	test/DocxChartSpec.hs	word_chart	chart: clustered column parses title, 2 series, dPt, axis titles, legend
 10193	test/DocxChartSpec.hs	word_chart	chart: auto-title uses single series name when autoTitleDeleted=0
 10194	test/DocxChartSpec.hs	word_chart	chart: line smooth + markers + dispBlanksAs gap/zero/span

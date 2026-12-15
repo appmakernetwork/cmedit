@@ -57,7 +57,7 @@ fn draw_shape(name: &str, w: f32, h: f32, attrs: &str, paint: &str) -> Vec<Node>
         vec![]
     }
 }
-fn pts(path: &Path) -> Vec<Point> {
+pub(in crate::formats::docx) fn pts(path: &Path) -> Vec<Point> {
     let mut all = vec![];
     for v in &path.0 {
         match *v {

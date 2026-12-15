@@ -296,3 +296,7 @@ pub(crate) mod original_word_model;
 #[cfg(test)]
 #[path = "../../../tests/original/word_parse.rs"]
 pub(crate) mod original_word_parse;
+
+#[cfg(test)]
+#[path = "../../../tests/original/word_draw.rs"]
+pub(crate) mod original_word_draw;

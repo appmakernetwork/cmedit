@@ -106,30 +106,34 @@ pub fn parse<'a>(
         }
         return obj;
     }
-    if let Some(blip) = e
+    // svgBlip is an optional replacement inside blip. Keep the original
+    // raster when its relationship or the SVG part is missing. Crop and
+    // alpha belong to the picture and still apply to the replacement.
+    let blip = e.find("blip").or_else(|| e.find("imagedata"));
+    let source = |n: &E<'_>| {
+        let id = n.attr("embed");
+        let id = if id.is_empty() { n.attr("id") } else { id };
+        let path = pkg.link(base, &id)?;
+        Some((path, pkg.bytes(path)?))
+    };
+    if let Some((path, data)) = e
         .find("svgBlip")
-        .or_else(|| e.find("blip"))
-        .or_else(|| e.find("imagedata"))
+        .and_then(source)
+        .or_else(|| blip.and_then(source))
     {
-        let id = blip.attr("embed");
-        let id = if id.is_empty() { blip.attr("id") } else { id };
-        if let Some(path) = pkg.link(base, &id)
-            && let Some(data) = pkg.bytes(path)
-        {
-            let crop = e.find("srcRect").map_or([0.; 4], |r| {
-                ["l", "t", "r", "b"].map(|k| fraction(r.number(k).unwrap_or(0.)))
-            });
-            let opacity = blip
-                .find("alphaModFix")
-                .and_then(|n| n.number("amt"))
-                .map_or(1., |n| (n / 100000.).clamp(0., 1.));
-            obj.graphic = Graphic::Image {
-                data,
-                crop,
-                opacity,
-                svg: path.to_ascii_lowercase().ends_with(".svg"),
-            };
-        }
+        let crop = e.find("srcRect").map_or([0.; 4], |r| {
+            ["l", "t", "r", "b"].map(|k| fraction(r.number(k).unwrap_or(0.)))
+        });
+        let opacity = blip
+            .and_then(|n| n.find("alphaModFix"))
+            .and_then(|n| n.number("amt"))
+            .map_or(1., |n| (n / 100000.).clamp(0., 1.));
+        obj.graphic = Graphic::Image {
+            data,
+            crop,
+            opacity,
+            svg: path.to_ascii_lowercase().ends_with(".svg"),
+        };
     }
     obj
 }

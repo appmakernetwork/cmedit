@@ -38,31 +38,9 @@ impl Line {
         } else {
             draw::solid(ln, theme).unwrap_or(fallback)
         };
-        let cap = match ln.attr("cap").as_ref() {
-            "rnd" => Cap::Round,
-            "sq" => Cap::Square,
-            _ => Cap::Butt,
-        };
-        let join = if ln.child("round").is_some() {
-            Join::Round
-        } else if ln.child("bevel").is_some() {
-            Join::Bevel
-        } else {
-            Join::Miter
-        };
-        let dash = draw::dash_pattern(&ln.get("prstDash"))
-            .iter()
-            .map(|v| v * width)
-            .collect();
         Some(Self {
             color,
-            pen: Arc::new(Pen {
-                width,
-                cap,
-                join,
-                dash,
-                ..Pen::default()
-            }),
+            pen: Arc::new(draw::line_pen(ln, width)),
         })
     }
 
