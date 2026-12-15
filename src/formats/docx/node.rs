@@ -100,6 +100,21 @@ fn resolve(scopes: &[(&str, Ns)], prefix: &str) -> Ns {
         |(_, ns)| *ns,
     )
 }
+
+// The reader accepts abbreviated fragments such as <w:body><tbl>...
+// Only infer a default at the root. An explicit xmlns='' still wins.
+fn implicit_word_root(name: &str, scopes: &[(&str, Ns)], reading_body: bool) -> bool {
+    if scopes.iter().any(|(prefix, _)| prefix.is_empty()) {
+        return false;
+    }
+    match name {
+        "document" => true,
+        "body" => reading_body,
+        "w:body" | "w:document" => reading_body && !scopes.iter().any(|(prefix, _)| *prefix == "w"),
+        _ => false,
+    }
+}
+
 fn supports(ns: Ns) -> bool {
     !matches!(ns, Ns::Unqualified | Ns::Other | Ns::Canvas | Ns::Drawing14)
 }
@@ -233,12 +248,7 @@ fn parse_with<'a>(
                         scopes.push((prefix, namespace(&uri)))
                     }
                 }
-                if stack.is_empty()
-                    && tag.qualified == "document"
-                    && !scopes.iter().any(|(k, _)| k.is_empty())
-                {
-                    // Preserve the reader's support for plain, namespace-less
-                    // <document><body> inputs. An explicit xmlns='' still wins.
+                if stack.is_empty() && implicit_word_root(tag.qualified, &scopes, block.is_some()) {
                     scopes.push(("", Ns::Word));
                 }
                 let prefix = tag.qualified.split_once(':').map_or("", |(a, _)| a);
@@ -331,6 +341,36 @@ fn parse_with<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn abbreviated_body_allows_plain_children_without_overriding_explicit_scopes() {
+        let children = |s| {
+            let mut got = Vec::new();
+            body(s, &|| false, |e| {
+                got.push(e.ns);
+                Ok(())
+            })
+            .unwrap();
+            got
+        };
+        assert_eq!(
+            children("<w:body><tbl/><p xmlns=''/><p/></w:body>"),
+            [Ns::Word, Ns::Unqualified, Ns::Word]
+        );
+        assert_eq!(children("<body><p/></body>"), [Ns::Word]);
+        assert_eq!(
+            children("<w:body xmlns:w='w'><tbl/><w:p/></w:body>"),
+            [Ns::Unqualified, Ns::Word]
+        );
+        assert_eq!(
+            children("<w:document xmlns=''><w:body><p/></w:body></w:document>"),
+            [Ns::Unqualified]
+        );
+        assert_eq!(
+            tree("<w:body><tbl/></w:body>").unwrap().children[0].ns,
+            Ns::Unqualified
+        );
+    }
+
     #[test]
     fn namespace_scope_and_alternate_content() {
         let s = r#"<x:document xmlns:x="http://purl.oclc.org/ooxml/wordprocessingml/main"><x:body><x:p><x:t>one</x:t><x:t xmlns:x="unknown">ignored</x:t><x:t>two</x:t></x:p><mc:AlternateContent><mc:Choice Requires="unknown"><x:p><x:t>no</x:t></x:p></mc:Choice><mc:Fallback><x:p><x:t>yes</x:t></x:p></mc:Fallback></mc:AlternateContent></x:body></x:document>"#;
