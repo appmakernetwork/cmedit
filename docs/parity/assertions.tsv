@@ -2640,148 +2640,148 @@ id	source	rust	assertion
 2639	test/Spec.hs	syntax	hlcache: line delete stays correct
 2640	test/Spec.hs	syntax	hlcache: 300 randomized edits all agree with brute force
 2641	test/Spec.hs	syntax	render: comment style survives past the old look-back cap
-2642	test/Spec.hs	-	framediff: text edits replay exactly
-2643	test/Spec.hs	-	framediff: menu overlay open/close replays exactly
-2644	test/Spec.hs	-	framediff: wide glyphs shifted by an edit replay exactly
-2645	test/Spec.hs	-	framediff: identical screens emit no cell updates
-2646	test/Spec.hs	-	framediff: full redraw replays exactly
-2647	test/Spec.hs	-	framediff: cursor move emits a small diff
-2648	test/Spec.hs	-	hwscroll: plan fires for a one-line scroll
-2649	test/Spec.hs	-	hwscroll: emits SU inside a scroll region, then resets it
-2650	test/Spec.hs	-	hwscroll: scroll stream is much smaller than the band repaint
-2651	test/Spec.hs	-	hwscroll: scroll-aware replay reproduces the frame
-2652	test/Spec.hs	-	hwscroll: reverse scroll (SD) replays exactly
-2653	test/Spec.hs	-	hwscroll: page jump falls back to the plain diff
-2654	test/Spec.hs	-	hwscroll: no plan for identical frames
-2655	test/Spec.hs	-	rep: full redraw replays exactly
-2656	test/Spec.hs	-	rep: compressed redraw is smaller
-2657	test/Spec.hs	-	rep: diff replay with REP still exact
-2658	test/Spec.hs	-	link: file uri percent-encodes
-2659	test/Spec.hs	-	link: file uri unicode
-2660	test/Spec.hs	-	link: relative path has no uri
-2661	test/Spec.hs	-	link: pseudo path has no uri
-2662	test/Spec.hs	-	link: windows drive path
-2663	test/Spec.hs	-	link: url span with trailing dot trimmed
-2664	test/Spec.hs	-	link: parenthesised url drops the closer
-2665	test/Spec.hs	-	link: balanced wiki parens survive
-2666	test/Spec.hs	-	link: bare scheme is not a link
-2667	test/Spec.hs	-	link: plain text has none
-2668	test/Spec.hs	-	link: two urls, both found
-2669	test/Spec.hs	-	link: id is stable and hex
-2670	test/Spec.hs	-	link: ctrl+click on a url opens it
-2671	test/Spec.hs	-	link: ctrl+click beside the url goes to definition instead
-2672	test/Spec.hs	-	link: right-click on a url opens it
-2673	test/Spec.hs	-	link: hover sets the status hint and the hand pointer
-2674	test/Spec.hs	-	link: a keystroke clears the hover hint
-2675	test/Spec.hs	-	link: hover hint is rendered on the status bar
-2676	test/Spec.hs	-	text ctx: right-click on the selection offers Cut, Copy and Paste
-2677	test/Spec.hs	-	text ctx: ... instead of opening the url inside it
-2678	test/Spec.hs	-	text ctx: the selection survives the right-click
-2679	test/Spec.hs	-	text ctx: right-click off the selection opens no menu
-2680	test/Spec.hs	-	text ctx: right-click with no selection opens no menu
-2681	test/Spec.hs	-	text ctx: Cut copies the selection
-2682	test/Spec.hs	-	text ctx: Cut removes it
-2683	test/Spec.hs	-	text ctx: Cut closes the menu
-2684	test/Spec.hs	-	text ctx: Copy copies the selection
-2685	test/Spec.hs	-	text ctx: Copy leaves the text
-2686	test/Spec.hs	-	text ctx: clicking the Copy row copies
-2687	test/Spec.hs	-	text ctx: a read-only buffer offers only Copy
-2688	test/Spec.hs	-	text ctx: Shift+F10 opens it over a selection
-2689	test/Spec.hs	-	text ctx: Paste asks the driver for the clipboard
-2690	test/Spec.hs	-	text ctx: Paste keeps the selection for the paste to replace
-2691	test/Spec.hs	-	text ctx: pasting over the selection replaces it
-2692	test/Spec.hs	-	text ctx: Shift+F10 without a selection is the menu bar
-2693	test/Spec.hs	-	caret ctx: right-click on the caret asks for the clipboard
-2694	test/Spec.hs	-	caret ctx: ... and opens nothing by itself
-2695	test/Spec.hs	-	caret ctx: right-click off the caret only moves it
-2696	test/Spec.hs	-	caret ctx: a non-empty clipboard offers Paste
-2697	test/Spec.hs	-	caret ctx: Paste from it pastes
-2698	test/Spec.hs	-	caret ctx: an empty clipboard opens no menu
-2699	test/Spec.hs	-	caret ctx: a stale reply after a selection appeared opens nothing
-2700	test/Spec.hs	-	caret ctx: a read-only buffer does not ask
-2701	test/Spec.hs	-	text ctx: not offered over a CSV table
-2702	test/Spec.hs	-	link: url in text emits OSC 8 open with id
-2703	test/Spec.hs	-	link: emission closes the link
-2704	test/Spec.hs	-	link: full redraw with links replays exactly
-2705	test/Spec.hs	-	link: linkless frame emits no OSC 8
-2706	test/Spec.hs	-	link: status bar links absolute paths
-2707	test/Spec.hs	-	link: status bar replay exact
-2708	test/Spec.hs	-	link: REP run breaks at a link boundary
-2709	test/Spec.hs	-	link: REP-linked row replays exactly
-2710	test/Spec.hs	-	undercurl: colon form when supported
-2711	test/Spec.hs	-	undercurl: plain underline fallback
-2712	test/Spec.hs	-	osc color: 16-bit rgb
-2713	test/Spec.hs	-	osc color: 8-bit rgb
-2714	test/Spec.hs	-	osc color: hash form
-2715	test/Spec.hs	-	osc color: junk
-2716	test/Spec.hs	-	osc palette: 16-bit rgb
-2717	test/Spec.hs	-	osc palette: 8-bit rgb
-2718	test/Spec.hs	-	osc palette: idx 0 hash
-2719	test/Spec.hs	-	osc palette: idx 16 out of range
-2720	test/Spec.hs	-	osc palette: negative idx
-2721	test/Spec.hs	-	osc palette: huge idx
-2722	test/Spec.hs	-	osc palette: non-digit idx
-2723	test/Spec.hs	-	osc palette: missing color
-2724	test/Spec.hs	-	osc palette: empty color
-2725	test/Spec.hs	-	osc palette: junk color
-2726	test/Spec.hs	-	osc palette: trailing junk
-2727	test/Spec.hs	-	bg luminance verdicts
-2728	test/Spec.hs	-	rep probe: col 5 = supported
-2729	test/Spec.hs	-	rep probe: col 3 = ignored
-2730	test/Spec.hs	-	rep probe: unrelated CPR
-2731	test/Spec.hs	-	caps fold: sixel + undercurl + kitty gfx + rep
-2732	test/Spec.hs	-	caps: unknown terminal keeps portable defaults
-2733	test/Spec.hs	-	caps fold: OSC 4 stores 0..15, ignores out-of-range, overwrites existing
-2734	test/Spec.hs	-	parse OSC 11 reply (BEL)
-2735	test/Spec.hs	-	parse OSC 11 reply (ST)
-2736	test/Spec.hs	-	parse OSC 4 reply (16-bit BEL)
-2737	test/Spec.hs	-	parse OSC 4 reply (8-bit ST)
-2738	test/Spec.hs	-	parse OSC 4 malformed replies become non-empty KUnknown
-2739	test/Spec.hs	-	parse DA1 reply
-2740	test/Spec.hs	-	parse DECXCPR reply
-2741	test/Spec.hs	-	modified F3 is still a key
-2742	test/Spec.hs	-	parse cell-size reply
-2743	test/Spec.hs	-	parse text-area-px reply
-2744	test/Spec.hs	-	parse XTVERSION reply
-2745	test/Spec.hs	-	parse kitty graphics OK
-2746	test/Spec.hs	-	kitty graphics error = unsupported
-2747	test/Spec.hs	-	bare ESC ] stays Alt+]
-2748	test/Spec.hs	-	bare ESC P stays Alt+Shift+P
-2749	test/Spec.hs	-	config: theme = auto parses
-2750	test/Spec.hs	-	theme auto defaults dark
-2751	test/Spec.hs	-	theme auto follows a light background
-2752	test/Spec.hs	-	explicit theme beats detection
-2753	test/Spec.hs	-	viewFit: classic 2:1 cells
-2754	test/Spec.hs	-	viewFit: taller cells shorten the fitted height
-2755	test/Spec.hs	-	viewFit: cap pins a small image at native, centred
-2756	test/Spec.hs	-	viewFit: cap does not shrink an image that already fits
-2757	test/Spec.hs	-	cellAspect: unknown geometry = 1.0
-2758	test/Spec.hs	-	cellAspect: reported geometry is clamped sane
-2759	test/Spec.hs	-	fileKind: png is a displayable image
-2760	test/Spec.hs	-	fileKind: JPEG image (case-insensitive)
-2761	test/Spec.hs	-	fileKind: source code we highlight
-2762	test/Spec.hs	-	fileKind: python source
-2763	test/Spec.hs	-	fileKind: markdown is markup
-2764	test/Spec.hs	-	fileKind: html is markup
-2765	test/Spec.hs	-	fileKind: json is data
-2766	test/Spec.hs	-	fileKind: csv is data
-2767	test/Spec.hs	-	fileKind: binary blob we cannot open
-2768	test/Spec.hs	-	fileKind: svg is a displayable (vector) image
-2769	test/Spec.hs	-	fileKind: unknown extension is plain
-2770	test/Spec.hs	-	fileKind: no extension is plain
-2771	test/Spec.hs	-	pointer: text area is a beam
-2772	test/Spec.hs	-	pointer: menu bar is a hand
-2773	test/Spec.hs	-	pointer: scrollbar column is default
-2774	test/Spec.hs	-	pointer: explorer divider offers col-resize
-2775	test/Spec.hs	-	pointer: explorer rows stay a hand
-2776	test/Spec.hs	-	pointer: a panel-width drag holds col-resize anywhere
-2777	test/Spec.hs	-	pointer: the collapsed strip is a hand, not a resize handle
-2778	test/Spec.hs	-	base64: RFC vector
-2779	test/Spec.hs	-	base64: padding
-2780	test/Spec.hs	-	sixel: DCS..ST framing with raster attributes
-2781	test/Spec.hs	-	gfxFit: aspect-true centred box (upscale to fill)
-2782	test/Spec.hs	-	gfxFit: no-upscale pins a small image at native, centred
-2783	test/Spec.hs	-	scaleRGBA: exact payload size
+2642	test/Spec.hs	frames	framediff: text edits replay exactly
+2643	test/Spec.hs	frames	framediff: menu overlay open/close replays exactly
+2644	test/Spec.hs	frames	framediff: wide glyphs shifted by an edit replay exactly
+2645	test/Spec.hs	frames	framediff: identical screens emit no cell updates
+2646	test/Spec.hs	frames	framediff: full redraw replays exactly
+2647	test/Spec.hs	frames	framediff: cursor move emits a small diff
+2648	test/Spec.hs	frames	hwscroll: plan fires for a one-line scroll
+2649	test/Spec.hs	frames	hwscroll: emits SU inside a scroll region, then resets it
+2650	test/Spec.hs	frames	hwscroll: scroll stream is much smaller than the band repaint
+2651	test/Spec.hs	frames	hwscroll: scroll-aware replay reproduces the frame
+2652	test/Spec.hs	frames	hwscroll: reverse scroll (SD) replays exactly
+2653	test/Spec.hs	frames	hwscroll: page jump falls back to the plain diff
+2654	test/Spec.hs	frames	hwscroll: no plan for identical frames
+2655	test/Spec.hs	frames	rep: full redraw replays exactly
+2656	test/Spec.hs	frames	rep: compressed redraw is smaller
+2657	test/Spec.hs	frames	rep: diff replay with REP still exact
+2658	test/Spec.hs	frames	link: file uri percent-encodes
+2659	test/Spec.hs	frames	link: file uri unicode
+2660	test/Spec.hs	frames	link: relative path has no uri
+2661	test/Spec.hs	frames	link: pseudo path has no uri
+2662	test/Spec.hs	frames	link: windows drive path
+2663	test/Spec.hs	frames	link: url span with trailing dot trimmed
+2664	test/Spec.hs	frames	link: parenthesised url drops the closer
+2665	test/Spec.hs	frames	link: balanced wiki parens survive
+2666	test/Spec.hs	frames	link: bare scheme is not a link
+2667	test/Spec.hs	frames	link: plain text has none
+2668	test/Spec.hs	frames	link: two urls, both found
+2669	test/Spec.hs	frames	link: id is stable and hex
+2670	test/Spec.hs	frames	link: ctrl+click on a url opens it
+2671	test/Spec.hs	frames	link: ctrl+click beside the url goes to definition instead
+2672	test/Spec.hs	frames	link: right-click on a url opens it
+2673	test/Spec.hs	frames	link: hover sets the status hint and the hand pointer
+2674	test/Spec.hs	frames	link: a keystroke clears the hover hint
+2675	test/Spec.hs	frames	link: hover hint is rendered on the status bar
+2676	test/Spec.hs	frames	text ctx: right-click on the selection offers Cut, Copy and Paste
+2677	test/Spec.hs	frames	text ctx: ... instead of opening the url inside it
+2678	test/Spec.hs	frames	text ctx: the selection survives the right-click
+2679	test/Spec.hs	frames	text ctx: right-click off the selection opens no menu
+2680	test/Spec.hs	frames	text ctx: right-click with no selection opens no menu
+2681	test/Spec.hs	frames	text ctx: Cut copies the selection
+2682	test/Spec.hs	frames	text ctx: Cut removes it
+2683	test/Spec.hs	frames	text ctx: Cut closes the menu
+2684	test/Spec.hs	frames	text ctx: Copy copies the selection
+2685	test/Spec.hs	frames	text ctx: Copy leaves the text
+2686	test/Spec.hs	frames	text ctx: clicking the Copy row copies
+2687	test/Spec.hs	frames	text ctx: a read-only buffer offers only Copy
+2688	test/Spec.hs	frames	text ctx: Shift+F10 opens it over a selection
+2689	test/Spec.hs	frames	text ctx: Paste asks the driver for the clipboard
+2690	test/Spec.hs	frames	text ctx: Paste keeps the selection for the paste to replace
+2691	test/Spec.hs	frames	text ctx: pasting over the selection replaces it
+2692	test/Spec.hs	frames	text ctx: Shift+F10 without a selection is the menu bar
+2693	test/Spec.hs	frames	caret ctx: right-click on the caret asks for the clipboard
+2694	test/Spec.hs	frames	caret ctx: ... and opens nothing by itself
+2695	test/Spec.hs	frames	caret ctx: right-click off the caret only moves it
+2696	test/Spec.hs	frames	caret ctx: a non-empty clipboard offers Paste
+2697	test/Spec.hs	frames	caret ctx: Paste from it pastes
+2698	test/Spec.hs	frames	caret ctx: an empty clipboard opens no menu
+2699	test/Spec.hs	frames	caret ctx: a stale reply after a selection appeared opens nothing
+2700	test/Spec.hs	frames	caret ctx: a read-only buffer does not ask
+2701	test/Spec.hs	frames	text ctx: not offered over a CSV table
+2702	test/Spec.hs	frames	link: url in text emits OSC 8 open with id
+2703	test/Spec.hs	frames	link: emission closes the link
+2704	test/Spec.hs	frames	link: full redraw with links replays exactly
+2705	test/Spec.hs	frames	link: linkless frame emits no OSC 8
+2706	test/Spec.hs	frames	link: status bar links absolute paths
+2707	test/Spec.hs	frames	link: status bar replay exact
+2708	test/Spec.hs	frames	link: REP run breaks at a link boundary
+2709	test/Spec.hs	frames	link: REP-linked row replays exactly
+2710	test/Spec.hs	frames	undercurl: colon form when supported
+2711	test/Spec.hs	frames	undercurl: plain underline fallback
+2712	test/Spec.hs	frames	osc color: 16-bit rgb
+2713	test/Spec.hs	frames	osc color: 8-bit rgb
+2714	test/Spec.hs	frames	osc color: hash form
+2715	test/Spec.hs	frames	osc color: junk
+2716	test/Spec.hs	frames	osc palette: 16-bit rgb
+2717	test/Spec.hs	frames	osc palette: 8-bit rgb
+2718	test/Spec.hs	frames	osc palette: idx 0 hash
+2719	test/Spec.hs	frames	osc palette: idx 16 out of range
+2720	test/Spec.hs	frames	osc palette: negative idx
+2721	test/Spec.hs	frames	osc palette: huge idx
+2722	test/Spec.hs	frames	osc palette: non-digit idx
+2723	test/Spec.hs	frames	osc palette: missing color
+2724	test/Spec.hs	frames	osc palette: empty color
+2725	test/Spec.hs	frames	osc palette: junk color
+2726	test/Spec.hs	frames	osc palette: trailing junk
+2727	test/Spec.hs	frames	bg luminance verdicts
+2728	test/Spec.hs	frames	rep probe: col 5 = supported
+2729	test/Spec.hs	frames	rep probe: col 3 = ignored
+2730	test/Spec.hs	frames	rep probe: unrelated CPR
+2731	test/Spec.hs	frames	caps fold: sixel + undercurl + kitty gfx + rep
+2732	test/Spec.hs	frames	caps: unknown terminal keeps portable defaults
+2733	test/Spec.hs	frames	caps fold: OSC 4 stores 0..15, ignores out-of-range, overwrites existing
+2734	test/Spec.hs	frames	parse OSC 11 reply (BEL)
+2735	test/Spec.hs	frames	parse OSC 11 reply (ST)
+2736	test/Spec.hs	frames	parse OSC 4 reply (16-bit BEL)
+2737	test/Spec.hs	frames	parse OSC 4 reply (8-bit ST)
+2738	test/Spec.hs	frames	parse OSC 4 malformed replies become non-empty KUnknown
+2739	test/Spec.hs	frames	parse DA1 reply
+2740	test/Spec.hs	frames	parse DECXCPR reply
+2741	test/Spec.hs	frames	modified F3 is still a key
+2742	test/Spec.hs	frames	parse cell-size reply
+2743	test/Spec.hs	frames	parse text-area-px reply
+2744	test/Spec.hs	frames	parse XTVERSION reply
+2745	test/Spec.hs	frames	parse kitty graphics OK
+2746	test/Spec.hs	frames	kitty graphics error = unsupported
+2747	test/Spec.hs	frames	bare ESC ] stays Alt+]
+2748	test/Spec.hs	frames	bare ESC P stays Alt+Shift+P
+2749	test/Spec.hs	frames	config: theme = auto parses
+2750	test/Spec.hs	frames	theme auto defaults dark
+2751	test/Spec.hs	frames	theme auto follows a light background
+2752	test/Spec.hs	frames	explicit theme beats detection
+2753	test/Spec.hs	fit	viewFit: classic 2:1 cells
+2754	test/Spec.hs	fit	viewFit: taller cells shorten the fitted height
+2755	test/Spec.hs	fit	viewFit: cap pins a small image at native, centred
+2756	test/Spec.hs	fit	viewFit: cap does not shrink an image that already fits
+2757	test/Spec.hs	fit	cellAspect: unknown geometry = 1.0
+2758	test/Spec.hs	fit	cellAspect: reported geometry is clamped sane
+2759	test/Spec.hs	frames	fileKind: png is a displayable image
+2760	test/Spec.hs	frames	fileKind: JPEG image (case-insensitive)
+2761	test/Spec.hs	frames	fileKind: source code we highlight
+2762	test/Spec.hs	frames	fileKind: python source
+2763	test/Spec.hs	frames	fileKind: markdown is markup
+2764	test/Spec.hs	frames	fileKind: html is markup
+2765	test/Spec.hs	frames	fileKind: json is data
+2766	test/Spec.hs	frames	fileKind: csv is data
+2767	test/Spec.hs	frames	fileKind: binary blob we cannot open
+2768	test/Spec.hs	frames	fileKind: svg is a displayable (vector) image
+2769	test/Spec.hs	frames	fileKind: unknown extension is plain
+2770	test/Spec.hs	frames	fileKind: no extension is plain
+2771	test/Spec.hs	frames	pointer: text area is a beam
+2772	test/Spec.hs	frames	pointer: menu bar is a hand
+2773	test/Spec.hs	frames	pointer: scrollbar column is default
+2774	test/Spec.hs	frames	pointer: explorer divider offers col-resize
+2775	test/Spec.hs	frames	pointer: explorer rows stay a hand
+2776	test/Spec.hs	frames	pointer: a panel-width drag holds col-resize anywhere
+2777	test/Spec.hs	frames	pointer: the collapsed strip is a hand, not a resize handle
+2778	test/Spec.hs	frames	base64: RFC vector
+2779	test/Spec.hs	frames	base64: padding
+2780	test/Spec.hs	frames	sixel: DCS..ST framing with raster attributes
+2781	test/Spec.hs	fit	gfxFit: aspect-true centred box (upscale to fill)
+2782	test/Spec.hs	fit	gfxFit: no-upscale pins a small image at native, centred
+2783	test/Spec.hs	frames	scaleRGBA: exact payload size
 2784	test/Spec.hs	-	kitty: delete-all, then a display transmit
 2785	test/Spec.hs	csv	csvParse matches the reference ("a,b,c")
 2786	test/Spec.hs	csv	csvParse matches the reference ("a,b,c\n1,2,3")

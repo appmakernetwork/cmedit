@@ -228,6 +228,8 @@ fn reference_assertions() {
         results: (0..COUNT).map(|_| None).collect(),
     };
     search::run(&mut t);
+    crate::document::photo::original_fit::run(&mut t);
+    crate::render::original_frames::run(&mut t);
     crate::formats::pdf::original_pdf::run(&mut t);
     conversion::run(&mut t);
     crate::editor::original_readers::run(&mut t);

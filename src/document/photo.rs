@@ -140,13 +140,16 @@ impl Photo {
     }
     /// Vertical coordinates here count half blocks.
     pub fn cell_fit(&self, (cols, rows): Size, cell: Option<Size>) -> Rect {
+        let cap = cell
+            .filter(|_| self.crop.is_none())
+            .map(|(cw, _)| 1. / cw as f64);
+        self.fit_cells((cols, rows), Self::aspect(cell), cap)
+    }
+    fn fit_cells(&self, (cols, rows): Size, aspect: f64, cap: Option<f64>) -> Rect {
         let r = self.current();
-        let aspect = Self::aspect(cell);
         let mut scale = (cols as f64 / r.w as f64).min((2 * rows) as f64 * aspect / r.h as f64);
-        if self.crop.is_none()
-            && let Some((cw, _)) = cell
-        {
-            scale = scale.min(1. / cw as f64);
+        if let Some(cap) = cap {
+            scale = scale.min(cap);
         }
         let w = round(r.w as f64 * scale).clamp(1, cols);
         let h = round(r.h as f64 * scale / aspect).clamp(1, 2 * rows);
@@ -469,3 +472,7 @@ mod tests {
         assert!(d.track_photo((9, 9), 2).is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/original/fit.rs"]
+pub(crate) mod original_fit;

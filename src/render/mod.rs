@@ -517,10 +517,14 @@ fn chrome(e: &Editor, l: Layout, s: &mut Screen) {
     } else {
         e.issues.at(d.cursor).map(|d| d.describe())
     };
+    let link_hint = e
+        .hover_url
+        .as_ref()
+        .map(|url| format!("Ctrl+Click to open {url}"));
     let message = e
         .naming()
         .map(|field| field.status())
-        .or(e.hover_url.as_deref().or(problem.as_deref()))
+        .or(link_hint.as_deref().or(problem.as_deref()))
         .unwrap_or(&e.status);
     if room > 1 && width::cells(message) > room {
         let shown = width::take_cells(message, room - 1);
@@ -1131,3 +1135,7 @@ fn draw_picker(s: &mut Screen, p: &crate::picker::Picker, graphics: bool) {
 #[cfg(test)]
 #[path = "../../tests/original/cards.rs"]
 pub(crate) mod original_cards;
+
+#[cfg(test)]
+#[path = "../../tests/original/frames.rs"]
+pub(crate) mod original_frames;
