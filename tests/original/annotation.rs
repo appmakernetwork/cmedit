@@ -184,3 +184,12 @@ pub(crate) fn run(t: &mut Checks) {
 pub(crate) fn saved_id(p: &Picture) -> u64 {
     p.saved
 }
+
+pub(crate) fn snapshot_sizes(p: &Picture) -> Vec<usize> {
+    p.history
+        .iter()
+        .filter_map(|step| {
+            matches!(step.change, super::Change::Snapshot(_)).then_some(step.layers.len())
+        })
+        .collect()
+}

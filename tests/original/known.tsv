@@ -511,6 +511,38 @@ id	reason	observed
 5897	The turn has no central dead zone. A five-pixel movement at the pivot immediately sets an angle.	expected [0, 0], saw [218, 0]
 5899	Returning to the pivot recomputes the angle instead of holding the last angle measured outside the dead zone.	expected 40, saw 0
 5908	The status displays the rotation angle but omits the hint about holding a modifier for whole degrees.	expected true, saw false
+5959	The presence of a crop draft is enough to set Picture::modified, even at the exact full-image bounds.	expected true, saw false
+5963	Backspace uses the drawing delete action. It does not reset a rotated crop.	expected true, saw false
+5964	Enter sends a crop job even when the frame is still the whole picture.	expected true, saw false
+5965	Pressing P selects Pen immediately and cancels the open frame.	expected Crop, saw Pen
+5966	Right and Shift+Right do not move the pending crop.	expected [1.0, 10.0], saw [0.0, 0.0]
+5970	Copy requests clipboard output immediately without applying the pending crop first.	expected true, saw false
+5971	Done discards the pending crop while leaving edit mode.	expected true, saw false
+5974	Cancelling a raster job also clears its draft and switches Crop to Pen.	expected true, saw false
+5977	After three crop undos Rust says Nothing to undo and does not distinguish trimmed history.	expected true, saw false
+5978	The full decode blocks entering edit mode. The message says Loading picture detail, without the reference still-being-read explanation.	expected (false, true), saw (false, false)
+5979	Rust refuses editing after a failed JPEG refinement. There is no fallback for cropping a stuck reduced preview.	expected true, saw false
+5983	A synthetic pending edit plus a busy write still requests the full-resolution JPEG. The normal editor defers editing until it has that decode.	expected None, saw Some(1)
+5984	Delivering the requested JPEG during a simulated write replaces the half-size preview with full-size pixels.	expected (2, false), saw (1, false)
+5985	The picture-saved message reports bytes and format without the written resolution scale.	expected true, saw false
+5986	The simulated write already received the full decode, so after Save As the scale is 1 rather than 2.	expected (None, 2), saw (None, 1)
+5987	The written flag in the picture history does not invalidate a pending JPEG refinement.	expected 2, saw 1
+5991	Redo executes immediately, dropping the pending crop and consuming the drawing redo step.	expected (true, true, true, 0), saw (false, false, false, 1)
+5993	Hovering at the side of the rotated crop shows a rotation cursor rather than a horizontal resize arrow.	expected "ew-resize", saw "grab"
+5994	No wait cursor is emitted for the active crop job.	expected true, saw false
+5995	Rust freezes playback but retains the second frame in the animation timeline while the crop is active.	expected (1, true), saw (2, true)
+5997	The wide annotation bar abbreviates Marker to Mark.	expected true, saw false
+5998	The main toolbar omits Copy.	expected true, saw false
+6000	Short tool labels use a single cell with no internal padding.	expected " X ", saw "X"
+6002	The crop bar omits the crop label, frame dimensions and Reset and splits Rotate from its value.	expected true, saw false
+6003	The compact crop bar omits Reset.	expected true, saw false
+6004	Apply and Cancel are left-aligned at the start of the crop bar.	expected true, saw false
+6005	The Apply button has no internal padding.	expected " Apply ", saw "Apply"
+6006	Negative angles widen the angle field and shift the remaining controls.	expected [(0, 5, Apply), (6, 6, Cancel), (13, 8, Size(-10)), (22, 6, Size(0)), (29, 1, Size(10)), (31, 18, Size(0))], saw [(0, 5, Apply), (6, 6, Cancel), (13, 8, Size(-10)), (22, 4, Size(0)), (27, 1, Size(10)), (29, 18, Size(0))]
+6007	The fixed set of crop controls overflows a 30-column toolbar.	expected true, saw false
+6008	The crop readouts hit as Size(0).	expected true, saw false
+6013	The toolbar has no Reset button to restore the whole image.	expected true, saw false
+6016	The crop hints omit the reference Alt+drag and Esc wording.	expected true, saw false
 6334	The aspect-locked resize dialog leaves zero width for validation on submit.	expected Some((1, 1)), saw Some((0, 50))
 6335	Negative height leaves width unchanged until validation.	expected Some((2, 1)), saw Some((100, -10))
 6336	A negative height is not clamped when linked fields refresh.	expected Some((1, 1)), saw Some((10, -10))

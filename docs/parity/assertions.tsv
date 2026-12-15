@@ -5935,89 +5935,89 @@ id	source	rust	assertion
 5934	test/ImageEditSpec.hs	transform	crop: ... and an empty one
 5935	test/ImageEditSpec.hs	transform	crop: an output past maxPixels is refused
 5936	test/ImageEditSpec.hs	transform	crop: a frame that is not a place (NaN, infinity) is refused
-5937	test/ImageEditSpec.hs	-	crop: X starts a crop on the whole picture
-5938	test/ImageEditSpec.hs	-	crop: ... which changes nothing yet
-5939	test/ImageEditSpec.hs	-	crop: a drag inside the fresh frame draws a new one
-5940	test/ImageEditSpec.hs	-	crop: ] and } turn it 1.1 degrees
-5941	test/ImageEditSpec.hs	-	crop: the status says the angle
-5942	test/ImageEditSpec.hs	-	crop: Enter applies it on a job
-5943	test/ImageEditSpec.hs	-	crop: input waits for it
-5944	test/ImageEditSpec.hs	-	crop: the picture becomes the cut
-5945	test/ImageEditSpec.hs	-	crop: the frame is gone and input is back
-5946	test/ImageEditSpec.hs	-	crop: the annotations went into it
-5947	test/ImageEditSpec.hs	-	crop: the picture is modified
-5948	test/ImageEditSpec.hs	-	crop: a new picture model (the overlay re-places)
-5949	test/ImageEditSpec.hs	-	crop: the status says what happened
-5950	test/ImageEditSpec.hs	-	crop: Ctrl+Z puts the picture back
-5951	test/ImageEditSpec.hs	-	crop: ... with its annotation, still unsaved
-5952	test/ImageEditSpec.hs	-	crop: then the annotation goes
-5953	test/ImageEditSpec.hs	-	crop: Ctrl+Y brings the annotation back
-5954	test/ImageEditSpec.hs	-	crop: ... and then the crop
-5955	test/ImageEditSpec.hs	-	crop: once written the cropped picture is saved
-5956	test/ImageEditSpec.hs	-	crop: undoing the saved crop is unsaved
-5957	test/ImageEditSpec.hs	-	crop: the base is the session's own: never re-read
-5958	test/ImageEditSpec.hs	-	crop: a result for another request is dropped
-5959	test/ImageEditSpec.hs	-	crop: an untouched frame is not a change
-5960	test/ImageEditSpec.hs	-	crop: a turned frame is
-5961	test/ImageEditSpec.hs	-	crop: Esc cancels it, the mode stays
-5962	test/ImageEditSpec.hs	-	crop: Ctrl+Z cancels it too
-5963	test/ImageEditSpec.hs	-	crop: Backspace resets it
-5964	test/ImageEditSpec.hs	-	crop: Enter on an untouched frame crops nothing
-5965	test/ImageEditSpec.hs	-	crop: drawing keys wait
-5966	test/ImageEditSpec.hs	-	crop: arrows move a set frame
-5967	test/ImageEditSpec.hs	-	crop: the frame stays with the picture through a settle
-5968	test/ImageEditSpec.hs	-	crop: Ctrl+S applies the frame first
-5969	test/ImageEditSpec.hs	-	crop: ... then asks before replacing the original
-5970	test/ImageEditSpec.hs	-	crop: Ctrl+C applies it, then copies
-5971	test/ImageEditSpec.hs	-	crop: E applies it, then leaves
-5972	test/ImageEditSpec.hs	-	crop: E with an untouched frame just leaves
-5973	test/ImageEditSpec.hs	-	crop: Esc asks to stop the crop
-5974	test/ImageEditSpec.hs	-	crop: once stopped the frame is still there
-5975	test/ImageEditSpec.hs	-	crop: snapshots are capped
-5976	test/ImageEditSpec.hs	-	crop: undo goes back that far
-5977	test/ImageEditSpec.hs	-	crop: ... and says why it stops
-5978	test/ImageEditSpec.hs	-	crop: not while the full-size picture is being read
-5979	test/ImageEditSpec.hs	-	crop: a reduced picture is cut at its own scale
-5980	test/ImageEditSpec.hs	-	crop: ... and never re-read afterwards
-5981	test/ImageEditSpec.hs	-	crop: a reduced JPEG being edited wants its full decode
-5982	test/ImageEditSpec.hs	-	crop: ... and it installs when nothing holds the picture
-5983	test/ImageEditSpec.hs	-	crop: no refine is wanted while a write holds input
-5984	test/ImageEditSpec.hs	-	crop: one already on its way is dropped while the write runs
-5985	test/ImageEditSpec.hs	-	crop: ... so the save reports the scale it wrote
-5986	test/ImageEditSpec.hs	-	crop: once written, the file is never refined into the picture
-5987	test/ImageEditSpec.hs	-	crop: a refine landing after the picture's own file was written is dropped
-5988	test/ImageEditSpec.hs	-	crop: ... and one for the picture before a crop (a new epoch)
-5989	test/ImageEditSpec.hs	-	crop: ... even one naming the cut's own epoch (a cropped base is fixed)
-5990	test/ImageEditSpec.hs	-	crop: a press in the margin beside a zoomed picture starts nothing
-5991	test/ImageEditSpec.hs	-	crop: Ctrl+Y with a frame up asks to finish the crop first
-5992	test/ImageEditSpec.hs	-	crop: ... and with nothing to redo says so
-5993	test/ImageEditSpec.hs	-	crop: over the frame's edge the pointer is a resize arrow
-5994	test/ImageEditSpec.hs	-	crop: ... and waits while the crop runs
-5995	test/ImageEditSpec.hs	-	crop: a GIF is cut to a still of its frame
-5996	test/ImageEditSpec.hs	-	crop: undo brings its frames back, still frozen
-5997	test/ImageEditSpec.hs	-	crop: the spelt-out bar, Crop included, fits 120 columns
-5998	test/ImageEditSpec.hs	-	crop: ... with every action
-5999	test/ImageEditSpec.hs	-	crop: an 80-column bar keeps every tool and Crop
-6000	test/ImageEditSpec.hs	-	crop: Crop's letter is X there
-6001	test/ImageEditSpec.hs	-	crop: the crop bar fits 120 columns
-6002	test/ImageEditSpec.hs	-	crop: ... with its angle, size, Reset, Apply, Cancel
-6003	test/ImageEditSpec.hs	-	crop: ... and 80 columns, all of it
-6004	test/ImageEditSpec.hs	-	crop: Apply and Cancel sit at the right end
-6005	test/ImageEditSpec.hs	-	crop: Apply, shown highlighted, is padded both sides
-6006	test/ImageEditSpec.hs	-	crop: turning never shifts the bar
-6007	test/ImageEditSpec.hs	-	crop: a narrow crop bar still has the angle, Apply and Cancel
-6008	test/ImageEditSpec.hs	-	crop: readouts are not buttons, the rest are
-6009	test/ImageEditSpec.hs	-	crop: the bar shows while a frame is set
-6010	test/ImageEditSpec.hs	-	crop: clicking Apply crops
-6011	test/ImageEditSpec.hs	-	crop: clicking Cancel drops the frame
-6012	test/ImageEditSpec.hs	-	crop: clicking the arrows turns it
-6013	test/ImageEditSpec.hs	-	crop: clicking Reset resets it
-6014	test/ImageEditSpec.hs	-	crop: clicking Crop on the main bar starts one
-6015	test/ImageEditSpec.hs	-	crop: the hints say how to finish
-6016	test/ImageEditSpec.hs	-	turn: the hints say Alt+drag turns, and Esc still fits 80 columns
-6017	test/ImageEditSpec.hs	-	sixel: an unchanged frame repaints no cell
-6018	test/ImageEditSpec.hs	-	sixel: a damaged rectangle is repainted from the new frame
-6019	test/ImageEditSpec.hs	-	sixel: damage off the screen is clipped (nothing to repaint)
+5937	test/ImageEditSpec.hs	crop_editor	crop: X starts a crop on the whole picture
+5938	test/ImageEditSpec.hs	crop_editor	crop: ... which changes nothing yet
+5939	test/ImageEditSpec.hs	crop_editor	crop: a drag inside the fresh frame draws a new one
+5940	test/ImageEditSpec.hs	crop_editor	crop: ] and } turn it 1.1 degrees
+5941	test/ImageEditSpec.hs	crop_editor	crop: the status says the angle
+5942	test/ImageEditSpec.hs	crop_editor	crop: Enter applies it on a job
+5943	test/ImageEditSpec.hs	crop_editor	crop: input waits for it
+5944	test/ImageEditSpec.hs	crop_editor	crop: the picture becomes the cut
+5945	test/ImageEditSpec.hs	crop_editor	crop: the frame is gone and input is back
+5946	test/ImageEditSpec.hs	crop_editor	crop: the annotations went into it
+5947	test/ImageEditSpec.hs	crop_editor	crop: the picture is modified
+5948	test/ImageEditSpec.hs	crop_editor	crop: a new picture model (the overlay re-places)
+5949	test/ImageEditSpec.hs	crop_editor	crop: the status says what happened
+5950	test/ImageEditSpec.hs	crop_editor	crop: Ctrl+Z puts the picture back
+5951	test/ImageEditSpec.hs	crop_editor	crop: ... with its annotation, still unsaved
+5952	test/ImageEditSpec.hs	crop_editor	crop: then the annotation goes
+5953	test/ImageEditSpec.hs	crop_editor	crop: Ctrl+Y brings the annotation back
+5954	test/ImageEditSpec.hs	crop_editor	crop: ... and then the crop
+5955	test/ImageEditSpec.hs	crop_editor	crop: once written the cropped picture is saved
+5956	test/ImageEditSpec.hs	crop_editor	crop: undoing the saved crop is unsaved
+5957	test/ImageEditSpec.hs	crop_editor	crop: the base is the session's own: never re-read
+5958	test/ImageEditSpec.hs	crop_editor	crop: a result for another request is dropped
+5959	test/ImageEditSpec.hs	crop_editor	crop: an untouched frame is not a change
+5960	test/ImageEditSpec.hs	crop_editor	crop: a turned frame is
+5961	test/ImageEditSpec.hs	crop_editor	crop: Esc cancels it, the mode stays
+5962	test/ImageEditSpec.hs	crop_editor	crop: Ctrl+Z cancels it too
+5963	test/ImageEditSpec.hs	crop_editor	crop: Backspace resets it
+5964	test/ImageEditSpec.hs	crop_editor	crop: Enter on an untouched frame crops nothing
+5965	test/ImageEditSpec.hs	crop_editor	crop: drawing keys wait
+5966	test/ImageEditSpec.hs	crop_editor	crop: arrows move a set frame
+5967	test/ImageEditSpec.hs	crop_editor	crop: the frame stays with the picture through a settle
+5968	test/ImageEditSpec.hs	crop_editor	crop: Ctrl+S applies the frame first
+5969	test/ImageEditSpec.hs	crop_editor	crop: ... then asks before replacing the original
+5970	test/ImageEditSpec.hs	crop_editor	crop: Ctrl+C applies it, then copies
+5971	test/ImageEditSpec.hs	crop_editor	crop: E applies it, then leaves
+5972	test/ImageEditSpec.hs	crop_editor	crop: E with an untouched frame just leaves
+5973	test/ImageEditSpec.hs	crop_editor	crop: Esc asks to stop the crop
+5974	test/ImageEditSpec.hs	crop_editor	crop: once stopped the frame is still there
+5975	test/ImageEditSpec.hs	crop_editor	crop: snapshots are capped
+5976	test/ImageEditSpec.hs	crop_editor	crop: undo goes back that far
+5977	test/ImageEditSpec.hs	crop_editor	crop: ... and says why it stops
+5978	test/ImageEditSpec.hs	crop_editor	crop: not while the full-size picture is being read
+5979	test/ImageEditSpec.hs	crop_editor	crop: a reduced picture is cut at its own scale
+5980	test/ImageEditSpec.hs	crop_editor	crop: ... and never re-read afterwards
+5981	test/ImageEditSpec.hs	crop_editor	crop: a reduced JPEG being edited wants its full decode
+5982	test/ImageEditSpec.hs	crop_editor	crop: ... and it installs when nothing holds the picture
+5983	test/ImageEditSpec.hs	crop_editor	crop: no refine is wanted while a write holds input
+5984	test/ImageEditSpec.hs	crop_editor	crop: one already on its way is dropped while the write runs
+5985	test/ImageEditSpec.hs	crop_editor	crop: ... so the save reports the scale it wrote
+5986	test/ImageEditSpec.hs	crop_editor	crop: once written, the file is never refined into the picture
+5987	test/ImageEditSpec.hs	crop_editor	crop: a refine landing after the picture's own file was written is dropped
+5988	test/ImageEditSpec.hs	crop_editor	crop: ... and one for the picture before a crop (a new epoch)
+5989	test/ImageEditSpec.hs	crop_editor	crop: ... even one naming the cut's own epoch (a cropped base is fixed)
+5990	test/ImageEditSpec.hs	crop_editor	crop: a press in the margin beside a zoomed picture starts nothing
+5991	test/ImageEditSpec.hs	crop_editor	crop: Ctrl+Y with a frame up asks to finish the crop first
+5992	test/ImageEditSpec.hs	crop_editor	crop: ... and with nothing to redo says so
+5993	test/ImageEditSpec.hs	crop_editor	crop: over the frame's edge the pointer is a resize arrow
+5994	test/ImageEditSpec.hs	crop_editor	crop: ... and waits while the crop runs
+5995	test/ImageEditSpec.hs	crop_editor	crop: a GIF is cut to a still of its frame
+5996	test/ImageEditSpec.hs	crop_editor	crop: undo brings its frames back, still frozen
+5997	test/ImageEditSpec.hs	crop_editor	crop: the spelt-out bar, Crop included, fits 120 columns
+5998	test/ImageEditSpec.hs	crop_editor	crop: ... with every action
+5999	test/ImageEditSpec.hs	crop_editor	crop: an 80-column bar keeps every tool and Crop
+6000	test/ImageEditSpec.hs	crop_editor	crop: Crop's letter is X there
+6001	test/ImageEditSpec.hs	crop_editor	crop: the crop bar fits 120 columns
+6002	test/ImageEditSpec.hs	crop_editor	crop: ... with its angle, size, Reset, Apply, Cancel
+6003	test/ImageEditSpec.hs	crop_editor	crop: ... and 80 columns, all of it
+6004	test/ImageEditSpec.hs	crop_editor	crop: Apply and Cancel sit at the right end
+6005	test/ImageEditSpec.hs	crop_editor	crop: Apply, shown highlighted, is padded both sides
+6006	test/ImageEditSpec.hs	crop_editor	crop: turning never shifts the bar
+6007	test/ImageEditSpec.hs	crop_editor	crop: a narrow crop bar still has the angle, Apply and Cancel
+6008	test/ImageEditSpec.hs	crop_editor	crop: readouts are not buttons, the rest are
+6009	test/ImageEditSpec.hs	crop_editor	crop: the bar shows while a frame is set
+6010	test/ImageEditSpec.hs	crop_editor	crop: clicking Apply crops
+6011	test/ImageEditSpec.hs	crop_editor	crop: clicking Cancel drops the frame
+6012	test/ImageEditSpec.hs	crop_editor	crop: clicking the arrows turns it
+6013	test/ImageEditSpec.hs	crop_editor	crop: clicking Reset resets it
+6014	test/ImageEditSpec.hs	crop_editor	crop: clicking Crop on the main bar starts one
+6015	test/ImageEditSpec.hs	crop_editor	crop: the hints say how to finish
+6016	test/ImageEditSpec.hs	crop_editor	turn: the hints say Alt+drag turns, and Esc still fits 80 columns
+6017	test/ImageEditSpec.hs	frames	sixel: an unchanged frame repaints no cell
+6018	test/ImageEditSpec.hs	frames	sixel: a damaged rectangle is repainted from the new frame
+6019	test/ImageEditSpec.hs	frames	sixel: damage off the screen is clipped (nothing to repaint)
 6020	test/ImageEditSpec.hs	-	hist: interleaved steps advance dims and annotations
 6021	test/ImageEditSpec.hs	-	hist: undo resize restores rotated pixels bit-exactly
 6022	test/ImageEditSpec.hs	-	hist: undo lossless turn restores cropped pixels bit-exactly

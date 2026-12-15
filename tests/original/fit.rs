@@ -43,3 +43,10 @@ pub(crate) fn run(t: &mut Checks) {
         t.eq(id, (top + r.y, r.x, r.w, r.h, m.pixels.0, m.pixels.1), want);
     }
 }
+
+pub(crate) fn frame_count(d: &crate::document::Document) -> usize {
+    let Some(img) = d.image.as_ref() else {
+        return 0;
+    };
+    d.animation.as_ref().map_or(1, |a| a.frames(img).len())
+}

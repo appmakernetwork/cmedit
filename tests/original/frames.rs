@@ -205,6 +205,7 @@ pub(crate) fn run(t: &mut Checks) {
     pointers(t);
     ids(t);
     terminal_palette(t);
+    sixel_damage(t);
 }
 
 fn event(x: usize, y: usize, button: Button, ctrl: bool) -> Key {
@@ -742,4 +743,49 @@ pub(crate) fn has_placement(r: &Renderer) -> bool {
 }
 pub(crate) fn strip_active(e: &Editor) -> bool {
     super::pages::strip(e).is_some()
+}
+
+fn sixel_damage(t: &mut Checks) {
+    use crate::{dialog::Rect, editor::original_picture_ui::editing};
+    let e = editing();
+    let layout = e.layout();
+    let now = screen(&e);
+    let diff = |r| {
+        let mut old = screen(&e);
+        if let Some(rect) = r {
+            old.damage(rect)
+        }
+        emit(Some(&old), &now)
+    };
+    let r = Rect {
+        x: layout.left + 3,
+        y: layout.top + 2,
+        w: 5,
+        h: 4,
+    };
+    let same = diff(None);
+    let damaged = diff(Some(r));
+    let cup = |y: usize| format!("\x1b[{};{}H", y + 1, r.x + 1);
+    t.ok(6017, !same.contains(&cup(r.y)));
+    t.ok(
+        6018,
+        damaged.len() > same.len() && (r.y..r.y + r.h).all(|y| damaged.contains(&cup(y))),
+    );
+    // Signed coordinates outside the top left become out-of-domain
+    // usize coordinates. Damage clips them with saturating arithmetic.
+    t.ok(
+        6019,
+        diff(Some(Rect {
+            x: (-10isize) as usize,
+            y: (-10isize) as usize,
+            w: 5,
+            h: 5,
+        })) == same
+            && diff(Some(Rect {
+                x: 0,
+                y: now.rows,
+                w: 3,
+                h: 3,
+            })) == same,
+    );
 }

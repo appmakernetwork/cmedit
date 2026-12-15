@@ -222,6 +222,7 @@ pub(super) fn run(t: &mut Checks) {
     hit_tests(t);
     handles(t);
     turns::run(t);
+    editor_checks::run(t);
 }
 
 fn raw((x, y, w, h): Bounds, a: i16) -> Frame {
@@ -363,3 +364,6 @@ fn handles(t: &mut Checks) {
 
 #[path = "crop_turn.rs"]
 mod turns;
+
+#[path = "crop_editor.rs"]
+mod editor_checks;
