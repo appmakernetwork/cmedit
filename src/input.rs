@@ -103,7 +103,7 @@ impl Discard {
             let i = b.iter().position(csi_end)?;
             Some(i + usize::from(b[i] != 27))
         } else {
-            string_end(b)
+            string_end(b, self == Self::Transfer).map(|(end, _)| end)
         }
     }
 }
@@ -262,13 +262,19 @@ fn utf8(b: &[u8], timeout: bool) -> Option<(char, usize)> {
     )
 }
 
-fn string_end(b: &[u8]) -> Option<usize> {
+/// Return the consumed length and terminator length. OSC 5113 cannot
+/// contain a raw escape. Leave it for the next key if it is not ST,
+/// including while draining an over-limit packet.
+fn string_end(b: &[u8], transfer: bool) -> Option<(usize, usize)> {
     for (i, &c) in b.iter().enumerate() {
-        if c == 7 {
-            return Some(i + 1);
-        }
-        if c == 27 && b.get(i + 1) == Some(&b'\\') {
-            return Some(i + 2);
+        match c {
+            7 => return Some((i + 1, 1)),
+            27 => match b.get(i + 1)? {
+                b'\\' => return Some((i + 2, 2)),
+                _ if transfer => return Some((i, 0)),
+                _ => {}
+            },
+            _ => {}
         }
     }
     None
@@ -311,10 +317,14 @@ impl Control {
         // A 64 KiB reply can arrive a byte at a time. Only recheck a
         // trailing ESC, which could be the first half of ST.
         let start = std::mem::take(&mut self.scanned).max(2);
-        if let Some(n) = string_end(&b[start..]) {
+        if let Some((n, terminator)) = string_end(&b[start..], transfer) {
             let end = start + n;
-            let payload_end = end - if b[end - 1] == 7 { 1 } else { 2 };
-            let key = if payload_end <= limit {
+            // Clipboard copy uses OSC 52 in the outbound direction only.
+            // Unsolicited clipboard data is not a capability reply.
+            if terminator == 0 || b.starts_with(b"\x1b]52;") {
+                return Some((Key::Unknown, end));
+            }
+            let key = if end - terminator <= limit {
                 let reply = String::from_utf8_lossy(&b[1..end]);
                 if let Some(spec) = reply.strip_prefix("]4;")
                     && crate::caps::palette_changes(spec.trim_end_matches(['\x1b', '\\', '\x07']))
@@ -620,6 +630,22 @@ mod tests {
         }
         let long = format!("\x1b[<35;{};12M?", "1".repeat(512));
         fragments(long.as_bytes(), &[Key::Unknown, Key::Char('?')]);
+    }
+
+    #[test]
+    fn transfer_interruption_keeps_the_next_key_at_every_chunk_boundary() {
+        let up = parse(b"\x1b[A");
+        for n in [0, crate::transfer::MAX_PAYLOAD + 3] {
+            let broken = format!("\x1b]5113;ac=status;st={}\x1b[A!", "a".repeat(n));
+            fragments(
+                broken.as_bytes(),
+                &[Key::Unknown, up.clone(), Key::Char('!')],
+            );
+        }
+        for end in ["\x07", "\x1b\\"] {
+            let clipboard = format!("\x1b]52;c;aGk={end}z");
+            fragments(clipboard.as_bytes(), &[Key::Unknown, Key::Char('z')]);
+        }
     }
 
     #[test]

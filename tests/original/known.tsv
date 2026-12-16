@@ -623,11 +623,7 @@ id	reason	observed
 9598	Computing a fresh completion loses the initial case fold. The editor retains its candidates and passes the two-Tab check.	expected true, saw false
 9607	A text navigation entry with no path still enables Back and its hint in the folder view.	expected [(false, false), (true, true)], saw [(true, true), (true, true)]
 9608	Rust requires an exact case-insensitive hostname. It does not equate a short host name with its qualified name.	expected true, saw false
-9738	A free-form error without a colon is returned as the entire code, not a message with an empty code.	expected true, saw false
-9765	Rust accepts 101 paths. It uses a drop cap of 256, versus the original 100.	expected true, saw false
 9768	Malformed percent escapes invalidate a file URI instead of being left literal.	expected ["/a%2/b%zzA"], saw []
-9780	The Rust parser preserves OSC 52 as a generic reply. The next typed key still survives.	expected Some(Unknown), saw Some(Reply("]52;c;aGk=\u{7}"))
-9783	A malformed transfer reply ending in an arrow sequence consumes that arrow with the unknown packet.	expected [Unknown, Nav(Up, Mods { shift: false, alt: false, ctrl: false })], saw [Unknown]
 9792	Rust remembers the normalized ~/Desktop path instead of the typed Desktop label.	expected "Desktop", saw "~/Desktop"
 9796	Esc sends transfer cancellation before clearing marks on the folder grid.	expected true, saw false
 9804	The cancellation request reaches the worker but the StopTransfer hint and Esc action stay active until End.	expected true, saw false

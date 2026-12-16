@@ -30,7 +30,7 @@ fn below(root: &Path, dir: &Path) -> Result<()> {
 
 impl Session {
     fn listing(&mut self, names: &[String]) -> Result<Vec<Message>> {
-        if names.is_empty() || names.len() > crate::transfer::MAX_DROP {
+        if names.is_empty() || names.len() > crate::transfer::MAX_UPLOAD_PATHS {
             return Err(err("Bad number of upload paths"));
         }
         let mut m = self.packet("receive");

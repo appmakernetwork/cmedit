@@ -4,7 +4,8 @@ use std::{fmt::Write, path::PathBuf};
 pub const MAX_PAYLOAD: usize = 65536;
 pub const MAX_ENTRIES: usize = 10_000;
 pub const MAX_NAMES: usize = 8 * 1024 * 1024;
-pub const MAX_DROP: usize = 256;
+pub const MAX_DROP: usize = 100;
+pub(crate) const MAX_UPLOAD_PATHS: usize = 256;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Task {
@@ -213,7 +214,16 @@ impl Message {
         (!m.action.is_empty()).then_some(m)
     }
     pub fn code(&self) -> &str {
-        self.status.split(':').next().unwrap_or("")
+        let code = self.status.split(':').next().unwrap_or_default();
+        if code.len() <= 16
+            && code
+                .bytes()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
+        {
+            code
+        } else {
+            ""
+        }
     }
 }
 pub fn safe_name(name: &str) -> bool {
@@ -280,6 +290,9 @@ pub fn paths(s: &str) -> Option<Vec<String>> {
             quote = Some(c)
         } else if quote.is_none() && c.is_whitespace() {
             if !buf.is_empty() {
+                if out.len() >= MAX_UPLOAD_PATHS {
+                    return None;
+                }
                 out.push(uri(&buf)?);
                 buf.clear()
             }
@@ -292,7 +305,7 @@ pub fn paths(s: &str) -> Option<Vec<String>> {
     if !buf.is_empty() {
         out.push(uri(&buf)?)
     }
-    if quote.is_some() || out.is_empty() || out.len() > MAX_DROP {
+    if quote.is_some() || out.is_empty() || out.len() > MAX_UPLOAD_PATHS {
         return None;
     }
     Some(out)
@@ -305,6 +318,7 @@ pub fn dropped(s: &str) -> Option<Vec<String>> {
         .split(['\n', '\r'])
         .map(str::trim)
         .filter(|s| !s.is_empty())
+        .take(MAX_DROP + 1)
         .map(uri)
         .collect::<Option<Vec<_>>>()?;
     let valid = |v: &[String]| {
@@ -351,6 +365,28 @@ mod tests {
             assert!(Message::parse(s).is_none())
         }
     }
+    #[test]
+    fn transfer_codes_and_drop_limits_keep_manual_uploads_separate() {
+        for (status, code) in [
+            ("OK", "OK"),
+            ("E_42: cannot read", "E_42"),
+            ("too many: words", ""),
+            ("A1234567890123456", ""),
+            ("STATUS_UNKNOWN", "STATUS_UNKNOWN"),
+        ] {
+            let mut message = Message::new("status", "a");
+            message.status = status.to_owned();
+            assert_eq!(message.code(), code);
+            assert_eq!(message.status, status);
+        }
+        for entry in ["/file\n", "'/a b' "] {
+            assert_eq!(dropped(&entry.repeat(100)).unwrap().len(), 100);
+            assert!(dropped(&entry.repeat(101)).is_none());
+            assert_eq!(paths(&entry.repeat(256)).unwrap().len(), 256);
+            assert!(paths(&entry.repeat(257)).is_none());
+        }
+    }
+
     #[test]
     fn strict_gating_and_drop_names() {
         assert!(supported("kitty(0.30.0)"));

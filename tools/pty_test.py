@@ -627,6 +627,17 @@ else:
         self.assertEqual(self.file.read_bytes(), b"unt!ouched")
         self.assertTrue(termios.tcgetattr(s.fd)[3] & termios.ECHO)
 
+    def test_interrupted_transfer_keeps_the_arrow_and_following_edit(self):
+        self.file.write_bytes(b"one\ntwo")
+        s = self.start(self.file)
+        self.send(DOWN, "Ln 2")
+        # The trailing ESC could start ST or a key in the next read.
+        s.send(b"\x1b]5113;ac=status\x1b")
+        s.pump(.02)
+        self.send(b"[A\x1b]52;c;aGk=\x07!" + SAVE, "Saved")
+        self.exit()
+        self.assertEqual(self.file.read_bytes(), b"!one\ntwo")
+
     def test_unicode_paste_and_round_trip(self):
         self.file.write_bytes(b"\xef\xbb\xbfhi\r\nsecond")
         self.start(self.file)
