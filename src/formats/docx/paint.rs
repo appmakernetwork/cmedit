@@ -41,7 +41,7 @@ struct Painter<'a, 'b> {
     limited: bool,
     missing_image: bool,
     missing_glyph: bool,
-    chart_notes: Vec<&'static str>,
+    drawing_notes: Vec<&'static str>,
     resolve: &'a Resolver<'a>,
     stop: &'a dyn Fn() -> bool,
     record: Option<&'b mut dyn FnMut(Placement)>,
@@ -65,7 +65,7 @@ pub fn scene(
         limited: false,
         missing_image: false,
         missing_glyph: false,
-        chart_notes: vec![],
+        drawing_notes: vec![],
         resolve,
         stop,
         record,
@@ -111,7 +111,7 @@ pub fn scene(
     }));
     let mut s = Scene::new(page.width, page.height, vec![contents]);
     s.glyphs = p.glyphs.into();
-    for &note in page.warnings.iter().chain(&p.chart_notes) {
+    for &note in page.warnings.iter().chain(&p.drawing_notes) {
         s.warnings.push(note.into());
     }
     if p.missing_glyph {
@@ -438,11 +438,16 @@ impl Painter<'_, '_> {
         let m = m * Matrix::rotate(o.rotate as f32).around(Point::new(o.w / 2., o.h / 2.));
         let mut missing = false;
         match &o.graphic {
+            Graphic::WordArt { truncated } => {
+                if *truncated && !self.drawing_notes.contains(&vml::CUT) {
+                    self.drawing_notes.push(vml::CUT);
+                }
+            }
             Graphic::Equation(_) => (), // Composed runs and paths live in boxes.
             Graphic::Chart(chart) => {
                 for &note in &chart.warnings {
-                    if self.chart_notes.len() < 24 && !self.chart_notes.contains(&note) {
-                        self.chart_notes.push(note);
+                    if self.drawing_notes.len() < 24 && !self.drawing_notes.contains(&note) {
+                        self.drawing_notes.push(note);
                     }
                 }
                 // Keep chart labels out of prose selections and clip both

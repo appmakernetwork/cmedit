@@ -93,6 +93,7 @@ fn resolve(scopes: &[(&str, Ns)], prefix: &str) -> Ns {
             // Also read abbreviated parts that omit the usual declarations.
             "w" => Ns::Word,
             "a" => Ns::Drawing,
+            "v" => Ns::Vml,
             "m" => Ns::Math,
             "mc" => Ns::Markup,
             _ => Ns::Other,

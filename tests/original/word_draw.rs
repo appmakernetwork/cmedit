@@ -596,7 +596,18 @@ fn vml(t: &mut Checks) {
 
     let rects = [0, 1, 2, 3].map(|i| {
         let m = legacy(xml(10182, i));
-        fill_rect(object(&m))
+        // DocxDrawSpec checks a single evaluated path before painting.
+        // VML's default outline and fill must share that same geometry.
+        let [fill, outline] = paths(object(&m)) else {
+            return None;
+        };
+        let (Kind::Fill(a, ..), Kind::Stroke(b, ..)) = (&fill.op, &outline.op) else {
+            return None;
+        };
+        if !Arc::ptr_eq(a, b) || fill.m != outline.m {
+            return None;
+        }
+        a.map(fill.m).bounds()
     });
     t.eq(10182, rects, [Some(Rect::new(0., 0., 80., 40.)); 4]);
 

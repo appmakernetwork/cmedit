@@ -191,7 +191,7 @@ fn arrow(e: &E<'_>, a: Point, b: Point, w: f32, color: Pixel) -> Option<Node> {
     };
     Some(Node::fill(path, color))
 }
-fn dash_pattern(name: &str) -> &'static [f32] {
+pub(super) fn dash_pattern(name: &str) -> &'static [f32] {
     match name {
         "dot" | "sysDot" => &[1., 2.],
         "dash" | "sysDash" => &[4., 3.],

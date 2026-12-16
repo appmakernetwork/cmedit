@@ -618,7 +618,7 @@ fn painting(t: &mut Checks) {
         .collect::<Vec<_>>();
     let correct =
         matches!(&paths[..],[a,b,c,d] if Arc::ptr_eq(a,c)&&!Arc::ptr_eq(a,d)&&!Arc::ptr_eq(a,b));
-    let mut absent = font::Book::new(&|_, _, _| None);
+    let mut absent = font::Book::word(&|_, _, _| None);
     let fallback = absent.select("Absent", false, false);
     t.eq(
         8216,

@@ -78,6 +78,7 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
         chart_points: 1_000_000,
         art_bytes: 16 << 20,
         box_depth: 0,
+        vml_types: Default::default(),
         table_text: vec![],
         box_style: (false, None),
         theme_xml: pkg.tree("theme"),
@@ -240,6 +241,7 @@ struct Parser<'a> {
     chart_points: usize,
     art_bytes: usize,
     box_depth: usize,
+    vml_types: vml::Types,
     table_text: Vec<&'a E<'a>>,
     box_style: (bool, Option<crate::vector::Pixel>),
     theme_xml: Option<E<'a>>,
@@ -757,6 +759,12 @@ impl Parser<'_> {
                 }
             }
             (Ns::Word, "drawing" | "pict" | "object") | (Ns::Math, "oMath" | "oMathPara") => {
+                if matches!(e.name, "pict" | "object") {
+                    self.vml_types.record(e);
+                    if e.name == "pict" && e.children.iter().all(|c| c.name == "shapetype") {
+                        return Ok(());
+                    }
+                }
                 self.shapes += 1;
                 if self.shapes > 4096 {
                     return Err("DOCX object limit");
@@ -781,7 +789,9 @@ impl Parser<'_> {
                         obj.graphic = Graphic::Placeholder;
                     }
                 }
-                if self.box_depth < 4 && matches!(obj.graphic, Graphic::Placeholder) {
+                if self.box_depth < 4 && matches!(e.name, "pict" | "object") {
+                    self.drawing(e, self.base, &mut obj)?;
+                } else if self.box_depth < 4 && matches!(obj.graphic, Graphic::Placeholder) {
                     if let Some(diagram) = e.find("relIds") {
                         self.diagram(diagram, &mut obj)?;
                     } else if e.find("spPr").is_some()
@@ -800,7 +810,9 @@ impl Parser<'_> {
                         Graphic::Chart(c) => c.cost(),
                         Graphic::Shape(items) => items.len() * 256,
                         Graphic::Composite(items, pics) => (items.len() + pics.len()) * 256,
-                        Graphic::Equation(_) => obj.boxes.iter().map(lines::Item::cost).sum(),
+                        Graphic::WordArt { .. } | Graphic::Equation(_) => {
+                            obj.boxes.iter().map(lines::Item::cost).sum()
+                        }
                         _ => 0,
                     },
                 )?;
@@ -890,14 +902,19 @@ impl Parser<'_> {
     }
     fn drawing(&mut self, e: &E<'_>, base: &str, obj: &mut Object) -> Result<()> {
         self.box_depth += 1;
-        for frame in draw::drawing_in(
-            e,
-            obj,
-            &self.sheet.theme,
-            self.theme_xml.as_ref().and_then(|r| r.find("fmtScheme")),
-            Some((self.pkg, base)),
-            &mut |note| self.model.warn(note),
-        ) {
+        let frames = if matches!(e.name, "pict" | "object") {
+            vml::read(e, obj, &self.vml_types, &mut self.sheet, &mut self.model)
+        } else {
+            draw::drawing_in(
+                e,
+                obj,
+                &self.sheet.theme,
+                self.theme_xml.as_ref().and_then(|r| r.find("fmtScheme")),
+                Some((self.pkg, base)),
+                &mut |note| self.model.warn(note),
+            )
+        };
+        for frame in frames {
             let mut story = vec![];
             let save = std::mem::take(&mut self.field);
             let prev = std::mem::replace(&mut self.box_style, (frame.no_wrap, frame.color));

@@ -36,6 +36,7 @@ mod reflow;
 mod style;
 mod table;
 mod units;
+mod vml;
 
 use crate::{
     formats::{Emphasis, zip::Result},

@@ -335,6 +335,9 @@ pub enum Graphic {
     Shape(Arc<[Node]>),
     Composite(Arc<[Node]>, Arc<[Picture]>),
     Chart(Arc<chart::Chart>),
+    WordArt {
+        truncated: bool,
+    },
     /// Inline math has no paragraph alignment of its own.
     Equation(Option<Align>),
     Placeholder,

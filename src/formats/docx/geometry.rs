@@ -223,7 +223,7 @@ impl Guides {
         out
     }
 }
-fn arc(path: &mut Path, p: Point, r: Point, start: f64, sweep: f64) -> Point {
+pub(super) fn arc(path: &mut Path, p: Point, r: Point, start: f64, sweep: f64) -> Point {
     let (rx, ry) = (r.x.abs() as f64, r.y.abs() as f64);
     if rx < 0.0001 || ry < 0.0001 || sweep.abs() < 1e-9 {
         return p;
