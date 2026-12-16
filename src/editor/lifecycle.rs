@@ -27,6 +27,7 @@ impl Editor {
         self.push_navigation();
         self.navigation.leaving(self.active);
         self.active = i;
+        self.park_word_books();
         self.ensure_visible();
         self.status.clear();
     }
@@ -43,6 +44,23 @@ impl Editor {
         doc.id = self.next_id;
         self.next_id += 1;
         self.docs.push(doc)
+    }
+    pub(crate) fn word_reloaded(&mut self, mut doc: Document, id: u64) {
+        if self.doc().id != id || self.doc().path != doc.path || !self.doc().is_word() {
+            return;
+        }
+        if !doc.is_word() {
+            self.error("Reload failed — no Word pages in replacement".into());
+            return;
+        }
+        doc.set_place(self.doc().reading_position());
+        doc.bookmarks = std::mem::take(&mut self.doc_mut().bookmarks);
+        doc.install_pages(&self.config, self.caps.pixels().is_some());
+        doc.id = self.next_id;
+        self.next_id += 1;
+        self.docs[self.active] = doc;
+        self.ensure_visible();
+        self.status = "Reloaded from disk".into();
     }
     pub(crate) fn image_reloaded(&mut self, mut doc: Document, id: u64) {
         if self.doc().id != id || self.doc().path != doc.path || self.doc().image.is_none() {
@@ -101,6 +119,13 @@ impl Editor {
             self.status = note;
         }
         doc.install_pages(&self.config, self.caps.pixels().is_some());
+        if doc
+            .pages()
+            .and_then(|p| p.source.docx())
+            .is_some_and(|b| b.pending())
+        {
+            self.status = "DOCX · laying out pages…".into();
+        }
         if let Some(warning) = doc.page_warning() {
             self.status = warning;
         }

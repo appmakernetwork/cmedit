@@ -177,7 +177,9 @@ impl Editor {
                     ))
                 }
             }
-            Action::Revert if self.doc().source_document().reader.is_some() => {
+            Action::Revert
+                if self.doc().source_document().reader.is_some() && !self.doc().is_word() =>
+            {
                 self.status = "This reading view is read-only".into()
             }
             Action::Revert

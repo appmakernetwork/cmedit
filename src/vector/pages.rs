@@ -74,6 +74,8 @@ pub enum Goal {
     Line(usize),
 }
 pub struct Pages {
+    pub(crate) automatic: bool,
+    pub(crate) retry_prefix: Option<usize>,
     pub goal: Option<Goal>,
     pub reflow_at: Option<usize>,
     pub source: Arc<dyn Source>,
@@ -103,6 +105,8 @@ impl Pages {
     ) -> Self {
         Self {
             goal: None,
+            retry_prefix: None,
+            automatic: auto,
             reflow_at: None,
             source,
             index,

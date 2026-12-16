@@ -294,18 +294,10 @@ fn progress(t: &mut Checks) {
     t.eq(
         8210,
         [
-            b.progressed_from(&a),
-            a.progressed_from(&b),
-            Position {
-                number: a.number + 2,
-                ..b
-            }
-            .progressed_from(&a),
-            Position {
-                number: a.number,
-                ..b
-            }
-            .progressed_from(&a),
+            b.start(b.number).follows(a.start(a.number)),
+            a.start(a.number).follows(b.start(b.number)),
+            b.start(a.number + 2).follows(a.start(a.number)),
+            b.start(a.number).follows(a.start(a.number)),
         ],
         [true, false, false, false],
     );
@@ -537,6 +529,7 @@ fn caps(t: &mut Checks) {
 
 fn blank_page() -> Page {
     Page {
+        start: Default::default(),
         paper: [255; 4],
         warnings: vec![],
         width: 10.,

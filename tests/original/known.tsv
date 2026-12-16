@@ -217,29 +217,9 @@ id	reason	observed
 4994	The shared 2^40-leaf scene reaches the work limit promptly. Rust charges repeated references against its byte ceiling instead of counting the shared body once.	expected (true, true, true), saw (true, true, false)
 4995	The small shared and expanded trees cost the same to draw. The retained-byte estimator also charges both trees the same storage.	expected (true, true), saw (true, false)
 4996	Fifty references to one image incur fifty pixel allocations in the estimate even when the underlying Arc is shared.	expected (true, true), saw (false, true)
-5043	Layout updates trust the supplied page prefix. A repeated checkpoint passes the page-count guard.	expected 4, saw 6
-5044	A repeated start in a longer prefix neither ends pagination nor produces a warning.	expected true, saw false
-5053	A jump past the current prefix queues the correct goal but stays on page 1 instead of advancing to page 3.	expected 3, saw 1
-5055	Rust keeps the original page while page 6 is pending. It lands correctly once the prefix includes page 6.	expected (Some(6), 3), saw (Some(6), 1)
-5077	A failed page request is handled as a rendering error. It does not start a fresh pagination epoch.	expected true, saw false
-5078	The error path retains all four page starts with the source model.	expected (0, true), saw (4, true)
-5079	After a failed page request Rust enters reading view without setting a page goal for the retry.	expected Some(3), saw None
-5080	The short stale prefix is rejected but the original four checkpoints remain.	expected 0, saw 4
-5082	The second failure appears on the status bar. It is not retained in the book warnings.	expected true, saw false
-5083	Rust has no separate font arrival notification. Publishing a newly resolved prefix keeps the same epoch.	expected true, saw false
-5087	All five inactive documents retain their layout models. Rust trims scene caches but has no three-model parking limit.	expected true, saw false
-5091	Switching tabs does not evict inactive Word models based on their retained bytes, even at 200 MiB each.	expected true, saw false
-5099	The Revert action refuses all read-only document readers, including DOCX.	expected true, saw false
 5113	Word resolves the Latin run family and makes no separate class-based CJK request.	expected true, saw false
 5114	The CJK run requests Liberation Sans. Rust does not prefer Noto Sans CJK over the run's literal family.	expected Some("NotoSansCJK-Regular.ttc"), saw Some("LiberationSans-Regular.ttf")
 5115	The run's weight reaches the resolver but there is no bold per-character CJK fallback.	expected true, saw false
-5129	A failed pagination always falls back to reading view, including when page mode was explicitly selected.	expected true, saw false
-5130	An empty pending model with text in the reflow leaves the page view open.	expected true, saw false
-5131	Reading positions preserve text coordinates, not the manually selected page view or its pending page number.	expected true, saw false
-5132	On reopening a DOCX, page mode from the settings overrides the previous reading mode.	expected true, saw false
-5133	Reopening with page mode uses the stored reading position as a source line. The previous reflow top row 3 becomes 1.	expected 3, saw 1
-5138	Opening in page mode has no temporary laying-out status to clear when pagination finishes.	expected true, saw false
-5140	Accepting a completed 5000-page prefix adds no page-cap warning. The worker reports a separate error when more pages remain.	expected true, saw false
 5149	The reflow export has the expected words but omits the two trailing newlines after the final paragraph.	expected "Hello world Second line\n\n", saw "Hello world Second line"
 5218	Rust uses the top anchor page for navigation even when more of the next page is visible.	expected [2, 1], saw [1, 1]
 5224	The strip enforces at least 100% zoom and does not centre a half-width column.	expected 200.0, saw -0.0
@@ -349,8 +329,6 @@ id	reason	observed
 8202	Both anchors are committed with the paragraph. There is no checkpoint after placing just a float.	expected (true, 2, true), saw (true, 0, true)
 8206	The split-cell cursor cannot advance within this nested table. All 32 paragraphs are emitted.	expected (true, true, true, 32), saw (true, false, true, 32)
 8207	Both long footnote stories are attached to the last body page, with no continuation cursor.	expected (true, true, true, 26), saw (true, false, true, 26)
-8210	The local progress guard rejects stalled positions. It neither validates external page indices nor rejects backwards jumps between blocks.	expected [true, false, false, false], saw [true, true, true, true]
-8213	Stale indices clamp to a valid section. With no sections at all the flow returns an error.	expected [Some((792.0, 612.0)), Some((612.0, 792.0)), Some((612.0, 792.0))], saw [Some((792.0, 612.0)), Some((612.0, 792.0)), None]
 8223	The footer is painted after body text and footnotes. The other layers retain their order.	expected [1, 2, 3, 4, 5, 6, 7, 8], saw [1, 2, 4, 5, 6, 7, 3, 8]
 8882	The reference DOCX fixture has zero member checksums. The same bytes with correct CRCs render page one.	expected Ok(true), saw Err("DOCX body could not be decoded")
 8883	Rust checks member CRCs before EPUB cover extraction. The checksum-corrected fixture produces the 60×90 cover.	expected Ok((true, Some((60, 90)))), saw Err("No embedded thumbnail")

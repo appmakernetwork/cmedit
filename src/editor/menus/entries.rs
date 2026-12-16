@@ -41,6 +41,7 @@ impl Editor {
                 Action::SaveAll => {
                     return self.docs.len() > 1 && self.docs.iter().any(|doc| doc.batch_dirty());
                 }
+                Action::Revert if d.is_word() => return d.path.is_some(),
                 Action::Revert => {
                     return d.path.is_some()
                         && d.source_document().reader.is_none()

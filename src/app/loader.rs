@@ -218,7 +218,11 @@ impl Loader {
             {
                 e.explorer.focused &= loaded.doc.image.is_some();
                 if let Target::Revert(id) = *target {
-                    e.image_reloaded(loaded.doc, id);
+                    if e.doc().is_word() {
+                        e.word_reloaded(loaded.doc, id);
+                    } else {
+                        e.image_reloaded(loaded.doc, id);
+                    }
                 } else {
                     e.install(loaded.doc, false);
                     arrived(e, path, *target);

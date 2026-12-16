@@ -288,6 +288,14 @@ impl Document {
             .filter(|r| !r.show_listing)
             .and_then(|r| r.kind.unit())
     }
+    pub(crate) fn is_word(&self) -> bool {
+        self.reader
+            .as_ref()
+            .is_some_and(|r| r.kind == Kind::Docx && r.pages.is_some())
+    }
+    // Word has a single reading story. Unit zero remains the legacy
+    // source coordinate. One and two distinguish reflow and page goals
+    // without giving up the soft-row and separator fields.
     pub fn reading_position(&self) -> Place {
         if let Some(img) = &self.image {
             return self
@@ -300,7 +308,11 @@ impl Document {
             && let Some(book) = p.source.docx()
         {
             return Place {
-                unit: 0,
+                unit: 2,
+                col: match p.goal {
+                    Some(crate::vector::pages::Goal::Page(n)) => n.min(4999),
+                    _ => p.index,
+                },
                 line: book.line(p.index),
                 ..Default::default()
             };
@@ -321,20 +333,52 @@ impl Document {
                 .restore
                 .unwrap_or_else(|| (p.col, layout.line(self.top.line).map_or(0, |l| l.after)));
             Place {
-                unit,
+                unit: if self.is_word() { 1 } else { unit },
                 line: layout.origin(p.line) - base,
                 col,
                 after,
             }
         } else {
             Place {
-                unit,
-                line: self.cursor.line,
+                unit: if self.is_word() { 1 } else { unit },
+                line: if self.is_word() {
+                    self.top.line
+                } else {
+                    self.cursor.line
+                },
                 ..Default::default()
             }
         }
     }
-    pub fn set_place(&mut self, place: Place) {
+    pub fn set_place(&mut self, mut place: Place) {
+        use crate::vector::pages::Goal;
+        if self.is_word() && matches!(place.unit, 1 | 2) {
+            let page = place.unit == 2;
+            let goal = if page {
+                Goal::Page(place.col.min(4999))
+            } else {
+                Goal::Line(place.line)
+            };
+            if let Some(v) = self.vector.as_mut()
+                && let Some(p) = v.pages.as_mut()
+            {
+                p.auto = false;
+                p.automatic = false;
+                p.clear();
+                v.visible = page;
+                if page {
+                    self.page_goal(goal);
+                    return;
+                }
+            } else {
+                self.restore_word = Some(goal);
+            }
+            place.unit = 0;
+            if page {
+                place.col = 0;
+                place.after = 0;
+            }
+        }
         if let Some(img) = &mut self.image {
             if let Some(p) = &mut self.photo {
                 std::sync::Arc::make_mut(img).fit(p.restore(place));

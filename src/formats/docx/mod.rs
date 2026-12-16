@@ -85,6 +85,7 @@ pub struct Book {
     pending: bool,
     script: Option<&'static str>,
     totals: bool,
+    fallback: bool,
     pub warnings: Arc<[String]>,
 }
 /// Measurements of typeset text, including decorative tab leaders.
@@ -104,6 +105,7 @@ impl Book {
             resume: None,
             pending: true,
             totals: false,
+            fallback: false,
             script: script(text),
             warnings: Arc::default(),
         }
@@ -116,6 +118,52 @@ impl Book {
     }
     pub fn ready(&self) -> bool {
         !self.pages.is_empty()
+    }
+    pub(crate) fn new_fonts(&self, prior: &Self) -> bool {
+        prior.fallback && !self.fallback
+    }
+    pub(crate) fn empty_model(&self) -> bool {
+        self.pages.is_empty()
+            && self
+                .resume
+                .as_ref()
+                .is_some_and(|r| r.model.blocks.is_empty())
+    }
+    pub(crate) fn stop_with(&mut self, msg: &str) {
+        self.pending = false;
+        self.resume = None;
+        if self.warnings.len() < 32 && !self.warnings.iter().any(|s| s == msg) {
+            let mut w = self.warnings.to_vec();
+            w.push(msg.chars().take(512).collect());
+            self.warnings = w.into();
+        }
+    }
+    pub(crate) fn validate(&mut self, known: usize) {
+        let from = known.saturating_sub(1).min(self.pages.len());
+        if let Some(n) = self.pages[from..]
+            .windows(2)
+            .position(|p| !p[1].start.follows(p[0].start))
+        {
+            self.pages = self.pages[..from + n + 1].into();
+            self.stop_with("DOCX pagination made no progress");
+        } else if self.pages.len() >= PAGES {
+            self.pages = self.pages[..PAGES].into();
+            self.stop_with("Only the first 5000 pages are laid out");
+        }
+    }
+    pub(crate) fn restart(&self, keep_model: bool) -> Self {
+        let mut b = Self::waiting("");
+        b.script = self.script;
+        if keep_model && let Some(work) = &self.resume {
+            b.fallback = self.fallback;
+            b.resume = Some(Resume {
+                model: work.model.clone(),
+                cursor: Default::default(),
+                fuel: 48 << 20,
+                remaining: 96 << 20,
+            });
+        }
+        b
     }
     pub fn refresh_totals(&self) -> bool {
         self.totals && !self.pending
@@ -199,6 +247,7 @@ impl Book {
         limit: usize,
         mut publish: impl FnMut(Self) -> bool,
     ) -> Result<()> {
+        let fallback = std::cell::Cell::new(self.fallback);
         let mut work = if let Some(resume) = &self.resume {
             resume.clone()
         } else {
@@ -213,7 +262,10 @@ impl Book {
             // measuring against an empty face table gets Word's half-em
             // placeholder metrics instead of an arbitrary installed font.
             let fonts = |name: &str, b, i| {
-                resolve(name, b, i).or_else(|| Some(crate::vector::font::bundled(name)))
+                resolve(name, b, i).or_else(|| {
+                    fallback.set(true);
+                    Some(crate::vector::font::bundled(name))
+                })
             };
             let model = Arc::new(parse::document(&pkg, &fonts, stop)?);
             if model.blocks.is_empty() {
@@ -249,10 +301,12 @@ impl Book {
                 .checked_sub(page.cost())
                 .ok_or("DOCX display list limit")?;
             pages.push(Arc::new(page));
-            if pages.len() == 1 || done || pages.len().is_multiple_of(24) {
+            let capped = limit == PAGES && pages.len() >= PAGES;
+            if pages.len() == 1 || done || capped || pages.len().is_multiple_of(24) {
                 work.fuel = flow.fuel;
                 work.cursor = flow.cursor;
-                let snapshot = Self {
+                let mut snapshot = Self {
+                    fallback: fallback.get(),
                     pending: !done,
                     script: self.script,
                     totals: model.totals,
@@ -260,11 +314,14 @@ impl Book {
                     resume: (!done).then(|| work.clone()),
                     warnings: warnings.clone(),
                 };
+                if capped {
+                    snapshot.stop_with("Only the first 5000 pages are laid out");
+                }
                 if !publish(snapshot) {
                     return Err("Cancelled");
                 }
             }
-            if done {
+            if done || capped {
                 return Ok(());
             }
             if pages.len() >= limit {

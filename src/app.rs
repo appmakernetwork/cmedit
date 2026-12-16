@@ -342,7 +342,9 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
             }
             Effect::FileBatch(ops) => file_batch::start(e, jobs, ops),
             Effect::Open(path) => jobs.loader.open(e, path, Destination::File(0)),
-            Effect::Reload(path) if e.doc().image.is_some() && e.doc().stamp.is_some() => {
+            Effect::Reload(path)
+                if e.doc().is_word() || e.doc().image.is_some() && e.doc().stamp.is_some() =>
+            {
                 let id = e.doc().id;
                 jobs.loader.open(e, path, Destination::Revert(id));
             }

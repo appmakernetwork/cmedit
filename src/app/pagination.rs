@@ -85,6 +85,9 @@ impl Pagination {
         }
         match newest.unwrap_or(Err("Stopped DOCX worker")) {
             Ok(book) => {
+                if !book.pending() && e.status == "DOCX · laying out pages…" {
+                    e.status.clear();
+                }
                 if !book.pending() {
                     self.active = None;
                     self.task.cancel();
@@ -92,13 +95,17 @@ impl Pagination {
                         e.status = note.clone()
                     }
                 }
-                e.doc_mut().layout_update(book)
+                e.doc_mut().layout_update(book);
+                e.park_word_books();
             }
             Err(msg) => {
                 self.active = None;
                 self.task.cancel();
-                e.doc_mut().show_source();
-                e.status = format!("{msg} · Reading view");
+                e.status = if e.doc_mut().layout_failure(msg) {
+                    format!("{msg} · Reading view")
+                } else {
+                    msg.into()
+                };
                 e.ensure_visible()
             }
         }

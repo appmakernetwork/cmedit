@@ -45,22 +45,30 @@ impl Document {
         let Some(source) = r.pages.clone() else {
             return;
         };
+        let restore = self.restore_word.take();
         let mode = if source.name() == "PDF" {
             cfg.pdf_view
         } else {
-            cfg.docx_view
+            match restore {
+                Some(Goal::Page(_)) => PageMode::Page,
+                Some(Goal::Line(_)) => PageMode::Reflow,
+                None => cfg.docx_view,
+            }
         };
         let can_auto = mode == PageMode::Auto && source.automatic();
         let visible = mode == PageMode::Page || can_auto && graphics;
-        let pages = Pages::new(
+        let mut pages = Pages::new(
             source,
             r.current,
             can_auto && !graphics,
             cfg.page_width,
             cfg.page_select,
         );
+        pages.automatic = can_auto;
         self.vector = Some(View::page_view(pages, visible, self.revision));
-        if visible && self.top.line > 0 {
+        if let Some(goal @ Goal::Page(_)) = restore {
+            self.page_goal(goal);
+        } else if visible && self.top.line > 0 {
             self.page_goal(Goal::Line(self.reading_line()))
         }
     }
@@ -75,11 +83,60 @@ impl Document {
             Goal::Line(n) => (book.page_for(n), n >= book.line(p.last())),
         };
         p.goal = (wait && book.pending()).then_some(goal);
-        if !wait || !book.pending() {
+        if !wait || !book.pending() || matches!(goal, Goal::Page(_)) {
             v.switch_page(target, self.revision)
         }
     }
-    pub(crate) fn layout_update(&mut self, book: crate::formats::docx::Book) {
+    pub(crate) fn restart_pages(&mut self, retry: bool) {
+        let Some(v) = self.vector.as_mut() else {
+            return;
+        };
+        let Some(p) = v.pages.as_mut() else {
+            return;
+        };
+        let Some(book) = p.source.docx() else {
+            return;
+        };
+        p.retry_prefix = retry.then_some(p.source.count());
+        p.goal = Some(p.goal.unwrap_or(Goal::Page(p.index)));
+        p.source = std::sync::Arc::new(book.restart(retry));
+        if let Some(r) = self.reader.as_mut() {
+            r.pages = Some(p.source.clone());
+        }
+        p.index = 0;
+        p.clear();
+        p.current_bytes = 0;
+        p.sheet = None;
+        p.offset = Default::default();
+        p.cache.clear();
+        p.prefetched = None;
+        self.revision = self.revision.wrapping_add(1);
+        v.invalidate(self.revision);
+    }
+    pub(crate) fn layout_failure(&mut self, msg: &'static str) -> bool {
+        let Some(v) = self.vector.as_mut() else {
+            return false;
+        };
+        let Some(p) = v.pages.as_mut() else {
+            return false;
+        };
+        let Some(mut book) = p.source.docx().cloned() else {
+            return false;
+        };
+        v.error = Some(msg);
+        book.stop_with(msg);
+        p.source = std::sync::Arc::new(book);
+        if let Some(r) = self.reader.as_mut() {
+            r.pages = Some(p.source.clone());
+        }
+        if p.automatic {
+            p.auto = false;
+            p.automatic = false;
+            v.visible = false;
+        }
+        !v.visible
+    }
+    pub(crate) fn layout_update(&mut self, mut book: crate::formats::docx::Book) {
         let Some(v) = self.vector.as_mut() else {
             return;
         };
@@ -90,7 +147,19 @@ impl Document {
         {
             return;
         }
-        if book.refresh_totals() && old.ready() {
+        if p.retry_prefix.is_some_and(|n| {
+            !old.ready() && book.pending() && crate::vector::pages::Source::count(&book) < n
+        }) {
+            return;
+        }
+        if p.automatic && book.empty_model() && !self.buffer.is_empty() {
+            self.layout_failure("No visible DOCX paragraphs");
+            return;
+        }
+        book.validate(if old.ready() { p.source.count() } else { 0 });
+        if (book.refresh_totals() || book.new_fonts(old)) && old.ready() {
+            p.clear();
+            v.cells = None;
             p.sheet = None;
             p.cache.clear();
             p.prefetched = None;
@@ -106,11 +175,41 @@ impl Document {
             r.pages = Some(p.source.clone())
         }
         if let Some(goal) = p.goal {
-            self.page_goal(goal)
+            // Wait at the page the user reached until the requested page
+            // is available. Do not jump on every intermediate prefix.
+            if !matches!(goal,Goal::Page(n) if n>p.last() && p.source.docx().is_some_and(|b|b.pending()))
+            {
+                self.page_goal(goal)
+            }
         }
     }
 }
 impl Editor {
+    pub(crate) fn park_word_books(&mut self) {
+        let mut bytes = 256usize << 20;
+        let mut slots = 3;
+        for i in self.navigation.others(self.docs.len(), self.active) {
+            let d = &mut self.docs[i];
+            let Some(b) = d
+                .reader
+                .as_ref()
+                .and_then(|r| r.pages.as_ref())
+                .and_then(|p| p.docx())
+            else {
+                continue;
+            };
+            let size = b.retained();
+            if size == 0 && !b.ready() {
+                continue;
+            }
+            if slots > 0 && size <= bytes {
+                slots -= 1;
+                bytes -= size;
+            } else {
+                d.restart_pages(false);
+            }
+        }
+    }
     pub(super) fn auto_pages(&mut self) {
         if self.caps.pixels().is_none() {
             return;
@@ -229,6 +328,7 @@ impl Editor {
             let v = d.vector.as_mut().unwrap();
             let p = v.pages.as_mut().unwrap();
             p.auto = false;
+            p.automatic = false;
             p.clear();
             d.anchor = None;
             v.visible = !v.visible;

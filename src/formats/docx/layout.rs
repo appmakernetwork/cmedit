@@ -14,6 +14,7 @@ pub(super) const OBSTACLES: usize = 64;
 pub(super) const NEW_NOTES: usize = 64;
 
 pub struct Page {
+    pub(super) start: PageStart,
     pub paper: crate::vector::Pixel,
     pub warnings: Vec<&'static str>,
     pub width: f32,
@@ -44,13 +45,38 @@ pub struct Position {
     blank: bool,
     natural: bool,
 }
+// Physical indices belong to the stream, independent of the printed
+// section page number. Retain a compact progress key with each page.
+#[derive(Clone, Copy, Default)]
+pub(super) struct PageStart {
+    physical: usize,
+    key: (usize, usize, usize, usize, u32),
+    blank: bool,
+}
+impl PageStart {
+    pub(super) fn follows(self, prior: Self) -> bool {
+        prior.physical.checked_add(1) == Some(self.physical)
+            && (self.key > prior.key || prior.blank && !self.blank && self.key == prior.key)
+    }
+}
 impl Position {
+    pub(super) fn start(&self, physical: usize) -> PageStart {
+        PageStart {
+            physical,
+            key: (
+                self.section,
+                self.block,
+                self.row,
+                self.consumed,
+                self.cut.max(0.).to_bits(),
+            ),
+            blank: self.blank,
+        }
+    }
     // Guard applied when yielding a non-final page. The caller owns the
     // physical page index and page numbering can restart in any section.
     fn progressed_from(&self, earlier: &Self) -> bool {
-        (self.section, self.block, self.row) != (earlier.section, earlier.block, earlier.row)
-            || self.consumed > earlier.consumed
-            || self.cut > earlier.cut
+        self.start(1).follows(earlier.start(0))
     }
 }
 fn header_kind(doc: &Model, section: &Section, pos: &Position, index: usize) -> usize {
@@ -255,7 +281,23 @@ impl<'a> Flow<'a> {
         let mut pos = self.cursor;
         let doc = self.doc;
         if doc.sections.is_empty() {
-            return Err("DOCX has no sections");
+            // An absent body has one empty default sheet for measurement.
+            let section = Section::default();
+            self.cursor.number = self.cursor.number.saturating_add(1);
+            return Ok((
+                Page {
+                    start: pos.start(index),
+                    paper: doc.paper.unwrap_or(WHITE),
+                    warnings: vec![],
+                    width: section.w,
+                    height: section.h,
+                    section: 0,
+                    line: 0,
+                    items: vec![],
+                    retained: 0,
+                },
+                true,
+            ));
         }
         pos.section = pos.section.min(doc.sections.len() - 1);
         let section = &doc.sections[pos.section];
@@ -277,6 +319,7 @@ impl<'a> Flow<'a> {
         let [mt, mr, mb, ml] = section.margins;
         let width = (section.w - ml - mr).max(1.);
         let mut page = Page {
+            start: pos.start(index),
             paper: doc.paper.unwrap_or(WHITE),
             warnings: vec![],
             width: section.w,

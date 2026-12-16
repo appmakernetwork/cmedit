@@ -91,6 +91,9 @@ fn request(e: &Editor) -> Option<Request> {
     if d.revision != v.revision {
         return Some(req);
     }
+    if v.error.is_some() && d.pages().is_some() {
+        return None;
+    }
     if let Some(p) = d.pages().filter(|p| p.width) {
         let plan = p.plan(e.vector_grid(), e.image_protocol().map(|(kind, _, _)| kind));
         req.strip = Some(plan);
@@ -380,6 +383,13 @@ impl Driver {
             Err(error) => {
                 if let Some(target) = req.raster {
                     v.refused = Some(target)
+                } else if let Some(p) = v.pages.as_ref().filter(|p| p.source.docx().is_some()) {
+                    if p.retry_prefix.is_none() {
+                        e.doc_mut().restart_pages(true);
+                        e.status = "DOCX · laying out pages…".into();
+                        return;
+                    }
+                    e.doc_mut().layout_failure(error);
                 } else {
                     v.visible = false;
                     v.error = Some(error);
