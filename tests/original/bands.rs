@@ -168,38 +168,42 @@ fn ordered(t: &mut Checks) {
 
     // Haskell leases slot i mod 4 until the consumer returns. Keep the
     // first consumer busy while its three peers progress into the next
-    // group. The Rust worker pool normally avoids sharing slots altogether.
+    // group. Use the same leased scratch path as JPEG colour conversion.
     let slots: [AtomicUsize; 4] = std::array::from_fn(|_| AtomicUsize::new(usize::MAX));
     let first = Gate::default();
     let reused = Gate::default();
     let intact = std::sync::atomic::AtomicBool::new(true);
     with_cores(4, || {
-        parallel::run(0..40usize, true, |i| {
-            if i > 0 {
-                first.wait();
-            }
-            let slot = &slots[i % 4];
-            slot.store(i, SeqCst);
-            if i == 0 {
-                first.release();
-                // A worker with bounded lookahead would not admit #4 here.
-                // Let the consumer return normally after a short overlap.
-                let guard = reused.0.lock().unwrap();
-                drop(
-                    reused
-                        .1
-                        .wait_timeout_while(guard, WAIT, |ready| !*ready)
-                        .unwrap(),
-                );
-            }
-            if i == 4 {
-                reused.release();
-            }
-            if slot.load(SeqCst) != i {
-                intact.store(false, SeqCst);
-            }
-            Ok(())
-        })
+        parallel::leased(
+            0..40usize,
+            || (),
+            |i, _| {
+                if i > 0 {
+                    first.wait();
+                }
+                let slot = &slots[i % 4];
+                slot.store(i, SeqCst);
+                if i == 0 {
+                    first.release();
+                    // A worker with bounded lookahead would not admit #4 here.
+                    // Let the consumer return normally after a short overlap.
+                    let guard = reused.0.lock().unwrap();
+                    drop(
+                        reused
+                            .1
+                            .wait_timeout_while(guard, WAIT, |ready| !*ready)
+                            .unwrap(),
+                    );
+                }
+                if i == 4 {
+                    reused.release();
+                }
+                if slot.load(SeqCst) != i {
+                    intact.store(false, SeqCst);
+                }
+                Ok(())
+            },
+        )
     })
     .unwrap();
     t.ok(368, intact.load(SeqCst));

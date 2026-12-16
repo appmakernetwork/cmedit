@@ -97,6 +97,9 @@ pub(super) fn run(t: &mut Checks) {
 fn refresh(cache: &mut Highlight, lang: Lang, b: &Buffer, target: usize) -> (usize, State, bool) {
     let end = (target + 1).min(b.lines());
     cache.begin(lang, b, 0, end);
+    validate(cache, lang, b, end)
+}
+fn validate(cache: &mut Highlight, lang: Lang, b: &Buffer, end: usize) -> (usize, State, bool) {
     let mut state = State::Normal;
     let mut runs = Vec::new();
     let mut ok = true;
@@ -130,13 +133,12 @@ fn cache(t: &mut Checks) {
         2641,
         cell.ch == 'l' && matches!(cell.style,Style::Terminal(p) if p.fg==9),
     );
-    // Rust has only the viewport-limited, versioned cache path.
+    // Warm the complete snapshot before testing both refresh contracts.
     refresh(&mut c, Lang::Sql, &b, 2499);
     lines[5] = "edited!".into();
     let updated = Buffer::new(&lines.join("\n"));
-    // Fresh interactive and versioned runs start with the same full scan.
-    // Rust offers only its bounded, versioned cache, so check both contracts.
-    let (adopted, _, valid) = refresh(&mut c, Lang::Sql, &updated, 10);
+    c.begin_snapshot(Lang::Sql, &updated, 11);
+    let (adopted, _, valid) = validate(&mut c, Lang::Sql, &updated, 11);
     t.eq(2633, adopted, 2500);
     t.ok(2634, valid);
     refresh(&mut c, Lang::Sql, &b, 2499);

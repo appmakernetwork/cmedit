@@ -44,7 +44,7 @@ struct Line {
 }
 
 #[derive(Default)]
-pub(crate) struct Highlight {
+pub struct Highlight {
     pub(super) picture: Option<super::image::Cached>,
     lang: Lang,
     buffer: Option<Buffer>,
@@ -185,6 +185,45 @@ impl Highlight {
         self.anchor = None;
         self.pending = None;
         true
+    }
+
+    /// Refresh a prefix of an unversioned snapshot. Reuse only the
+    /// consecutive transitions proved identical in source and lexer state.
+    /// A snapshot consumer can afford a bounded suffix comparison. Live
+    /// editor frames always use `begin` and discard off-screen entries.
+    pub fn begin_snapshot(&mut self, lang: Lang, b: &Buffer, end: usize) {
+        let end = end.min(b.lines());
+        let tail = if b.bytes() <= CHARACTER_BUDGET && b.lines() <= CHECKPOINTS && lang == self.lang
+        {
+            self.visible
+                .last_key_value()
+                .map_or(0, |(&i, _)| (i + 1).min(b.lines()))
+        } else {
+            0
+        };
+        self.begin(lang, b, 0, end.max(tail));
+        if tail <= end || lang == Lang::Plain {
+            return;
+        }
+        for i in 0..end {
+            self.line(b, i);
+        }
+        let mut state = self.state;
+        let mut verified = end;
+        for i in end..tail {
+            let Some(line) = self.visible.get_mut(&i) else {
+                break;
+            };
+            if line.start != state || b.len(i) > LINE_LIMIT || b.line(i) != line.source {
+                break;
+            }
+            state = line.end;
+            line.verified = true;
+            verified = i + 1;
+        }
+        self.visible.split_off(&verified);
+        self.state = State::Normal;
+        self.previous = None;
     }
 
     pub fn begin(&mut self, lang: Lang, b: &Buffer, top: usize, height: usize) {

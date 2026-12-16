@@ -4,7 +4,6 @@ id	reason	observed
 331	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok([0, 255, 0, 255]), saw Err("Bad PNG checksum")
 332	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok([0, 0, 255, 255]), saw Err("Bad PNG checksum")
 333	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok([255, 255, 0, 255]), saw Err("Bad PNG checksum")
-368	The pool uses disjoint output slices with no rotating slot leases. A later job can reuse slot 0 before the first consumer returns.	expected true, saw false
 488	Rust commits to the streaming reader and rejects a missing palette. The original unchecked PNG also has an invalid CRC.	expected [None, None], saw [Some(Err("Bad PNG checksum")), Some(Err("PNG palette image without PLTE"))]
 489	Whole-file PNG validation requires valid checksums and PLTE before image data.	expected true, saw false
 490	The PNG reader reports a missing first header directly. It does not retry with the whole file.	expected [None, None], saw [Some(Err("Missing PNG header")), Some(Err("Missing PNG header"))]
@@ -16,7 +15,6 @@ id	reason	observed
 703	The synthetic scan has no entropy data. Rust rejects it before the scan count or work limit is reached.	expected Some("scans"), saw Some("Invalid JPEG Huffman code")
 704	The synthetic scan has no entropy data. Rust rejects it before the scan count or work limit is reached.	expected Ok(()), saw Err("Invalid JPEG Huffman code")
 705	The synthetic scan has no entropy data. Rust rejects it before the scan count or work limit is reached.	expected Some("work limit"), saw Some("Invalid JPEG Huffman code")
-709	The Rust loader runs every recognized JPEG on a worker, even below 64 KiB.	expected true, saw false
 856	The reference Flate stream ends with a dummy Adler checksum. The corrected copy decodes.	expected ["Compressed", "Compressed"], saw ["[No extractable text on this page]", "Compressed"]
 887	Rust requires a correct Adler checksum inside ASCII85. The corrected copy decodes.	expected ["Filtered text, and par(en)s AB\\ <ok>", "Filtered text, and par(en)s AB\\ <ok>"], saw ["[No extractable text on this page]", "Filtered text, and par(en)s AB\\ <ok>"]
 889	The checksum-corrected PNG predictor fixture still ends in a short row that Rust rejects.	expected ["Filtered text, and par(en)s AB\\ <ok>", "Filtered text, and par(en)s AB\\ <ok>"], saw ["[No extractable text on this page]", "[No extractable text on this page]"]
@@ -25,19 +23,15 @@ id	reason	observed
 1032	Rust rejects the reference's zero ZIP checksum for stored content.	expected Ok([102, 105, 114, 115, 116, 32, 109, 101, 109, 98, 101, 114]), saw Err("ZIP member checksum mismatch")
 1033	Rust rejects the reference's zero ZIP checksum after DEFLATE.	expected Ok([104, 101, 108, 108, 111, 32, 100, 101, 102, 108, 97, 116, 101, 32, 119, 111, 114, 108, 100, 44, 32, 104, 101, 108, 108, 111, 32, 100, 101, 102, 108, 97, 116, 101, 32, 119, 111, 114, 108, 100, 44, …, saw Err("ZIP member checksum mismatch")
 1038	After stub adjustment Rust still rejects the zero checksum.	expected Ok([102, 105, 114, 115, 116, 32, 109, 101, 109, 98, 101, 114]), saw Err("ZIP member checksum mismatch")
-1129	The Rust reader stores a read-only projection in the editor buffer. The separate Haskell buffer remains empty.	expected true, saw false
-1145	Synchronization leaves the workbook alone, but Rust stores a nonempty read-only sheet projection in the text buffer.	expected (true, true), saw (true, false)
 1447	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [true, true], saw [false, true]
 1448	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [true, true], saw [false, true]
 1449	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [true, true], saw [false, true]
 1450	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [true, true], saw [false, true]
 1451	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [true, true], saw [false, true]
 1453	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [12, 12], saw [0, 12]
-2633	The versioned highlighter validates just the requested 11 visible lines and drops the old tail.	expected 2500, saw 11
 3160	Replace refuses requests above 50 files before opening confirmation. Enter then leaves the panel instead of requesting a disk replacement.	expected (60, true, false), saw (0, false, false)
 3168	Rust puts the staged replacement on the undo stack. Undo reverts the replacement and returns the file to clean.	expected true, saw false
 3169	The staged edit can be undone in Rust, so its journal ceases to be live when undo restores the disk bytes.	expected true, saw false
-3316	Rust ignores the second unsolicited refinement while 1/2 already covers this view.	expected 2, saw 1
 4165	With adjustment on the width is correct. With it off a 0.1 px line centred at y=10.5 misses all eight subpixel rows.	expected [true, true], saw [true, false]
 4192	The tile stores only the step width. Ink beyond the five-unit step is clipped instead of overlapping the next tile.	expected true, saw false
 4208	A separate 8-bit layer rounds antialiased edges before applying opacity. Folding the opacity directly into the leaf yields different bytes.	expected true, saw false

@@ -288,12 +288,16 @@ impl Document {
     pub(crate) fn journalable(&self) -> bool {
         self.can_journal_text() && self.modified()
     }
+    /// Return only the text that could be written back to a file.
+    /// A read-only reader keeps its laid-out projection in `buffer` for
+    /// navigation. Binary containers have no underlying text buffer.
+    pub fn source_buffer(&self) -> Option<&Buffer> {
+        let d = self.source_document();
+        (d.image.is_none() && d.pager.is_none() && d.folder.is_none() && d.reader.is_none())
+            .then_some(&d.buffer)
+    }
     pub(crate) fn can_journal_text(&self) -> bool {
-        self.image.is_none()
-            && self.pager.is_none()
-            && self.folder.is_none()
-            && self.source_document().reader.is_none()
-            && matches!(self.generated, Generated::None)
+        self.source_buffer().is_some() && matches!(self.generated, Generated::None)
     }
     pub fn name(&self) -> String {
         if let Some(folder) = &self.folder {
@@ -332,7 +336,7 @@ impl Document {
     }
     pub(crate) fn batch_dirty(&self) -> bool {
         !self.source_document().readonly
-            && self.image.is_none()
+            && self.source_buffer().is_some()
             && self.path.is_some()
             && self.modified()
     }

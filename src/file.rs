@@ -146,11 +146,14 @@ fn open_text(
 
 pub fn encode(d: &Document, mut w: impl Write) -> io::Result<()> {
     let d = d.source_document();
+    let buffer = d
+        .source_buffer()
+        .ok_or_else(|| io::Error::other("This view has no text source"))?;
     if d.format.bom {
         w.write_all(BOM)?
     }
     let sep = d.format.eol.as_str().as_bytes();
-    for chunk in d.buffer.chunks() {
+    for chunk in buffer.chunks() {
         if d.format.eol == Eol::Lf {
             w.write_all(chunk.as_bytes())?;
             continue;

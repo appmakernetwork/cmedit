@@ -81,7 +81,7 @@ fn containers(t: &mut Checks) {
     let mut wb = workbook();
     let mut doc = docx();
     t.ok(1128, book.doc().readonly);
-    t.ok(1129, book.doc().buffer.is_empty());
+    t.ok(1129, book.doc().source_buffer().is_none());
     t.ok(1130, book.doc().reader.is_some());
     t.ok(1131, wb.doc().reader.is_some());
     // The RTF preview has an editable source. A binary container keeps
@@ -126,7 +126,10 @@ fn containers(t: &mut Checks) {
     wb.doc_mut().commit_table_edit();
     t.eq(
         1145,
-        (wb.doc().buffer == before, wb.doc().buffer.is_empty()),
+        (
+            wb.doc().buffer == before,
+            wb.doc().source_buffer().is_none(),
+        ),
         (true, true),
     );
     for (id, e, title) in [(1146, &mut book, "Chapter"), (1147, &mut wb, "Sheet")] {

@@ -23,6 +23,23 @@ pub(super) fn cores() -> usize {
     *CORES
 }
 
+/// Bind task i to scratch slot i % n through the entire callback,
+/// including the consumer. Disjoint slices need no such restriction.
+/// Never hold the shared queue lock while waiting for a previous band.
+pub(super) fn leased<T: Send, S: Send>(
+    tasks: impl ExactSizeIterator<Item = T> + Send,
+    init: impl Fn() -> S,
+    process: impl Fn(T, &mut S) -> Result<()> + Sync,
+) -> Result<()> {
+    let slots: Vec<_> = (0..cores().min(tasks.len()))
+        .map(|_| Mutex::new(init()))
+        .collect();
+    run(tasks.enumerate(), true, |(i, task)| {
+        let mut slot = slots[i % slots.len()].lock().unwrap();
+        process(task, &mut slot)
+    })
+}
+
 pub(super) fn run<T: Send>(
     mut tasks: impl ExactSizeIterator<Item = T> + Send,
     large: bool,

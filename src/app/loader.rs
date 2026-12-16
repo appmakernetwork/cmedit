@@ -46,6 +46,22 @@ pub(crate) fn asynchronous(path: &Path) -> bool {
         return false;
     };
     let head = &buf[..n];
+    if head.starts_with(&[255, 216, 255]) && m.len() <= 65536 {
+        // Inspect all scan markers before admitting a small single-scan
+        // baseline to the input loop. A tiny progressive file can still
+        // require repeated full-image passes.
+        let mut bytes = Vec::with_capacity(m.len() as usize);
+        if fs::File::open(path)
+            .and_then(|f| f.take(65537).read_to_end(&mut bytes))
+            .is_err()
+            || bytes.len() != m.len() as usize
+        {
+            return true;
+        }
+        return !crate::formats::image::jpeg_cost_hint(&bytes).is_some_and(|(pixels, scans)| {
+            pixels <= 256 * 1024 && scans == 1 && !bytes.windows(2).any(|m| m == [255, 194])
+        });
+    }
     // Even a tiny ZIP may contain an expensive workbook.
     if crate::formats::zip::magic(head) || crate::formats::image::expensive(head) {
         return true;

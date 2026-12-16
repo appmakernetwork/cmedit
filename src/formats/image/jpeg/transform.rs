@@ -354,16 +354,19 @@ pub(super) fn display(
     let rgb = output.rgb();
     let rows = height.div_ceil(4);
     let groups = output.image.pixels.chunks_mut(width * rows).enumerate();
-    parallel::run(groups, true, |(n, band)| {
-        let mut writer = Colour::new(width, rgb);
-        for (i, line) in band.chunks_exact_mut(width).enumerate() {
-            if stop() {
-                return Err("Image decoding cancelled");
+    parallel::leased(
+        groups,
+        || Colour::new(width, rgb),
+        |(n, band), writer| {
+            for (i, line) in band.chunks_exact_mut(width).enumerate() {
+                if stop() {
+                    return Err("Image decoding cancelled");
+                }
+                writer.draw(&frame, n * rows + i, line);
             }
-            writer.draw(&frame, n * rows + i, line);
-        }
-        Ok(())
-    })?;
+            Ok(())
+        },
+    )?;
     Ok(output.image)
 }
 

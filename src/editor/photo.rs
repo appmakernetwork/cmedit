@@ -38,6 +38,11 @@ impl Editor {
     }
     pub(crate) fn photo_want(&self) -> Option<usize> {
         let p = self.doc().photo.as_ref()?;
+        let need = self.photo_need()?;
+        (need < p.den).then_some(need)
+    }
+    fn photo_need(&self) -> Option<usize> {
+        let p = self.doc().photo.as_ref()?;
         if self.loading.is_some()
             || self.picture_busy
             || self.doc().picture.as_ref().is_some_and(|edit| {
@@ -50,8 +55,7 @@ impl Editor {
             return None;
         }
         let (v, c) = self.photo_view();
-        let need = p.need(v, c);
-        (need < p.den).then_some(need)
+        Some(p.need(v, c))
     }
     /// Editing or exporting a normal JPEG must never use a thumbnail.
     pub(super) fn defer_picture(&mut self, action: Action) -> bool {
@@ -88,7 +92,7 @@ impl Editor {
         true
     }
     pub(crate) fn refined(&mut self, den: usize, result: Result<Image, String>) -> Vec<Effect> {
-        let Some(wanted) = self.photo_want() else {
+        let Some(wanted) = self.photo_need() else {
             return vec![];
         };
         let p = self.doc().photo.as_ref().unwrap();
@@ -96,6 +100,7 @@ impl Editor {
         // Never install a downgrade, a cancelled result, or a failed
         // unsolicited decode. The driver also checks the document stamp.
         if den > wanted
+            || den >= p.den
             || !den.is_power_of_two()
             || den < p.finest()
             || (den != wanted && result.is_err())

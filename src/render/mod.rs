@@ -39,7 +39,7 @@ use crate::{
     editor::{Editor, Layout, hint_positions},
     width,
 };
-use highlight::Highlight;
+pub use highlight::Highlight;
 pub use screen::{Cell, Screen, Style};
 
 pub(crate) fn terminal_colors(e: &Editor) -> (u32, u32) {
