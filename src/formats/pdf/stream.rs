@@ -80,7 +80,22 @@ fn decode_stream<'a>(
         let limit = (*budget).min(MAX_STREAM);
         let stage = match key {
             "FlateDecode" | "Fl" => {
-                crate::formats::inflate::zlib_checked(&data, limit, stop, content.as_deref_mut())
+                let zlib = |d: &[u8], c: Option<&mut bool>| {
+                    crate::formats::inflate::zlib_checked(d, limit, stop, c)
+                };
+                let first = zlib(&data, content.as_deref_mut());
+                // A stale /Length leaves the EOL before `endstream` after
+                // the Adler-32 trailer. Retry the raw range without it.
+                let eol = data.strip_suffix(b"\r\n").or_else(|| {
+                    data.strip_suffix(b"\n")
+                        .or_else(|| data.strip_suffix(b"\r"))
+                });
+                match (first, eol) {
+                    (Err(e), Some(trimmed)) if matches!(data, Cow::Borrowed(_)) => {
+                        zlib(trimmed, content.as_deref_mut()).map_err(|_| e)
+                    }
+                    (first, _) => first,
+                }
             }
             "LZWDecode" | "LZW" => lzw(
                 &data,

@@ -476,10 +476,6 @@ fn update_with_menu_stat(
     effects
 }
 
-pub fn run(config: Config, paths: &[(PathBuf, usize)], stats: bool) -> io::Result<()> {
-    run_display(config, paths, stats, false)
-}
-
 pub fn run_display(
     mut config: Config,
     paths: &[(PathBuf, usize)],

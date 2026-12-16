@@ -53,7 +53,6 @@ mod transfer;
 mod tree;
 pub(crate) mod vector;
 mod workspace;
-pub use crate::browser::FileAction;
 pub use find::Search;
 use lifecycle::After;
 pub use tree::Explorer;
@@ -956,7 +955,6 @@ pub(crate) fn view_thumb(
     (pos, len)
 }
 
-pub use crate::menu::positions as menu_positions;
 impl Editor {
     /// A command can temporarily displace an integrity warning. Restore
     /// it on the next idle status bar, including queued opens and tab

@@ -175,6 +175,34 @@ fn recursive_forms_and_hostile_repetition_are_bounded() {
     assert!(read(b"%PDF-1\ntrailer << /Encrypt 55 0 R >>").is_err());
 }
 #[test]
+fn flate_content_survives_a_stale_stream_length() {
+    // Found by examples/format_fuzz.rs: with a wrong /Length the data runs
+    // to `endstream`, so the EOL before it followed the Adler-32 trailer.
+    let mut z = cmedit_rs::formats::deflate::Zlib::default();
+    let mut packed = z.feed(b"BT /F1 12 Tf 10 50 Td (Stale length) Tj ET");
+    packed.extend(z.finish());
+    let n = packed.len();
+    for (length, stale, eol) in [
+        ("6 0 R", n - 1, "\n"),
+        ("6 0 R", n + 40, "\r\n"),
+        ("6 0 R", n - 2, "\r"),
+        (&*format!("{}", n - 3), 0, "\n"),
+    ] {
+        let mut out = b"%PDF-1.5\n1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj\n2 0 obj <</Type/Pages/MediaBox [0 0 200 100]/Kids[3 0 R]>> endobj\n3 0 obj <</Type/Page/Parent 2 0 R/Contents 4 0 R/Resources <</Font<</F1 5 0 R>>>>>> endobj\n".to_vec();
+        out.extend(
+            format!("4 0 obj\n<< /Length {length} /Filter /FlateDecode >>\nstream\n").as_bytes(),
+        );
+        out.extend(&packed);
+        out.extend(format!("{eol}endstream\nendobj\n").as_bytes());
+        out.extend(b"5 0 obj <</Type/Font/Subtype/Type1/BaseFont/Helvetica>> endobj\n");
+        out.extend(format!("6 0 obj {stale} endobj\n").as_bytes());
+        assert!(
+            text(&out).contains("Stale length"),
+            "{length} {stale} {eol:?}"
+        );
+    }
+}
+#[test]
 fn cancellation_and_truncation() {
     let data = document("1 g 0 0 3 3 re f", "", "", &[]);
     let file = Pdf::open(data.clone()).unwrap();

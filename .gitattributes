@@ -17,3 +17,4 @@ src/help.txt text eol=lf
 
 # These files are embedded verbatim and sourced by POSIX shells.
 src/shell/** text eol=lf
+tests/fixtures/fuzz/* binary

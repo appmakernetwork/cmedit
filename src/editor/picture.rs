@@ -1248,14 +1248,16 @@ impl Editor {
         }
         vec![]
     }
-    pub(crate) fn raster_plan(&mut self, work: Work) -> Option<Plan> {
+    /// The driver runs the plan off the input thread and hands the result
+    /// to `raster_done`, or calls `cancel_raster` when there is no plan.
+    pub fn raster_plan(&mut self, work: Work) -> Option<Plan> {
         let d = self.doc_mut();
         Some(d.picture.as_mut()?.plan(d.id, d.image.clone()?, work))
     }
-    pub(crate) fn raster_active(&self) -> bool {
+    pub fn raster_active(&self) -> bool {
         self.raster.is_some()
     }
-    pub(crate) fn cancel_raster(&mut self) {
+    pub fn cancel_raster(&mut self) {
         self.picture_busy = false;
         self.after_raster = None;
         if let Some(work) = self.raster.take()
@@ -1274,7 +1276,7 @@ impl Editor {
             }
         }
     }
-    pub(crate) fn raster_done(&mut self, result: Result<Product, &'static str>) -> Vec<Effect> {
+    pub fn raster_done(&mut self, result: Result<Product, &'static str>) -> Vec<Effect> {
         self.picture_busy = false;
         let product = match result {
             Err(err) => {

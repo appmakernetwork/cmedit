@@ -212,6 +212,45 @@ image-fuzz: jxl-parity
 	CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true $(CARGO) build --release --example image_fuzz --target-dir target/image-checked
 	target/image-checked/release/examples/image_fuzz 150 target/jxl/samples/*.jxl tests/fixtures/images/*.webp tests/fixtures/images/*.jpg tests/fixtures/images/*.png
 
+# Mutation fuzzing for the document, font, archive, terminal and RTF
+# parsers with overflow checks and debug assertions. FUZZ_START moves to
+# fresh seeds; FUZZ_ONLY=SEED replays one case. Reproducers go to FUZZ_DIR.
+# PDF cases also mutate decompressed content, font and object streams.
+.PHONY: format-fuzz editor-fuzz text-fuzz fuzz
+FUZZ_COUNT ?= 600
+FUZZ_DIR ?= target/fuzz
+format-fuzz:
+	CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true \
+		$(CARGO) build --release --example format_fuzz --target-dir target/fuzz-checked
+	rm -rf "$(FUZZ_DIR)/seeds" && mkdir -p "$(FUZZ_DIR)/seeds"
+	python3 -B -I -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); \
+		[open(sys.argv[2] + "/" + n + ".docx", "wb").write(z.read(n)) for n in z.namelist() if z.read(n)[:2] == b"PK"]' \
+		tests/data/docx/packages.zip "$(FUZZ_DIR)/seeds"
+	ulimit -v 6000000; FUZZ_OUT="$(FUZZ_DIR)" target/fuzz-checked/release/examples/format_fuzz $(FUZZ_COUNT) \
+		"$(FUZZ_DIR)"/seeds/*.docx tests/fixtures/quick_look/two.pdf tests/fixtures/fuzz/* \
+		tests/data/pdf_render/*.pdf tests/data/svg/*.svg assets/icons/*.svg tests/data/font/* \
+		assets/*.ttf tests/data/docx/omml.xml tests/fixtures/vt/*.bin tests/fixtures/images/*.deflate \
+		tests/fixtures/images/*.gif tests/fixtures/images/*.bmp tests/fixtures/images/*.ppm
+
+# Seeded terminal sessions through the input decoder, editor and renderer.
+# Every frame is replayed on the integrated VT and compared with a redraw.
+EDITOR_FUZZ_COUNT ?= 400
+EDITOR_FUZZ_STEPS ?= 500
+editor-fuzz:
+	CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true \
+		$(CARGO) build --release --example editor_fuzz --target-dir target/fuzz-checked
+	ulimit -v 6000000; target/fuzz-checked/release/examples/editor_fuzz $(EDITOR_FUZZ_COUNT) $(EDITOR_FUZZ_STEPS)
+
+# Grammar-driven regex, syntax, CSV, link, width, config, session, journal,
+# formula and terminal-sequence cases. FUZZ_TARGET=NAME runs one target.
+TEXT_FUZZ_COUNT ?= 4000
+text-fuzz:
+	CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true \
+		$(CARGO) build --release --example text_fuzz --target-dir target/fuzz-checked
+	ulimit -v 6000000; target/fuzz-checked/release/examples/text_fuzz $(TEXT_FUZZ_COUNT)
+
+fuzz: format-fuzz editor-fuzz text-fuzz
+
 .PHONY: soak soak-long
 soak:
 	$(CARGO) run --release --example soak -- 60000

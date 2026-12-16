@@ -508,6 +508,10 @@ listed with their version unchecked.
 
 ### Terminal display
 
+A zero-width joiner or variation selector keeps a cell of its own, as in
+the reference. A terminal that draws it with the previous glyph can shift
+the rest of that row by one column until the row is repainted.
+
 Terminal cells are the default. On Kitty-compatible terminals, **View →
 Full Graphics Mode** switches to cached graphical text rows, menus and
 dialogs. It also draws file icons in the explorer and file pickers, plus
@@ -594,7 +598,9 @@ fallback colours. The four named themes keep their own RGB palettes.
   `~/.cache/cmedit-rs`. They may contain plaintext. Recovery is best effort.
   The first checkpoint waits about two seconds. A sudden crash can lose
   edits made since the last checkpoint. Saving a recovered draft asks
-  before overwriting a file that changed on disk.
+  before overwriting a file that changed on disk. As in the reference, a
+  draft containing a NUL character is not recovered. One can arrive by
+  paste or in a file whose first NUL comes after 8 KiB.
 - During a clean session restore, **As You Left Them** opens snapshots
   as unsaved edits. Ctrl+S writes over the disk version you reviewed.
   Another change on disk triggers a fresh confirmation.
@@ -615,6 +621,15 @@ fallback colours. The four named themes keep their own RGB palettes.
 `make test`, `make test-full`, `make lint`, `make pty`, `make soak` and
 `make soak-long` run local checks. PTY tests require Python 3 on POSIX.
 `make formats` and `make images` also use Pillow for disposable fixtures.
+`make fuzz` runs three fuzzers built with overflow checks and debug
+assertions. `make format-fuzz` mutates document, font, archive, image, RTF
+and terminal files, including decompressed PDF streams. It reports each
+panic location and keeps reproducers in `target/fuzz`. `make editor-fuzz`
+feeds seeded key, mouse, paste and resize sessions through the editor,
+including picture editing. It replays every frame on the integrated VT and
+compares it with a full redraw. `make text-fuzz` generates regex, syntax,
+CSV, formula, config, session, journal and terminal-sequence inputs. Set
+`FUZZ_COUNT`, `EDITOR_FUZZ_COUNT` or `TEXT_FUZZ_COUNT` for longer runs.
 `make windows-check` checks the preinstalled `x86_64-pc-windows-gnu` Rust
 target. The release executable also linked with MinGW-w64 on Linux.
 Native Windows execution remains unverified.

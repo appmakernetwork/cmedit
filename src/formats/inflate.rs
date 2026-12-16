@@ -548,6 +548,8 @@ pub fn raw(bytes: &[u8], max: usize) -> Result<Vec<u8>> {
 /// `limit` bytes, stopping even inside a match or stored block. If the
 /// stream is damaged after a usable prefix, return what was recovered.
 /// Never use this as evidence that a complete file is valid.
+/// Only the ported reference assertions use the recovery interfaces.
+#[cfg(test)]
 pub fn raw_prefix(bytes: &[u8], limit: usize) -> Result<Vec<u8>> {
     recover(bytes, limit, false)
 }
@@ -555,10 +557,12 @@ pub fn raw_prefix(bytes: &[u8], limit: usize) -> Result<Vec<u8>> {
 /// Known-size raw DEFLATE, equivalent to inflate. Zero-fill missing
 /// bytes at the end of a short stream but still reject malformed codes.
 /// As with an image buffer, the caller must first validate `size`.
+#[cfg(test)]
 pub fn raw_fixed(bytes: &[u8], size: usize) -> Result<Vec<u8>> {
     recover(bytes, size, true)
 }
 
+#[cfg(test)]
 fn recover(bytes: &[u8], limit: usize, pad: bool) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity(limit.min(65536));
     let window = Window {
