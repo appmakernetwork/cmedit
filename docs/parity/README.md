@@ -10,8 +10,8 @@ only when deliberately updating the baseline.
 ## Original test results
 
 The [module report](results.md) covers all 10,412 checks executed in a
-Linux reference run with the Word corpus. Rust passes 9,209 and records
-1,203 differences. [assertions.tsv](assertions.tsv) preserves the original
+Linux reference run with the Word corpus. Rust passes 9,652 and records
+760 differences. [assertions.tsv](assertions.tsv) preserves the original
 order, including repeated labels and generated cases.
 Use these IDs when comparing tests. The older static index is useful for
 looking up source lines but misses generated cases.
@@ -36,35 +36,45 @@ Select a module or search for an assertion number or source location.
 The unnumbered conditional font and shared-memory checks are described
 in the [test notes](../../tests/original/README.md#conditional-cases-outside-the-recorded-ids).
 
-### First issues to investigate
+### Recent changes and remaining differences
 
-- **Image editing.** ImageEditSpec has 203 differences. IDs 5807 and 5959
-  illustrate two crop issues. Fitting loses fractional precision and an
-  untouched frame can mark a picture modified. Check both geometry and
-  history before changing the crop tool.
+Against Rust revision `c3941ce`, 443 more checks pass and the previous
+9,209 still pass. The ID order and original labels are unchanged. Of these
+fixes, 148 are in `ImageEditSpec`. The picture tests cover fractional
+crop geometry, untouched crop frames, resize limits, palette gestures,
+brush motion and interrupted drags. IDs 5807 and 5959 now pass.
+
+The same run covers restart-aligned JPEG thumbnails, RGB output for
+opaque PNGs, bounded DEFLATE prefixes, Word units and paragraph ordinals,
+recent cursor positions, workspace replacements and folder navigation.
+Different screen coordinates and parser internals can require a different
+test entry point. See the [adapter notes](../../tests/original/README.md#adaptations-and-limits).
+
+- **Image editing.** 55 differences remain in `ImageEditSpec`. IDs
+  5766–5770 cover edits while a higher-resolution JPEG is loading.
+  Rust waits for the requested pixels. IDs 6178–6182 cover marker,
+  label and brush sizing at different preview scales.
 - **Word documents.** IDs 10151–10157 exercise SmartArt, text boxes and
-  VML. IDs 10405–10412 include model structure, text ordinals, hostile files
-  and mutations. Use `CMEDIT_ORIGINAL_VERBOSE=1 make test-original` to list
-  individual Word corpus differences. A refusal to parse malformed input
-  can fail an assertion that expects a usable partial model.
-- **File handling.** IDs 266 and 8970 cover updates to inactive documents
-  and directory listings. IDs 3929–3932 and 3978–4004 include recovery after
-  a file changes on disk. Rust protects the newer file by recovering the
-  edits into an untitled buffer, but the warning and the CSV table state
-  need work.
-- **Folder selection.** IDs 9075–9088, 9110–9114 and 9124–9125 include
-  shrinking a marked range, dropping a lone mark, and opening several files
-  when the parent tile still has focus. IDs 9091–9095 verify that a delete
-  confirmation keeps its original targets. Rust deliberately refuses to
-  remove a non-empty directory recursively (9133).
+  VML. The clean corpus now passes its model and reflow checks. Six
+  hostile files, 94 whole-file mutations and 47 individual part mutations
+  still differ (10409, 10411 and 10412). Each group counts as one failed
+  assertion. Use `CMEDIT_ORIGINAL_VERBOSE=1 make test-original` for details.
+- **File handling.** ID 266 checks changes to inactive files.
+  IDs 3929–3932 and 3978–4004 include recovery after a file changes on
+  disk. Rust protects the newer file by recovering edits into an untitled
+  buffer. Warning messages and CSV table restoration still differ.
+- **Folders.** Listing generation checks now pass (9116–9117). The
+  explorer can still miss intermediate ancestors when revealing a nested
+  directory (9128). A batch with two identical basenames can resolve
+  both to the same destination (9336–9337). Directory deletion remains
+  restricted to empty directories (9133).
 - **Preview and input.** IDs 8922–8925 cover retaining Quick Look during
   sorts and refreshes. ID 9783 exercises an interrupted transfer reply
-  followed immediately by an arrow key. ID 9796 checks which action Esc
-  cancels when files are marked.
-- **Reader fixtures.** Separate invalid-input policy from decoding errors.
-  IDs 329–333 use a PNG with placeholder checksums. The Word checks at
-  1041–1064 include a placeholder namespace and a real Word namespace.
-  Check both observations before changing parser validation.
+  followed by an arrow key. ID 9796 checks the order of cancellation
+  when files are marked.
+- **Reader fixtures.** IDs 329–333 use a PNG with placeholder checksums.
+  The corresponding ZIP checks include 1032, 1033 and 1038. Keep strict
+  validation of stored files when evaluating recovery behaviour.
 
 ### Behaviour changes made during the assertion port
 
@@ -471,7 +481,7 @@ for memory, undo depth and elapsed time with and without drawings.
 | JPEG | 160 million input pixels for sequential and 40 million for progressive. At most 40 million displayed pixels and 20,000 per axis. Separate scan and coefficient limits. |
 | PNG | Up to 192 MiB encoded on disk. Accepts ordinary image dimensions and JPEG display dimensions. Streams files of 8 MiB or more. |
 | Picture undo | 2,500 steps, at most three full snapshots, 64 MiB accounting budget for patches and layer pointers |
-| Image drawing | 1,024 layers, 16,384 points per drawing or 100,000 per retouch, 2,048 characters per label, 64 queued strokes |
+| Image drawing | 1,024 layers, 16,384 points per drawing or 100,000 per retouch, 2,000 characters per label, 8 queued strokes |
 | Graphical text | Up to 512 cached strips and a 24 MiB pixel budget, 512 glyph masks, 2,097,152 display pixels |
 | Terminal | Nine tabs, 10,000 scrollback lines by default, 16 MiB history budget per tab, 200 command blocks |
 | Nested graphics per terminal | 16,777,216 pixels per picture, 96 MiB stored image bytes, 1,024 images and 1,024 placements |

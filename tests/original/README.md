@@ -140,6 +140,15 @@ then rerun the normal and strict commands.
   supplied to the editor as driver replies, queued actions are inspected as
   typed effects, and terminal replies include their OSC terminators until
   the transfer driver strips them.
+- [Inflate](inflate.rs) uses the production fixed-size and prefix decoders
+  for the matching Haskell operations. The archive paths still require a
+  complete stream and validate checksums. [Crop](crop.rs) passes image
+  coordinates and the specified minimum size to the geometry routines.
+  The [editor checks](crop_editor.rs) also drive the normal input path.
+- [Mixed dialogs](lint_settings.rs) use the small three-value Theme and
+  Tab width choices supplied by the fixture. The real Settings page has
+  its own menu comparison. The [terminal checks](activity.rs) inspect
+  menu definitions including the temporarily hidden Terminal menu.
 - [Word](word.rs) runs the short placeholder namespace from the original
   fixture and the standard Word URI. [PDF](pdf.rs) also checks corrected
   checksums alongside the original dummy trailers. A corrected fixture

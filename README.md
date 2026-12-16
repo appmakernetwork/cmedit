@@ -48,6 +48,8 @@ shortcut or its label to run it. Grouped keys like ↑↓←→ are reminders.
 While the menu bar has focus, the underlined letters open menus and
 choose commands. Arrow keys skip separators. **File** lists up to six
 recently closed files, checking for external changes when it opens.
+Reopening a recent text file restores the last saved cursor position.
+The editor also reads earlier Rust lists that contain paths alone.
 **Revert** appears for unsaved changes or a change on disk. **Window**
 lists open documents with a tick on the active one and a dot on edits.
 On narrow screens, the command name gets priority over the shortcut.
@@ -191,9 +193,10 @@ case folding, directory pruning and file selection.
 
 In the replacement panel Ctrl+Enter stages one selected file. Alt+R
 stages all eligible text files and reports skipped documents. Review
-the changed buffers, then use Save or Save All. The scan reads open-buffer
-snapshots and skips large disk files, hidden directories, build output and
-directory symlinks.
+the changed buffers, then use Save or Save All. A newly staged CSV opens
+as text so you can review the replacement. Alt+T switches to its table.
+The scan reads snapshots of open buffers and skips large disk files,
+hidden directories, build output and directory symlinks.
 
 F12 uses declaration patterns for Python, JavaScript/TypeScript, SQL,
 Haskell, shell, Ruby, Go, PHP and Rust. Use Home or End to reach either
@@ -388,13 +391,19 @@ to viewing. The following keys work while the canvas has focus.
 | --- | --- |
 | Pen, marker, line, arrow, rectangle, oval | P, M, L, A, R, O |
 | Text or numbered marker | T or N and click. Enter places text. Ctrl+click reopens a label. |
-| Move, erase, fill, colour | V and drag, D and click, F, C |
+| Move, duplicate, erase, fill | V and drag, J to duplicate a selection, D and click, F |
+| Choose a colour | 1–8 select presets. `c` and `C` cycle in opposite directions. `#` opens the hex field. |
+| Constrain a shape | Hold Shift or Ctrl while drawing for 45° lines and arrows, squares or circles. |
 | Size or zoom | Brackets or wheel for size, Ctrl+wheel for zoom |
 | Blur or pixelate a rectangle | B or I and drag |
 | Clone or heal a blemish | S or H. Alt+click sets the source. Backspace clears it for automatic healing. |
 | Crop and straighten | X and drag, turn outside a corner, Enter to apply or Escape to cancel |
 | Rotate, flip, resize, sample a colour | Right-click on the image |
 | Undo, redo, copy PNG | Ctrl+Z, Ctrl+Y, Ctrl+C |
+
+The palette uses the active colour slot for both shortcuts and the
+eyedropper. Escape during a colour adjustment restores the previous colour.
+Escape while dragging the palette returns it to its original position.
 
 Clone copies the sampled texture. Heal fits that texture to the colour
 around the stroke while keeping the original transparency. With no source
@@ -403,6 +412,7 @@ from the surrounding pixels. A brush that covers the whole picture needs
 an explicit source. Press Escape to cancel a job.
 
 **Ctrl+Shift+S** exports PNG or JPEG, including on a cell-only terminal.
+Opaque PNGs are saved as RGB. A transparent pixel keeps the alpha channel.
 The first in-place save asks before replacing the original. JPEG is lossy.
 Exports flatten drawings and omit original metadata. The open tab keeps its
 drawing and undo state until closed. **Unsaved picture edits do not have a
@@ -417,8 +427,10 @@ Bash, Zsh and fish integration tracks command boundaries and exit status.
 For a recognised command, Rerun on Save can repeat it after writing a file.
 Enable this only for a command you intend to repeat.
 
-**Terminal Activity** opens with F9 in the editor or Shift+F9 from the
-panel. Ctrl+F searches the live Markdown report. Ctrl+Shift+S saves a
+**Terminal Activity** opens with F9 in the editor, Shift+F9 from the
+panel or the `≡` button in the terminal header. Restarting an exited shell
+keeps the command history in the same tab. Output links to the old
+scrollback are cleared. Ctrl+F searches the live Markdown report. Ctrl+Shift+S saves a
 copy while the report stays open. On a command row, Enter jumps to its
 output, `c` copies the command and `r` reruns it. An estimated or unverified
 command is typed for review. Only a verified command at an empty prompt
@@ -618,7 +630,8 @@ and exclude the terminal emulator's display time.
 ### Original Haskell assertions
 
 Rust runs **all 10,412 assertions** from the pinned Linux reference suite,
-including the generated Word corpus. **9,209 pass (88.4%)** and **1,203 differ**. The [module report](docs/parity/results.md) links each of the 45
+including the generated Word corpus. **9,652 pass (92.7%)** and **760 differ**.
+The [module report](docs/parity/results.md) links each of the 45
 Haskell modules to its original IDs. A generated loop can contribute many
 IDs, including 884 literal-search cases. A single assertion may also check
 hundreds of inputs. The pass rate measures this suite.
@@ -628,6 +641,14 @@ Rust source location, result and diagnostic. The normal Cargo suite runs the
 same checks offline. It rejects a new difference, a changed diagnostic or
 an unexpected pass. `make test-original-strict` also fails on all
 [known differences](tests/original/known.tsv).
+
+The most recent Linux checks included the pinned Haskell fixtures, PNG
+and JPEG comparisons, picture and folder interactions in Kitty and
+Ghostty, and private X11 and Wayland displays. The remaining differences
+include edits during JPEG refinement, file collisions and Word drawings.
+The [verification notes](docs/parity/README.md#recent-changes-and-remaining-differences)
+list representative IDs. Windows has a cross-build check. Native Windows
+and macOS runs are still outstanding.
 
 Run `python3 -B tools/original_summary.py --check` to verify the published
 totals after a Linux run. `make audit-original` also rebuilds the reference
