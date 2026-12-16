@@ -308,6 +308,16 @@ impl Document {
             || self.format != self.saved_format
             || self.buffer != self.saved
     }
+    /// A label is a draft until placed. A close or quit still has to
+    /// protect a nonempty draft (and a deletion being edited).
+    pub(crate) fn needs_save(&self) -> bool {
+        self.modified()
+            || self.picture.as_ref().is_some_and(|p| {
+                p.text
+                    .as_ref()
+                    .is_some_and(|t| !t.text.is_empty() || p.replacing.is_some())
+            })
+    }
     pub(crate) fn batch_dirty(&self) -> bool {
         !self.source_document().readonly
             && self.image.is_none()

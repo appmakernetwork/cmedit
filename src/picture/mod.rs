@@ -137,7 +137,7 @@ impl Tool {
         matches!(self, Self::Clone | Self::Heal | Self::Blur | Self::Pixelate)
     }
 }
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Style {
     pub color: Pixel,
     pub width: f32,
@@ -158,7 +158,7 @@ impl Default for Style {
         Self {
             color: palette::SWATCHES[0],
             width: 3.,
-            size: 22.,
+            size: 18.,
             fill: false,
             bold: false,
             italic: false,
@@ -167,7 +167,7 @@ impl Default for Style {
             sans: false,
             align: 0,
             outline: 0,
-            stroke: 5,
+            stroke: 10,
             spacing: 0,
         }
     }
@@ -178,7 +178,23 @@ impl Style {
         format!("#{r:02x}{g:02x}{b:02x}")
     }
 }
-#[derive(Debug, Clone)]
+impl Style {
+    pub(crate) fn preferences() -> Self {
+        Self {
+            bold: true,
+            ..Default::default()
+        }
+    }
+    pub(crate) fn decoded(self, den: usize) -> Self {
+        let width = self.width / den.max(1) as f32;
+        Self {
+            width,
+            size: 6. * width,
+            ..self
+        }
+    }
+}
+#[derive(Debug, Clone, PartialEq)]
 pub struct Shape {
     pub tool: Tool,
     pub style: Style,
@@ -207,19 +223,48 @@ impl Shape {
             .max(0.)
     }
     pub fn align_offset(&self, line: &str, size: f32) -> f32 {
-        if self.style.align == 0 {
+        if matches!(self.style.align, 0 | 3) {
             0.
         } else {
             self.text_width(line, size) * self.style.align as f32 * 0.5
         }
     }
+    pub(super) fn justify_width(&self, size: f32) -> f32 {
+        if self.style.align == 3 {
+            self.text
+                .split('\n')
+                .map(|line| self.text_width(line, size))
+                .fold(0., f32::max)
+        } else {
+            0.
+        }
+    }
+    pub(super) fn word_gap(&self, line: &str, size: f32, width: f32, last: bool) -> f32 {
+        if width == 0. || last {
+            return 0.;
+        }
+        let n = line.matches(' ').count();
+        if n > 0 {
+            (width - self.text_width(line, size)).max(0.) / n as f32
+        } else {
+            0.
+        }
+    }
     pub fn caret(&self, mut index: usize) -> Point {
         let mut q = self.a();
-        for line in self.text.split('\n') {
+        let mut lines = self.text.split('\n').peekable();
+        while let Some(line) = lines.next() {
             let n = line.chars().count();
             if index <= n {
                 let prefix = &line[..crate::buffer::byte_at(line, index)];
+                let gap = self.word_gap(
+                    line,
+                    self.style.size,
+                    self.justify_width(self.style.size),
+                    lines.peek().is_none(),
+                );
                 q.x += self.text_width(prefix, self.style.size)
+                    + gap * prefix.matches(' ').count() as f32
                     - self.align_offset(line, self.style.size);
                 return q;
             }
@@ -306,7 +351,11 @@ impl Shape {
                     .split('\n')
                     .map(|s| self.text_width(s, self.style.size))
                     .fold(0f32, f32::max);
-                let x = a.x - w * self.style.align as f32 * 0.5;
+                let x = if self.style.align == 3 {
+                    a.x
+                } else {
+                    a.x - w * self.style.align as f32 * 0.5
+                };
                 (
                     Point::new(x, a.y),
                     Point::new(
@@ -316,7 +365,7 @@ impl Shape {
                 )
             }
             Tool::Number => {
-                let r = self.style.size * 0.62;
+                let r = self.badge_radius(1.);
                 (Point::new(a.x - r, a.y - r), Point::new(a.x + r, a.y + r))
             }
             _ => self.points.iter().fold((a, a), |(lo, hi), p| {
@@ -390,6 +439,7 @@ pub struct Picture {
     pub secondary: Pixel,
     pub draft: Option<Shape>,
     pub text: Option<Field>,
+    pub(crate) text_column: Option<usize>,
     pub selected: Option<usize>,
     pub replacing: Option<usize>,
     pub moving: Option<Point>,
@@ -414,6 +464,7 @@ pub struct Picture {
     crop_dims: Option<(usize, usize)>,
     pub pointer_shape: &'static str,
     pub brush: usize,
+    pub(crate) stroke_den: usize,
     pub source_pick: bool,
     pub cropping: bool,
     pub dragging: bool,
@@ -433,10 +484,11 @@ impl Default for Picture {
         Self {
             editing: false,
             tool: Tool::Pen,
-            style: Style::default(),
+            style: Style::preferences(),
             secondary: [255; 4],
             draft: None,
             text: None,
+            text_column: None,
             selected: None,
             replacing: None,
             moving: None,
@@ -461,6 +513,7 @@ impl Default for Picture {
             crop_dims: None,
             pointer_shape: "default",
             brush: 3,
+            stroke_den: 1,
             source_pick: false,
             cropping: false,
             dragging: false,
@@ -482,9 +535,7 @@ impl Picture {
         self.editing || self.written || !self.layers.is_empty() || self.depth() != (0, 0)
     }
     pub fn modified(&self) -> bool {
-        self.state != self.saved
-            || self.crop_pending()
-            || self.text.as_ref().is_some_and(|t| !t.text.is_empty())
+        self.state != self.saved || self.crop_pending()
     }
     pub(crate) fn crop_pending(&self) -> bool {
         let Some(shape) = self.draft.as_ref().filter(|_| self.cropping) else {
@@ -604,6 +655,7 @@ impl Picture {
     pub fn cancel(&mut self) {
         self.hover = None;
         self.text = None;
+        self.text_column = None;
         self.draft = None;
         self.cropping = false;
         self.angle = 0;
@@ -654,13 +706,20 @@ impl Picture {
     }
     pub fn place(&mut self, shape: Shape) {
         if shape.tool == Tool::Text && shape.text.trim().is_empty() {
+            if let Some(i) = self.replacing.take() {
+                self.delete(i);
+            }
             self.cancel();
             return;
         }
         if let Some(i) = self.replacing.take().filter(|&i| i < self.layers.len()) {
+            if *self.layers[i] == shape {
+                self.cancel();
+                return;
+            }
             self.record("Change drawing", Change::Draw);
             self.layers[i] = Arc::new(shape);
-        } else if self.layers.len() < 1024 {
+        } else if self.layers.len() < 2000 {
             if shape.tool == Tool::Number
                 && let Ok(n) = shape.text.parse::<u32>()
             {

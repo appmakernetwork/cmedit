@@ -212,7 +212,7 @@ impl Picture {
                     (Align(0), "Left"),
                     (Align(1), "Centre"),
                     (Align(2), "Right"),
-                    (Align(0), "Start"),
+                    (Align(3), "Justify"),
                 ],
             );
             let y = y + dy * 5 + 1;

@@ -23,7 +23,7 @@ impl Picture {
         let brush = if let Some(s) = &self.draft {
             Brush {
                 shape: s,
-                tip: self.brush.into(),
+                tip: self.brush_tip(),
                 offset: self.retouch_offset(s.a()),
                 id: self.stroke_id,
             }

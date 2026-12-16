@@ -44,6 +44,12 @@ impl Picture {
 
     /// Capture the brush and alignment at release. Pending strokes sample the
     /// new image after each previous stroke lands, using their own settings.
+    pub(crate) fn brush_tip(&self) -> Tip {
+        Tip {
+            diameter: self.brush.clamp(1, 250) as f64 / self.stroke_den.max(1) as f64,
+            hardness: HARDNESS,
+        }
+    }
     pub fn queue_stroke(&mut self, shape: Shape) -> Result<(), &'static str> {
         if self.strokes.len() >= 8 {
             return Err("Brush queue full — wait for strokes to finish");
@@ -73,7 +79,7 @@ impl Picture {
         self.strokes.push_back(Stroke {
             id: self.stroke_id,
             shape,
-            tip: self.brush.clamp(1, 250).into(),
+            tip: self.brush_tip(),
             offset,
         });
         Ok(())

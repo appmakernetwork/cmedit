@@ -42,11 +42,10 @@ enum Target<'a> {
 
 impl Shape {
     pub(crate) fn stroke_radius(&self, scale: f32) -> f32 {
-        let r = (self.style.width * scale * 0.5).clamp(0.5, 512.);
-        if self.tool == Tool::Marker { r * 4. } else { r }
+        (self.style.width * scale * 0.5).clamp(0.125, 512.)
     }
     pub(crate) fn badge_radius(&self, scale: f32) -> f32 {
-        (self.style.size * 0.60 * scale).max(4.)
+        (self.style.width * 4. * scale).max(0.5)
     }
 }
 impl<'a> Canvas<'a> {
@@ -165,7 +164,10 @@ impl<'a> Canvas<'a> {
         let mut index = 0;
         let color = s.style.color;
         let mut y = origin.y + size * 0.83;
-        for text in s.text.split('\n') {
+        let width = s.justify_width(size);
+        let mut lines = s.text.split('\n').peekable();
+        while let Some(text) = lines.next() {
+            let gap = s.word_gap(text, size, width, lines.peek().is_none());
             let mut x = origin.x - s.align_offset(text, size);
             let mut prev = None;
             for c in text.chars() {
@@ -215,6 +217,9 @@ impl<'a> Canvas<'a> {
                     }
                 }
                 x += advance + size * s.style.spacing as f32 / 100.;
+                if c == ' ' {
+                    x += gap;
+                }
                 index += 1;
                 prev = Some(c)
             }

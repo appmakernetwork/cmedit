@@ -344,7 +344,7 @@ impl Editor {
             After::Stay => {}
             After::Close => self.close_active(),
             After::Quit(start) => {
-                if let Some(i) = (start..self.docs.len()).find(|&i| self.docs[i].modified()) {
+                if let Some(i) = (start..self.docs.len()).find(|&i| self.docs[i].needs_save()) {
                     self.switch(i);
                     self.after = After::Quit(i + 1);
                     self.ask_save();
@@ -378,7 +378,7 @@ impl Editor {
             Key::Ctrl('s') => return Some(self.request_save(false)),
             Key::CtrlShift('s') => return Some(self.request_save(true)),
             Key::Ctrl('w') => {
-                if self.doc().modified() {
+                if self.doc().needs_save() {
                     self.after = After::Close;
                     self.ask_save()
                 } else {
@@ -386,7 +386,7 @@ impl Editor {
                 }
             }
             Key::Ctrl('q') => {
-                let count = self.docs.iter().filter(|d| d.modified()).count();
+                let count = self.docs.iter().filter(|d| d.needs_save()).count();
                 if count > 8 {
                     self.dialog = Some(Dialog::new(
                         Kind::QuitAll,

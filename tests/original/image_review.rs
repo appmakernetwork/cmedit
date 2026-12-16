@@ -121,13 +121,14 @@ fn caps(t: &mut Checks) {
         }
         state(&mut e).brush = 250;
         paint(&mut e, 15, 20, 18, 20);
-        let r = stroke_info(pic(&e)).map(|(_, r)| r);
+        // Report the captured decoded radius in full-resolution pixels, as in brush_size.
+        let r = stroke_info(pic(&e)).map(|(_, r)| r * den as f64);
         // This tests radius acceptance. Running Spot on this tiny picture
         // would also require an uncovered ring, a separate guard.
         let p = pic(&e);
         crate::picture::retouch::area(
             p.tool,
-            p.brush,
+            p.brush_tip(),
             dims(&e),
             (Point::new(15., 20.), Point::new(18., 20.)),
         )

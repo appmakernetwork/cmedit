@@ -208,12 +208,14 @@ impl Sprites {
         } && edit.tool.has_brush()
         {
             let (x, y) = screen(q);
-            let size = if edit.tool == Tool::Marker {
-                edit.brush * 4
+            let den = e.doc().photo.as_ref().map_or(1, |photo| photo.den.max(1));
+            let size = edit.brush as f32 / den as f32;
+            let size = if matches!(edit.tool, Tool::Clone | Tool::Heal) {
+                size.max(2.)
             } else {
-                edit.brush
+                size
             };
-            let diameter = (size.max(2) as f32 * sx).round().clamp(2., 1020.) as usize;
+            let diameter = (size * sx).round().clamp(2., 1020.) as usize;
             // Centre on the same pixel as Icon::image, including the
             // padding before division for odd brush diameters.
             let icon = Icon::Ring(diameter);

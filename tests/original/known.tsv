@@ -293,18 +293,8 @@ id	reason	observed
 5458	Rust bypasses compression for small animation frames, with no per-frame override.	expected true, saw false
 5460	Both client animation frames use shared memory. Geometry is fitted to cells and the t=s field comes last.	expected (true, true, 2), saw (false, false, 2)
 5461	The client animation sends these small frames uncompressed. The Rust transport chooses compression by payload size.	expected true, saw false
-5546	Rust caps the drawing at 1,024 layers; the reference accepts 2,000.	expected 2000, saw 1024
-5558	Rust keeps a separate 22-pixel text size and derives number bounds from it. The reference scales both from the three-pixel drawing size.	expected [3.0, 3.0, 18.0, 12.0], saw [3.0, 3.0, 22.0, 13.639999]
-5588	The captured style survives reset and history. Rust starts with bold off and a 5% stroke, yielding bold on and 7% here.	expected ((true, false, true, 2, 3, 12, false, 2), true, true, true), saw ((true, true, true, 2, 3, 7, false, 2), true, true, true)
-5595	Image labels offer left, centre and right alignment. The fourth control does not justify word spaces.	expected true, saw false
-5596	Rust clamps tracking at 200% and stroke at 1%, versus 50% and 2% respectively.	expected (50, 2), saw (200, 1)
-5598	The blink leaves the draft intact but Rust treats non-empty uncommitted text as a modified picture.	expected (true, true, true, true), saw (true, true, false, true)
-5603	Vertical label movement uses the last line's clamped column, losing the preferred horizontal position.	expected (Some(("AAA\nA\nAAA", 5)), Some(("AAA\nA\nAAA", 2)), Some(("AAA\nA\nAAA", 8))), saw (Some(("AAA\nA\nAAA", 5)), Some(("AAA\nA\nAAA", 1)), Some(("AAA\nA\nAAA", 7)))
-5606	A second Ctrl-click places the changed text before hit testing. Confirming an unchanged label also records a history entry.	expected (true, true, true, true), saw (false, true, false, false)
-5607	Replacing a label and travelling through undo and redo works. Committing a blank replacement cancels it rather than deleting the original.	expected (true, true, true, true, true), saw (true, true, true, false, false)
 5653	Entering image mode does not request an annotation face. Rust uses built-in faces on demand.	expected (false, true), saw (false, false)
 5677	Rust can start text without any discovered face because the annotation font is bundled.	expected true, saw false
-5692	Middle press does not start a pan while editing a zoomed picture.	expected true, saw false
 5734	A prepared output remains cancellable until publication. Rust never reports a too-late stage between those two steps.	expected true, saw false
 5766	Rust waits for the full JPEG before accepting the first annotation.	expected true, saw false
 5767	No unsaved annotation exists while Rust waits for a full-size image.	expected true, saw false
@@ -313,9 +303,6 @@ id	reason	observed
 5770	Closing the half-size JPEG has no unsaved annotation to prompt for.	expected true, saw false
 5786	The bundled font lets Rust place a number even with no external font available.	expected true, saw false
 5787	There is no pending-font state for the badge tool. Its built-in face is immediately available.	expected true, saw false
-5795	The edit refusal only mentions pixel support, without naming missing cell size.	expected true, saw false
-5802	Save All counts text files but omits the explanation about excluded pictures.	expected true, saw false
-5803	Save All with only dirty images does not suggest Ctrl+S.	expected true, saw false
 5977	After three crop undos Rust says Nothing to undo and does not distinguish trimmed history.	expected true, saw false
 5979	Rust refuses editing after a failed JPEG refinement. There is no fallback for cropping a stuck reduced preview.	expected true, saw false
 5995	Rust freezes playback but retains the second frame in the animation timeline while the crop is active.	expected (1, true), saw (2, true)
@@ -339,15 +326,7 @@ id	reason	observed
 6142	The crossing is found but scanning the upper outline first exceeds the 64 Ki sample limit.	expected (Ok([0, 1]), true, true), saw (Ok([0, 1]), true, false)
 6148	The embedded fallback face allows the overlapping half-sized text edit.	expected true, saw false
 6149	The GIF timeline and current index remain attached during pixel edits. Undo restores pixels and vector identities.	expected ([(3, 1), (1, 0), (3, 1), (1, 0)], true, true), saw ([(3, 1), (3, 1), (3, 1), (3, 1)], true, true)
-6154	Marker previews use four times the pen diameter. Rust sizes reduced-image retouch brushes in decoded pixels.	expected ([Some(6), Some(6), Some(6), Some(6), None, None, None, None, None, None], Some(8)), saw ([Some(6), Some(24), Some(6), Some(6), None, None, None, None, None, None], Some(12))
-6156	The Marker ring follows the wider Rust marker stroke.	expected [[(Ring(6), 80, 60)], [(Ring(6), 80, 60)]], saw [[(Ring(6), 80, 60)], [(Ring(24), 80, 60)]]
 6167	Sixel redraws the old and new marker rectangles independently even when the rectangles touch.	expected (2, true, true, 2, true), saw (2, false, false, 2, true)
-6171	The diameter is in decoded pixels. A 3px brush on a 1/4 preview has a full-resolution radius of 6 instead of 4.	expected ([Some(40), Some(40)], true, Some(4.0)), saw ([Some(60), Some(60)], true, Some(6.0))
-6178	Marker ink and preview are four times the stroke width. The reference uses the shared diameter.	expected [true, true, true, true, true, true], saw [false, false, false, false, false, false]
-6179	The Rust text tool and number badge keep independent sizing when the brush width changes.	expected [[Some(6.0), Some(4.0)], [Some(18.0), Some(12.0)], [Some(60.0), Some(40.0)], [Some(300.0), Some(200.0)], [Some(600.0), Some(400.0)]], saw [[Some(22.0), Some(13.200001)], [Some(22.0), Some(13.200001)], [Some(22.0), Some(13.200001)], [Some(22.0), Some(13.200001)], [Some(22.0), Some(13.200001)]]
-6180	Zoom preserves source sizes but the marker, text and badge use different factors.	expected [true, true, true, true, true, true, true, true], saw [true, false, true, true, true, true, false, false]
-6181	The Rust draft is in decoded image units. Full-resolution stroke widths vary with the preview denominator.	expected [true, true, true, true, true, true, true], saw [false, false, false, false, false, false, false]
-6182	A 20-pixel brush on a reduced image scales with the denominator instead of keeping its full-size radius.	expected [[Some(10.0), Some(10.0), Some(10.0)], [Some(10.0), Some(10.0), Some(10.0)], [Some(1.5), Some(2.0), Some(4.0)]], saw [[Some(10.0), Some(10.0), Some(10.0)], [Some(10.0), Some(20.0), Some(40.0)], [Some(1.5), Some(3.0), Some(6.0)]]
 6445	The bookmark is added. Rust appends its line number to the status text.	expected "Bookmark added", saw "Bookmark added at line 1"
 6494	The panel checks the current job state and closes idle tabs directly. There is no separate PTY busy query on Close.	expected true, saw false
 6523	Tab numbers use spaces where Haskell places colons.	expected true, saw false

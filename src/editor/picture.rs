@@ -74,6 +74,21 @@ impl Editor {
             && let Some(p) = self.doc_mut().picture.as_mut()
             && let Some(field) = p.text.as_mut()
         {
+            if let Key::Nav(n @ (Nav::Up | Nav::Down), _) = key {
+                let (line, column) = field.line_col();
+                let goal = *p.text_column.get_or_insert(column);
+                let dest = if *n == Nav::Up {
+                    line.saturating_sub(1)
+                } else {
+                    (line + 1).min(field.text.split('\n').count() - 1)
+                };
+                field.set_position(dest, goal);
+                p.overlay += 1;
+                return Some(vec![]);
+            }
+            if !matches!(key, Key::Mouse(_) | Key::Focus(_)) {
+                p.text_column = None;
+            }
             // Clamp the insertion, never the existing suffix of the label.
             let room = 2000usize.saturating_sub(field.text.chars().count());
             let edited = match key {
@@ -244,7 +259,7 @@ impl Editor {
             return vec![];
         }
         if self.image_protocol().is_none() {
-            self.status = "Editing needs a terminal that shows pictures in pixels".into();
+            self.status = "Editing needs a terminal that displays pictures in pixels and reports its cell size".into();
             return vec![];
         }
         if action == Edit && self.defer_picture(action) {
@@ -257,6 +272,7 @@ impl Editor {
         if action == Edit && d.photo.take().is_some() {
             Arc::make_mut(d.image.as_mut().unwrap()).fit(0);
         }
+        let den = d.photo.as_ref().map_or(1, |photo| photo.den);
         let img = Arc::make_mut(d.image.as_mut().unwrap());
         let p = d.picture.get_or_insert_with(Default::default);
         p.panel.revision += 1;
@@ -406,10 +422,7 @@ impl Editor {
             Save | Copy | SaveAs => unreachable!(),
             _ => {
                 match action {
-                    Size(n) if matches!(p.tool, Tool::Text | Tool::Number) => {
-                        p.style.size = (p.style.size + n.signum() as f32 * 2.).clamp(5., 512.)
-                    }
-                    Size(n) => {
+                    TextSize(n) | Size(n) => {
                         const SIZES: &[usize] = &[
                             1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 20, 25, 30, 35, 40, 45,
                             50, 60, 70, 80, 90, 100, 125, 150, 175, 200, 225, 250,
@@ -422,6 +435,7 @@ impl Editor {
                         }
                         .unwrap_or(old);
                         p.style.width = p.brush as f32;
+                        p.style.size = p.style.width * 6.;
                     }
                     Swap => std::mem::swap(&mut p.style.color, &mut p.secondary),
                     Fill => p.style.fill = !p.style.fill,
@@ -435,28 +449,26 @@ impl Editor {
                         p.style.mono = f == 1;
                         p.style.sans = f == 2
                     }
-                    Align(n) => p.style.align = n.min(2),
+                    Align(n) => p.style.align = n.min(3),
                     Outline(n) => p.style.outline = n,
-                    Spacing(n) => {
-                        p.style.spacing = (p.style.spacing + 2 * n as i16).clamp(-16, 200)
-                    }
+                    Spacing(n) => p.style.spacing = (p.style.spacing + 2 * n as i16).clamp(-16, 50),
                     Stroke(n) => {
                         p.style.stroke =
-                            (i16::from(p.style.stroke) + 2 * i16::from(n)).clamp(1, 30) as i8
+                            (i16::from(p.style.stroke) + 2 * i16::from(n)).clamp(2, 30) as i8
                     }
-                    TextSize(n) => p.style.size = (p.style.size + n as f32 * 2.).clamp(5., 512.),
                     ResetText => {
                         p.style = crate::picture::Style {
                             color: p.style.color,
                             width: p.style.width,
-                            ..Default::default()
+                            size: p.style.width * 6.,
+                            ..crate::picture::Style::preferences()
                         }
                     }
                     Kern => p.style.kern = !p.style.kern,
                     _ => {}
                 }
                 if let Some(s) = &mut p.draft {
-                    s.style = p.style;
+                    s.style = p.style.decoded(den);
                     p.overlay += 1
                 } else {
                     p.change_selected(action)
@@ -527,6 +539,27 @@ impl Editor {
     pub(super) fn picture_mouse(&mut self, m: Mouse) -> Option<Vec<Effect>> {
         let l = self.layout();
         let (dragging, tool) = self.doc().picture.as_ref().map(|p| (p.dragging, p.tool))?;
+        if !dragging && (m.button == Button::Middle || self.doc().image_drag.is_some()) {
+            let (_, cw, ch) = self.image_protocol()?;
+            let d = self.doc_mut();
+            if !m.pressed || m.button != Button::Middle {
+                d.image_drag = None;
+            } else {
+                let im = Arc::make_mut(d.image.as_mut()?);
+                let g = im.pixel_geometry(l.view.width, l.view.height, cw, ch);
+                let now = crate::vector::Point::new(m.x as f32, m.y as f32);
+                if !m.drag {
+                    d.image_drag =
+                        Some((now, crate::vector::Point::new(g.left as f32, g.top as f32)));
+                } else if let Some((start, pan)) = d.image_drag {
+                    im.x = ((pan.x + start.x - now.x) as usize)
+                        .min(g.width.saturating_sub(l.view.width));
+                    im.y = ((pan.y + start.y - now.y) as usize)
+                        .min(g.height.saturating_sub(l.view.height));
+                }
+            }
+            return Some(vec![]);
+        }
         // A fresh press after a lost release first finishes the old
         // gesture at its last sample. The new press may target chrome.
         if dragging
@@ -658,8 +691,10 @@ impl Editor {
         let doc = self.doc_mut();
         let img = doc.image.as_ref()?;
         let dims = (img.width, img.height);
+        let den = doc.photo.as_ref().map_or(1, |photo| photo.den.max(1));
         let p = doc.picture.as_mut()?;
         p.pointer = Some(q);
+        let tip = p.brush_tip();
         if !dragging {
             if matches!(m.button, Button::WheelUp | Button::WheelDown) {
                 if matches!(
@@ -698,7 +733,41 @@ impl Editor {
                 return Some(self.picture_action(action));
             }
             p.hover = None;
+            if m.mods.ctrl
+                && let (Some(field), Some(draft)) = (&mut p.text, &p.draft)
+            {
+                if draft.hit(q) {
+                    let line = ((q.y - draft.a().y) / (draft.style.size * 1.18)).floor() as usize;
+                    let line = line.min(field.text.split('\n').count() - 1);
+                    field.set_position(line, 0);
+                    let (start, mut end) = (
+                        field.cursor,
+                        field.cursor
+                            + field
+                                .text
+                                .split('\n')
+                                .nth(line)
+                                .unwrap_or_default()
+                                .chars()
+                                .count(),
+                    );
+                    let mut lo = start;
+                    while lo < end {
+                        let mid = (lo + end) / 2;
+                        if q.x < (draft.caret(mid).x + draft.caret(mid + 1).x) * 0.5 {
+                            end = mid;
+                        } else {
+                            lo = mid + 1;
+                        }
+                    }
+                    field.cursor = lo;
+                    p.text_column = None;
+                    p.overlay += 1;
+                }
+                return Some(vec![]);
+            }
             p.place_text();
+            p.stroke_den = den;
             let hit = p.hit(q);
             if let Some(i) = hit
                 && (m.mods.ctrl || m.clicks > 1)
@@ -706,6 +775,9 @@ impl Editor {
             {
                 let s = (*p.layers[i]).clone();
                 p.style = s.style;
+                p.style.width *= den as f32;
+                p.style.size *= den as f32;
+                p.brush = (p.style.width.round() as usize).clamp(1, 250);
                 p.replacing = Some(i);
                 p.generation += 1;
                 let mut field = Field::new("", &s.text);
@@ -717,7 +789,7 @@ impl Editor {
                 self.status = "Edit text — Enter to place".into();
                 return Some(vec![]);
             }
-            let mut s = Shape::new(tool, p.style, q);
+            let mut s = Shape::new(tool, p.style.decoded(den), q);
             match tool {
                 Tool::Number => {
                     s.text = p.number.to_string();
@@ -775,7 +847,7 @@ impl Editor {
                     Point::new(a.x.min(q.x), a.y.min(q.y)),
                     Point::new(b.x.max(q.x), b.y.max(q.y)),
                 );
-                match crate::picture::retouch::area(tool, p.brush, dims, bounds) {
+                match crate::picture::retouch::area(tool, tip, dims, bounds) {
                     Ok(_) => {
                         s.extend(q);
                         p.stroke_bounds = Some(bounds);

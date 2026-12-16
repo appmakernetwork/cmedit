@@ -149,15 +149,29 @@ impl Editor {
             Action::Filter => self.ask_filter(),
             Action::SaveAll => {
                 let n = self.docs.iter().filter(|d| d.batch_dirty()).count();
+                let pictures = self
+                    .docs
+                    .iter()
+                    .any(|d| d.image.is_some() && d.needs_save());
                 if n == 0 {
-                    self.status = "No named files with unsaved changes".into()
+                    self.status = if pictures {
+                        "Save pictures individually with Ctrl+S"
+                    } else {
+                        "No named files with unsaved changes"
+                    }
+                    .into()
                 } else {
                     self.dialog = Some(Dialog::new(
                         Kind::SaveAll,
                         "Save All",
                         &format!(
-                            "Save {n} file{} with unsaved changes?",
-                            if n > 1 { "s" } else { "" }
+                            "Save {n} file{} with unsaved changes?{}",
+                            if n > 1 { "s" } else { "" },
+                            if pictures {
+                                "\nSave pictures separately with Ctrl+S."
+                            } else {
+                                ""
+                            }
                         ),
                         &["Save All", "Cancel"],
                     ))
@@ -174,7 +188,7 @@ impl Editor {
             }
             Action::Revert => {
                 if let Some(path) = self.doc().path.clone() {
-                    if self.doc().modified() {
+                    if self.doc().needs_save() {
                         self.dialog = Some(Dialog::new(
                             Kind::Revert,
                             "Revert",
