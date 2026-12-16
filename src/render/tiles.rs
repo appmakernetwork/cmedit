@@ -391,6 +391,7 @@ impl Tiles {
             return v;
         };
         if f.look.is_some()
+            || (e.caps.windowed() && !e.config.graphics)
             || e.rows < 8
             || e.cols < 18
             || e.panel.visible
@@ -421,6 +422,9 @@ impl Tiles {
             let Some(tile_rect) = g.rect(f.top, i) else {
                 continue;
             };
+            // A cell menu owns all intersecting tiles. Keep their uploads
+            // resident, but place neither icon fragments nor a cropped label.
+            let hidden = cover(tile_rect, [menu, None, None]).is_some();
             let Some(r) = g.icon(tile_rect) else {
                 continue;
             };
@@ -462,7 +466,11 @@ impl Tiles {
                 // Kitty keeps the transparent icon above the selection
                 // cells. Only Sixel has to repair the painted-over pixels.
                 selected: selected && protocol == Protocol::Sixel,
-                covered: cover(r, [candidates, menu, dialog]),
+                covered: if hidden {
+                    Some(r)
+                } else {
+                    cover(r, [candidates, None, dialog])
+                },
             };
             v.push(tile);
             if (f.naming.is_none() || i != f.selected)
@@ -485,7 +493,11 @@ impl Tiles {
                     slot: 100_000 + i + 1,
                     image: id,
                     key: (e.doc().id, f.revision),
-                    covered: cover(r, [candidates, menu, dialog]),
+                    covered: if hidden {
+                        Some(r)
+                    } else {
+                        cover(r, [candidates, None, dialog])
+                    },
                     ..tile
                 });
             }

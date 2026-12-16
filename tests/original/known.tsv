@@ -509,7 +509,6 @@ id	reason	observed
 8779	Rust attempts the damaged camera image even though its embedded EXIF JPEG is intact.	expected Ok(((40, 30), 160, true)), saw Err("JPEG AC run exceeds block")
 8780	The loader also reads the damaged scan after long comment segments. It cannot use the EXIF JPEG alone.	expected Ok(((40, 30), 160, true)), saw Err("JPEG AC run exceeds block")
 8785	The Rust preview opener requires a regular file and deliberately refuses symbolic links.	expected true, saw false
-8867	Rust retains an attempted flag per listed entry, including failures. It does not evict the oldest failures at 4,096.	expected (4096, Some("f4146.png")), saw (4146, Some("f4146.png"))
 8882	The reference DOCX fixture has zero member checksums. The same bytes with correct CRCs render page one.	expected Ok(true), saw Err("DOCX body could not be decoded")
 8883	Rust checks member CRCs before EPUB cover extraction. The checksum-corrected fixture produces the 60×90 cover.	expected Ok((true, Some((60, 90)))), saw Err("No embedded thumbnail")
 8884	Zero CRCs block EPUB chapter lookup. With valid checksums Rust finds the 30×60 chapter picture.	expected Ok((true, Some((30, 60)))), saw Err("No embedded thumbnail")
@@ -518,27 +517,13 @@ id	reason	observed
 8897	The original ODT fails ZIP validation. With valid CRCs Quick Look shows the embedded preview rather than the requested text.	expected true, saw false
 8898	The zero-CRC EPUB falls back to the ZIP listing. Rust displays the cover when the checksums are valid.	expected Ok("picture"), saw Ok("ZIP")
 8971	Directory polling watches the explorer root and expanded nodes. A parked folder tab alone is not watched.	expected true, saw false
-9012	The picker uses glyphs but the dropdown masks the covered tiles without painting fallback glyphs.	expected true, saw false
-9014	The window capability still plans folder tiles when the global graphics setting is off.	expected true, saw false
-9028	The cell screen still contains the Duplicate row and border underneath the planned pixel menu. Actual terminal occlusion is checked separately.	expected true, saw false
-9043	The folder popup is dropped but the shared bounded glyph painter survives the wipe.	expected true, saw false
-9044	Labels match fresh rendering. The glyph cache retains independent sizes together instead of replacing all masks on a size change.	expected [true, true, true, true, true, true], saw [true, true, true, true, true, false]
-9051	Kitty folder menus fill their outer corners with opaque pixels.	expected (true, 255), saw (false, 255)
-9055	Cropped pictures remain in the uncovered parts of a tile. A partial overlap does not turn the entire tile into a cell icon.	expected (true, true), saw (true, false)
-9057	The Rust Kitty planner retains uncovered icon or label placements within a partially covered tile. The uploaded image set is unchanged.	expected [true, true, true, true], saw [true, false, true, true]
-9059	Sixel repaints visible fragments of partially covered tiles. Haskell removes all placements on each overlapping tile.	expected [true, true, true, true], saw [true, false, true, true]
 9232	The Rust status command disables all configured filters for this invocation, including global and system filters. The reference limits overrides to repository-defined names.	expected Some({"Mixed", "a.b", "pwn"}), saw Some({"Mixed", "a.b", "lfs", "pwn", "sys"})
-9250	In the cell grid the M badge is at the left edge of the label instead of its right edge.	expected 'M', saw ' '
-9251	In the cell grid the aggregated folder dot precedes its name.	expected '●', saw ' '
-9858	Mask keys include size, so another size can coexist with all 26 masks at the previous size.	expected 0, saw 26
-9862	The monospace mask cache shares 512 slots across sizes and faces. The original single-size cache caps at 256.	expected 256, saw 512
 9877	Rust renders an available combining glyph in the pixel strip instead of sending the row to terminal cells.	expected true, saw false
 9886	The insert caret takes its foreground from the text cell. A separate pink cursor colour is not carried in the strip key.	expected true, saw false
 9887	Overwrite mode draws the cell foreground along the baseline, without the requested orange block.	expected true, saw false
 9888	Underline ink comes from the current theme and diagnostic severity. A per-cell arbitrary RGB underline is not stored.	expected true, saw false
 9920	The CJK completion uses a graphical card in Rust, so there is no cell-only occluder to report.	expected true, saw false
 9921	With the card on its own image layer, Rust does not split the underlying text placements.	expected true, saw false
-9930	The strip cache shares a 512-row and 24 MiB budget across text, chrome and cards. More than 256 unique text rows remain.	expected true, saw false
 9968	The loading spinner animates on the status bar, not a popup card. The filename, definitions, About and Quick Open cards are present.	expected [true, true, true, true, true, true], saw [false, false, true, true, true, true]
 10031	Run colours are already resolved to black. The layout does not select white for automatic text on a dark paragraph fill.	expected [[255, 255, 255, 255]], saw [[0, 0, 0, 255]]
 10074	The final row is not enlarged for a vertically merged cell. Its third line overlaps the following paragraph.	expected Some(130560), saw None

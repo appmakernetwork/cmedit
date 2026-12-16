@@ -19,8 +19,8 @@ use std::{collections::HashMap, fmt::Write};
 
 pub(super) const IDS: u32 = 9_999_999;
 const MAX_BYTES: usize = 24 * 1024 * 1024;
-const MAX_ROWS: usize = 512;
-const MAX_MASKS: usize = 512;
+const MAX_ROWS: usize = 256;
+const MAX_MASKS: usize = 256;
 
 /// Draw one continuous anti-aliased wave in row coordinates. The phase
 /// does not restart at a diagnostic boundary, syntax change or selection.
@@ -152,6 +152,7 @@ pub(super) struct Strips {
     seq: u32,
     frame: u64,
     glyphs: HashMap<(char, usize, usize, u8), Vec<u8>>,
+    mask_height: usize,
     prepared: HashMap<u8, Font>,
     faces: TextFaces,
     pub(super) missing: bool,
@@ -221,6 +222,10 @@ impl Strips {
         true
     }
     fn mask(&mut self, c: char, w: usize, h: usize, preferred: u8) -> &[u8] {
+        if self.mask_height != h {
+            self.glyphs.clear();
+            self.mask_height = h;
+        }
         let (id, gid) = self.faces.select(preferred, c);
         let (id, c) = if matches!(c as u32,0x200c|0x200d|0xfe00..=0xfe0f|0xe0100..=0xe01ef) {
             // Joiners and selectors reserve their original editor

@@ -273,6 +273,25 @@ impl Plan {
             let dst = &mut image.pixels[at..at + band.pixels.len()];
             dst.copy_from_slice(&band.pixels);
         }
+        if self.protocol == Protocol::Kitty {
+            // Sixel has no alpha plane, so it keeps square corners.
+            let radius = self
+                .cw
+                .clamp(3, 10)
+                .min(image.width / 2)
+                .min(image.height / 2);
+            for y in 0..radius {
+                for x in 0..radius {
+                    let d = (radius as f32 - 0.5 - x as f32).hypot(radius as f32 - 0.5 - y as f32);
+                    let alpha = ((radius as f32 + 0.5 - d).clamp(0., 1.) * 255.).round() as u8;
+                    for py in [y, image.height - 1 - y] {
+                        for px in [x, image.width - 1 - x] {
+                            image.pixels[py * image.width + px][3] = alpha;
+                        }
+                    }
+                }
+            }
+        }
         image
     }
 }

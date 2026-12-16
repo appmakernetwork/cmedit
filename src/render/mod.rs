@@ -52,7 +52,7 @@ pub fn draw(e: &Editor, s: &mut Screen) {
 
 fn draw_cached(e: &Editor, s: &mut Screen, cache: &mut Highlight) -> Vec<tiles::Tile> {
     let tiles = draw_base(e, s, cache);
-    if s.rows >= 4 && s.cols >= 8 && e.loading.is_none() {
+    if s.rows >= 4 && s.cols >= 8 && e.loading.is_none() && folder_menu::plan(e).is_none() {
         popups(e, s);
     }
     tiles
@@ -808,6 +808,7 @@ impl Renderer {
         }
     }
     pub fn invalidate(&mut self) {
+        self.strips.painter = Default::default();
         self.valid = false
     }
     pub(crate) fn refocus(&mut self) {

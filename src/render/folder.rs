@@ -295,7 +295,7 @@ pub(super) fn draw(
             let (x, y) = if g.details {
                 (r.x + 3, r.y)
             } else {
-                (r.x, g.label_y(r))
+                (r.x + r.w - 1, g.label_y(r))
             };
             if x < r.x + r.w {
                 s.put(y, x, badge.letter(), super::tiles::badge_style(badge))

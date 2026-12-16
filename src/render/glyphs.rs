@@ -116,6 +116,7 @@ struct Masks {
 }
 #[derive(Default)]
 pub(super) struct Painter {
+    label_size: Option<u8>,
     slots: HashMap<Slot, Masks>,
     bytes: usize,
 }
@@ -176,6 +177,16 @@ impl Painter {
                 size: size as u8,
                 slant: false,
             };
+            if self.label_size != Some(slot.size) {
+                self.label_size = Some(slot.size);
+                self.slots.retain(|key, bucket| {
+                    let stale = key.face <= 1 && !key.slant && key.size != slot.size;
+                    if stale {
+                        self.bytes -= bucket.bytes;
+                    }
+                    !stale
+                });
+            }
             let px = (at.x * 4.).round() as i32;
             let mask = self.get(&faces, slot, c, px.rem_euclid(4) as u8);
             mask.draw(out, (px.div_euclid(4), at.y as i32), label.color, clip);

@@ -172,6 +172,7 @@ pub(super) fn install_at(
 #[derive(Default)]
 pub struct Thumbs {
     visible: Option<(u64, u64, usize, usize)>,
+    failures: std::collections::VecDeque<usize>,
     worker: Worker<(usize, Option<Image>)>,
 }
 impl Thumbs {
@@ -204,8 +205,17 @@ impl Thumbs {
                 .visible
                 .filter(|&(doc, rev, _, _)| doc == id && rev == f.revision)
                 .map_or((0, f.entries.len()), |(_, _, a, b)| (a, b));
+            let new_listing = self
+                .visible
+                .is_none_or(|(doc, rev, _, _)| doc != id || rev != f.revision);
+            if new_listing {
+                self.failures.clear();
+            }
             self.visible = key;
             for (i, entry) in f.entries.iter_mut().enumerate().take(end).skip(start) {
+                if new_listing && entry.thumb.is_none() {
+                    entry.attempted = false;
+                }
                 if !(lo..hi).contains(&i) && entry.thumb.take().is_some() {
                     entry.attempted = false
                 }
@@ -239,7 +249,17 @@ impl Thumbs {
             if let Some(entry) = f.entries.get_mut(i) {
                 entry.attempted = true;
                 refresh |= picture.is_some();
-                entry.thumb = picture.map(Arc::new)
+                entry.thumb = picture.map(Arc::new);
+                if entry.thumb.is_none() {
+                    if self.failures.len() == 4096
+                        && let Some(old) = self.failures.pop_front()
+                        && let Some(file) = f.entries.get_mut(old)
+                        && file.thumb.is_none()
+                    {
+                        file.attempted = false;
+                    }
+                    self.failures.push_back(i);
+                }
             }
         }
         refresh
