@@ -207,9 +207,10 @@ fn movement(t: &mut Checks) {
     let tilted_frame = Frame::draw(dims, 100, pt(60., 30.), pt(120., 70.));
     t.ok(
         5830,
-        [pt(60., 30.), pt(120., 70.)]
-            .iter()
-            .all(|p| corners(tilted_frame).iter().any(|v| p.distance(*v) <= 1e-6)),
+        (tilted_frame.sin - 10_f64.to_radians().sin()).abs() < 1e-12
+            && [pt(60., 30.), pt(120., 70.)]
+                .iter()
+                .all(|p| corners(tilted_frame).iter().any(|v| p.distance(*v) <= 1e-6)),
     );
 }
 pub(super) fn run(t: &mut Checks) {
