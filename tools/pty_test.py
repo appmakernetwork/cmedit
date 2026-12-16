@@ -1104,6 +1104,52 @@ else:
         self.assertFalse(s.screen.has("Searching"))
         self.exit()
 
+    def test_large_replacement_confirms_writes_and_leaves_open_tabs_unsaved(self):
+        # The 51st file changes the save contract. Exercise cancellation
+        # and confirmation with the same open buffer and 50 closed files.
+        self.file.write_bytes(b"needle in editor\n")
+        closed = [self.home / f"closed-{i}.txt" for i in range(50)]
+        before = b"needle on disk\r\n"
+        for path in closed:
+            path.write_bytes(before)
+        self.start(self.file, cols=120)
+        self.send(b"\x1bOSneedle\r", "51 results in 51 files")
+        self.send(b"\x1b[17~updated\x1br", "Write to Disk")
+        self.expect("50 closed files")
+        self.send(ESC)
+        self.assertTrue(self.s.until(lambda: not self.s.screen.has("Write to Disk"), 2))
+        self.assertTrue(all(p.read_bytes() == before for p in closed))
+        self.send(b"\x1br", "Write to Disk")
+        self.send(ENTER, "Saved 50 files")
+        self.expect("updated in editor")
+        self.assertEqual(self.file.read_bytes(), b"needle in editor\n")
+        self.assertTrue(all(p.read_bytes() == b"updated on disk\r\n" for p in closed))
+        self.send(UNDO, "needle in editor")
+        self.exit()
+
+    def test_unverified_picture_never_saves_over_the_original(self):
+        source = Path(__file__).resolve().parents[1] / "tests/fixtures/images/rgb.png"
+        path = self.home / "unverified.png"
+        original = source.read_bytes()
+        path.write_bytes(original)
+        self.start(path, cols=128)
+        self.expect("Unverified PNG")
+        self.send(b"\x1b_Gi=31;OK\x1b\\\x1b[6;16;8t", "pixels")
+        self.send(b"e", "drag to draw")
+        self.send(SAVE, "Save Picture As")
+        self.expect("Save a copy")
+        self.send(ALL + b"./unverified.png" + ENTER, "Cannot replace the source")
+        self.assertEqual(path.read_bytes(), original)
+        self.send(ESC)
+        self.assertTrue(self.s.until(lambda: not self.s.screen.has("Save failed"), 2))
+        self.send(SAVE, "Save Picture As")
+        self.send(ALL + b"checked-copy.png" + ENTER, "Saved checked-copy.png")
+        self.exit()
+        self.assertEqual(path.read_bytes(), original)
+        copy = self.home / "checked-copy.png"
+        self.assertTrue(copy.read_bytes().startswith(b"\x89PNG"))
+        self.assertNotEqual(copy.read_bytes(), original)
+
     def test_workspace_regex_stages_without_writing(self):
         self.file.write_text("X12 abc\n")
         other=self.home/"other.txt"
