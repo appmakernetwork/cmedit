@@ -17,6 +17,21 @@ pub struct SaveTask {
     spelling: Option<crate::csv::Spelling>,
 }
 
+impl SaveTask {
+    /// A confirmed workspace rewrite has no owning tab. Never acknowledge
+    /// it as a save of a subsequently opened document with the same path.
+    pub(crate) fn closed(path: PathBuf, stamp: Stamp, format: Format, buffer: Buffer) -> Self {
+        Self {
+            id: 0,
+            path,
+            baseline: Some(stamp),
+            format,
+            buffer,
+            spelling: None,
+        }
+    }
+}
+
 pub type SaveResults = Vec<(SaveTask, Result<Stamp, String>)>;
 
 impl Editor {
@@ -56,11 +71,16 @@ impl Editor {
 
     pub fn batch_done(&mut self, results: SaveResults) -> Vec<Effect> {
         let quit = self.saving.take() == Some(true);
+        let workspace = results.first().is_some_and(|(task, _)| task.id == 0);
+        let total = results.len();
         let (mut saved, mut newer, mut error) = (0, false, None);
         for (task, result) in results {
             match result {
                 Ok(stamp) => {
                     saved += 1;
+                    if task.id == 0 {
+                        continue;
+                    }
                     if let Some(d) = self
                         .docs
                         .iter_mut()
@@ -81,8 +101,16 @@ impl Editor {
         }
         self.status = format!("Saved {saved} file{}", if saved == 1 { "" } else { "s" });
         if let Some(err) = error {
-            self.report_error("Save failed", format!("Save failed: {err}"));
+            let message = if workspace {
+                format!("Saved {saved} of {total} closed files. {err}")
+            } else {
+                format!("Save failed: {err}")
+            };
+            self.report_error("Save failed", message);
             return vec![];
+        }
+        if workspace && self.docs.iter().any(|d| d.modified()) {
+            self.status.push_str(" — Open edits are still unsaved");
         }
         if newer {
             self.status.push_str(" — Newer edits are still unsaved")

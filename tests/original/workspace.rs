@@ -32,7 +32,7 @@ fn drain(w: &mut Worker<Event>, e: &mut Editor) {
     let start = Instant::now();
     while w.running() {
         if let Some(ev) = w.receive() {
-            search::receive(e, ev)
+            search::receive(e, ev);
         } else {
             std::thread::yield_now()
         }
@@ -318,7 +318,7 @@ fn execute(e: &mut Editor, button: Key) -> (usize, usize, Vec<PathBuf>) {
                                 .map(|p| p.path.clone()),
                         );
                     }
-                    search::receive(e, ev)
+                    search::receive(e, ev);
                 } else {
                     std::thread::yield_now()
                 }
@@ -328,6 +328,74 @@ fn execute(e: &mut Editor, button: Key) -> (usize, usize, Vec<PathBuf>) {
     }
     (count, open_count, closed)
 }
+#[test]
+fn confirmed_disk_replace_checks_versions_and_preserves_open_files() {
+    use crate::app::{Jobs, apply};
+    let tmp = Scratch::new();
+    let files: Vec<_> = (0..51)
+        .map(|i| tmp.file(&format!("file-{i}.txt"), b"foo\r\n"))
+        .collect();
+    let mut jobs = Jobs::default();
+    let launch = |e: &mut Editor, jobs: &mut Jobs| {
+        assert!(e.update(Key::Alt('r')).is_empty());
+        assert!(
+            e.dialog
+                .as_ref()
+                .unwrap()
+                .message
+                .contains("51 closed files")
+        );
+        let fx = e.update(Key::Enter);
+        assert_eq!(fx, [Effect::ReplaceOnDisk]);
+        apply(e, fx, jobs);
+        let start = Instant::now();
+        loop {
+            if let Some(ev) = jobs.search.receive() {
+                return ev;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::yield_now();
+        }
+    };
+    let mut e = search_ready(&tmp, "foo", "bar");
+    let ev = launch(&mut e, &mut jobs);
+    e.panel.fields[1].text = "wrong".into();
+    assert!(search::receive(&mut e, ev).is_empty());
+    assert_eq!(e.doc().buffer.text(), "foo");
+    e.panel.fields[1].text = "bar".into();
+    let ev = launch(&mut e, &mut jobs);
+    let effects = search::receive(&mut e, ev);
+    assert!(matches!(effects.as_slice(),[Effect::Batch(tasks)] if tasks.len()==51));
+    assert_eq!(e.doc().buffer.text(), "bar");
+    assert!(e.doc().modified());
+    assert!(e.doc_mut().undo(false));
+    assert_eq!(e.doc().buffer.text(), "foo");
+    assert!(
+        files
+            .iter()
+            .all(|p| std::fs::read(p).unwrap() == b"foo\r\n")
+    );
+    std::fs::write(&files[0], "external change").unwrap();
+    apply(&mut e, effects, &mut jobs);
+    let start = Instant::now();
+    loop {
+        if let Some(results) = jobs.save.receive() {
+            assert_eq!(results.iter().filter(|(_, r)| r.is_err()).count(), 1);
+            e.batch_done(results);
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::yield_now();
+    }
+    assert!(e.saving.is_none());
+    assert_eq!(std::fs::read(&files[0]).unwrap(), b"external change");
+    assert!(
+        files[1..]
+            .iter()
+            .all(|p| std::fs::read(p).unwrap() == b"bar\r\n")
+    );
+}
+
 fn ready(tmp: &Scratch) -> Editor {
     tmp.file("closed.txt", "foo");
     search_ready(tmp, "foo bar foo", "X")
@@ -412,9 +480,12 @@ fn replacements(t: &mut Checks) {
     e.update(Alt('r'));
     let fx = e.update(Enter);
     let staged = fx.iter().any(|f| matches!(f, Effect::Stage(_)));
-    let write = fx
-        .iter()
-        .any(|f| matches!(f, Effect::Save(..) | Effect::Batch(_)));
+    let write = fx.iter().any(|f| {
+        matches!(
+            f,
+            Effect::Save(..) | Effect::Batch(_) | Effect::ReplaceOnDisk
+        )
+    });
     t.eq(
         3160,
         (e.panel.replaceable_files(None).count(), write, staged),

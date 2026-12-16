@@ -3,7 +3,7 @@
 use crate::{
     buffer::{Buffer, Pos},
     document::Document,
-    editor::Editor,
+    editor::{Editor, Effect, SaveTask},
     file,
     formats::Kind,
     jobs::{Cancellation, Worker},
@@ -34,6 +34,7 @@ pub(super) enum Event {
     Done(bool),
     Error(String),
     Replaced(Vec<Staged>, usize),
+    DiskReady(Vec<Staged>, usize, Box<(Query, String)>),
 }
 
 pub(super) struct Staged {
@@ -368,6 +369,15 @@ pub(super) fn start(e: &Editor, query: Query, worker: &mut Worker<Event>) {
 }
 
 pub(super) fn replace(e: &Editor, which: Option<usize>, worker: &mut Worker<Event>) {
+    prepare_replace(e, which, worker, false)
+}
+
+pub(super) fn prepare_replace(
+    e: &Editor,
+    which: Option<usize>,
+    worker: &mut Worker<Event>,
+    disk_write: bool,
+) {
     let q = e.panel.query(&e.root);
     let repl = e.panel.fields[1].text.clone();
     let opened = inputs(e);
@@ -383,7 +393,7 @@ pub(super) fn replace(e: &Editor, which: Option<usize>, worker: &mut Worker<Even
         .collect::<Vec<_>>();
     worker.start(move |stop, tx| {
         let prepare = || -> Result<Vec<Staged>, String> {
-            if files.is_empty() || files.len() > 50 {
+            if files.is_empty() || files.len() > FILES || (files.len() > 50) != disk_write {
                 return Err("No eligible text files to replace".into());
             }
             let p = q.compile()?;
@@ -407,7 +417,12 @@ pub(super) fn replace(e: &Editor, which: Option<usize>, worker: &mut Worker<Even
                     }
                     b.clone()
                 } else {
-                    if file::stamp(&path).ok().flatten().map(Version::Disk) != Some(version) {
+                    if (disk_write
+                        && (path.is_symlink()
+                            || path.canonicalize().as_ref().ok() != Some(&path)
+                            || !path.starts_with(&q.root)))
+                        || file::stamp(&path).ok().flatten().map(Version::Disk) != Some(version)
+                    {
                         return Err("File changed — run a fresh search".into());
                     }
                     let d = file::open_checked(&path, false, true, Some(&stop))
@@ -443,13 +458,29 @@ pub(super) fn replace(e: &Editor, which: Option<usize>, worker: &mut Worker<Even
             Ok(results)
         };
         let _ = tx.send(match prepare() {
+            Ok(v) if disk_write => Event::DiskReady(v, skipped, Box::new((q, repl))),
             Ok(v) => Event::Replaced(v, skipped),
             Err(msg) => Event::Error(msg),
         });
     });
 }
 
-pub(super) fn receive(e: &mut Editor, event: Event) {
+pub(super) fn receive(e: &mut Editor, event: Event) -> Vec<Effect> {
+    let write = matches!(event, Event::DiskReady(..));
+    // The search worker never writes. Re-check the user-confirmed query
+    // and all open versions before handing any files to the save worker.
+    if let Event::DiskReady(_, _, request) = &event
+        && (!e.panel.visible
+            || e.saving.is_some()
+            || request.0 != e.panel.query(&e.root)
+            || request.1 != e.panel.fields[1].text
+            || !e.panel.replace
+            || e.panel.replaceable_files(None).count() <= 50)
+    {
+        e.panel.running = false;
+        e.panel.note = "Replace cancelled — nothing written".into();
+        return vec![];
+    }
     match event {
         Event::File(f) => e.panel.add(f),
         Event::Done(truncated) => {
@@ -461,11 +492,11 @@ pub(super) fn receive(e: &mut Editor, event: Event) {
             e.panel.note = s;
             e.panel.snapshot = None;
         }
-        Event::Replaced(plans, skipped) => {
+        Event::Replaced(plans, skipped) | Event::DiskReady(plans, skipped, _) => {
             e.panel.running = false;
             if !e.panel.fresh(&e.root) {
                 e.panel.note = "Search changed — nothing replaced".into();
-                return;
+                return vec![];
             }
             let valid = plans.iter().all(|plan| {
                 let d = e.docs.iter().find(|d| d.path.as_ref() == Some(&plan.path));
@@ -483,23 +514,39 @@ pub(super) fn receive(e: &mut Editor, event: Event) {
                             && d.pager.is_none()
                     }),
                     Version::Disk(s) => {
-                        d.is_none() && file::stamp(&plan.path).ok() == Some(Some(s))
+                        d.is_none()
+                            && plan.disk.as_ref().and_then(|d| d.stamp) == Some(s)
+                            && (write || file::stamp(&plan.path).ok() == Some(Some(s)))
                     }
                 }
             });
             if !valid {
                 e.panel.note = "Files changed — run a fresh search".into();
                 e.panel.snapshot = None;
-                return;
+                return vec![];
             }
+            let mut saves = Vec::new();
             let count: usize = plans.iter().map(|p| p.count).sum();
             let n = plans.len();
             let original = e.active;
             for mut plan in plans {
-                if let Some(d) = plan.disk.take() {
-                    // Review newly staged replacements in the same plain
-                    // text that was searched. Keep existing table views.
-                    e.install(d, false)
+                if let Some(mut d) = plan.disk.take() {
+                    if write {
+                        saves.push(SaveTask::closed(
+                            plan.path,
+                            d.stamp.unwrap(),
+                            d.format,
+                            plan.buffer,
+                        ));
+                        continue;
+                    }
+                    // This is the first live version of a closed file.
+                    // Preserve the disk baseline, but no synthetic Undo
+                    // entry: a no-op Undo must not clear its journal.
+                    d.buffer = plan.buffer;
+                    d.revision += 1;
+                    e.install(d, false);
+                    continue;
                 }
                 if let Some(d) = e
                     .docs
@@ -514,10 +561,16 @@ pub(super) fn receive(e: &mut Editor, event: Event) {
             e.panel.visible = false;
             e.panel.snapshot = None;
             let note = crate::search_panel::skip_note(skipped);
+            if !saves.is_empty() {
+                e.status = format!("Saving {} replaced files{note}…", saves.len());
+                e.saving = Some(false);
+                return vec![Effect::Batch(saves)];
+            }
             e.status =
                 format!("Replaced {count} occurrences in {n} files{note} — review, then Ctrl+S")
         }
     }
+    vec![]
 }
 
 #[cfg(test)]

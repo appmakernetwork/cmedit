@@ -29,9 +29,6 @@ id	reason	observed
 1450	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [true, true], saw [false, true]
 1451	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [true, true], saw [false, true]
 1453	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [12, 12], saw [0, 12]
-3160	Replace refuses requests above 50 files before opening confirmation. Enter then leaves the panel instead of requesting a disk replacement.	expected (60, true, false), saw (0, false, false)
-3168	Rust puts the staged replacement on the undo stack. Undo reverts the replacement and returns the file to clean.	expected true, saw false
-3169	The staged edit can be undone in Rust, so its journal ceases to be live when undo restores the disk bytes.	expected true, saw false
 4165	With adjustment on the width is correct. With it off a 0.1 px line centred at y=10.5 misses all eight subpixel rows.	expected [true, true], saw [true, false]
 4192	The tile stores only the step width. Ink beyond the five-unit step is clipped instead of overlapping the next tile.	expected true, saw false
 4208	A separate 8-bit layer rounds antialiased edges before applying opacity. Folding the opacity directly into the leaf yields different bytes.	expected true, saw false

@@ -71,8 +71,30 @@ impl Editor {
             return vec![];
         }
         if n > 50 {
-            p.note = "Narrow the search to 50 files or fewer to stage replacements".into();
-            return vec![];
+            if self.saving.is_some() {
+                p.note = "A save is already running".into();
+                return vec![];
+            }
+            let closed = p
+                .replaceable_files(which)
+                .filter(|f| matches!(f.version, Version::Disk(_)))
+                .count();
+            if !confirmed {
+                self.dialog = Some(Dialog::new(
+                    Kind::ReplaceFiles,
+                    "Replace in Files",
+                    &format!(
+                        "Write {closed} closed files to disk? No Undo. {} open files stay unsaved.{}",
+                        n - closed,
+                        skip_note(skipped)
+                    ),
+                    &["Write to Disk", "Cancel"],
+                ));
+                return vec![];
+            }
+            p.running = true;
+            p.note = "Checking files before saving…".into();
+            return vec![Effect::ReplaceOnDisk];
         }
         if !confirmed && n > 10 {
             let matches: usize = p.replaceable_files(which).map(|f| f.count).sum();

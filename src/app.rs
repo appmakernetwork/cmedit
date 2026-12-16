@@ -292,6 +292,7 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
             }
             Effect::Search(q) => search::start(e, q, &mut jobs.search),
             Effect::Stage(which) => search::replace(e, which, &mut jobs.search),
+            Effect::ReplaceOnDisk => search::prepare_replace(e, None, &mut jobs.search, true),
             Effect::DocumentMatch(path, hit) => {
                 jobs.loader.open(e, path, Destination::Document(hit))
             }
@@ -371,11 +372,17 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
                         return;
                     }
                     let d = crate::document::Document::new(task.buffer.clone(), task.format);
-                    let result =
+                    let result = if task.id == 0
+                        && (task.path.is_symlink()
+                            || task.path.canonicalize().ok().as_ref() != Some(&task.path))
+                    {
+                        Err("Path changed before saving".into())
+                    } else {
                         file::save(&d, &task.path, task.baseline).map_err(|err| match err {
                             SaveError::Conflict(_) => "Changed on disk, use Save to review".into(),
                             SaveError::Io(err) => err.to_string(),
-                        });
+                        })
+                    };
                     results.push((task, result));
                 }
                 let _ = tx.send(results);
@@ -747,7 +754,11 @@ pub fn run_display(
             let Some(msg) = jobs.search.receive() else {
                 break;
             };
-            search::receive(&mut e, msg);
+            let actions = search::receive(&mut e, msg);
+            if !actions.is_empty() && apply(&mut e, actions, &mut jobs) {
+                clean = true;
+                break 'driver;
+            }
             repaint |= e.panel.visible || !e.panel.running;
         }
         if let Some((task, result)) = jobs.filter.receive() {

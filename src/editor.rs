@@ -105,6 +105,7 @@ pub enum Effect {
     DocumentMatch(PathBuf, crate::search_panel::documents::Destination),
     Search(crate::search_panel::Query),
     Stage(Option<usize>),
+    ReplaceOnDisk,
 }
 
 #[derive(Clone, Copy, Debug)]
