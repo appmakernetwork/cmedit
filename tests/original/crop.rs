@@ -20,14 +20,14 @@ fn rect((x, y, w, h): Bounds) -> Shape {
     s
 }
 fn frame(bounds: Bounds, angle: i16) -> Frame {
-    Frame::new(&solid(200, 100, [0; 4]), &rect(bounds), angle)
+    raw(bounds, angle).fit((200, 100))
 }
 fn cut(e: &Editor) -> Frame {
     let p = pic(e);
     Frame::new(image(e), p.draft.as_ref().unwrap(), p.angle)
 }
 fn bounds(f: Frame) -> Bounds {
-    (f.center.x, f.center.y, f.w as f32, f.h as f32)
+    (f.center().x, f.center().y, f.w as f32, f.h as f32)
 }
 fn corners(f: Frame) -> [P; 4] {
     CORNERS.map(|(x, y)| f.corner(x, y))
@@ -55,8 +55,8 @@ fn set(b: Bounds, angle: i16) -> Editor {
 fn angle_label(e: &Editor) -> Option<String> {
     e.picture_bar()
         .into_iter()
-        .find(|(_, s, a)| *a == Action::Size(0) && s.ends_with('°'))
-        .map(|(_, s, _)| s)
+        .find(|(_, s, a)| *a == Action::Size(0) && s.trim_end().ends_with('°'))
+        .map(|(_, s, _)| s.split_whitespace().last().unwrap().to_owned())
 }
 fn fit(t: &mut Checks) {
     let f = frame(WHOLE, 0);
@@ -64,13 +64,13 @@ fn fit(t: &mut Checks) {
     let f = frame(WHOLE, 100);
     let (s, c) = 10f64.to_radians().sin_cos();
     let scale = (100. / (100. * c + 50. * s)).min(50. / (100. * s + 50. * c));
-    t.ok(5806, f.w < 200 && f.h < 100);
+    t.ok(5806, f.w < 200. && f.h < 100.);
     t.ok(
         5807,
-        (f.w as f64 - 200. * scale).abs() <= 1e-6 && (f.h as f64 - 100. * scale).abs() <= 1e-6,
+        (f.w - 200. * scale).abs() <= 1e-6 && (f.h - 100. * scale).abs() <= 1e-6,
     );
-    t.eq(5808, f.w, 2 * f.h);
-    t.eq(5809, f.center, pt(100., 50.));
+    t.eq(5808, f.w, 2. * f.h);
+    t.eq(5809, f.center(), pt(100., 50.));
     t.ok(5810, inside(f, 200., 100.));
     t.ok(
         5811,
@@ -80,11 +80,11 @@ fn fit(t: &mut Checks) {
                 .any(|d| d.abs() <= 1e-6)
         }),
     );
-    let ex = (f.cos * f.w as f32 + f.sin.abs() * f.h as f32) * 0.5;
-    let ey = (f.cos * f.h as f32 + f.sin.abs() * f.w as f32) * 0.5;
+    let ex = (f.cos * f.w + f.sin.abs() * f.h) * 0.5;
+    let ey = (f.cos * f.h + f.sin.abs() * f.w) * 0.5;
     t.ok(
         5812,
-        f.center.x >= ex && f.center.x + ex <= 200. && f.center.y >= ey && f.center.y + ey <= 100.,
+        f.cx >= ex && f.cx + ex <= 200. && f.cy >= ey && f.cy + ey <= 100.,
     );
     let mirror = frame(WHOLE, -100);
     t.eq(
@@ -95,7 +95,7 @@ fn fit(t: &mut Checks) {
     let small = (100., 50., 40., 20.);
     t.eq(5814, bounds(frame(small, 300)), small);
     let edge = frame((22., 50., 40., 20.), 300);
-    t.ok(5815, edge.w < 40 && inside(edge, 200., 100.));
+    t.ok(5815, edge.w < 40. && inside(edge, 200., 100.));
     let mut e = start();
     let initial = pending(&e);
     for _ in 0..10 {
@@ -135,14 +135,14 @@ fn fit(t: &mut Checks) {
     // Only dimensions are relevant to cropOutSize. Place the fractional
     // rectangle away from the boundary so no fit operation is needed.
     let f = frame((50., 50., 10.9, 5.2), 3);
-    t.eq(5831, (f.w, f.h), (10, 5));
+    t.eq(5831, f.out_size(), (10, 5));
 }
 
 fn event(e: &mut Editor, p: P, pressed: bool, drag: bool, mods: Mods, zoom: f32) {
     let mut m = mouse(30, 12, pressed, drag);
     m.mods = mods;
     let active = pic(e).dragging;
-    if e.crop_at(m, p, pt(zoom, zoom)) {
+    if e.crop_at(m, p, pt(zoom, zoom), 10.) {
         return;
     }
     let img = image(e);
@@ -167,53 +167,49 @@ fn stroke(e: &mut Editor, a: P, b: P, zoom: f32) -> Frame {
 }
 fn movement(t: &mut Checks) {
     let base = (100., 50., 40., 20.);
-    let mv = stroke(
-        &mut set((50., 50., 40., 20.), 0),
-        pt(50., 50.),
-        pt(550., 50.),
-        1.,
-    );
-    t.eq(5822, (mv.corner(1., 0.).x, mv.w), (200., 40));
-    let mv = stroke(&mut set(base, 200), pt(100., 50.), pt(-400., -450.), 1.);
+    // ImageEditSpec calls the pure operations with explicit minimum
+    // sizes here. The editor's zoom-dependent drag policy is tested below.
+    let dims = (200, 100);
+    let mv = raw((50., 50., 40., 20.), 0).moved(dims, 500., 0.);
+    t.eq(5822, (mv.corner(1., 0.).x, mv.w), (200., 40.));
+    let mv = raw(base, 200).moved(dims, -500., -500.);
     t.ok(
         5823,
         inside(mv, 200., 100.) && corners(mv).iter().any(|p| p.x.abs() <= 1e-6),
     );
-    let grown = stroke(&mut set(base, 0), pt(120., 50.), pt(150., 50.), 1.);
+    let grown = raw(base, 0).resize(dims, 2., (1, 0), pt(120., 50.), pt(150., 50.));
     t.eq(
         5824,
         (grown.corner(-1., 0.).x, grown.corner(1., 0.).x, grown.h),
-        (80., 150., 20),
+        (80., 150., 20.),
     );
-    let drag = |a| stroke(&mut set(base, a), pt(120., 60.), pt(900., 900.), 1.);
+    let drag = |a| raw(base, a).resize(dims, 2., (1, 1), pt(120., 60.), pt(900., 900.));
     let f = drag(0);
     t.eq(
         5825,
         (f.corner(-1., -1.), f.corner(1., 1.)),
         (pt(80., 40.), pt(200., 100.)),
     );
-    let tiny = stroke(&mut set(base, 0), pt(120., 50.), pt(0., 50.), 1.);
-    t.eq(5826, tiny.w, 6);
+    let tiny = raw(base, 0).resize(dims, 6., (1, 0), pt(120., 50.), pt(0., 50.));
+    t.eq(5826, tiny.w, 6.);
     let f = drag(150);
-    t.ok(5827, inside(f, 200., 100.) && f.w > 40 && f.h > 20);
+    t.ok(5827, inside(f, 200., 100.) && f.w > 40. && f.h > 20.);
     t.eq(
         5828,
-        bounds(stroke(&mut start(), pt(20., 20.), pt(120., 80.), 1.)),
+        bounds(Frame::draw(dims, 0, pt(20., 20.), pt(120., 80.))),
         (70., 50., 100., 60.),
     );
     t.eq(
         5829,
-        bounds(stroke(&mut start(), pt(20., 20.), pt(500., 500.), 1.)),
+        bounds(Frame::draw(dims, 0, pt(20., 20.), pt(500., 500.))),
         (110., 60., 180., 80.),
     );
-    let mut tilted = set(WHOLE, 100);
-    let tilted_frame = stroke(&mut tilted, pt(60., 30.), pt(120., 70.), 1.);
+    let tilted_frame = Frame::draw(dims, 100, pt(60., 30.), pt(120., 70.));
     t.ok(
         5830,
-        pic(&tilted).angle == 100
-            && [pt(60., 30.), pt(120., 70.)]
-                .iter()
-                .all(|p| corners(tilted_frame).iter().any(|v| p.distance(*v) <= 1e-6)),
+        [pt(60., 30.), pt(120., 70.)]
+            .iter()
+            .all(|p| corners(tilted_frame).iter().any(|v| p.distance(*v) <= 1e-6)),
     );
 }
 pub(super) fn run(t: &mut Checks) {
@@ -226,21 +222,15 @@ pub(super) fn run(t: &mut Checks) {
 }
 
 fn raw((x, y, w, h): Bounds, a: i16) -> Frame {
-    let (sin, cos) = (a as f32 / 10.).to_radians().sin_cos();
-    Frame {
-        center: pt(x, y),
-        sin,
-        cos,
-        w: w as usize,
-        h: h as usize,
-    }
+    Frame::rect(x.into(), y.into(), w.into(), h.into(), a)
 }
 fn hit_tests(t: &mut Checks) {
     let f = raw(SET, 0);
     let ft = raw(SET, 300);
     // Pair of signed axes as in HSide. (0,0) denotes moving the interior.
     let handle = |frame, p| match crop_hit(frame, p, pt(1., 1.), 5., 20.) {
-        CropHit::Corner(x, y) => Some((x.signum(), y.signum())),
+        CropHit::Resize(x, y) => Some((x as f32, y as f32)),
+        CropHit::Move => Some((0., 0.)),
         _ => None,
     };
     for (id, q, side) in [
@@ -329,7 +319,7 @@ fn handles(t: &mut Checks) {
     t.eq(
         5853,
         (corner.w, corner.h, inside(corner, 4000., 20.)),
-        (3000, 20, true),
+        (3000., 20., true),
     );
     let whole = (2000., 10., 4000., 20.);
     t.eq(
@@ -338,17 +328,17 @@ fn handles(t: &mut Checks) {
         [whole, whole],
     );
     let session = strip(end, pt(3000., 18.));
-    t.eq(5855, (session.w, session.h), (3000, 20));
+    t.eq(5855, (session.w, session.h), (3000., 20.));
     let small = (195., 50., 10., 10.);
     let resize = |x| stroke(&mut set(small, 0), pt(190., 50.), pt(x, 50.), 0.2);
     let grown = resize(170.);
-    t.eq(5856, (grown.w, grown.corner(1., 0.).x), (30, 200.));
+    t.eq(5856, (grown.w, grown.corner(1., 0.).x), (30., 200.));
     t.eq(5857, bounds(resize(195.)), small);
     // Outside the shown source interval [50,150), only the crop
     // hit-test runs. The standard picture mapping rejects the margin.
     let taken = |b, x| {
         let mut e = zoomed(b);
-        e.crop_at(mouse(1, 10, true, false), pt(x, 50.), pt(1., 1.));
+        e.crop_at(mouse(1, 10, true, false), pt(x, 50.), pt(1., 1.), 10.);
         (pic(&e).dragging, pic(&e).rotating.is_some())
     };
     t.ok(5858, !taken(WHOLE, 20.).0 && !taken(SET, 20.).0);

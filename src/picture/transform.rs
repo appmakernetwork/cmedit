@@ -1,6 +1,6 @@
 //! Raster operations. History holds inverse turns, at most three whole
 //! snapshots and reversible rectangular patches for local retouches.
-use super::{Change, Image, Picture, Pixel, Point, Shape, Tool};
+use super::{Change, Frame, Image, Picture, Pixel, Shape, Tool};
 use std::f32::consts::PI;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -182,46 +182,6 @@ pub(crate) fn scale(
     pass(&temp, &mut dest, !horizontal, stop);
     Ok(dest)
 }
-#[derive(Clone, Copy)]
-pub struct Frame {
-    pub center: Point,
-    pub sin: f32,
-    pub cos: f32,
-    pub w: usize,
-    pub h: usize,
-}
-impl Frame {
-    pub fn new(img: &Image, shape: &Shape, angle: i16) -> Self {
-        let (a, b) = shape.bounds();
-        let center = a.lerp(b, 0.5);
-        let rad = angle as f32 * PI / 1800.;
-        let (sin, cos) = rad.sin_cos();
-        let (w, h) = ((b.x - a.x).max(1.), (b.y - a.y).max(1.));
-        let fit_x = 2. * center.x.min(img.width as f32 - center.x) / (cos * w + sin.abs() * h);
-        let fit_y = 2. * center.y.min(img.height as f32 - center.y) / (cos * h + sin.abs() * w);
-        let factor = fit_x.min(fit_y).clamp(0., 1.);
-        let w = ((w * factor) as usize).max(1);
-        let h = ((h * factor) as usize).max(1);
-        Self {
-            center,
-            sin,
-            cos,
-            w,
-            h,
-        }
-    }
-    pub fn local(self, p: Point) -> Point {
-        let (x, y) = (p.x - self.center.x, p.y - self.center.y);
-        Point::new(x * self.cos + y * self.sin, -x * self.sin + y * self.cos)
-    }
-    pub fn corner(self, x: f32, y: f32) -> Point {
-        let (x, y) = (x * self.w as f32 * 0.5, y * self.h as f32 * 0.5);
-        Point::new(
-            self.center.x + x * self.cos - y * self.sin,
-            self.center.y + x * self.sin + y * self.cos,
-        )
-    }
-}
 fn crop(img: &Image, shape: &Shape, angle: i16) -> Result<Image, &'static str> {
     if shape.points.is_empty() || shape.points.iter().any(|p| !p.valid()) {
         return Err("Invalid crop frame");
@@ -232,14 +192,9 @@ fn crop(img: &Image, shape: &Shape, angle: i16) -> Result<Image, &'static str> {
 /// The editor normally fits the frame first. Keep the resampler safe
 /// independently of that policy, including when a corner lies outside.
 pub(super) fn resample(img: &Image, frame: Frame) -> Result<Image, &'static str> {
-    let Frame {
-        center,
-        sin,
-        cos,
-        w,
-        h,
-    } = frame;
-    let (w, h) = (w.max(1), h.max(1));
+    let center = frame.center();
+    let (sin, cos) = (frame.sin as f32, frame.cos as f32);
+    let (w, h) = frame.out_size();
     if !img.valid_raster()
         || !center.valid()
         || !sin.is_finite()
@@ -412,6 +367,12 @@ impl Plan {
         if !base.valid_raster() {
             return Err("Invalid image dimensions");
         }
+        if let Work::Resize(w, h) = self.work {
+            super::resize::validate((base.width, base.height), (w, h))?;
+            if (base.width, base.height) == (w, h) {
+                return Err("Size unchanged");
+            }
+        }
         let flat;
         let presented = if !self.flattens() {
             base
@@ -429,15 +390,7 @@ impl Plan {
         };
         let output = match self.work {
             Work::History(_, t) | Work::Rotate(t) => Output::Image(turn(presented, t)),
-            Work::Resize(w, h) => {
-                if w == 0 || h == 0 || w > 65535 || h > 65535 || w > 16 * 1024 * 1024 / h {
-                    return Err("Invalid dimensions or too many pixels");
-                }
-                if (base.width, base.height) == (w, h) {
-                    return Err("Size unchanged");
-                }
-                Output::Image(scale(presented, w, h, &stop)?)
-            }
+            Work::Resize(w, h) => Output::Image(scale(presented, w, h, &stop)?),
             Work::Crop(_) => Output::Image(crop(
                 presented,
                 self.shape.as_ref().ok_or("Drag a crop frame first")?,

@@ -965,7 +965,9 @@ impl Renderer {
             }
         });
         let pointer = editor.table_pointer().or(pointer);
-        let pointer = if editor.hint_hover || editor.hover_url.is_some() {
+        let pointer = if editor.picture_busy {
+            Some("wait")
+        } else if editor.hint_hover || editor.hover_url.is_some() {
             Some("pointer")
         } else {
             pointer

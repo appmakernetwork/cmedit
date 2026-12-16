@@ -1,7 +1,8 @@
 //! Picture editing is per document. A read-only text buffer stays behind
 //! this view, including during save confirmations, undo and cancellation.
 use super::{Editor, Effect};
-use crate::picture::{Frame, Plan, Product, Work};
+use crate::picture::{CropDrag, Frame, Plan, Product, Work};
+pub(super) use crate::picture::{CropHit, crop_hit};
 use crate::{
     dialog::Rect,
     picture::palette::{Card, hsv},
@@ -11,83 +12,36 @@ use crate::{
     document::Stamp,
     formats::image::{Encoding, Mode},
     input::{Button, Key, Mouse, Nav},
-    menu::{Action as Command, Item, Menu},
-    picture::{Action, Point, Shape, TOOLS, Tool, Turn},
-    width,
+    picture::{Action, Point, Shape, Tool},
 };
 use std::{path::PathBuf, sync::Arc};
+mod tools;
+
+fn resize_target(
+    d: &Dialog,
+    original: (usize, usize),
+    decoded: (usize, usize),
+) -> Result<(usize, usize), &'static str> {
+    let n = |i| d.value(i).trim().parse::<usize>().unwrap_or(0);
+    let dims = (n(0), n(1));
+    crate::picture::resize::validate(original, dims)?;
+    if decoded != original
+        && (dims.0 > decoded.0.saturating_mul(8) || dims.1 > decoded.1.saturating_mul(8))
+    {
+        return Err("Cannot upscale decoded pixels more than 8×");
+    }
+    Ok(dims)
+}
+
+pub(super) enum AfterRaster {
+    Key(Key),
+    Picture(Action),
+}
 
 impl Editor {
     pub fn editing_picture(&self) -> bool {
         self.doc().image.is_some() && self.doc().picture.as_ref().is_some_and(|p| p.editing)
     }
-    pub fn picture_bar(&self) -> Vec<(usize, String, Action)> {
-        use Action::*;
-        let Some(p) = self.doc().picture.as_ref().filter(|p| p.editing) else {
-            return vec![];
-        };
-        let mut items = vec![];
-        let mut x = self.layout().left;
-        let mut add = |label: &str, a| {
-            items.push((x, label.to_owned(), a));
-            x += width::cells(label) + 1;
-        };
-        if p.cropping {
-            add("Apply", Apply);
-            add("Cancel", Cancel);
-            add("Rotate ‹", Size(-10));
-            add(&format!("{:.1}°", p.angle as f32 / 10.), Size(0));
-            add("›", Size(10));
-            add(" [ ] 1°   { } 0.1°", Size(0));
-        } else {
-            add("Done", Done);
-            add("Save", Save);
-            if p.text.is_some() {
-                add("Place", Apply);
-                add("Cancel", Cancel);
-                add("Bold", Bold);
-                add("Italic", Italic);
-                add("Mono", Mono);
-                add("Kern", Kern);
-            } else if p.selected.is_some() {
-                add("Duplicate", Duplicate);
-                add("Delete", Delete);
-                add("Bold", Bold);
-                add("Italic", Italic);
-                add("Mono", Mono);
-            } else {
-                let short = self.layout().view.width < 112;
-                for &(t, key, name) in TOOLS {
-                    if short {
-                        add(&key.to_ascii_uppercase().to_string(), Pick(t))
-                    } else {
-                        add(name, Pick(t))
-                    }
-                }
-            }
-            add("‹", Size(-1));
-            add(&p.style.hex(), Color);
-            add("›", Size(1));
-            if p.tool == Tool::Text || p.tool == Tool::Number {
-                add(&format!("{}px", p.style.size), Color)
-            } else if p.tool.retouch() {
-                add(&format!("{}px", p.brush), Color)
-            } else {
-                add(&format!("-{}+", p.style.width), Color);
-                add("Fill", Fill)
-            }
-            add("Undo", Undo);
-            add("Redo", Redo)
-        }
-        items
-    }
-
-    pub(super) fn picture_bar_hit(&self, col: usize) -> Option<Action> {
-        self.picture_bar()
-            .into_iter()
-            .find_map(|(x, label, a)| (x..x + width::cells(&label)).contains(&col).then_some(a))
-    }
-
     pub(super) fn picture_key(&mut self, key: &Key) -> Option<Vec<Effect>> {
         use Action::*;
         let edit = self.editing_picture();
@@ -123,7 +77,25 @@ impl Editor {
                 return Some(self.picture_action(Apply));
             }
         }
+        let crop = edit && self.doc().picture.as_ref().is_some_and(|p| p.cropping);
+        if crop && let Key::Nav(n @ (Nav::Left | Nav::Right | Nav::Up | Nav::Down), mods) = key {
+            let d = self.doc_mut();
+            let (img, p) = (d.image.as_ref()?, d.picture.as_mut()?);
+            let step = if mods.shift { 10. } else { 1. };
+            let (dx, dy) = match n {
+                Nav::Left => (-step, 0.),
+                Nav::Right => (step, 0.),
+                Nav::Up => (0., -step),
+                _ => (0., step),
+            };
+            let f =
+                Frame::new(img, p.draft.as_ref()?, p.angle).moved((img.width, img.height), dx, dy);
+            p.draft = Some(f.shape(p.style));
+            p.overlay += 1;
+            return Some(vec![]);
+        }
         let action = match key {
+            Key::Backspace if crop => ResetCrop,
             Key::CtrlShift('s') => SaveAs,
             Key::Ctrl('s') if edit || self.doc().picture.is_some() => Save,
             Key::Ctrl('c') => Copy,
@@ -185,6 +157,41 @@ impl Editor {
         if action == SaveAs || action == Save {
             return self.save_picture(action == SaveAs);
         }
+        if let Some(p) = self.doc().picture.as_ref().filter(|p| p.cropping) {
+            match action {
+                Done | Copy | Turn(_) | Resize if p.crop_pending() => {
+                    self.after_raster = Some(AfterRaster::Picture(action));
+                    return self.begin_raster(Work::Crop(None));
+                }
+                Undo => return self.picture_action(Cancel),
+                Redo => {
+                    self.status = if p.depth().1 == 0 {
+                        "Nothing to redo"
+                    } else {
+                        "Finish the crop first"
+                    }
+                    .into();
+                    return vec![];
+                }
+                Turn(_) | Resize => {
+                    let p = self.doc_mut().picture.as_mut().unwrap();
+                    p.cancel();
+                    p.tool = p.previous_tool;
+                }
+                Apply if !p.crop_pending() => {
+                    let p = self.doc_mut().picture.as_mut().unwrap();
+                    p.cancel();
+                    p.tool = p.previous_tool;
+                    self.status = "Crop unchanged".into();
+                    return vec![];
+                }
+                Apply | Save | SaveAs | Cancel | ResetCrop | Size(_) | Copy | Done => (),
+                _ => {
+                    self.status = "Finish the crop first".into();
+                    return vec![];
+                }
+            }
+        }
         if action == Copy && self.defer_picture(action) {
             return vec![];
         }
@@ -237,11 +244,13 @@ impl Editor {
                 p.selected = None;
                 "Image view — E to edit".into()
             }
+            ResetCrop if p.cropping => {
+                p.reset_crop((img.width, img.height));
+                "Crop reset".into()
+            }
             Pick(Tool::Crop) => {
                 let status = p.pick(Tool::Crop);
-                let mut frame = Shape::new(Tool::Crop, p.style, Point::default());
-                frame.extend(Point::new(img.width as f32, img.height as f32));
-                p.draft = Some(frame);
+                p.reset_crop((img.width, img.height));
                 status
             }
             Pick(t) => p.pick(t),
@@ -261,7 +270,7 @@ impl Editor {
             }
             Resize => {
                 p.place_text();
-                let (w, h) = (img.width, img.height);
+                let (w, h) = d.photo.as_ref().map_or((img.width, img.height), |p| p.full);
                 self.dialog = Some(
                     Dialog::new(
                         Kind::PictureResize,
@@ -274,7 +283,7 @@ impl Editor {
                     .field("Percent:", "100")
                     .check("Keep proportions", true),
                 );
-                self.sync_picture_size();
+                self.sync_picture_size(0);
                 return vec![];
             }
             Cancel => {
@@ -341,7 +350,7 @@ impl Editor {
                 };
                 p.angle = (p.angle + delta as i16).clamp(-450, 450);
                 p.overlay += 1;
-                format!("Crop — Rotate {:.1}°", p.angle as f32 / 10.)
+                format!("Crop — Rotate {}", angle_label(p.angle))
             }
             Save | Copy | SaveAs => unreachable!(),
             _ => {
@@ -402,48 +411,24 @@ impl Editor {
                 } else {
                     p.change_selected(action)
                 }
-                format!(
-                    "{}   {}   Size {} px",
-                    p.tool.name(),
-                    p.style.hex(),
-                    if p.tool.retouch() {
-                        p.brush
+                if matches!(action, Size(_)) {
+                    let size = if matches!(p.tool, Tool::Text | Tool::Number) {
+                        p.style.size as usize
                     } else {
-                        p.style.width as usize
-                    }
-                )
+                        p.brush
+                    };
+                    format!("Size {size} px")
+                } else {
+                    format!(
+                        "{}   {}   Size {} px",
+                        p.tool.name(),
+                        p.style.hex(),
+                        p.brush
+                    )
+                }
             }
         };
         vec![]
-    }
-
-    fn picture_popup(&mut self, x: usize, y: usize) {
-        let mut items = vec![];
-        let mut add =
-            |name: &str, hint: &str, a| items.push(Item::new(name, hint, Command::Picture(a)));
-        add("Pick Colour Here", "", Action::Sample);
-        add("Set Source Here", "Alt+click", Action::Source);
-        add("Clear Source", "K", Action::ClearSource);
-        add("Crop", "X", Action::Pick(Tool::Crop));
-        for op in [
-            Turn::Right,
-            Turn::Left,
-            Turn::Half,
-            Turn::Horizontal,
-            Turn::Vertical,
-        ] {
-            add(op.label(), "", Action::Turn(op))
-        }
-        add("Resize…", "", Action::Resize);
-        add("Undo", "Ctrl+Z", Action::Undo);
-        add("Redo", "Ctrl+Y", Action::Redo);
-        add("Copy Image", "Ctrl+C", Action::Copy);
-        add("Save Picture As…", "Ctrl+Shift+S", Action::SaveAs);
-        add("Drawing Colour…", "C", Action::Color);
-        add("Duplicate Drawing", "Ctrl+D", Action::Duplicate);
-        add("Delete Drawing", "Del", Action::Delete);
-        add("Done Editing", "Esc", Action::Done);
-        self.menu = Some(Menu::popup(items, x, y))
     }
 
     /// Map a physical pixel (or the centre of the reported cell) to image space.
@@ -505,6 +490,11 @@ impl Editor {
                 return None;
             }
             if m.y < l.top {
+                if !m.mods.ctrl && matches!(m.button, Button::WheelUp | Button::WheelDown) {
+                    return Some(self.picture_action(Action::Size(
+                        if m.button == Button::WheelUp { 1 } else { -1 },
+                    )));
+                }
                 if m.pressed
                     && !m.drag
                     && m.button == Button::Left
@@ -514,6 +504,10 @@ impl Editor {
                 }
                 return Some(vec![]);
             }
+        }
+        if !dragging && tool == Tool::Crop && m.button == Button::Right && m.pressed {
+            self.picture_popup(m.x, m.y, false);
+            return Some(vec![]);
         }
         if tool == Tool::Crop && self.crop_pointer(m) {
             return Some(vec![]);
@@ -535,7 +529,19 @@ impl Editor {
         dragging: bool,
         tool: Tool,
     ) -> Option<Vec<Effect>> {
-        if !dragging && m.mods.ctrl && matches!(m.button, Button::WheelUp | Button::WheelDown) {
+        if !dragging
+            && matches!(m.button, Button::WheelUp | Button::WheelDown)
+            && (m.mods.ctrl || tool == Tool::Crop)
+        {
+            if tool == Tool::Crop && m.mods.alt {
+                return Some(
+                    self.picture_action(Action::Size(if m.button == Button::WheelUp {
+                        1
+                    } else {
+                        -1
+                    })),
+                );
+            }
             self.picture_zoom(m, q);
             return Some(vec![]);
         }
@@ -562,7 +568,7 @@ impl Editor {
                 return Some(vec![]);
             }
             if m.button == Button::Right {
-                self.picture_popup(m.x, m.y);
+                self.picture_popup(m.x, m.y, true);
                 return Some(vec![]);
             }
             if m.button != Button::Left {
@@ -723,7 +729,7 @@ impl Editor {
         };
         let p = d.picture.get_or_insert_with(Default::default);
         p.place_text();
-        if p.cropping && p.draft.is_some() {
+        if p.crop_pending() {
             return self.begin_raster(Work::Crop(Some(as_copy)));
         }
         let path = d
@@ -810,10 +816,16 @@ impl Editor {
         self.status = format!("Saved {} ({kind}, {} bytes)", d.name(), stamp.len);
         self.resume()
     }
-    pub(super) fn sync_picture_size(&mut self) {
-        let Some(img) = self.docs[self.active].image.as_ref() else {
+    pub(super) fn sync_picture_size(&mut self, changed: usize) {
+        use crate::picture::resize;
+        let doc = &self.docs[self.active];
+        let Some(img) = doc.image.as_ref() else {
             return;
         };
+        let original = doc
+            .photo
+            .as_ref()
+            .map_or((img.width, img.height), |p| p.full);
         let Some(d) = self
             .dialog
             .as_mut()
@@ -821,38 +833,46 @@ impl Editor {
         else {
             return;
         };
-        let n = |i| {
-            d.value(i)
-                .parse::<f64>()
-                .ok()
-                .filter(|n| n.is_finite() && *n > 0.)
-                .unwrap_or(0.)
+        let number = |i| d.value(i).trim().parse::<isize>().ok().filter(|&v| v > 0);
+        let put = |d: &mut Dialog, i: usize, value: usize| {
+            d.fields[i] = Field::new(&d.fields[i].label, &value.to_string());
         };
-        let (w, h) = (img.width as f64, img.height as f64);
-        let lock = d.checks[0].1;
-        let scaled = |v: f64| v.round().clamp(1., 1e9) as usize;
-        let mut to_set = vec![];
-        match d.focus {
-            2 if n(2) > 0. => {
-                let f = n(2) / 100.;
-                to_set = vec![(0, scaled(w * f)), (1, scaled(h * f))]
+        if changed == 2 {
+            if let Ok(pct) = d.value(2).trim().parse::<f64>()
+                && pct.is_finite()
+                && pct > 0.
+            {
+                let (w, h) = resize::percent(original, pct);
+                put(d, 0, w);
+                put(d, 1, h);
             }
-            0 | 1 if n(d.focus) > 0. => {
-                let f = if d.focus == 0 { n(0) / w } else { n(1) / h };
-                if lock {
-                    to_set.push((
-                        1 - d.focus,
-                        scaled(if d.focus == 0 { h * f } else { w * f }),
-                    ))
+        } else if let Some(n) = number(changed) {
+            let pct =
+                |a: isize, b: usize| ((a as f64 * 100. / b.max(1) as f64).round() as usize).max(1);
+            if d.checks[0].1 {
+                let (w, h) = resize::fit_aspect(original, changed == 0, n);
+                put(d, 1 - changed, if changed == 0 { h } else { w });
+                put(
+                    d,
+                    2,
+                    pct(n, if changed == 0 { original.0 } else { original.1 }),
+                );
+            } else {
+                let ratio = number(0).zip(number(1)).and_then(|(w, h)| {
+                    let pct_w = pct(w, original.0);
+                    (pct_w == pct(h, original.1)).then_some(pct_w)
+                });
+                if let Some(n) = ratio {
+                    put(d, 2, n)
+                } else {
+                    d.fields[2] = Field::new("Percent:", "");
                 }
-                to_set.push((2, scaled(f * 100.)));
             }
-            _ => {}
         }
-        for (i, v) in to_set {
-            d.fields[i] = Field::new(&d.fields[i].label, &v.to_string())
-        }
-        d.note = format!("{}×{} pixels", d.value(0), d.value(1));
+        d.note = match resize_target(d, original, (img.width, img.height)) {
+            Ok((w, h)) => format!("{w}×{h} pixels"),
+            Err(reason) => reason.into(),
+        };
     }
     pub(super) fn submit_picture(&mut self, d: Dialog) -> Vec<Effect> {
         if self.doc().image.is_none() {
@@ -878,11 +898,20 @@ impl Editor {
                 }
             }
             Kind::PictureResize => {
-                let (w, h) = (
-                    d.value(0).parse().unwrap_or(0),
-                    d.value(1).parse().unwrap_or(0),
-                );
-                return self.begin_raster(Work::Resize(w, h));
+                let doc = self.doc();
+                let img = doc.image.as_ref().unwrap();
+                let decoded = (img.width, img.height);
+                let original = doc.photo.as_ref().map_or(decoded, |p| p.full);
+                match resize_target(&d, original, decoded) {
+                    Ok((w, h)) => return self.begin_raster(Work::Resize(w, h)),
+                    Err(reason) => {
+                        self.status = reason.into();
+                        self.dialog = Some(Dialog {
+                            note: reason.into(),
+                            ..d
+                        });
+                    }
+                }
             }
             Kind::PictureColor => {
                 let text = d.value(0).trim();
@@ -959,12 +988,13 @@ impl Editor {
             return self.picture_mouse(m).unwrap_or_default();
         }
         if self.raster.is_some()
+            && !matches!(self.after_raster, Some(AfterRaster::Picture(_)))
             && matches!(
                 key,
                 Key::Ctrl('c' | 's' | 'z' | 'y' | 'w' | 'q') | Key::CtrlShift('s')
             )
         {
-            self.after_raster = Some(key);
+            self.after_raster = Some(AfterRaster::Key(key));
         }
         vec![]
     }
@@ -975,9 +1005,14 @@ impl Editor {
     pub(crate) fn cancel_raster(&mut self) {
         self.picture_busy = false;
         self.after_raster = None;
-        if self.raster.take().is_some()
+        if let Some(work) = self.raster.take()
             && let Some(p) = self.doc_mut().picture.as_mut()
         {
+            // A cancelled crop has not published pixels or consumed undo.
+            // Leave its rectangle available for adjustment or another try.
+            if matches!(work, Work::Crop(_)) && p.cropping {
+                return;
+            }
             p.painting = None;
             p.strokes.clear();
             p.cancel();
@@ -1022,31 +1057,11 @@ impl Editor {
         if let Work::Crop(Some(as_copy)) = work {
             return self.save_picture(as_copy);
         }
-        if let Some(key) = request {
-            return self.update(key);
+        match request {
+            Some(AfterRaster::Picture(action)) => self.picture_action(action),
+            Some(AfterRaster::Key(key)) => self.update(key),
+            None => vec![],
         }
-        vec![]
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum CropHit {
-    Draw,
-    Corner(f32, f32),
-    Turn,
-}
-
-pub(super) fn crop_hit(frame: Frame, q: Point, scale: Point, handle: f32, reach: f32) -> CropHit {
-    let local = frame.local(q);
-    let dx = (local.x.abs() - frame.w as f32 * 0.5) * scale.x;
-    let dy = (local.y.abs() - frame.h as f32 * 0.5) * scale.y;
-    let distance = dx.abs().max(dy.abs());
-    if distance <= handle {
-        CropHit::Corner(local.x, local.y)
-    } else if dx.max(dy) > 0. && distance < reach {
-        CropHit::Turn
-    } else {
-        CropHit::Draw
     }
 }
 
@@ -1075,9 +1090,16 @@ impl Editor {
             (g.width * cw) as f32 / img.width as f32,
             (g.height * ch) as f32 / img.height as f32,
         );
-        self.crop_at(m, q, scale)
+        self.crop_at(m, q, scale, (0.6 * cw.max(ch) as f32).max(10.))
     }
-    pub(super) fn crop_at(&mut self, m: Mouse, q: Point, scale: Point) -> bool {
+    pub(super) fn crop_at(&mut self, m: Mouse, q: Point, scale: Point, tolerance: f32) -> bool {
+        if matches!(m.button, Button::WheelUp | Button::WheelDown) {
+            return false;
+        }
+        let view = self.layout().view;
+        let Some((_, cw, ch)) = self.image_protocol() else {
+            return false;
+        };
         let d = self.doc_mut();
         let (Some(img), Some(p)) = (&d.image, &mut d.picture) else {
             return false;
@@ -1085,53 +1107,109 @@ impl Editor {
         let Some(s) = p.draft.as_mut() else {
             return false;
         };
+        let dims = (img.width, img.height);
         let frame = Frame::new(img, s, p.angle);
+        let zoom = scale.x.min(scale.y).max(1e-6);
         if let Some((origin, old)) = p.rotating {
-            p.angle = swept_angle(frame.center, origin, q, old, m.mods.ctrl);
+            let center = frame.center();
+            let clear = |pt: Point| center.distance(pt) * zoom >= 12.;
+            if clear(q) {
+                if clear(origin) {
+                    p.angle = swept_angle(center, origin, q, old, m.mods.ctrl || m.mods.shift);
+                } else {
+                    p.rotating = Some((q, old));
+                }
+            }
             p.overlay += 1;
             if !m.pressed {
                 p.dragging = false;
                 p.rotating = None;
                 p.pointer_shape = "grab";
             }
-            self.status = format!("Crop — Rotate {:.1}°", p.angle as f32 / 10.);
+            self.status = format!(
+                "Crop — Rotate {}   Ctrl or Shift for whole degrees",
+                angle_label(p.angle)
+            );
             return true;
         }
-        if p.dragging {
-            return false;
+        if let Some(drag) = p.crop_drag {
+            *s = drag.at(dims, p.angle, q, !m.pressed).shape(p.style);
+            p.overlay += 1;
+            if !m.pressed {
+                p.dragging = false;
+                p.crop_drag = None;
+            }
+            return true;
         }
-        let hit = if m.mods.alt {
-            CropHit::Turn
-        } else {
-            crop_hit(frame, q, scale, 7., 36.)
+        let g = img.pixel_geometry(view.width, view.height, cw, ch);
+        let within = |pt: Point, margin: f32| {
+            let x = pt.x * g.width as f32 / img.width as f32;
+            let y = pt.y * g.height as f32 / img.height as f32;
+            let dx = margin * g.width as f32 / (scale.x * img.width as f32);
+            let dy = margin * g.height as f32 / (scale.y * img.height as f32);
+            x >= g.left as f32 - dx
+                && x <= (g.left + view.width.min(g.width)) as f32 + dx
+                && y >= g.top as f32 - dy
+                && y <= (g.top + view.height.min(g.height)) as f32 + dy
         };
+        let local = frame.local(q);
+        let whole = s.bounds()
+            == (
+                Point::default(),
+                Point::new(img.width as f32, img.height as f32),
+            );
+        let mut hit = match crop_hit(frame, q, scale, tolerance, tolerance * 3.5) {
+            side @ CropHit::Resize(..) if within(q, tolerance) => side,
+            CropHit::Turn
+                if within(frame.corner(local.x.signum(), local.y.signum()), tolerance) =>
+            {
+                CropHit::Turn
+            }
+            CropHit::Move if !whole && within(q, 0.) => CropHit::Move,
+            _ if within(q, 0.) => CropHit::Draw,
+            _ => {
+                p.pointer_shape = "crosshair";
+                return true;
+            }
+        };
+        if m.mods.alt {
+            hit = CropHit::Turn;
+        }
         p.pointer_shape = match hit {
             CropHit::Turn => "grab",
-            CropHit::Corner(x, y) if x * y > 0. => "nwse-resize",
-            CropHit::Corner(..) => "nesw-resize",
+            CropHit::Move => "move",
+            CropHit::Resize(0, _) => "ns-resize",
+            CropHit::Resize(_, 0) => "ew-resize",
+            CropHit::Resize(x, y) if x * y > 0 => "nwse-resize",
+            CropHit::Resize(..) => "nesw-resize",
             CropHit::Draw => "crosshair",
         };
-        if m.button == Button::None {
-            return true;
-        }
         if m.pressed && m.button == Button::Left && !m.drag {
+            p.dragging = true;
             if hit == CropHit::Turn {
-                p.dragging = true;
                 p.rotating = Some((q, p.angle));
                 p.pointer_shape = "grabbing";
-                return true;
+            } else {
+                p.crop_drag = Some(CropDrag {
+                    handle: hit,
+                    from: q,
+                    start: frame,
+                    previous: Frame::from_shape(s, p.angle),
+                    scale: zoom,
+                });
+                if hit == CropHit::Draw {
+                    *s = Shape::new(Tool::Crop, p.style, q);
+                }
             }
-            if let CropHit::Corner(x, y) = hit {
-                let anchor = frame.corner(-x.signum(), -y.signum());
-                *s = Shape::new(Tool::Crop, p.style, anchor);
-                s.extend(q);
-                p.dragging = true;
-                p.overlay += 1;
-                return true;
-            }
+            p.overlay += 1;
         }
-        false
+        true
     }
+}
+
+fn angle_label(angle: i16) -> String {
+    let sign = if angle < 0 { "−" } else { "" };
+    format!("{sign}{:.1}°", angle.unsigned_abs() as f32 / 10.)
 }
 
 impl Editor {

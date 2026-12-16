@@ -391,10 +391,19 @@ impl Editor {
         if d.page_help(self.rows, self.cols, &key) {
             return vec![];
         }
+        // Moving between resize fields must not round the dimensions
+        // through Percent. Only recalculate after a value actually changes.
+        let before = (d.kind == Kind::PictureResize)
+            .then(|| ([0, 1, 2].map(|i| d.value(i).to_owned()), d.checks[0].1));
         match d.update(&key) {
             Result::Stay => {
-                if d.kind == Kind::PictureResize {
-                    self.sync_picture_size();
+                if let Some((values, locked)) = before {
+                    let changed = (0..3)
+                        .find(|&i| d.value(i) != values[i])
+                        .or_else(|| (!locked && d.checks[0].1).then_some(0));
+                    if let Some(i) = changed {
+                        self.sync_picture_size(i);
+                    }
                 }
                 self.refresh_count();
                 vec![]

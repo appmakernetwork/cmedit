@@ -166,7 +166,7 @@ pub struct Editor {
     pub hover_url: Option<String>,
     pub caret_visible: bool,
     raster: Option<crate::picture::Work>,
-    after_raster: Option<Key>,
+    after_raster: Option<picture::AfterRaster>,
     raw_pixel: Option<(usize, usize)>,
     pub loading: Option<(String, usize)>,
     pub rows: usize,

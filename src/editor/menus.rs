@@ -317,6 +317,10 @@ impl Editor {
     pub(super) fn menu_shortcuts(&mut self, key: &Key) -> bool {
         match key {
             Key::Function(1, _) => self.dialog = Some(Dialog::help()),
+            Key::Function(10, m) if m.shift && self.editing_picture() => {
+                let l = self.layout();
+                self.picture_popup(l.left, l.top, false);
+            }
             Key::Function(10, m)
                 if m.shift && self.text_context() && self.doc().selection().is_some() =>
             {

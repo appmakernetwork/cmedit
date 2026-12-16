@@ -50,7 +50,7 @@ fn apply(t: &mut Checks) {
         pic(&e).draft.is_some() && pic(&e).layers.len() == 1 && dims(&e) == (200, 100),
     );
     drag(&mut e, (30, 25), (130, 75));
-    t.eq(5939, (cut(&e).w, cut(&e).h, pic(&e).angle), (100, 50, 0));
+    t.eq(5939, (cut(&e).w, cut(&e).h, pic(&e).angle), (100., 50., 0));
     type_keys(&mut e, "]}");
     t.eq(5940, pic(&e).angle, 11);
     t.ok(5941, e.status.contains("1.1°"));
@@ -135,7 +135,7 @@ fn pending_frame(t: &mut Checks) {
     let shift = |shift| {
         let mut e = start();
         drag(&mut e, (30, 25), (130, 75));
-        let x = cut(&e).center.x;
+        let x = cut(&e).center().x;
         e.update(Key::Nav(
             Nav::Right,
             Mods {
@@ -143,7 +143,7 @@ fn pending_frame(t: &mut Checks) {
                 ..Default::default()
             },
         ));
-        cut(&e).center.x - x
+        cut(&e).center().x - x
     };
     t.eq(5966, [shift(false), shift(true)], [1., 10.]);
     let mut e = rotated();

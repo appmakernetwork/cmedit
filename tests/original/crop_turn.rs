@@ -4,8 +4,8 @@ fn past(f: Frame, a: f32, b: f32, (sx, sy): (f32, f32)) -> P {
     let x = sx * (f.w as f32 * 0.5 + a);
     let y = sy * (f.h as f32 * 0.5 + b);
     pt(
-        f.center.x + x * f.cos - y * f.sin,
-        f.center.y + x * f.sin + y * f.cos,
+        f.center().x + x * f.cos as f32 - y * f.sin as f32,
+        f.center().y + x * f.sin as f32 + y * f.cos as f32,
     )
 }
 fn rotated(center: P, degrees: f32, p: P) -> P {
@@ -57,7 +57,7 @@ fn bands(t: &mut Checks) {
             (-5..=105).all(|y| {
                 let p = pt(x as f32, y as f32);
                 turn(f, p).is_none()
-                    || !matches!(crop_hit(f, p, pt(1., 1.), 5., 20.), CropHit::Corner(..))
+                    || !matches!(crop_hit(f, p, pt(1., 1.), 5., 20.), CropHit::Resize(..))
             })
         }),
     );
@@ -71,7 +71,7 @@ fn bands(t: &mut Checks) {
     t.ok(
         5869,
         CORNERS.into_iter().zip(corners(ft)).all(|((x, y), p)| {
-            turn(ft, p).is_none() && matches!(crop_hit(ft, p, pt(1., 1.), 5., 20.),CropHit::Corner(u,v) if (u.signum(),v.signum())==(x,y))
+            turn(ft, p).is_none() && matches!(crop_hit(ft, p, pt(1., 1.), 5., 20.),CropHit::Resize(u,v) if (u as f32,v as f32)==(x,y))
         }),
     );
     t.eq(5870, turn(ft, past(f, 10., 10., (-1., -1.))), None);
@@ -81,19 +81,18 @@ fn bands(t: &mut Checks) {
         let mut e = set(b, 0);
         let mut m = mouse(22, 10, true, false);
         m.mods.alt = alt;
-        e.crop_at(m, p, pt(zoom, zoom));
+        e.crop_at(m, p, pt(zoom, zoom), 10.);
         let s = pic(&e);
         if s.rotating.is_some() {
             CropHit::Turn
-        } else if s.dragging {
-            let q = raw(b, 0).local(s.draft.as_ref().unwrap().a());
-            CropHit::Corner(-q.x.signum(), -q.y.signum())
+        } else if let Some(g) = &s.crop_drag {
+            g.handle
         } else {
             CropHit::Draw
         }
     };
     let set_at = |x, y| grab(SET, pt(x, y), false, 1.);
-    t.eq(5871, set_at(47., 17.), CropHit::Corner(-1., -1.));
+    t.eq(5871, set_at(47., 17.), CropHit::Resize(-1, -1));
     t.eq(
         5872,
         [set_at(35., 5.), set_at(165., 95.)],
@@ -119,7 +118,7 @@ fn bands(t: &mut Checks) {
         let mut e = zoomed(WHOLE);
         let mut m = mouse(0, 10, true, false);
         m.mods.alt = alt;
-        e.crop_at(m, p, pt(1., 1.));
+        e.crop_at(m, p, pt(1., 1.), 10.);
         pic(&e).dragging
     };
     t.ok(5877, !margin(pt(-15., -15.), false));
@@ -201,7 +200,10 @@ fn session(t: &mut Checks) {
     release(&mut e, sweep(3.33));
     t.eq(5890, (pic(&e).angle, pic(&e).dragging), (33, false));
     let f = cut(&e);
-    t.ok(5891, f.w < 200 && f.center == piv && inside(f, 200., 100.));
+    t.ok(
+        5891,
+        f.w < 200. && f.center() == piv && inside(f, 200., 100.),
+    );
     t.eq(
         5892,
         pic(&e).draft.as_ref().unwrap().bounds(),

@@ -1,15 +1,19 @@
 //! Full-resolution image editing. Vector drawings remain individually
 //! addressable. Retouches keep pixel patches and turns store an inverse.
 //! A save changes the saved state ID without collapsing the undo history.
+mod crop;
 pub(crate) mod font;
 pub mod paint;
 pub mod palette;
+pub(crate) mod resize;
 pub(crate) mod retouch;
 mod transform;
 use crate::{dialog::Field, formats::image::Image};
+pub use crop::Frame;
+pub(crate) use crop::{CropDrag, CropHit, crop_hit};
 use std::{collections::VecDeque, sync::Arc};
 pub(crate) use transform::scale;
-pub use transform::{Frame, Plan, Product, Turn, Work};
+pub use transform::{Plan, Product, Turn, Work};
 pub type Pixel = [u8; 4];
 #[derive(Default, Clone, Copy, Debug, PartialEq)]
 pub struct Point {
@@ -94,6 +98,7 @@ pub enum Action {
     Spacing(i8),
     TextSize(i8),
     ResetText,
+    ResetCrop,
 }
 pub const TOOLS: &[(Tool, char, &str)] = &[
     (Tool::Pen, 'p', "Pen"),
@@ -366,6 +371,8 @@ pub struct Picture {
     pub written: bool,
     pub angle: i16,
     pub rotating: Option<(Point, i16)>,
+    pub(crate) crop_drag: Option<CropDrag>,
+    crop_dims: Option<(usize, usize)>,
     pub pointer_shape: &'static str,
     pub brush: usize,
     pub source_pick: bool,
@@ -409,6 +416,8 @@ impl Default for Picture {
             written: false,
             angle: 0,
             rotating: None,
+            crop_drag: None,
+            crop_dims: None,
             pointer_shape: "default",
             brush: 3,
             source_pick: false,
@@ -431,12 +440,38 @@ impl Picture {
     }
     pub fn modified(&self) -> bool {
         self.state != self.saved
-            || self.cropping && self.draft.is_some()
+            || self.crop_pending()
             || self.text.as_ref().is_some_and(|t| !t.text.is_empty())
+    }
+    pub(crate) fn crop_pending(&self) -> bool {
+        let Some(shape) = self.draft.as_ref().filter(|_| self.cropping) else {
+            return false;
+        };
+        let Some(dims) = self.crop_dims else {
+            return true;
+        };
+        self.angle != 0 || Frame::from_shape(shape, 0).fit(dims).out_size() != dims
+    }
+    pub(crate) fn reset_crop(&mut self, dims: (usize, usize)) {
+        self.angle = 0;
+        self.rotating = None;
+        self.dragging = false;
+        self.crop_drag = None;
+        self.crop_dims = Some(dims);
+        let mut shape = Shape::new(Tool::Crop, self.style, Point::default());
+        shape.extend(Point::new(dims.0 as f32, dims.1 as f32));
+        self.draft = Some(shape);
+        self.overlay += 1;
     }
     pub fn saved(&mut self) {
         self.saved = self.state;
         self.written = true
+    }
+    pub(crate) fn history_labels(&self) -> (Option<&'static str>, Option<&'static str>) {
+        (
+            self.history.back().map(|s| s.name),
+            self.future.last().map(|s| s.name),
+        )
     }
     pub fn depth(&self) -> (usize, usize) {
         (self.history.len(), self.future.len())
@@ -526,6 +561,8 @@ impl Picture {
         self.cropping = false;
         self.angle = 0;
         self.rotating = None;
+        self.crop_drag = None;
+        self.crop_dims = None;
         self.pointer_shape = "default";
         self.source_pick = false;
         self.moving = None;

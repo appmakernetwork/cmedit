@@ -522,3 +522,58 @@ fn graphical_menus_and_save_cards_cover_the_tools_and_leave_the_picture_resident
     assert!(card.contains("\x1b[?1016l\x1b[?1006h\x1b[?1016$p"));
     assert!(!card.contains("d=A") && !card.contains("i=99998"));
 }
+
+#[test]
+fn reset_crop_does_not_consume_history_and_failed_resize_keeps_the_dialog() {
+    let mut e = editor();
+    e.caps.receive("_Gi=31;OK");
+    e.caps.receive("[6;16;8t");
+    for c in "ex".chars() {
+        e.update(Key::Char(c));
+    }
+    assert!(!e.doc().modified());
+    e.update(Key::Char(']'));
+    assert!(e.doc().modified());
+    e.update(Key::Backspace);
+    assert!(!e.doc().modified());
+    assert!(e.update(Key::Enter).is_empty());
+    let pic = e.doc().picture.as_ref().unwrap();
+    assert!(!pic.cropping && pic.editing);
+    assert_eq!(pic.depth(), (0, 0));
+    e.action(cmedit_rs::menu::Action::Picture(
+        cmedit_rs::picture::Action::Resize,
+    ));
+    for c in "999".chars() {
+        e.update(Key::Char(c));
+    }
+    assert!(e.update(Key::Enter).is_empty());
+    assert_eq!(e.dialog.as_ref().unwrap().kind, Kind::PictureResize);
+    assert!(e.status.contains("Cannot upscale"));
+}
+
+#[test]
+fn rotating_a_crop_preserves_every_toolbar_hit_box() {
+    let mut e = editor();
+    e.caps.receive("_Gi=31;OK");
+    e.caps.receive("[6;16;8t");
+    for c in "ex".chars() {
+        e.update(Key::Char(c));
+    }
+    let layout = |e: &Editor| {
+        e.picture_bar()
+            .into_iter()
+            .map(|(x, s, a)| (x, s.chars().count(), a))
+            .collect::<Vec<_>>()
+    };
+    for cols in [31, 44, 60, 80, 120] {
+        e.resize(24, cols);
+        e.update(Key::Backspace);
+        let initial = layout(&e);
+        for _ in 0..12 {
+            e.update(Key::Char('['));
+        }
+        assert_eq!(layout(&e), initial);
+        assert!(initial.windows(2).all(|w| w[0].0 + w[0].1 <= w[1].0));
+        assert!(initial.iter().all(|(x, width, _)| x + width <= cols));
+    }
+}

@@ -381,16 +381,7 @@ fn crop_samples(t: &mut Checks) {
         })
     };
     let source = grad(60, 40);
-    let frame = |x, y, w, h, deci: i16| {
-        let (sin, cos) = (deci as f32 / 10.).to_radians().sin_cos();
-        Frame {
-            center: Point::new(x, y),
-            sin,
-            cos,
-            w,
-            h,
-        }
-    };
+    let frame = |x, y, w: usize, h: usize, deci: i16| Frame::rect(x, y, w as f64, h as f64, deci);
     let up = resample(&source, frame(12.5, 9.5, 11, 9, 0)).unwrap();
     t.eq(5921, dims(&up), (11, 9));
     t.ok(

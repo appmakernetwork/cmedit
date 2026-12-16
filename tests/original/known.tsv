@@ -366,9 +366,7 @@ id	reason	observed
 5558	Rust keeps a separate 22-pixel text size and derives number bounds from it. The reference scales both from the three-pixel drawing size.	expected [3.0, 3.0, 18.0, 12.0], saw [3.0, 3.0, 22.0, 13.639999]
 5565	C opens the colour dialog instead of cycling swatches.	expected [251, 140, 0, 255], saw [230, 40, 47, 255]
 5566	Uppercase C opens a colour field in Rust instead of cycling backwards to white.	expected [255, 255, 255, 255], saw [230, 40, 47, 255]
-5577	The text toolbar overflows small widths.	expected true, saw false
 5579	Done is first in Rust's text toolbar.	expected true, saw false
-5582	The text toolbar exceeds its allocation at the largest size.	expected true, saw false
 5588	The captured style survives reset and history. Rust starts with bold off and a 5% stroke, yielding bold on and 7% here.	expected ((true, false, true, 2, 3, 12, false, 2), true, true, true), saw ((true, true, true, 2, 3, 7, false, 2), true, true, true)
 5589	Switching to Pen leaves the text properties card open.	expected true, saw false
 5595	Image labels offer left, centre and right alignment. The fourth control does not justify word spaces.	expected true, saw false
@@ -411,55 +409,8 @@ id	reason	observed
 5795	The edit refusal only mentions pixel support, without naming missing cell size.	expected true, saw false
 5797	Invalid colour is reported in the dialog note with different wording.	expected true, saw false
 5798	Text toolbar buttons do not request the hand pointer.	expected "pointer", saw "default"
-5800	Picture writes do not request a wait pointer.	expected "wait", saw "default"
 5802	Save All counts text files but omits the explanation about excluded pictures.	expected true, saw false
 5803	Save All with only dirty images does not suggest Ctrl+S.	expected true, saw false
-5807	Frame::new floors the fitted dimensions to integers, losing the fractional inscribed size.	expected true, saw false
-5811	Flooring both dimensions leaves a narrow unused margin around the fitted crop.	expected true, saw false
-5816	Turning back restores the original dimensions but the active crop draft still marks the file modified.	expected ((100.0, 50.0, 200.0, 100.0), false), saw ((100.0, 50.0, 200.0, 100.0), true)
-5817	Rust counts the untouched whole-image frame as modified immediately upon entering crop mode.	expected (false, true), saw (true, true)
-5819	The angle label uses an ASCII hyphen for negative values.	expected [Some("−1.5°"), Some("0.0°"), Some("45.0°")], saw [Some("-1.5°"), Some("0.0°"), Some("45.0°")]
-5820	The draft keeps a fractional centre for an upright frame even after converting its width and height to integers.	expected true, saw false
-5821	The turned frame retains the centre but drops the fractional parts of its dimensions before applying the crop.	expected (50.3, 40.6, 20.2, 10.7), saw (50.3, 40.6, 20.0, 10.0)
-5822	An interior drag starts a new frame rather than moving the existing rectangle to the edge.	expected (200.0, 40), saw (199.4995, 149)
-5823	A drag inside a rotated crop redraws the rectangle. It does not translate it to the boundary.	expected true, saw false
-5824	Only corners resize a crop in Rust. A drag on the side begins a new, one-pixel-high selection.	expected (80.0, 150.0, 20), saw (120.0, 150.0, 1)
-5825	The endpoint is clamped just inside the picture, then the fractional width and height are truncated by one pixel.	expected (Point { x: 80.0, y: 40.0 }, Point { x: 200.0, y: 100.0 }), saw (Point { x: 80.4995, y: 40.499496 }, Point { x: 199.4995, y: 99.4995 })
-5826	A side drag crossing the opposite edge starts a new selection. The requested minimum width is not enforced.	expected 6, saw 120
-5829	Clamping a new endpoint just inside the border and flooring the span loses one pixel on each axis.	expected (110.0, 60.0, 180.0, 80.0), saw (109.9995, 59.9995, 179.0, 79.0)
-5830	The draft rotates its axis-aligned rectangle about the midpoint. Its corners no longer coincide with the original drag endpoints.	expected true, saw false
-5832	The crop hit test has no move handle for the frame interior.	expected Some((0.0, 0.0)), saw None
-5833	Rust only recognises two-axis corner handles, missing the right edge.	expected Some((1.0, 0.0)), saw None
-5834	The inward side of the left edge is not a resize handle.	expected Some((-1.0, 0.0)), saw None
-5835	There is no top-edge-only crop handle.	expected Some((0.0, -1.0)), saw None
-5836	There is no bottom-edge-only crop handle.	expected Some((0.0, 1.0)), saw None
-5842	The rotated right edge is not available as a resize handle.	expected Some((1.0, 0.0)), saw None
-5844	A narrow crop has no left or right edge handle away from its corners.	expected [Some((1.0, 0.0)), Some((-1.0, 0.0))], saw [None, None]
-5848	Dragging inside an existing crop starts a new 10×10 crop.	expected (80.0, 60.0, 100.0, 60.0), saw (105.0, 55.0, 10.0, 10.0)
-5849	A one-pixel click outside the old crop replaces it with a 1×1 draft.	expected (70.0, 50.0, 100.0, 60.0), saw (180.5, 90.5, 1.0, 1.0)
-5851	Dragging the right side redraws a rectangle from that side and loses the fixed left edge.	expected (170.0, 20.0), saw (170.0, 120.0)
-5852	Backspace does not reset the crop to the full picture.	expected true, saw false
-5853	The short side of the 4000×20 strip is reduced to 15 instead of being held at the existing minimum.	expected (3000, 20, true), saw (3000, 15, true)
-5854	Clicking the same corner truncates both dimensions by one. The middle of the top edge starts a new crop.	expected [(2000.0, 10.0, 4000.0, 20.0), (2000.0, 10.0, 4000.0, 20.0)], saw [(1999.9995, 9.9995, 3999.0, 19.0), (2000.0, 0.0, 1.0, 1.0)]
-5855	At quarter scale the short side follows the pointer to 18 pixels, below the previous 20.	expected (3000, 20), saw (3000, 18)
-5857	The minimum dimension rule does not preserve an already-small selection. The 10-pixel side shrinks to 5.	expected (195.0, 50.0, 10.0, 10.0), saw (197.5, 47.5, 5.0, 5.0)
-5858	A press beside the displayed region can still enter a turn. Hit testing ignores whether the nearby corner is visible.	expected true, saw false
-5860	Pressing just beyond the clipped left edge starts a turn rather than grabbing the side.	expected (true, false), saw (true, true)
-5865	The rectangular rotation zone includes positions alongside an edge where the reference begins a new frame.	expected true, saw false
-5877	The handle test uses the full frame without checking whether the corner is in the zoomed viewport.	expected true, saw false
-5879	Alt starts a turn before testing whether the pointer is over the visible source region.	expected true, saw false
-5893	The reverse sweep returns the original angle and size. A whole-image draft still counts as modified.	expected (0, (100.0, 50.0, 200.0, 100.0), false), saw (0, (100.0, 50.0, 200.0, 100.0), true)
-5897	The turn has no central dead zone. A five-pixel movement at the pivot immediately sets an angle.	expected [0, 0], saw [218, 0]
-5899	Returning to the pivot recomputes the angle instead of holding the last angle measured outside the dead zone.	expected 40, saw 0
-5908	The status displays the rotation angle but omits the hint about holding a modifier for whole degrees.	expected true, saw false
-5959	The presence of a crop draft is enough to set Picture::modified, even at the exact full-image bounds.	expected true, saw false
-5963	Backspace uses the drawing delete action. It does not reset a rotated crop.	expected true, saw false
-5964	Enter sends a crop job even when the frame is still the whole picture.	expected true, saw false
-5965	Pressing P selects Pen immediately and cancels the open frame.	expected Crop, saw Pen
-5966	Right and Shift+Right do not move the pending crop.	expected [1.0, 10.0], saw [0.0, 0.0]
-5970	Copy requests clipboard output immediately without applying the pending crop first.	expected true, saw false
-5971	Done discards the pending crop while leaving edit mode.	expected true, saw false
-5974	Cancelling a raster job also clears its draft and switches Crop to Pen.	expected true, saw false
 5977	After three crop undos Rust says Nothing to undo and does not distinguish trimmed history.	expected true, saw false
 5978	The full decode blocks entering edit mode. The message says Loading picture detail, without the reference still-being-read explanation.	expected (false, true), saw (false, false)
 5979	Rust refuses editing after a failed JPEG refinement. There is no fallback for cropping a stuck reduced preview.	expected true, saw false
@@ -468,22 +419,7 @@ id	reason	observed
 5985	The picture-saved message reports bytes and format without the written resolution scale.	expected true, saw false
 5986	The simulated write already received the full decode, so after Save As the scale is 1 rather than 2.	expected (None, 2), saw (None, 1)
 5987	The written flag in the picture history does not invalidate a pending JPEG refinement.	expected 2, saw 1
-5991	Redo executes immediately, dropping the pending crop and consuming the drawing redo step.	expected (true, true, true, 0), saw (false, false, false, 1)
-5993	Hovering at the side of the rotated crop shows a rotation cursor rather than a horizontal resize arrow.	expected "ew-resize", saw "grab"
-5994	No wait cursor is emitted for the active crop job.	expected true, saw false
 5995	Rust freezes playback but retains the second frame in the animation timeline while the crop is active.	expected (1, true), saw (2, true)
-5997	The wide annotation bar abbreviates Marker to Mark.	expected true, saw false
-5998	The main toolbar omits Copy.	expected true, saw false
-6000	Short tool labels use a single cell with no internal padding.	expected " X ", saw "X"
-6002	The crop bar omits the crop label, frame dimensions and Reset and splits Rotate from its value.	expected true, saw false
-6003	The compact crop bar omits Reset.	expected true, saw false
-6004	Apply and Cancel are left-aligned at the start of the crop bar.	expected true, saw false
-6005	The Apply button has no internal padding.	expected " Apply ", saw "Apply"
-6006	Negative angles widen the angle field and shift the remaining controls.	expected [(0, 5, Apply), (6, 6, Cancel), (13, 8, Size(-10)), (22, 6, Size(0)), (29, 1, Size(10)), (31, 18, Size(0))], saw [(0, 5, Apply), (6, 6, Cancel), (13, 8, Size(-10)), (22, 4, Size(0)), (27, 1, Size(10)), (29, 18, Size(0))]
-6007	The fixed set of crop controls overflows a 30-column toolbar.	expected true, saw false
-6008	The crop readouts hit as Size(0).	expected true, saw false
-6013	The toolbar has no Reset button to restore the whole image.	expected true, saw false
-6016	The crop hints omit the reference Alt+drag and Esc wording.	expected true, saw false
 6027	A reversible Rust patch retains only one side of each 10×10 edit, 400 bytes instead of 800.	expected ([false, false], 2, 1600), saw ([false, false], 2, 800)
 6028	All four single-sided patches fit in 2,000 bytes. The reference evicts two.	expected ([true, true], 2, true, [4, 3]), saw ([false, false], 4, true, [4, 3, 2, 1])
 6029	Undo stops at the oldest retained step but says Nothing to undo without the trim notice or MiB limit.	expected true, saw false
@@ -492,25 +428,8 @@ id	reason	observed
 6037	Alt+click sets the source, but Clone hover does not request the crosshair pointer.	expected true, saw false
 6038	G arms source picking without the cell pointer and Pick source status.	expected true, saw false
 6051	The pending JPEG blocks editing with Loading picture detail instead of the still being read message.	expected true, saw false
-6057	Rotate discards the pending crop and starts a turn immediately.	expected true, saw false
-6058	With no intermediate crop job there is no rotation to resume on its completion.	expected true, saw false
-6059	Resize opens on the current base without first applying the pending crop.	expected true, saw false
-6066	Tab through Percent resynchronises both dimensions before the checkbox is re-enabled.	expected ["50", "38"], saw ["20", "15"]
-6067	The Resize dialog submits invalid dimensions including zero, invalid text parsed as zero and ratios beyond the reference caps. Some requests fail later on the worker.	expected [None, None, None, None, None, Some((40, 30))], saw [Some((0, 60)), Some((0, 60)), Some((700, 60)), Some((1, 1000)), Some((20000, 20000)), Some((40, 30))]
-6069	The dialog closes and submits the requested upscale above 8×.	expected true, saw false
-6070	The picture popup includes Clear Source and Undo even without a source or history.	expected true, saw false
-6072	Shift+F10 opens the main menu instead of a point-free image popup.	expected true, saw false
-6073	The image popup always says Undo and Redo without the step names.	expected true, saw false
-6074	Crop mode has no contextual Apply, Reset and Cancel entries.	expected true, saw false
-6075	The popup can sample, clear and rotate but lacks Cancel Crop.	expected [true, true, true, true], saw [true, true, true, false]
-6080	Clone uses the generic editing footer without source or clear actions.	expected true, saw false
-6081	Heal uses the generic editing footer without the source mode labels.	expected true, saw false
-6082	Pick-source mode lacks click and Esc footer hints.	expected true, saw false
-6083	The generic retouch footer lacks the Size and Zoom hints at 80 columns.	expected true, saw false
 6084	Rust refuses to enter Edit on this half-sized JPEG after refinement fails.	expected true, saw false
 6085	If a half-size JPEG is already being edited the worker resizes the pixels but retains the earlier photo dimensions and scale.	expected ((60, 45), ((60, 45), (1, 1))), saw ((60, 45), ((80, 60), (2, 2)))
-6087	Resize accepts a 16× upscale of the decoded preview.	expected [false, true], saw [true, true]
-6088	The dialog allows 20,001 pixels on a side.	expected true, saw false
 6099	The Rust stroke queue accepts more than the original eight waiting strokes.	expected (8, true), saw (9, false)
 6101	A fresh press during a drag extends the old draft without dispatching its missed release.	expected true, saw false
 6102	Patch swaps run inline regardless of image dimensions. Rust offloads only large inverse turns.	expected [true, true, true], saw [true, false, true]
@@ -519,7 +438,6 @@ id	reason	observed
 6111	The default pointer over the canvas is not a crosshair.	expected true, saw false
 6112	The picture popup says Undo without the Number label.	expected true, saw false
 6114	After 2,501 steps the history trims to 2,500 but Undo omits the step and byte limits.	expected true, saw false
-6115	Percent still shows the ratio of the last edited field when unlocked dimensions disagree.	expected [["40", "60", ""], ["40", "30", "50"]], saw [["40", "60", "50"], ["40", "30", "50"]]
 6121	Rust identifies the merge count and Ctrl+Z with shorter wording.	expected true, saw false
 6124	The singular merge status omits into the picture (Ctrl+Z restores it).	expected true, saw false
 6125	Redo swaps the saved layer vector without checking the identities of removed items.	expected true, saw false
@@ -550,24 +468,7 @@ id	reason	observed
 6180	Zoom preserves source sizes but the marker, text and badge use different factors.	expected [true, true, true, true, true, true, true, true], saw [true, false, true, true, true, true, false, false]
 6181	The Rust draft is in decoded image units. Full-resolution stroke widths vary with the preview denominator.	expected [true, true, true, true, true, true, true], saw [false, false, false, false, false, false, false]
 6182	A 20-pixel brush on a reduced image scales with the denominator instead of keeping its full-size radius.	expected [[Some(10.0), Some(10.0), Some(10.0)], [Some(10.0), Some(10.0), Some(10.0)], [Some(1.5), Some(2.0), Some(4.0)]], saw [[Some(10.0), Some(10.0), Some(10.0)], [Some(10.0), Some(20.0), Some(40.0)], [Some(1.5), Some(3.0), Some(6.0)]]
-6185	The keyboard and toolbar use the correct ladder. Status includes tool and colour before Size.	expected (true, [(true, true), (true, true), (true, true), (true, true)], [(true, true), (true, true)]), saw (true, [(true, false), (true, false), (true, false), (true, false)], [(true, false), (true, false)])
-6186	Wheel input changes size without zooming but status includes the tool and colour.	expected ((4, false), true, (3, false), true), saw ((4, false), false, (3, false), false)
-6189	The toolbar swallows plain wheel events without changing the size.	expected [(4, false), (3, false)], saw [(3, false), (3, false)]
-6190	Only Ctrl+wheel and the keyboard zoom the crop. Plain wheel leaves zoom unchanged.	expected [(3, true), (3, true), (3, true)], saw [(3, false), (3, true), (3, true)]
-6191	Alt+wheel does not rotate the frame.	expected true, saw false
 6192	In picture view, the wheel scrolls vertically instead of zooming.	expected (3, true), saw (3, false)
-6194	The pen has the expected hints. Clone, Heal and Crop use the generic footer.	expected [true, true, true, true], saw [true, false, false, false]
-6334	The aspect-locked resize dialog leaves zero width for validation on submit.	expected Some((1, 1)), saw Some((0, 50))
-6335	Negative height leaves width unchanged until validation.	expected Some((2, 1)), saw Some((100, -10))
-6336	A negative height is not clamped when linked fields refresh.	expected Some((1, 1)), saw Some((10, -10))
-6337	The invalid zero-size source is not normalized to a square.	expected Some((5, 5)), saw Some((5, 0))
-6344	Zero percent leaves the size fields unchanged.	expected Some((1, 1)), saw Some((100, 50))
-6345	Negative percent leaves the size fields unchanged.	expected Some((1, 1)), saw Some((100, 50))
-6346	NaN percent leaves the size fields unchanged.	expected Some((1, 1)), saw Some((100, 50))
-6366	The resize worker permits a width increase past 8×.	expected false, saw true
-6367	The resize worker permits a height increase past 8×.	expected false, saw true
-6369	The resize worker permits a reduction past 256×.	expected true, saw false
-6370	Rust enforces different side and area limits and allows a 20,001-pixel strip.	expected true, saw false
 6445	The bookmark is added. Rust appends its line number to the status text.	expected "Bookmark added", saw "Bookmark added at line 1"
 6494	The panel checks the current job state and closes idle tabs directly. There is no separate PTY busy query on Close.	expected true, saw false
 6523	Tab numbers use spaces where Haskell places colons.	expected true, saw false

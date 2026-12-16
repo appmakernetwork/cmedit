@@ -24,19 +24,15 @@ pub(crate) fn picture(path: &str, fmt: &'static str, w: usize, h: usize, gfx: bo
     e
 }
 fn resize_dialog(t: &mut Checks) {
-    // fitAspect and scalePercent are part of sync_picture_size in Rust.
-    // Compare the two actual size fields after the edited field changes.
+    // These are the pure fitAspect and scalePercent assertions. The dialog
+    // validates user input separately, including refusing zero dimensions.
     let size = |w, h, index: usize, value: &str| {
-        let mut e = picture("/tmp/size.png", "PNG", w, h, true);
-        e.picture_action(Action::Edit);
-        e.picture_action(Action::Resize);
-        let dlg = e.dialog.as_mut().unwrap();
-        dlg.focus = index;
-        dlg.fields[index] = Field::new("dimension", value);
-        e.sync_picture_size();
-        let dlg = e.dialog.as_ref().unwrap();
-        let field = |i| dlg.value(i).parse::<isize>().ok();
-        field(0).zip(field(1))
+        use crate::picture::resize;
+        Some(if index == 2 {
+            resize::percent((w, h), value.parse().unwrap())
+        } else {
+            resize::fit_aspect((w, h), index == 0, value.parse().unwrap())
+        })
     };
     for (i, (w, h, idx, value, want)) in [
         (100, 50, 0, "200", (200, 100)),
@@ -59,7 +55,8 @@ fn resize_dialog(t: &mut Checks) {
     }
     t.ok(
         6338,
-        size(1, 100, 0, &isize::MAX.to_string()).is_some_and(|(w, h)| w == isize::MAX && h > 0),
+        size(1, 100, 0, &isize::MAX.to_string())
+            .is_some_and(|(w, h)| w == isize::MAX as usize && h > 0),
     );
     for (i, (w, h, pct, want)) in [
         (100, 50, "100", (100, 50)),

@@ -362,8 +362,53 @@ fn items(e: &Editor) -> Vec<Hint> {
     } else if e.editing_picture() {
         let p = doc.picture.as_ref().unwrap();
         use crate::picture::Tool;
+        if p.cropping {
+            return vec![
+                key("Enter", "Apply", Enter),
+                key("Esc", "Cancel", Esc),
+                inert("A+drag", "Turn"),
+                inert("wheel", "Zoom"),
+                key("Bksp", "Reset", Key::Backspace),
+                inert("[]", "Rotate"),
+                inert("A+wheel", "Turn"),
+                save(),
+            ];
+        }
+        if p.source_pick {
+            return vec![inert("click", "Set source"), key("Esc", "Cancel", Esc)];
+        }
+        if matches!(p.tool, Tool::Clone | Tool::Heal) {
+            let heal = p.tool == Tool::Heal;
+            let source = p.source.is_some();
+            if heal {
+                items.push(inert(
+                    "drag",
+                    if source {
+                        "Heal: from source"
+                    } else {
+                        "Heal: auto"
+                    },
+                ));
+            } else if source {
+                items.push(inert("drag", "Clone"));
+            }
+            items.extend([
+                inert("A+click", "Set source"),
+                inert("wheel", "Size"),
+                inert("^wheel", "Zoom"),
+                key("G", "Source", Char('g')),
+            ]);
+            if source {
+                items.push(key(
+                    "Bksp",
+                    if heal { "Auto" } else { "Clear" },
+                    Key::Backspace,
+                ));
+            }
+            items.extend([undo(), save(), key("E", "Done", Char('e'))]);
+            return items;
+        }
         if p.text.is_none()
-            && !p.cropping
             && p.selected.is_none()
             && matches!(
                 p.tool,
@@ -398,8 +443,6 @@ fn items(e: &Editor) -> Vec<Hint> {
         }
         let primary = if p.text.is_some() {
             key("Enter", "Place", Enter)
-        } else if p.cropping {
-            key("Enter", "Apply", Enter)
         } else {
             key("E", "Done", Char('e'))
         };
