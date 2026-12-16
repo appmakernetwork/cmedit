@@ -223,9 +223,10 @@ in the remaining combinations matched exactly. The installed fonts affect
 the sample count. The full sweep excluded the bitmap-only emoji font.
 
 The malformed Word suite finished all 34 hostile inputs and all 222 mutated
-documents within the per-case deadline. Rust declined four hostile files
-and 128 mutations. These are tests for bounded failure, with no claim that
-the resulting pages are faithful or that every malformed file is safe.
+documents within the per-case deadline. Rust declined three hostile inputs
+(a corrupt ZIP, a truncated member and an oversized body) and 128 mutations.
+The tests check that processing stays bounded. They cannot establish visual
+accuracy for the remaining malformed files.
 The two large, valid auto-fit table fixtures must render through the final
 page within the 96 MiB display list budget. Pages can share identical runs
 of glyphs at different positions. The lookup retains up to 256 candidates

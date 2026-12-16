@@ -198,6 +198,36 @@ of mutated images.
 See [release measurements](../benchmarks/README.md) for decoder time, peak
 memory and the hashes of the timed inputs and executables.
 
+## Peak memory during picture edits
+
+The original `cropmem` and `retouchmem` scenarios replayed in a 120 × 40
+Linux PTY with simulated Kitty replies. Both editors opened their own copy
+of the same 1280 × 1014 JPEG. Each value is the median process peak
+(`VmHWM`) from three runs of the release executables, CMeDit Rust
+`23024f7` and CMeDit 0.17.0. See the [samples and hashes](picture-memory.log).
+
+| Checkpoint | Rust | Haskell | Reduction |
+| --- | ---: | ---: | ---: |
+| Straighten by 3.1°, crop, undo and redo | 27.5 MiB | 86.3 MiB | 68.1% |
+| Apply 20 healing strokes | 21.4 MiB | 82.2 MiB | 74.0% |
+| Then resize to 50% | 25.4 MiB | 83.7 MiB | 69.7% |
+| Then undo the resize and five strokes | 30.3 MiB | 96.4 MiB | 68.6% |
+
+The crop test runs in its own process. The next three rows are cumulative
+peaks in one retouch session. These figures cover those workflows on this
+image. The [pixel and undo comparisons](README.md#retouch-replays) check
+the editing results separately.
+
+With both release executables built, run the following from the Rust
+repository. Each invocation runs Rust and then Haskell.
+
+```sh
+make
+for run in 1 2 3; do
+    python3 -B tools/picture_memory.py --output "target/picture-memory-$run.log"
+done
+```
+
 ## Retouching pictures with drawings
 
 The [worker](../../src/picture/retouch/layers.rs) samples the visible
