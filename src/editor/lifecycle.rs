@@ -511,18 +511,43 @@ impl Editor {
             Kind::TerminalQuit => return vec![Effect::QuitConfirmed],
             Kind::TerminalClose(id) => return self.close_terminal(id),
             Kind::TerminalKill(id, run) => return self.confirm_activity_kill(id, run),
-            Kind::FileClash(mut ops, i, stamp) => {
+            Kind::FileClash(mut ops, clashes) => {
                 use crate::browser::Operation::*;
-                let moving = matches!(ops[i], Move(..));
-                if let Copy(src, dest) | Move(src, dest) = &ops[i] {
-                    if button == 1
-                        && let Some(expected) = stamp
-                    {
-                        ops[i] = Replace(src.clone(), dest.clone(), expected, moving);
-                    } else {
-                        let dest = dest.clone();
-                        return vec![Effect::KeepBoth(ops, i, dest)];
+                let replace = button == 1 && clashes[0].stamp.is_some();
+                let count = if d.checks.first().is_some_and(|v| v.1) {
+                    clashes.len()
+                } else {
+                    1
+                };
+                let selected = &clashes[..count];
+                if button == 0 {
+                    return vec![Effect::KeepBoth(
+                        ops,
+                        selected.iter().map(|c| c.index).collect(),
+                    )];
+                }
+                if replace {
+                    for c in selected {
+                        if let Some(stamp) = c.stamp
+                            && let Copy(s, d) | Move(s, d) = &ops[c.index]
+                        {
+                            ops[c.index] = Replace(
+                                s.clone(),
+                                d.clone(),
+                                stamp,
+                                matches!(ops[c.index], Move(..)),
+                            );
+                        }
                     }
+                } else {
+                    let mut skip = selected.iter().map(|c| c.index).peekable();
+                    let mut index = 0;
+                    ops.retain(|_| {
+                        let keep = skip.next_if_eq(&index).is_none();
+                        index += 1;
+                        keep
+                    });
+                    self.file_skipped += count;
                 }
                 return vec![Effect::FileBatch(ops)];
             }

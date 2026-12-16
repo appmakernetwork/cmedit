@@ -1,7 +1,7 @@
 //! FileOpsSpec run/cancel, progress, result publication and replaced
 //! documents. Use real worker channels for stale replies. The control
 //! cases inject successful or failed results at the same channel boundary.
-use super::super::{FileEvent, FileResult, Jobs, apply, open_docs, tick};
+use super::super::{FileEvent, FileResult, Jobs, Progress, Report, apply, open_docs, tick};
 use super::{answers, listing, message, paste};
 use crate::{
     browser::{
@@ -49,12 +49,20 @@ fn moved(r: &Scratch, source: &str, dest: &str, problem: Option<&str>) -> FileRe
     )
 }
 fn reports(t: &mut Checks, r: &Scratch) {
-    let report = |results, cancelled| {
+    let report = |results, cancelled, skipped, leftovers| {
         let mut e = active(r);
         send(
             &mut e,
             &mut Jobs::default(),
-            FileEvent::Done(results, cancelled),
+            FileEvent::Done(
+                results,
+                cancelled,
+                Report {
+                    dest: r.0.join("d/photos"),
+                    skipped,
+                    leftovers,
+                },
+            ),
         );
         message(&e).replace(r.0.to_str().unwrap(), "")
     };
@@ -62,25 +70,20 @@ fn reports(t: &mut Checks, r: &Scratch) {
     let fail = |s: &str, why: &str| moved(r, &format!("s/{s}"), &format!("d/{s}"), Some(why));
     t.eq(
         9343,
-        report(vec![moved(r, "s/a.txt", "d/photos/a.txt", None)], false),
+        report(
+            vec![moved(r, "s/a.txt", "d/photos/a.txt", None)],
+            false,
+            0,
+            vec![],
+        ),
         "Moved “a.txt” to “photos”",
     );
-    // A skipped item has no run step. Check that the final report can
-    // tell the difference between a two-item move and one with a skip.
-    let (_, queued) = paste(r, &["s/a", "s/b", "d/already"], true);
-    let ready = queued
-        .into_iter()
-        .map(|op| {
-            let Move(_, ref dest) = op else {
-                unreachable!()
-            };
-            let path = dest.clone();
-            (op, Ok(path))
-        })
-        .collect();
+    // As in FileOpsSpec, the report carries the requested destination and
+    // skipped count separately from the two successful step paths.
+    let ready = vec![ok("a"), ok("b")];
     t.eq(
         9344,
-        report(ready, false),
+        report(ready, false, 1, vec![]),
         "Moved 2 items to “photos”; skipped 1",
     );
     t.eq(
@@ -88,21 +91,29 @@ fn reports(t: &mut Checks, r: &Scratch) {
         report(
             vec![ok("a"), fail("b", "Permission denied"), fail("c", "x")],
             false,
+            0,
+            vec![],
         ),
         "Moved 1 of 3; could not move b: Permission denied (+1 more)",
     );
     t.eq(
         9346,
-        report(vec![ok("a"), fail("b", "Cancelled")], true),
+        report(vec![ok("a"), fail("b", "Cancelled")], true, 0, vec![]),
         "Cancelled: moved 1 of 2",
     );
     r.file("d/.a.cmedit-old", "old");
-    t.eq(9347,report(vec![ok("a")],false),"Moved “a” to “photos”; left behind: /d/.a.cmedit-old (could not delete the replaced item: busy)");
+    t.eq(9347,report(vec![ok("a")],false,0,vec![(r.0.join("d/.a.cmedit-old"),"could not delete the replaced item: busy".into())]),"Moved “a” to “photos”; left behind: /d/.a.cmedit-old (could not delete the replaced item: busy)");
     let mut e = active(r);
     send(
         &mut e,
         &mut Jobs::default(),
-        FileEvent::Progress(2 * 1024 * 1024, 10 * 1024 * 1024),
+        FileEvent::Progress(Progress {
+            moving: false,
+            index: 1,
+            count: 3,
+            done: 2 * 1024 * 1024,
+            total: 10 * 1024 * 1024,
+        }),
     );
     t.eq(
         9348,
@@ -146,7 +157,7 @@ fn clash(t: &mut Checks) {
             && src.exists(),
     );
     let fx = e.update(Key::Enter);
-    let keep = matches!(fx.as_slice(), [Effect::KeepBoth(_, 0, _)]);
+    let keep = matches!(fx.as_slice(), [Effect::KeepBoth(_, indices)] if indices==&[0]);
     apply(&mut e, fx, &mut jobs);
     let launched = keep && e.file_work && jobs.file.running() && e.dialog.is_none();
     t.ok(
@@ -211,6 +222,7 @@ fn failed(r: &Scratch) -> FileEvent {
     FileEvent::Done(
         vec![moved(r, "s/main.hs", "d/main.hs", Some("denied"))],
         false,
+        Default::default(),
     )
 }
 fn finishes(t: &mut Checks, r: &Scratch) {
@@ -244,11 +256,30 @@ fn finishes(t: &mut Checks, r: &Scratch) {
 fn cancellation(t: &mut Checks, r: &Scratch) {
     let mut e = active(r);
     let mut jobs = Jobs::default();
-    send(&mut e, &mut jobs, FileEvent::Progress(10, 100));
+    send(
+        &mut e,
+        &mut jobs,
+        FileEvent::Progress(Progress {
+            moving: true,
+            index: 0,
+            count: 1,
+            done: 10,
+            total: 100,
+        }),
+    );
     let progress = e.status.contains("Moving 1 of 1 item");
     let old = e.status.clone();
     // A generation change drops the old channel and all queued packets.
-    post(&mut jobs, FileEvent::Progress(50, 100));
+    post(
+        &mut jobs,
+        FileEvent::Progress(Progress {
+            moving: true,
+            index: 0,
+            count: 1,
+            done: 50,
+            total: 100,
+        }),
+    );
     jobs.file.start(|_, _| {});
     tick(&mut e, &mut jobs);
     t.eq(9377, (progress, e.status == old), (true, true));
@@ -307,7 +338,10 @@ fn cancellation(t: &mut Checks, r: &Scratch) {
             && e.file_work,
     );
     let mut e = active(r);
-    post(&mut jobs, FileEvent::Done(vec![], false));
+    post(
+        &mut jobs,
+        FileEvent::Done(vec![], false, Default::default()),
+    );
     jobs.file.start(|_, _| {});
     tick(&mut e, &mut jobs);
     t.ok(9398, e.file_work);

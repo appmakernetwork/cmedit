@@ -44,6 +44,7 @@ fn paste(root: &Scratch, paths: &[&str], cut: bool) -> (Editor, Vec<Operation>) 
     e.explorer.files = paths.iter().map(|p| root.0.join(p)).collect();
     e.explorer.clip = Some((e.explorer.files[0].clone(), cut));
     let out = ops(&e.update(Key::Ctrl('v')));
+    let out = super::plan(&mut e, out).unwrap();
     (e, out)
 }
 fn answers(e: &Editor) -> Vec<&str> {
@@ -63,12 +64,12 @@ fn choose(e: &mut Editor, button: &str, all: bool) -> Option<Vec<Operation>> {
     d.focus = d.buttons_start() + i;
     match e.update(Key::Enter).into_iter().next()? {
         Effect::FileBatch(ops) => Some(ops),
-        Effect::KeepBoth(ops, i, path) => keep_both(ops, i, &path).ok(),
+        Effect::KeepBoth(ops, indices) => keep_both(ops, &indices).ok(),
         _ => None,
     }
 }
 fn pending(e: &Editor, ops: &[Operation]) -> Vec<usize> {
-    collisions(e, ops).map(|v| v.0).collect()
+    collisions(e, ops).map(|v| v.index).collect()
 }
 fn steps(root: &Scratch, ops: &[Operation]) -> Vec<(String, String, bool)> {
     let name = |p: &Path| {
@@ -99,9 +100,22 @@ fn plans(t: &mut Checks, r: &Scratch) {
     ];
     let (mut e, items) = paste(r, &src, true);
     let clashes = collisions(&e, &items)
-        .map(|(i, s, stamp)| (i, s, stamp.is_some()))
+        .map(|c| {
+            (
+                c.index,
+                items[c.index]
+                    .transfer()
+                    .unwrap()
+                    .1
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+                !c.folder,
+            )
+        })
         .collect::<Vec<_>>();
-    // Only the regular, unopened file can have a replacement stamp.
+    // The reference checks target kinds independently of replaceability.
     let classified = clashes == [(0, "a.txt".into(), true), (1, "photos".into(), false)];
     let active = steps(r, &items);
     t.eq(9325, (classified, active.len()), (true, 3));
@@ -213,14 +227,14 @@ fn plans(t: &mut Checks, r: &Scratch) {
         9342,
         message(&file).contains("A folder named") && message(&file).contains("puts this file"),
     );
-    let (mut mixed, items) = paste(r, &["s/photos", "d/photos/pic.jpg"], true);
     r.file("d/photos/pic.jpg", "other source");
+    let (mut mixed, items) = paste(r, &["s/photos", "d/photos/pic.jpg"], true);
     prepare(&mut mixed, items);
     t.ok(
         9397,
         matches!(
             mixed.dialog.as_ref().map(|d| &d.kind),
-            Some(Kind::FileClash(_, 0, None))
+            Some(Kind::FileClash(_, clashes)) if clashes[0].index==0 && clashes[0].contains_source && clashes[0].stamp.is_none()
         ) && !answers(&mixed).contains(&"Replace"),
     );
 }

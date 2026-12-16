@@ -565,39 +565,7 @@ id	reason	observed
 9272	Folder deletion in Rust deliberately refuses nonempty directories. It does not traverse down to the locked child.	expected Some(PermissionDenied), saw Some(DirectoryNotEmpty)
 9275	Any existing target is refused, including a case-insensitive lookup that returns the source itself.	expected true, saw false
 9314	The isolated naming footer uses the word Enter for the accept key. The reference draws ↵.	expected true, saw false
-9325	Both disk clashes are found. The additional missing source stays in the batch until execution.	expected (true, 3), saw (true, 4)
-9326	A move to the same directory is skipped, but the driver does not identify missing sources at planning time.	expected (true, true, true), saw (true, false, false)
-9329	Folder collisions disable Replace. The Rust dialog has no Skip button.	expected ["Keep Both", "Skip", "Cancel"], saw ["Keep Both", "Cancel"]
-9330	Keep Both is first and Replace is available, but Skip is absent.	expected ["Keep Both", "Replace", "Skip", "Cancel"], saw ["Keep Both", "Replace", "Cancel"]
-9332	The clash dialog has no Skip or apply-to-all control.	expected Some([]), saw None
-9333	There is no Replace-all action from which to resume at a non-replaceable item.	expected Some([1]), saw None
-9334	Replacement and Keep Both steps get the right paths but the missing file remains an additional step.	expected Some([("s/a.txt", "d/a.txt", true), ("s/photos", "d/photos-copy", false), ("s/new.txt", "d/new.txt", false)]), saw Some([("s/a.txt", "d/a.txt", true), ("s/photos", "d/photos-copy", false), ("s/new.txt", "d/new.txt", false), ("s/gone.txt", "d/gone.txt", false)])
-9335	No Skip action is available for omitting a step.	expected Some(["s/new.txt"]), saw None
-9336	Two sources with the same basename can be assigned the same path by one batch.	expected Some([("x/r.md", "d/r.md", false), ("y/r.md", "d/r-copy.md", false)]), saw Some([("x/r.md", "d/r.md", false), ("y/r.md", "d/r.md", false)])
-9337	Two individual Replace answers can refer to the same target. There is no batch reservation or alternate destination.	expected [("x/r.md", "d/r.md", true), ("y/r.md", "d/r-copy.md", false)], saw [("x/r.md", "d/r.md", true), ("y/r.md", "d/r.md", true)]
-9341	The dialog names the collision but does not describe replacing the contents of a folder or the no-merge rule.	expected true, saw false
-9342	The dialog does not describe a file colliding with a folder.	expected true, saw false
-9343	A successful move reports a count without naming the item or the destination.	expected "Moved “a.txt” to “photos”", saw "Moved 1 item(s)"
-9344	The batch result has no field for skipped items and does not name the destination folder.	expected "Moved 2 items to “photos”; skipped 1", saw "Moved 2 item(s)"
-9345	On multiple failures Rust currently reports the last error without a filename or counts.	expected "Moved 1 of 3; could not move b: Permission denied (+1 more)", saw "File operation failed: x"
-9346	The cancellation message omits the operation and completed count.	expected "Cancelled: moved 1 of 2", saw "Cancelled"
-9347	The result cannot report a leftover working path independently of a successful move.	expected "Moved “a” to “photos”; left behind: /d/.a.cmedit-old (could not delete the replaced item: busy)", saw "Moved 1 item(s)"
-9348	Progress reports per-file byte counts only. There is no batch index or item count.	expected "Copying 2 of 3 items · 2.0 MB of 10.0 MB — Esc to cancel", saw "Copying 2.0 MB of 10.0 MB   Esc to cancel"
 9352	A move back to the source folder is highlighted even though release would produce no move.	expected [false, true], saw [true, true]
-9372	The dialog does stop the worker from starting, but has no Skip option.	expected (true, false, ["Keep Both", "Replace", "Skip", "Cancel"]), saw (true, false, ["Keep Both", "Replace", "Cancel"])
-9374	The clipboard retains a cut until the first successful move is published, rather than clearing it when the move starts.	expected true, saw false
-9376	The dialog has no option to apply an answer to remaining clashes.	expected true, saw false
-9377	Old worker replies are dropped, but the progress message always says Copying and lacks item counts.	expected (true, true), saw (false, true)
-9379	A second operation is blocked. The status says already running instead of still running.	expected (true, true), saw (true, false)
-9381	A failed folder move produces a status message without a report dialog.	expected true, saw false
-9383	The document receives the status message but it does not name the failed move.	expected true, saw false
-9384	The explorer also receives a status message instead of a report dialog.	expected true, saw false
-9386	While a file operation is active Esc requests cancellation before the folder clears its marks.	expected (true, false, 0), saw (true, true, 2)
-9388	Repeated Esc requests cancellation again without leaving the explorer.	expected true, saw false
-9392	An open destination disables Replace but the dialog does not explain that the document has unsaved changes.	expected true, saw false
-9394	Normal planning blocks replacement of an open document. A replayed replacement does not detach the modified document from its disk path.	expected (true, true), saw (false, true)
-9395	A direct replacement callback leaves both document IDs associated with the destination.	expected 1, saw 2
-9396	A directly delivered move over an open path leaves its previous unmodified document open.	expected [7], saw [7, 9]
 9402	The folder and highlight are correct. The drag label names only the destination and omits the source.	expected [true, true, true], saw [true, true, false]
 9405	Mouse motion retains file tiles as targets. Releasing leaves the file alone without a cancellation message.	expected [true, true, true, true], saw [false, true, true, false]
 9410	The current folder breadcrumb lights up for both move and copy.	expected [false, true], saw [true, true]
@@ -607,13 +575,10 @@ id	reason	observed
 9421	During a file drag the wheel still scrolls the grid when the pointer is over the explorer.	expected [true, true, true, true], saw [false, true, false, true]
 9422	A stationary drag at the bottom edge has no auto-scroll timer and repeating the position does not scroll.	expected (true, 2, true), saw (true, 0, true)
 9425	Kitty uploads and places the faded tile but frees the old upload in the same frame, keeping the resident count flat.	expected (true, true, true, true), saw (true, true, false, true)
-9431	The paste plan detects both collisions but defers a missing source to execution.	expected ([(0, "a.txt"), (1, "photos")], 2, true), saw ([(0, "a.txt"), (1, "photos")], 3, false)
 9434	Replacement is limited to regular files. The existing directory survives unchanged.	expected (true, true, true, true), saw (false, false, false, true)
 9440	Move uses a no-clobber rename without a cross-device copy fallback.	expected (true, true, true, true), saw (false, false, false, false)
 9441	Cross-device rename stops before reading the unreadable child. Both the source and destination stay intact.	expected (true, true, true, true), saw (false, true, true, true)
 9442	Copy abandons the staged tree on the first file error. No partial tree is published and the nested path is missing from the error.	expected (true, true, true), saw (false, false, true)
-9445	Cancellation cleans up the staged copy but omits unstarted items from the results.	expected (true, 2, true, true), saw (true, 1, true, true)
-9451	Working names use a short process-specific temporary path and atomic replacement needs no old-file path.	expected (true, true, true), saw (false, false, true)
 9455	Directory replacement is refused before walking the source. The original survives but the unreadable child is never reported.	expected (true, true, true, true), saw (false, true, true, true)
 9467	Delete only removes empty directories. Links and their targets survive.	expected (true, true), saw (false, true)
 9505	Rust records the previous location on successful load. Haskell records it at the open request.	expected true, saw false
@@ -623,15 +588,6 @@ id	reason	observed
 9598	Computing a fresh completion loses the initial case fold. The editor retains its candidates and passes the two-Tab check.	expected true, saw false
 9607	A text navigation entry with no path still enables Back and its hint in the folder view.	expected [(false, false), (true, true)], saw [(true, true), (true, true)]
 9608	Rust requires an exact case-insensitive hostname. It does not equate a short host name with its qualified name.	expected true, saw false
-9768	Malformed percent escapes invalidate a file URI instead of being left literal.	expected ["/a%2/b%zzA"], saw []
-9792	Rust remembers the normalized ~/Desktop path instead of the typed Desktop label.	expected "Desktop", saw "~/Desktop"
-9796	Esc sends transfer cancellation before clearing marks on the folder grid.	expected true, saw false
-9804	The cancellation request reaches the worker but the StopTransfer hint and Esc action stay active until End.	expected true, saw false
-9813	The Stop hint stays with the file job until completion, even after requesting cancellation.	expected ((true, false), ["StopTransfer"]), saw ((true, false), ["Stop"])
-9814	The second Esc requests file cancellation again while the transfer keeps running.	expected ((false, true), true), saw ((true, false), false)
-9815	Esc keeps requesting cancellation until the file worker acknowledges it.	expected (false, false), saw (true, false)
-9817	Explorer focus is preserved but the second Esc targets the file job again.	expected ((true, false), true, true, true), saw ((true, false), true, false, true)
-9824	Repeated Esc has not cancelled the transfer, so the quit prompt still names both jobs.	expected true, saw false
 9833	The missing third item aborts listing before the valid image is received. The original local file survives.	expected true, saw false
 9834	A missing sibling request aborts listing before the valid folder is received.	expected true, saw false
 9839	The overlong entry rejects the whole listing, including the two safe basenames. Nothing escapes the destination.	expected (true, false), saw (false, false)

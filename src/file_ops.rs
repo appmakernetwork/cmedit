@@ -31,7 +31,18 @@ pub fn listing(path: &Path, target: crate::browser::Target) -> io::Result<Vec<En
 }
 
 pub fn available_copy(path: &Path) -> io::Result<PathBuf> {
-    let folder = path.symlink_metadata().is_ok_and(|m| m.is_dir());
+    copy_name(
+        path,
+        path.symlink_metadata().is_ok_and(|m| m.is_dir()),
+        &Default::default(),
+    )
+}
+
+pub(crate) fn copy_name(
+    path: &Path,
+    folder: bool,
+    reserved: &std::collections::HashSet<PathBuf>,
+) -> io::Result<PathBuf> {
     let stem = if folder {
         path.file_name()
     } else {
@@ -47,7 +58,7 @@ pub fn available_copy(path: &Path) -> io::Result<PathBuf> {
     for i in 1..=1000 {
         let suffix = if i == 1 { String::new() } else { i.to_string() };
         let next = path.with_file_name(format!("{stem}-copy{suffix}{ext}"));
-        if !next.try_exists()? && !next.is_symlink() {
+        if !reserved.contains(&next) && !next.try_exists()? && !next.is_symlink() {
             return Ok(next);
         }
     }

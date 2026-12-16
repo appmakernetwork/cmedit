@@ -343,7 +343,7 @@ impl Editor {
                 node.entry.dir,
             )
         }
-        if self.file_work {
+        if self.file_work && !self.file_stopping {
             items.insert(
                 0,
                 Item::new("Cancel Move or Copy", "Esc", Action::StopFiles),
@@ -486,6 +486,31 @@ impl Editor {
                 }
             }
         };
+        // A destination may have been opened or modified while the worker
+        // was running. Never let a later save silently overwrite the new file.
+        if let Operation::Replace(source, _, _, moving) = &op {
+            let mut claimed = *moving && self.docs.iter().any(|d| d.path.as_ref() == Some(source));
+            for i in (0..self.docs.len()).rev() {
+                let doc = &mut self.docs[i];
+                if doc.path.as_ref() != Some(&path) {
+                    continue;
+                }
+                if doc.modified() {
+                    doc.path = None;
+                    doc.stamp = None;
+                    doc.disk_changed = false;
+                } else if claimed {
+                    self.navigation.removed(i);
+                    self.docs.remove(i);
+                    if i < self.active || self.active == self.docs.len() {
+                        self.active = self.active.saturating_sub(1);
+                    }
+                } else {
+                    doc.disk_changed = true;
+                    claimed = true;
+                }
+            }
+        }
         match op {
             Operation::Move(old, _)
             | Operation::Rename(old, _)

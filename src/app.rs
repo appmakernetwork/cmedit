@@ -219,8 +219,12 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
                 }
             }
             Effect::Transfer(task) => jobs.transfer.start(e, task),
-            Effect::CancelTransfer => jobs.transfer.cancel(),
-            Effect::Quit if jobs.transfer.busy() => {
+            Effect::CancelTransfer => {
+                jobs.transfer.cancel();
+                e.transfer.stopping = true;
+                e.status = "Cancelling…".into();
+            }
+            Effect::Quit if jobs.transfer.busy() && !e.transfer.stopping => {
                 e.dialog = Some(crate::dialog::Dialog::new(
                     crate::dialog::Kind::TerminalQuit,
                     "File transfer in progress",
@@ -311,12 +315,13 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
             Effect::Folder(path, visit) => folder::open(e, path, visit),
             Effect::Inspect(request) => jobs.location.start(e, request),
             Effect::FileOp(op) => pending.push_front(Effect::FileBatch(vec![op])),
-            Effect::KeepBoth(ops, i, path) => match file_batch::keep_both(ops, i, &path) {
+            Effect::KeepBoth(ops, indices) => match file_batch::keep_both(ops, &indices) {
                 Ok(updated) => pending.push_front(Effect::FileBatch(updated)),
                 Err(err) => e.error(err.to_string()),
             },
             Effect::CancelFiles => {
                 jobs.file.request_stop();
+                e.file_stopping = true;
                 e.status = "Cancelling…".into()
             }
             Effect::FileBatch(ops) => file_batch::start(e, jobs, ops),

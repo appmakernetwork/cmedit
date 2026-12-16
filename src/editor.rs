@@ -66,7 +66,7 @@ pub enum Effect {
     CancelTransfer,
     Transfer(crate::transfer::Task),
     DropOffer(Vec<String>, PathBuf),
-    KeepBoth(Vec<crate::browser::Operation>, usize, PathBuf),
+    KeepBoth(Vec<crate::browser::Operation>, Vec<usize>),
     Reload(PathBuf),
     Walk(PathBuf),
     CancelWalk,
@@ -159,6 +159,8 @@ pub struct Editor {
     pub saving: Option<bool>,
     pub transfer: crate::transfer::Ui,
     pub file_work: bool,
+    pub(crate) file_stopping: bool,
+    pub(crate) file_skipped: usize,
     pub follow_override: Option<bool>,
     pub picture_busy: bool,
     pub focused: bool,
@@ -219,6 +221,8 @@ impl Editor {
             saving: None,
             transfer: Default::default(),
             file_work: false,
+            file_stopping: false,
+            file_skipped: 0,
             follow_override: None,
             picture_busy: false,
             focused: true,
@@ -614,23 +618,11 @@ impl Editor {
         {
             return self.picture_mouse(m).unwrap_or_default();
         }
-        if self.file_work
-            && !self.terminal.focused
-            && self.explorer.modal.is_none()
-            && (self.explorer.focused || self.doc().folder.is_some())
+        if let Some(stop) = self.work_escape()
             && (key == Key::Esc
-                || matches!(&key,Key::Mouse(m) if m.pressed && m.y+1==self.rows && m.x<12))
+                || matches!(&key,Key::Mouse(m) if m.pressed && m.y+1==self.rows && m.x<if stop==Effect::CancelFiles {12}else{21}))
         {
-            return vec![Effect::CancelFiles];
-        }
-        if self.transfer.active.is_some()
-            && !self.terminal.focused
-            && self.explorer.modal.is_none()
-            && (self.explorer.focused || self.doc().folder.is_some())
-            && (key == Key::Esc
-                || matches!(&key,Key::Mouse(m) if m.pressed && m.y+1==self.rows && m.x<21))
-        {
-            return vec![Effect::CancelTransfer];
+            return vec![stop];
         }
         if shortcuts
             && self.explorer.modal.is_none()

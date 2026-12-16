@@ -6,6 +6,33 @@ use crate::{
 };
 use std::path::PathBuf;
 impl Editor {
+    /// Keep the keyboard, footer and menu in agreement when both jobs
+    /// are live. A marked group, drag or temporary field owns Esc first.
+    pub(super) fn work_escape(&self) -> Option<Effect> {
+        if self.terminal.focused || self.explorer.modal.is_some() {
+            return None;
+        }
+        if !self.explorer.focused {
+            let f = self.doc().folder.as_ref()?;
+            if !f.marks.is_empty()
+                || f.drag.is_some()
+                || f.look.is_some()
+                || f.search.is_some()
+                || f.location.is_some()
+                || f.naming.is_some()
+            {
+                return None;
+            }
+        }
+        if self.file_work && !self.file_stopping {
+            Some(Effect::CancelFiles)
+        } else if self.transfer.active.is_some() && !self.transfer.stopping {
+            Some(Effect::CancelTransfer)
+        } else {
+            None
+        }
+    }
+
     pub(super) fn transfer_menu(
         &self,
         items: &mut Vec<Item>,
@@ -17,11 +44,18 @@ impl Editor {
             return;
         }
         if self.transfer.active.is_some() {
+            if self.transfer.stopping {
+                return;
+            }
             items.insert(
                 0,
                 Item::new(
                     "Cancel Transfer",
-                    if self.file_work { "" } else { "Esc" },
+                    if self.work_escape() == Some(Effect::CancelTransfer) {
+                        "Esc"
+                    } else {
+                        ""
+                    },
                     Action::StopTransfer,
                 ),
             );
@@ -80,7 +114,7 @@ impl Editor {
         let task = match &dialog.kind {
             Kind::Download(paths) => {
                 if let Some(dest) = transfer::destination(dialog.value(0)) {
-                    self.transfer.destination = dest.clone();
+                    self.transfer.destination = dialog.value(0).to_owned();
                     Task::Download(paths.clone(), dest)
                 } else {
                     dialog.note = "Enter a folder name".into();

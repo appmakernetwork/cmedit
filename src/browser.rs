@@ -108,6 +108,28 @@ pub enum Operation {
     Replace(PathBuf, PathBuf, crate::document::Stamp, bool),
 }
 
+/// Snapshot the entire set of conflicts before asking. A later arrival
+/// must never be covered by an earlier "apply to all" answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Clash {
+    pub index: usize,
+    pub folder: bool,
+    pub stamp: Option<crate::document::Stamp>,
+    pub contains_source: bool,
+    pub unsaved: bool,
+}
+impl Operation {
+    pub(crate) fn transfer(&self) -> Option<(&Path, &Path, bool)> {
+        match self {
+            Self::Copy(s, d) | Self::Move(s, d) | Self::Replace(s, d, ..) => Some((
+                s,
+                d,
+                matches!(self, Self::Move(..) | Self::Replace(_, _, _, true)),
+            )),
+            _ => None,
+        }
+    }
+}
 impl Tree {
     pub fn new(root: PathBuf, target: Target, entries: Vec<Entry>) -> Self {
         let mut t = Self {

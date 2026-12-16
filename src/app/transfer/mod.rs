@@ -153,6 +153,7 @@ impl Driver {
         self.id = id.clone();
         self.sent_cancel = false;
         self.cancelled = false;
+        e.transfer.stopping = false;
         self.more = true;
         e.transfer.active = Some(matches!(task, Task::Upload(..)));
         e.status = "Waiting for the terminal to accept the transfer…".into();
@@ -227,6 +228,7 @@ impl Driver {
                 if !self.worker.running() {
                     self.shutdown(out);
                     e.transfer.active = None;
+                    e.transfer.stopping = false;
                     e.status = "Transfer stopped".into();
                     self.input = None;
                     return Ok(true);
@@ -253,6 +255,7 @@ impl Driver {
                     self.pending.clear();
                     self.worker.cancel();
                     e.transfer.active = None;
+                    e.transfer.stopping = false;
                     if let Some(dir) = refresh {
                         if e.doc().folder.as_ref().is_some_and(|f| f.dir == dir) {
                             super::folder::open(e, dir, crate::folder::Visit::Refresh)

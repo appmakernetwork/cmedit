@@ -1,15 +1,84 @@
 //! Batch decisions and publication live at the IO boundary. Observe the
 //! destination before starting a job and recheck its stamp on replacement.
 use super::{Editor, Jobs, apply, file, folder};
-use crate::{browser::Operation, document::Stamp};
+use crate::browser::Operation;
 use std::{
     io,
     path::{Path, PathBuf},
 };
 pub(super) enum FileEvent {
-    Progress(u64, u64),
-    Done(Vec<FileResult>, bool),
+    Progress(Progress),
+    Done(Vec<FileResult>, bool, Report),
 }
+#[derive(Default)]
+pub(super) struct Report {
+    dest: PathBuf,
+    skipped: usize,
+    leftovers: Vec<(PathBuf, String)>,
+}
+pub(super) struct Progress {
+    moving: bool,
+    index: usize,
+    count: usize,
+    done: u64,
+    total: u64,
+}
+fn name(path: &Path) -> std::borrow::Cow<'_, str> {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+}
+impl Report {
+    fn message(&self, results: &[FileResult], cancelled: bool) -> Option<Result<String, String>> {
+        let (source, _, moving) = results.first()?.0.transfer()?;
+        let (verb, action) = if moving {
+            ("Moved", "move")
+        } else {
+            ("Copied", "copy")
+        };
+        let total = results.len();
+        let done = results.iter().filter(|(_, r)| r.is_ok()).count();
+        let failed = total - done;
+        let mut msg = if cancelled {
+            format!("Cancelled: {} {done} of {total}", verb.to_lowercase())
+        } else if let Some((op, err)) = results
+            .iter()
+            .find_map(|(op, r)| r.as_ref().err().map(|err| (op, err)))
+        {
+            let extra = if failed > 1 {
+                format!(" (+{} more)", failed - 1)
+            } else {
+                String::new()
+            };
+            format!(
+                "{verb} {done} of {total}; could not {action} {}: {err}{extra}",
+                name(op.transfer()?.0)
+            )
+        } else {
+            let what = if done == 1 {
+                format!("“{}”", name(source))
+            } else {
+                format!("{done} items")
+            };
+            format!("{verb} {what} to “{}”", name(&self.dest))
+        };
+        if self.skipped > 0 {
+            msg.push_str(&format!("; skipped {}", self.skipped));
+        }
+        if let Some((p, why)) = self.leftovers.first() {
+            msg.push_str(&format!("; left behind: {} ({why})", p.display()));
+            if self.leftovers.len() > 1 {
+                msg.push_str(&format!(" (+{} more)", self.leftovers.len() - 1));
+            }
+        }
+        Some(if cancelled || failed > 0 || !self.leftovers.is_empty() {
+            Err(msg)
+        } else {
+            Ok(msg)
+        })
+    }
+}
+
 type FileResult = (crate::browser::Operation, io::Result<PathBuf>);
 
 pub(super) fn delete_report(results: &[FileResult]) -> Option<Result<String, String>> {
@@ -58,78 +127,161 @@ fn open_docs<'a>(e: &'a Editor, path: &'a Path) -> impl Iterator<Item = u64> + '
         .map(|d| d.id)
 }
 
-fn collisions<'a>(
-    e: &'a Editor,
-    ops: &'a [Operation],
-) -> impl Iterator<Item = (usize, String, Option<Stamp>)> + 'a {
-    use crate::browser::Operation::{Copy, Move};
-    ops.iter().enumerate().filter_map(|(i, op)| {
-        if let Copy(p, d) | Move(p, d) = op
-            && (d.exists() || d.is_symlink())
-        {
-            let can_replace = !d.is_symlink()
-                && p.is_file()
-                && !p.is_symlink()
-                && open_docs(e, d).next().is_none();
-            let stamp = if can_replace {
-                file::stamp(d).ok().flatten()
-            } else {
-                None
-            };
-            Some((
-                i,
-                d.file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned(),
-                stamp,
-            ))
+fn collisions(e: &Editor, ops: &[Operation]) -> impl Iterator<Item = crate::browser::Clash> {
+    use crate::browser::{Clash, Operation::*};
+    let sources: std::collections::BTreeSet<_> = ops
+        .iter()
+        .filter_map(|op| op.transfer().map(|t| t.0))
+        .collect();
+    ops.iter().enumerate().filter_map(move |(index, op)| {
+        let (Copy(p, d) | Move(p, d)) = op else {
+            return None;
+        };
+        let meta = d.symlink_metadata().ok()?;
+        let contains_source = sources
+            .range(d.as_path()..)
+            .next()
+            .is_some_and(|s| s.starts_with(d));
+        let unsaved = e
+            .docs
+            .iter()
+            .any(|doc| doc.path.as_ref().is_some_and(|p| p.starts_with(d)) && doc.modified());
+        let can_replace = !contains_source
+            && meta.is_file()
+            && p.symlink_metadata().is_ok_and(|m| m.is_file())
+            && open_docs(e, d).next().is_none();
+        let stamp = if can_replace {
+            file::stamp(d).ok().flatten()
         } else {
             None
-        }
+        };
+        Some(Clash {
+            index,
+            folder: meta.is_dir(),
+            stamp,
+            contains_source,
+            unsaved,
+        })
     })
 }
-pub(super) fn keep_both(
-    mut ops: Vec<Operation>,
-    i: usize,
-    path: &Path,
-) -> io::Result<Vec<Operation>> {
-    let dest = crate::file_ops::available_copy(path)?;
-    if let Operation::Copy(_, p) | Operation::Move(_, p) = &mut ops[i] {
-        *p = dest;
+/// Metadata belongs to the driver. Never leave missing clipboard entries
+/// as runnable steps, or give two steps the same output name.
+fn plan(e: &mut Editor, mut ops: Vec<Operation>) -> io::Result<Vec<Operation>> {
+    use crate::browser::Operation::*;
+    let mut reserved = std::collections::HashSet::new();
+    let mut missing = None;
+    ops.retain(|op| {
+        if let Copy(p, _) | Move(p, _) | Duplicate(p) = op
+            && p.symlink_metadata()
+                .is_err_and(|err| err.kind() == io::ErrorKind::NotFound)
+        {
+            missing.get_or_insert_with(|| p.clone());
+            e.file_skipped += 1;
+            return false;
+        }
+        true
+    });
+    if let Some(p) = missing {
+        e.status = format!("Skipped missing source {}", p.display());
+    }
+    // Reserve requested names before finding any alternatives.
+    let mut change = vec![];
+    for (i, op) in ops.iter().enumerate() {
+        if let Some((_, dest, _)) = op.transfer()
+            && !reserved.insert(dest.to_owned())
+        {
+            change.push(i);
+        }
+    }
+    for i in change {
+        if let Copy(p, d) | Move(p, d) = &mut ops[i] {
+            *d = crate::file_ops::copy_name(d, p.is_dir(), &reserved)?;
+            reserved.insert(d.clone());
+        }
+    }
+    Ok(ops)
+}
+pub(super) fn keep_both(mut ops: Vec<Operation>, indices: &[usize]) -> io::Result<Vec<Operation>> {
+    let mut reserved = ops
+        .iter()
+        .filter_map(|op| op.transfer().map(|t| t.1.to_owned()))
+        .collect();
+    for &i in indices {
+        if let Operation::Copy(p, d) | Operation::Move(p, d) = &mut ops[i] {
+            *d = crate::file_ops::copy_name(d, p.is_dir(), &reserved)?;
+            reserved.insert(d.clone());
+        }
     }
     Ok(ops)
 }
 fn prepare(e: &mut Editor, ops: Vec<Operation>) -> Option<Vec<Operation>> {
-    let collision = collisions(e, &ops).next();
-    if let Some((i, name, stamp)) = collision {
-        let buttons: &[&str] = if stamp.is_some() {
-            &["Keep Both", "Replace", "Cancel"]
+    let ops = match plan(e, ops) {
+        Ok(ops) => ops,
+        Err(err) => {
+            e.error(err.to_string());
+            return None;
+        }
+    };
+    let clashes = collisions(e, &ops).collect::<Vec<_>>();
+    if let Some(c) = clashes.first() {
+        let (src, dest, _) = ops[c.index].transfer()?;
+        let name = dest.file_name().unwrap_or_default().to_string_lossy();
+        let kind = if c.folder { "folder" } else { "file" };
+        let mut msg = format!("A {kind} named “{name}” already exists in the destination.");
+        if c.unsaved {
+            msg.push_str(" It is open with unsaved changes.");
+        } else if c.contains_source {
+            msg.push_str(" It contains an item being moved or copied.");
+        } else if c.folder {
+            msg.push_str(if src.is_dir() {
+                " Replacing a folder removes everything in it. Folders are not merged."
+            } else {
+                " Replacing a folder puts this file in its place and removes everything in it."
+            });
+        } else if c.stamp.is_none() {
+            msg.push_str(" This item cannot be replaced while open or linked.");
+        }
+        let buttons: &[&str] = if c.stamp.is_some() {
+            &["Keep Both", "Replace", "Skip", "Cancel"]
         } else {
-            &["Keep Both", "Cancel"]
+            &["Keep Both", "Skip", "Cancel"]
         };
-        e.dialog = Some(crate::dialog::Dialog::new(
-            crate::dialog::Kind::FileClash(ops, i, stamp),
+        let multiple = clashes.len() > 1;
+        let mut dialog = crate::dialog::Dialog::new(
+            crate::dialog::Kind::FileClash(ops, clashes),
             "File already exists",
-            &format!("{name} already exists in the destination."),
+            &msg,
             buttons,
-        ));
+        );
+        if multiple {
+            dialog = dialog.check("Do the same for the other clashes", false);
+            dialog.focus = dialog.buttons_start();
+        }
+        e.dialog = Some(dialog);
         return None;
     }
-
     Some(ops)
 }
 fn execute(
     ops: Vec<Operation>,
     stop: &crate::jobs::Cancellation,
-    mut progress: impl FnMut(u64, u64),
+    mut progress: impl FnMut(Progress),
 ) -> Vec<FileResult> {
     let mut results = vec![];
-    for op in ops {
-        if stop.stopped() {
-            break;
-        }
-        let result = crate::file_ops::perform(&op, stop, &mut progress);
+    let count = ops.len();
+    for (index, op) in ops.into_iter().enumerate() {
+        // perform checks cancellation before touching the filesystem. Record
+        // unstarted items too so a cancellation retains the original count.
+        let moving = op.transfer().is_some_and(|v| v.2);
+        let result = crate::file_ops::perform(&op, stop, |done, total| {
+            progress(Progress {
+                moving,
+                index,
+                count,
+                done,
+                total,
+            })
+        });
         results.push((op, result));
     }
     results
@@ -137,41 +289,88 @@ fn execute(
 pub(super) fn start(e: &mut Editor, jobs: &mut Jobs, ops: Vec<Operation>) {
     if jobs.file.running() {
         if e.naming().is_some_and(|n| n.busy) {
-            e.name_finished(Some("A file operation is already running"), false);
+            e.name_finished(Some("A file operation is still running"), false);
         }
-        e.status = "A file operation is already running".into();
+        e.status = "A file operation is still running".into();
         return;
     }
 
+    let all_skipped = ops.is_empty();
     let Some(ops) = prepare(e, ops) else {
         return;
     };
+    let skipped = std::mem::take(&mut e.file_skipped);
+    if ops.is_empty() {
+        if all_skipped {
+            e.status = format!("Skipped {skipped} items");
+        }
+        return;
+    }
+    let dest = ops
+        .first()
+        .and_then(|op| op.transfer()?.1.parent())
+        .unwrap_or(Path::new(""))
+        .to_path_buf();
+    let report = Report {
+        dest,
+        skipped,
+        ..Default::default()
+    };
+    if let Some((clip, true)) = &e.explorer.clip
+        && ops
+            .iter()
+            .find_map(Operation::transfer)
+            .is_some_and(|(s, _, moving)| {
+                moving && (s == clip || e.explorer.files.iter().any(|p| p == s))
+            })
+    {
+        e.explorer.clip = None;
+        e.explorer.files.clear();
+    }
+    e.file_stopping = false;
     e.status = "Working…".into();
     e.file_work = true;
     jobs.file.start(move |stop, tx| {
         let mut last = None::<std::time::Instant>;
-        let results = execute(ops, &stop, |done, total| {
-            if total > 1024 * 1024 && last.is_none_or(|then| then.elapsed().as_millis() >= 75) {
-                let _ = tx.try_send(FileEvent::Progress(done, total));
+        let results = execute(ops, &stop, |progress| {
+            if progress.total > 1024 * 1024
+                && last.is_none_or(|then| then.elapsed().as_millis() >= 75)
+            {
+                let _ = tx.try_send(FileEvent::Progress(progress));
                 last = Some(std::time::Instant::now())
             }
         });
-        let _ = tx.send(FileEvent::Done(results, stop.stopped()));
+        let _ = tx.send(FileEvent::Done(results, stop.stopped(), report));
     });
 }
 pub(super) fn tick(e: &mut Editor, jobs: &mut Jobs) -> bool {
     let Some(event) = jobs.file.receive() else {
         return false;
     };
-    if let FileEvent::Progress(done, total) = event {
+    if let FileEvent::Progress(Progress {
+        moving,
+        index,
+        count,
+        done,
+        total,
+    }) = event
+    {
+        if e.file_stopping {
+            return true;
+        }
         e.status = format!(
-            "Copying {} of {}   Esc to cancel",
+            "{} {} of {count} item{} · {} of {} — Esc to cancel",
+            if moving { "Moving" } else { "Copying" },
+            index + 1,
+            if count == 1 { "" } else { "s" },
             crate::file_ops::describe_bytes(done),
             crate::file_ops::describe_bytes(total)
         );
         return true;
     }
-    if let FileEvent::Done(results, cancelled) = event {
+    if let FileEvent::Done(results, cancelled, report) = event {
+        let summary = report.message(&results, cancelled);
+        e.file_stopping = false;
         e.file_work = false;
         jobs.file.cancel();
         let mut refresh = vec![];
@@ -192,12 +391,6 @@ pub(super) fn tick(e: &mut Editor, jobs: &mut Jobs) -> bool {
             match result {
                 Ok(path) => {
                     done += 1;
-                    if matches!(op, Operation::Move(..))
-                        && e.explorer.clip.as_ref().is_some_and(|(_, cut)| *cut)
-                    {
-                        e.explorer.clip = None;
-                        e.explorer.files.clear()
-                    }
                     for effect in e.file_op_done(op, path.clone()) {
                         if !refresh.contains(&effect) {
                             refresh.push(effect)
@@ -254,7 +447,26 @@ pub(super) fn tick(e: &mut Editor, jobs: &mut Jobs) -> bool {
                 e.ensure_visible()
             }
         }
-        if cancelled {
+        if let Some(summary) = summary {
+            match summary {
+                Ok(note) => e.status = note,
+                Err(note) => {
+                    if (e.doc().folder.is_some() || e.explorer.focused)
+                        && e.dialog.is_none()
+                        && !e.terminal.focused
+                        && e.explorer.modal.is_none()
+                    {
+                        e.dialog = Some(crate::dialog::Dialog::new(
+                            crate::dialog::Kind::Message,
+                            "File operation",
+                            &note,
+                            &["OK"],
+                        ));
+                    }
+                    e.status = note;
+                }
+            }
+        } else if cancelled {
             e.status = "Cancelled".into()
         } else if let Some(note) = name_status {
             e.status = note;

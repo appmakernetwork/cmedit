@@ -196,16 +196,40 @@ pub(crate) fn temporary(path: &Path) -> io::Result<(Pending, File)> {
 /// Copies and received files have their own visible-on-disk staging
 /// convention, distinct from saves, sessions and configuration writes.
 pub(crate) fn part(path: &Path) -> io::Result<(Pending, File)> {
-    temporary_named(path, "cmedit-part")
+    create_temp((0..100).map(|i| working_name(path, "part", i)))
+}
+pub(crate) fn working_name(path: &Path, kind: &str, index: usize) -> PathBuf {
+    let mut name = std::ffi::OsString::from(".");
+    name.push(path.file_name().unwrap_or_default());
+    name.push(format!(".cmedit-{kind}"));
+    if index > 0 {
+        name.push(index.to_string());
+    }
+    if name.len() > 255 {
+        name = format!(".cmedit-{kind}-{index}").into();
+    }
+    path.with_file_name(name)
+}
+pub fn is_working_name(path: &Path) -> bool {
+    path.file_name().and_then(|s| s.to_str()).is_some_and(|s| {
+        let core = s
+            .trim_end_matches(|c: char| c.is_ascii_digit())
+            .trim_end_matches('-');
+        s.starts_with('.') && (core.ends_with(".cmedit-part") || core.ends_with(".cmedit-old"))
+    })
 }
 fn temporary_named(path: &Path, prefix: &str) -> io::Result<(Pending, File)> {
     // Distinct names across workers also prevent the Drop after a successful
     // rename from unlinking a simultaneous writer's new temporary file.
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    for _ in 0..100 {
+    create_temp((0..100).map(|_| {
         let i = NEXT.fetch_add(1, Ordering::Relaxed);
-        let temp = path.with_file_name(format!(".{prefix}-{}-{i}.tmp", std::process::id()));
+        path.with_file_name(format!(".{prefix}-{}-{i}.tmp", std::process::id()))
+    }))
+}
+fn create_temp(names: impl Iterator<Item = PathBuf>) -> io::Result<(Pending, File)> {
+    for temp in names {
         let mut options = OpenOptions::new();
         options.create_new(true).write(true);
         #[cfg(unix)]

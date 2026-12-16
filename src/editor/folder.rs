@@ -619,12 +619,14 @@ impl Editor {
             return vec![];
         }
         let mut ops = vec![];
+        self.file_skipped = 0;
         for src in files {
             let Some(name) = src.file_name() else {
                 continue;
             };
             let dest = dir.join(name);
             if cut && src == dest {
+                self.file_skipped += 1;
                 continue;
             }
             ops.push(if cut {
@@ -857,7 +859,7 @@ impl Editor {
             if onto { f.active_path() } else { f.dir.clone() },
             onto,
         );
-        if self.file_work {
+        if self.file_work && !self.file_stopping {
             items.insert(
                 0,
                 Item::new("Cancel Move or Copy", "Esc", MenuAction::StopFiles),

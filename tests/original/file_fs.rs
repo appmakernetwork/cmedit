@@ -54,7 +54,8 @@ fn text(path: impl AsRef<Path>, s: &str) -> bool {
 fn paste(e: &mut crate::editor::Editor, paths: Vec<PathBuf>, cut: bool) -> Vec<Operation> {
     e.explorer.clip = Some((paths[0].clone(), cut));
     e.explorer.files = paths;
-    ops(&e.update(Key::Ctrl('v')))
+    let items = ops(&e.update(Key::Ctrl('v')));
+    super::super::plan(e, items).unwrap()
 }
 #[cfg(unix)]
 fn tree(t: &mut Checks, src: &Path, dst: &Path) {
@@ -130,7 +131,19 @@ fn moves(t: &mut Checks, src: &Path, dst: &Path) {
         true,
     );
     let clashes = collisions(&e, &plan)
-        .map(|(i, name, _)| (i, name))
+        .map(|c| {
+            (
+                c.index,
+                plan[c.index]
+                    .transfer()
+                    .unwrap()
+                    .1
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+            )
+        })
         .collect::<Vec<_>>();
     t.eq(
         9431,
@@ -200,7 +213,8 @@ fn run_copy(ops: Vec<Operation>, cancel: bool) -> (Vec<FileResult>, (u64, u64), 
     worker.start(move |stop, _| {
         let mut last = (0, 0);
         let mut first = true;
-        let results = execute(ops, &stop, |n, total| {
+        let results = execute(ops, &stop, |p| {
+            let (n, total) = (p.done, p.total);
             last = (n, total);
             if cancel && n > 0 && first {
                 first = false;
@@ -249,7 +263,7 @@ fn copy(t: &mut Checks, src: &Path, dst: &Path) {
     );
     let mut e = listing(dst);
     let items = paste(&mut e, vec![b], false);
-    let output = prepare(&mut e, items).map(|ops| execute(ops, &Default::default(), |_, _| {}));
+    let output = prepare(&mut e, items).map(|ops| execute(ops, &Default::default(), |_| {}));
     t.ok(
         9447,
         output.is_some_and(|v| matches!(v.as_slice(),[(_,Ok(p))] if *p==dst.join("big-copy.bin"))),
@@ -329,7 +343,7 @@ fn unreadable(t: &mut Checks, src: &Path, dst: &Path) {
             Copy(locked.join("ok.txt"), dst.join("ok2.txt")),
         ],
         &Default::default(),
-        |_, _| {},
+        |_| {},
     );
     t.ok(
         9443,
@@ -398,34 +412,17 @@ fn safety(t: &mut Checks, src: &Path, dst: &Path) {
     let b = dst.join(&long);
     fs::write(&a, "long new").unwrap();
     fs::write(&b, "long old").unwrap();
-    let candidate = |path: &Path| {
-        let (guard, file) = file::part(path).unwrap();
-        let name = guard.0.file_name().unwrap().to_string_lossy().into_owned();
-        drop(file);
-        drop(guard);
-        name
-    };
-    let long_name = candidate(&b);
-    // Observe the actual working paths during a replacement. Rust stages
-    // the new bytes, so there may be no separate "old" path at all.
+    // FileOpsSpec tests both pure name generation and recognition. An
+    // atomic single-file rename never needs an on-disk set-aside file.
     let short = dst.join("a.txt");
-    let short_src = src.join("a.txt");
-    fs::write(&short_src, "second version").unwrap();
-    let mut names = vec![];
-    perform(
-        &replace(short_src, short, false),
-        &Default::default(),
-        |_, _| {
-            names.extend(staged(dst));
-        },
-    )
-    .unwrap();
+    fs::write(src.join("a.txt"), "second version").unwrap();
     t.eq(
         9451,
         (
-            long_name == ".cmedit-part-0",
-            names.iter().any(|p| p.ends_with(".a.txt.cmedit-old2")),
-            long_name.len() <= 255,
+            file::working_name(&b, "part", 0) == dst.join(".cmedit-part-0"),
+            file::working_name(&short, "old", 2) == dst.join(".a.txt.cmedit-old2"),
+            file::is_working_name(Path::new(".cmedit-part-3"))
+                && file::is_working_name(Path::new(".cmedit-old-0")),
         ),
         (true, true, true),
     );

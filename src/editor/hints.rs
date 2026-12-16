@@ -220,9 +220,8 @@ fn items(e: &Editor) -> Vec<Hint> {
         ]);
         return items;
     }
-    let working = e.file_work || e.transfer.active.is_some();
-    if working && (e.explorer.focused || doc.folder.is_some()) {
-        let label = if e.file_work {
+    if let Some(stop) = e.work_escape() {
+        let label = if stop == super::Effect::CancelFiles {
             "Stop"
         } else if e.transfer.active == Some(true) {
             "StopAfterFile"

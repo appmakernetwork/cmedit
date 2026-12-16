@@ -16,6 +16,7 @@ pub enum Task {
 pub struct Ui {
     pub active: Option<bool>, // true if uploading into this workspace
     pub destination: String,
+    pub stopping: bool,
 }
 pub fn supported(version: &str) -> bool {
     let Some(v) = version
@@ -262,8 +263,12 @@ fn uri(s: &str) -> Option<String> {
     let mut data = Vec::new();
     while let Some((&b, tail)) = bytes.split_first() {
         bytes = tail;
-        if b == b'%' {
-            data.push(u8::from_str_radix(std::str::from_utf8(bytes.get(..2)?).ok()?, 16).ok()?);
+        if b == b'%'
+            && let [a, b, ..] = bytes
+            && a.is_ascii_hexdigit()
+            && b.is_ascii_hexdigit()
+        {
+            data.push(u8::from_str_radix(std::str::from_utf8(&bytes[..2]).ok()?, 16).ok()?);
             bytes = &bytes[2..]
         } else {
             data.push(b)
