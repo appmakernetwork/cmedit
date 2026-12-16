@@ -23,6 +23,7 @@ impl Pdf {
         let mut left = 16 * 1024 * 1024usize;
         let mut work = 8_000_000usize;
         let mut parts = Vec::with_capacity(self.len());
+        let mut unverified = false;
         let mut limited = false;
         for (n, page) in self.pages.iter().enumerate() {
             if stop() {
@@ -43,7 +44,8 @@ impl Pdf {
                 if stop() {
                     return Err("Cancelled");
                 }
-                match self.stream(id, &mut e.streams) {
+                match super::super::stream::content(self, id, &mut e.streams, stop, &mut unverified)
+                {
                     Ok(data) => e.interpret(&mut frame, &data, &mut args),
                     Err("PDF stream limit") => {
                         limited = true;
@@ -97,6 +99,14 @@ impl Pdf {
             reader.note = Some(
                 "PDF text decoding limit reached. Only the first pages are available in reflow"
                     .into(),
+            );
+        }
+        if unverified {
+            let note = super::super::stream::UNVERIFIED;
+            reader.note = Some(
+                reader
+                    .note
+                    .map_or_else(|| note.into(), |s| format!("{note} · {s}")),
             );
         }
         Ok(reader)

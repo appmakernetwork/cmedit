@@ -723,15 +723,36 @@ pub(super) fn zlib_with_cancel(
     max: usize,
     stop: &dyn Fn() -> bool,
 ) -> Result<Vec<u8>> {
+    zlib_checked(bytes, max, stop, None)
+}
+
+/// A few document producers finish a stream with the untouched Adler
+/// seed. Content streams may opt into read-only recovery with a warning.
+/// No other consumer, including object, font and image streams, opts in.
+pub(super) fn zlib_checked(
+    bytes: &[u8],
+    max: usize,
+    stop: &dyn Fn() -> bool,
+    unverified: Option<&mut bool>,
+) -> Result<Vec<u8>> {
     if bytes.len() < 6 {
         return Err("Bad zlib header");
     }
     header(bytes[0], bytes[1])?;
     let end = bytes.len() - 4;
-    let result = inflate::<true>(&mut Bits::new(&bytes[2..end]), max, None, stop)?;
+    let mut bits = Bits::new(&bytes[2..end]);
+    let result = inflate::<true>(&mut bits, max, None, stop)?;
     let checksum = u32::from_be_bytes(bytes[end..].try_into().unwrap());
     if adler32(1, &result) != checksum {
-        return Err("Bad zlib checksum");
+        if let Some(flag) = unverified
+            && checksum == 1
+            && bits.available < 8
+            && bits.tail().is_empty()
+        {
+            *flag = true;
+        } else {
+            return Err("Bad zlib checksum");
+        }
     }
     Ok(result)
 }

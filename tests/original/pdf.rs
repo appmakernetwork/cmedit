@@ -59,6 +59,19 @@ fn text(v: &[u8]) -> String {
 fn texts(parts: &[Section]) -> Vec<String> {
     parts.iter().map(|p| p.body.text().into_owned()).collect()
 }
+#[test]
+fn missing_adler_is_recoverable_for_content_only() {
+    let data = stored("BT /F1 12 Tf 1 0 0 1 72 700 Tm (Recovered) Tj ET");
+    assert!(crate::formats::inflate::zlib(&data, 65536).is_err());
+    let file = |b| pdf(single(stream("/Filter /FlateDecode", b), FONT));
+    let r = read(&file(data.clone())).unwrap();
+    assert!(r.load_note().unwrap().contains("Unverified PDF"));
+    assert_eq!(r.body().text(), "Recovered");
+    let mut bad = corrected(&data);
+    assert!(read(&file(bad.clone())).unwrap().load_note().is_none());
+    bad[7] ^= 2;
+    assert!(!text(&file(bad)).contains("Recovered"));
+}
 fn basic(t: &mut Checks) {
     t.ok(846, sniff(b"%PDF-1.7\n..."));
     t.ok(

@@ -36,6 +36,36 @@ pub(super) fn decode<'a>(
     image: bool,
     stop: &dyn Fn() -> bool,
 ) -> Result<Cow<'a, [u8]>> {
+    decode_stream(file, dict, src, budget, image, stop, None)
+}
+pub(super) const UNVERIFIED: &str = "Unverified PDF content — checksum missing";
+pub(super) fn content<'a>(
+    file: &'a Pdf,
+    id: usize,
+    budget: &mut usize,
+    stop: &dyn Fn() -> bool,
+    unverified: &mut bool,
+) -> Result<Cow<'a, [u8]>> {
+    let data = file.raw(id).ok_or("Missing PDF stream")?;
+    decode_stream(
+        file,
+        file.lookup(id),
+        data,
+        budget,
+        false,
+        stop,
+        Some(unverified),
+    )
+}
+fn decode_stream<'a>(
+    file: &Pdf,
+    dict: &Value,
+    src: &'a [u8],
+    budget: &mut usize,
+    image: bool,
+    stop: &dyn Fn() -> bool,
+    mut content: Option<&mut bool>,
+) -> Result<Cow<'a, [u8]>> {
     const LARGE: &str = "PDF stream limit";
     if src.len() > (*budget).min(MAX_STREAM) {
         return Err(LARGE);
@@ -49,7 +79,9 @@ pub(super) fn decode<'a>(
     for (key, params) in stages {
         let limit = (*budget).min(MAX_STREAM);
         let stage = match key {
-            "FlateDecode" | "Fl" => crate::formats::inflate::zlib_with_cancel(&data, limit, stop),
+            "FlateDecode" | "Fl" => {
+                crate::formats::inflate::zlib_checked(&data, limit, stop, content.as_deref_mut())
+            }
             "LZWDecode" | "LZW" => lzw(
                 &data,
                 limit,
@@ -84,7 +116,8 @@ pub(super) fn decode<'a>(
         total = total.max(stage.len());
         data = Cow::Owned(
             if matches!(key, "FlateDecode" | "Fl" | "LZWDecode" | "LZW") {
-                predictor(file, params, stage, stop)?
+                predictor(file, params, stage, stop, content.is_some())
+                    .inspect_err(|_| *budget = budget.saturating_sub(total))?
             } else {
                 stage
             },
@@ -250,7 +283,13 @@ pub(super) fn bits(s: &[u8], bit: usize, n: usize) -> Option<u16> {
     }
     Some(((*s.get(pos)? as u16) >> (8 - n - bit % 8)) & ((1 << n) - 1))
 }
-fn predictor(file: &Pdf, d: &Value, mut src: Vec<u8>, stop: &dyn Fn() -> bool) -> Result<Vec<u8>> {
+fn predictor(
+    file: &Pdf,
+    d: &Value,
+    mut src: Vec<u8>,
+    stop: &dyn Fn() -> bool,
+    content: bool,
+) -> Result<Vec<u8>> {
     let get = |k, default| file.field(d, k).int().unwrap_or(default);
     let method = get("Predictor", 1);
     if method <= 1 {
@@ -261,20 +300,31 @@ fn predictor(file: &Pdf, d: &Value, mut src: Vec<u8>, stop: &dyn Fn() -> bool) -
         get("BitsPerComponent", 8),
         get("Columns", 1),
     );
-    if !(1..=32).contains(&n) || !(1..=65536).contains(&w) || !matches!(b, 1 | 2 | 4 | 8 | 16) {
+    if !(1..=32).contains(&n) || w == 0 || !matches!(b, 1 | 2 | 4 | 8 | 16) {
+        return Err(BAD);
+    }
+    // A page's operators may end partway through a predictor row. Bound
+    // work and scratch space by actual bytes, including when the claimed
+    // row is far wider. Binary resources still require complete rows.
+    let w = if content {
+        w.min((src.len() * 8).div_ceil(n * b).max(1))
+    } else {
+        w
+    };
+    if w > 65536 {
         return Err(BAD);
     }
     let width = (w * n * b).div_ceil(8);
     let step = (n * b).div_ceil(8);
     if method == 2 {
-        if !src.len().is_multiple_of(width) {
+        if !content && !src.len().is_multiple_of(width) || b == 16 && !src.len().is_multiple_of(2) {
             return Err(BAD);
         }
-        for (i, row) in src.chunks_exact_mut(width).enumerate() {
+        for (i, row) in src.chunks_mut(width).enumerate() {
             if (width >= 65536 || i.is_multiple_of(32)) && stop() {
                 return Err("Cancelled");
             }
-            for k in n..w * n {
+            for k in n..(w * n).min(row.len() * 8 / b) {
                 let i = k * b;
                 let val = bits(row, i, b)
                     .ok_or(BAD)?
@@ -290,7 +340,7 @@ fn predictor(file: &Pdf, d: &Value, mut src: Vec<u8>, stop: &dyn Fn() -> bool) -
         }
         return Ok(src);
     }
-    if !(10..=15).contains(&method) || !src.len().is_multiple_of(width + 1) {
+    if !(10..=15).contains(&method) || !content && !src.len().is_multiple_of(width + 1) {
         return Err(BAD);
     }
     let mut prev = vec![0; width];
@@ -300,11 +350,15 @@ fn predictor(file: &Pdf, d: &Value, mut src: Vec<u8>, stop: &dyn Fn() -> bool) -
             return Err("Cancelled");
         }
         let filter = src[start];
-        let row = &mut src[start + 1..start + 1 + width];
-        crate::formats::image::unfilter(filter, row, &prev, step)?;
-        prev.copy_from_slice(row);
-        src.copy_within(start + 1..start + 1 + width, out);
-        out += width;
+        let n = width.min(src.len() - start - 1);
+        if n == 0 {
+            return Err(BAD);
+        }
+        let row = &mut src[start + 1..start + 1 + n];
+        crate::formats::image::unfilter(filter, row, &prev[..n], step)?;
+        prev[..n].copy_from_slice(row);
+        src.copy_within(start + 1..start + 1 + n, out);
+        out += n;
     }
     src.truncate(out);
     Ok(src)

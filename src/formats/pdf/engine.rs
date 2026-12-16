@@ -118,17 +118,21 @@ impl Pdf {
         );
         frame.to_scene = Some(page_data.to_scene);
         let mut args = vec![];
+        let mut unverified = false;
         for id in self.contents(page) {
             if stop() {
                 return Err("Cancelled");
             }
-            match self.stream(id, &mut e.streams) {
+            match super::stream::content(self, id, &mut e.streams, stop, &mut unverified) {
                 Ok(data) => e.interpret(&mut frame, &data, &mut args),
                 Err(_) => e.warn("Could not decode PDF content"),
             }
             if e.exhausted() {
                 break;
             }
+        }
+        if unverified {
+            e.warn(super::stream::UNVERIFIED);
         }
         frame.unclip(0);
         if e.annotations && !e.exhausted() {
