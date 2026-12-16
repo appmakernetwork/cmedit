@@ -87,8 +87,20 @@ impl Driver {
 }
 fn filters(output: &[u8]) -> Option<BTreeSet<&str>> {
     let mut names = BTreeSet::new();
-    for chunk in output.split_inclusive(|v| *v == 0) {
-        let key = chunk.strip_suffix(&[0])?.strip_prefix(b"filter.")?;
+    // NUL-separated scope and name pairs. An unknown or partial scope
+    // must never make a repository-controlled driver look user-owned.
+    let mut fields = output.split_inclusive(|v| *v == 0);
+    while let Some(scope) = fields.next() {
+        let scope = scope.strip_suffix(&[0])?;
+        let key = fields
+            .next()?
+            .strip_suffix(&[0])?
+            .strip_prefix(b"filter.")?;
+        match scope {
+            b"global" | b"system" => continue,
+            b"local" | b"worktree" | b"command" => {}
+            _ => return None,
+        }
         let dot = key.iter().rposition(|c| *c == b'.')?;
         let name = &key[..dot];
         if name.is_empty()
@@ -222,6 +234,7 @@ fn status(dir: &Path, stop: &Cancellation) -> Option<Answer> {
         safe_command(&executable, dir).args([
             "config",
             "-z",
+            "--show-scope",
             "--name-only",
             "--includes",
             "--get-regexp",
@@ -252,21 +265,23 @@ mod tests {
     #[test]
     fn malformed_unrepresentable_and_excess_filter_names_fail_closed() {
         assert_eq!(
-            filters(b"filter.lfs.process\0filter.my-project.v2.clean\0filter.lfs.required\0")
+            filters(b"local\0filter.lfs.process\0local\0filter.my-project.v2.clean\0local\0filter.lfs.required\0")
                 .unwrap(),
             BTreeSet::from(["lfs", "my-project.v2"])
         );
         for bad in [
-            b"filter.bad name.clean\0".as_slice(),
-            b"filter.\xff.clean\0",
-            b"filter.foo.clean",
-            b"filter..clean\0",
-            b"filter.bad\nvalue.clean\0",
-            b"filter.unrecognized\0",
+            b"local\0filter.bad name.clean\0".as_slice(),
+            b"local\0filter.\xff.clean\0",
+            b"local\0filter.foo.clean",
+            b"local\0filter..clean\0",
+            b"local\0filter.bad\nvalue.clean\0",
+            b"local\0filter.unrecognized\0",
         ] {
             assert!(filters(bad).is_none());
         }
-        let many: String = (0..65).map(|i| format!("filter.f{i}.clean\0")).collect();
+        let many: String = (0..65)
+            .map(|i| format!("local\0filter.f{i}.clean\0"))
+            .collect();
         assert!(filters(many.as_bytes()).is_none());
     }
 }

@@ -1,5 +1,5 @@
-//! Git status policy and argument construction. The Rust driver requests
-//! NUL-terminated keys with --name-only and disables filters from all scopes.
+//! Preserve config scopes from FolderPolishSpec. The Rust driver asks
+//! Git for NUL-separated scope/name pairs, without reading command values.
 use super::{Driver, filters, status_command};
 use crate::{
     folder::{
@@ -37,7 +37,7 @@ pub(crate) fn run(t: &mut Checks) {
         .all(|s| args.contains(s))
             && args.ends_with(&["--", "."]),
     );
-    let config=b"filter.pwn.clean\0filter.lfs.process\0filter.a.b.process\0filter.Mixed.smudge\0filter.sys.clean\0filter.pwn.required\0";
+    let config=b"local\0filter.pwn.clean\0global\0filter.lfs.process\0local\0filter.a.b.process\0worktree\0filter.Mixed.smudge\0system\0filter.sys.clean\0local\0filter.pwn.required\0";
     t.eq(
         9232,
         filters(config),
@@ -45,16 +45,16 @@ pub(crate) fn run(t: &mut Checks) {
     );
     t.eq(
         9233,
-        filters(b"filter.lfs.clean\0filter.lfs.process\0"),
+        filters(b"global\0filter.lfs.clean\0local\0filter.lfs.process\0"),
         Some(BTreeSet::from(["lfs"])),
     );
-    t.ok(9234, filters(b"filter.a=b.clean\0").is_none());
+    t.ok(9234, filters(b"local\0filter.a=b.clean\0").is_none());
     let names = (1..=65)
-        .map(|n| format!("filter.f{n}.clean\0"))
+        .map(|n| format!("local\0filter.f{n}.clean\0"))
         .collect::<String>();
     t.ok(9235, filters(names.as_bytes()).is_none());
     t.eq(9236, filters(b""), Some(BTreeSet::new()));
-    let bad = |s: &[u8]| filters(&[&b"filter."[..], s, &b".clean\0"[..]].concat()).is_none();
+    let bad = |s: &[u8]| filters(&[&b"local\0filter."[..], s, &b".clean\0"[..]].concat()).is_none();
     t.ok(9237, bad("é".as_bytes()));
     t.ok(9238, bad("漢".as_bytes()));
     t.ok(9239, bad(b"x\xff\xfe"));
@@ -68,7 +68,7 @@ pub(crate) fn run(t: &mut Checks) {
     t.eq(
         9242,
         filters(
-            b"filter.lfs.clean\0filter.git-crypt.clean\0filter.a.b.clean\0filter.x_y+z@v/w.clean\0",
+            b"local\0filter.lfs.clean\0local\0filter.git-crypt.clean\0local\0filter.a.b.clean\0local\0filter.x_y+z@v/w.clean\0",
         ),
         Some(BTreeSet::from(["a.b", "git-crypt", "lfs", "x_y+z@v/w"])),
     );

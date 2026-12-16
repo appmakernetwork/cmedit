@@ -405,15 +405,12 @@ impl Driver {
                     e.status = "Partial page — rendering limit".into()
                 }
             }
-            Ok(Product::Scene(mut scene, bytes)) => {
+            Ok(Product::Scene(scene, bytes)) => {
                 v.scene_bytes = bytes;
                 v.waiting_fonts =
                     !req.fonts && v.pages.as_ref().is_none_or(|p| p.source.docx().is_none());
                 v.drawing_warning = None;
                 v.error = None;
-                if v.waiting_fonts && v.pages.is_none() && scene.warnings.len() < 32 {
-                    scene.warnings.push("System font discovery pending".into());
-                }
                 if let Some(p) = &mut v.pages {
                     p.current_bytes = bytes
                 }

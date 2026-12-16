@@ -136,7 +136,7 @@ fn fonts(t: &mut Checks, dir: &Scratch) {
     let before = parse_request(&e).unwrap();
     // With no provider the Rust parser falls back to its bundled faces.
     accept_parse(&mut e, &mut d);
-    let marked = scene(&e).warnings.iter().any(|s| s.contains("font"));
+    let marked = view(&e).waiting_fonts;
     t.ok(4884, marked && parse_request(&e).is_none());
     arrive(&mut e);
     d.tick(&mut e, false);

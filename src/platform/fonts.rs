@@ -47,6 +47,9 @@ fn roots_for(windows: bool, env: impl Fn(&str) -> Option<std::ffi::OsString>) ->
 }
 use font::family::normalize as norm;
 type Index = BTreeMap<String, Vec<PathBuf>>;
+pub(crate) fn warm_catalog() {
+    let _ = files();
+}
 fn files() -> &'static Index {
     static LIST: OnceLock<Index> = OnceLock::new();
     catalog(&LIST, roots)

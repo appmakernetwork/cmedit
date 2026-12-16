@@ -8,7 +8,6 @@ id	reason	observed
 488	Rust commits to the streaming reader and rejects a missing palette. The original unchecked PNG also has an invalid CRC.	expected [None, None], saw [Some(Err("Bad PNG checksum")), Some(Err("PNG palette image without PLTE"))]
 489	Whole-file PNG validation requires valid checksums and PLTE before image data.	expected true, saw false
 490	The PNG reader reports a missing first header directly. It does not retry with the whole file.	expected [None, None], saw [Some(Err("Missing PNG header")), Some(Err("Missing PNG header"))]
-493	Font discovery is lazy. The idle editor with its built-in font starts no delayed directory scan.	expected true, saw false
 693	The original blank baseline JPEG contains no entropy data. Rust rejects it before returning a reduced image.	expected Ok((3200, 3200)), saw Err("Invalid JPEG Huffman code")
 694	The original blank baseline JPEG contains no entropy data. Rust rejects it before returning a reduced image.	expected Ok([[128, 128, 128, 255], [128, 128, 128, 255]]), saw Err("Invalid JPEG Huffman code")
 696	The original blank baseline JPEG contains no entropy data. Rust rejects it before returning a reduced image.	expected Ok((12000, 32)), saw Err("Invalid JPEG Huffman code")
@@ -72,5 +71,4 @@ id	reason	observed
 8896	The zero-CRC Word fixture falls back to a ZIP listing. With valid checksums the first page renders.	expected Ok("picture"), saw Ok("ZIP")
 8897	The original ODT fails ZIP validation. With valid CRCs Quick Look shows the embedded preview rather than the requested text.	expected true, saw false
 8898	The zero-CRC EPUB falls back to the ZIP listing. Rust displays the cover when the checksums are valid.	expected Ok("picture"), saw Ok("ZIP")
-9232	The Rust status command disables all configured filters for this invocation, including global and system filters. The reference limits overrides to repository-defined names.	expected Some({"Mixed", "a.b", "pwn"}), saw Some({"Mixed", "a.b", "lfs", "pwn", "sys"})
 9968	The loading spinner animates on the status bar, not a popup card. The filename, definitions, About and Quick Open cards are present.	expected [true, true, true, true, true, true], saw [false, false, true, true, true, true]

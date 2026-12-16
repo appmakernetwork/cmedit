@@ -16,7 +16,14 @@ impl Driver {
         self.job.running()
     }
     pub fn tick(&mut self, e: &mut Editor, missing: bool) -> bool {
-        self.tick_with(e, missing, fonts::resolve)
+        self.tick_with(e, missing, |family, b, i| {
+            if family.is_empty() {
+                fonts::warm_catalog();
+                None
+            } else {
+                fonts::resolve(family, b, i)
+            }
+        })
     }
     fn tick_with(
         &mut self,
@@ -39,12 +46,23 @@ impl Driver {
             };
             return true;
         }
+        let initial = self.name.is_empty();
         let changed = self.name != e.config.text_font;
         if changed || missing && !self.fallbacks {
             self.job.cancel();
             self.name.clone_from(&e.config.text_font);
             self.fallbacks |= missing;
             if self.name == "builtin" && !self.fallbacks {
+                // Warm only the shared directory index in a graphical
+                // session. The bundled face remains active throughout.
+                // A previous font request is already populating this index.
+                if initial {
+                    self.job.start(move |cancel, _| {
+                        if !cancel.stopped() {
+                            let _ = resolve("", false, false);
+                        }
+                    });
+                }
                 if e.faces.primary.is_some() {
                     e.faces = TextFaces {
                         version: e.faces.version.wrapping_add(1),
