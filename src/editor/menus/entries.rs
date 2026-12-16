@@ -482,8 +482,7 @@ impl Editor {
             let mut item = Item::new("", "", Action::Switch(i));
             let mark = if i == self.active { "✓" } else { " " };
             let dirty = if d.modified() { "●" } else { " " };
-            let suffix = if d.folder.is_some() { "/" } else { "" };
-            item.label = format!("{mark} {} {dirty} {}{suffix}", i + 1, d.name());
+            item.label = format!("{mark} {} {dirty} {}", i + 1, d.name());
             items.push(item);
         }
         items.extend(menu::base_items(4));

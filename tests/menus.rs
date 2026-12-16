@@ -134,6 +134,18 @@ fn click(x: usize, y: usize) -> Key {
 }
 
 #[test]
+fn folder_window_label_uses_the_document_name_once() {
+    let e = scenario("folder");
+    let item = e
+        .menu_items(4)
+        .into_iter()
+        .find(|i| i.action == Action::Switch(e.active))
+        .unwrap();
+    assert_eq!(e.doc().name(), "work/");
+    assert!(item.label.ends_with(" work/"), "{}", item.label);
+}
+
+#[test]
 fn separators_are_neither_commands_nor_click_targets() {
     let mut e = scenario("text");
     e.update(Key::Alt('e'));
