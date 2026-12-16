@@ -515,22 +515,24 @@ impl Table {
             .ok_or("Selection exceeds table limits")?;
         let mut remaining = limit.checked_sub(cells - 1).ok_or(TOO_LARGE)?;
         let mut out = String::with_capacity(cells - 1);
+        let records = self.serialized(b);
         for row in a.row..=z.row {
             if row > a.row {
                 out.push('\n')
             }
             let present = self.row_len(row).min(z.col + 1).saturating_sub(a.col);
-            if present > 0 {
-                let text = self.row_text(b, row);
-                for col in a.col..a.col + present {
-                    if col > a.col {
-                        out.push(self.sep)
-                    }
-                    let value = unquote(self.raw(&text, Cell::new(row, col)));
-                    let encoded = quote(&value, self.sep);
-                    remaining = remaining.checked_sub(encoded.len()).ok_or(TOO_LARGE)?;
-                    out.push_str(&encoded);
+            if !records.visit(row, a.col..z.col + 1, |col, encoded| {
+                let Some(left) = remaining.checked_sub(encoded.len()) else {
+                    return false;
+                };
+                remaining = left;
+                if col > a.col {
+                    out.push(self.sep);
                 }
+                out.push_str(encoded);
+                true
+            }) {
+                return Err(TOO_LARGE);
             }
             out.extend(std::iter::repeat_n(self.sep, cols - present.max(1)));
         }

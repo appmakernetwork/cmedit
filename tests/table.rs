@@ -37,6 +37,28 @@ fn reference_csv() {
     assert_eq!(column_name(702), "AAA");
 }
 #[test]
+fn clipboard_uses_canonical_fields_but_pads_only_the_selected_rectangle() {
+    let raw = "\"a\",\"b\",\"c,d\",\"e\"\nβ,\"line\nbreak\"\nsolo";
+    let buffer = Buffer::new(raw);
+    let mut table = Table::build(&buffer, ',').unwrap();
+    table.anchor = Some(Cell::new(0, 1));
+    table.current = Cell::new(2, 3);
+    assert_eq!(
+        table.copy(&buffer).unwrap(),
+        "b,\"c,d\",e\n\"line\nbreak\",,\n,,"
+    );
+    assert_eq!(
+        table.serialized(&buffer).to_string(),
+        "a,b,\"c,d\",e\nβ,\"line\nbreak\"\nsolo"
+    );
+    assert_eq!(
+        table.serialized(&buffer).position(Cell::new(0, 2)),
+        Pos::new(0, 4)
+    );
+    assert_eq!(buffer.text(), raw);
+}
+
+#[test]
 fn quoted_newlines_and_roundtrip() {
     let mut b = Buffer::new("\"x,y\",\"line\nbreak\",z\n\"a\"\"b\",two,3");
     let mut t = Table::build(&b, ',').unwrap();
