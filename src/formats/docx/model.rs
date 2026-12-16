@@ -36,6 +36,9 @@ pub struct Format {
     pub spacing: f32,
     pub kern: f32,
     pub script: i8,
+    /// Generated note labels can have any vertical alignment. Keep their
+    /// identity separate from authored subscript and superscript text.
+    pub note_mark: bool,
     pub caps: bool,
     pub small: bool,
     pub hidden: bool,
@@ -58,6 +61,7 @@ impl Default for Format {
             spacing: 0.,
             kern: 0.,
             script: 0,
+            note_mark: false,
             caps: false,
             small: false,
             hidden: false,

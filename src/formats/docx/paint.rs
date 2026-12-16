@@ -109,6 +109,9 @@ pub fn scene(
     }));
     let mut s = Scene::new(page.width, page.height, vec![contents]);
     s.glyphs = p.glyphs.into();
+    for &note in &page.warnings {
+        s.warnings.push(note.into());
+    }
     if p.missing_glyph {
         s.warnings
             .push("some characters have no glyph in an installed font".into())
@@ -184,7 +187,7 @@ impl Painter<'_, '_> {
         let m = origin * Matrix::translate(0., -font.shift());
         let width = pt(glyphs.iter().map(Glyph::units).sum());
         if fmt.bg[3] != 0 {
-            let [ascent, descent, _] = font.metrics();
+            let [ascent, descent, _] = font.ink_metrics();
             self.fill(
                 m,
                 Rect::new(0., font.shift() - ascent, width, ascent + descent),

@@ -741,7 +741,7 @@ fn notes(t: &mut Checks) {
         .values()
         .flat_map(|s| paragraphs(s))
         .flat_map(|p| &p.runs)
-        .any(|r| r.font.fmt.script > 0 && matches!(&r.content,Inline::Text(s) if !s.is_empty()));
+        .any(|r| r.font.fmt.note_mark && matches!(&r.content,Inline::Text(s) if s.as_ref()=="1"));
     t.eq(
         10375,
         (

@@ -538,6 +538,7 @@ fn caps(t: &mut Checks) {
 fn blank_page() -> Page {
     Page {
         paper: [255; 4],
+        warnings: vec![],
         width: 10.,
         height: 10.,
         section: 0,

@@ -222,7 +222,7 @@ fn model_text(m: &Model) -> String {
             if i == 0 && p.style.numbering.is_some() && p.runs.len() > 1 {
                 continue;
             }
-            if run.font.fmt.script > 0
+            if run.font.fmt.note_mark
                 && p.runs
                     .get(i + 1)
                     .is_some_and(|r| matches!(r.content, Inline::Note(_)))

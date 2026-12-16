@@ -33,6 +33,7 @@ pub(crate) fn checkpoints(order: &[usize], done: bool, retained: usize) -> Book 
             let props = &model.sections[section];
             Arc::new(Page {
                 paper: model.paper.unwrap_or([255; 4]),
+                warnings: vec![],
                 width: props.w,
                 height: props.h,
                 section,

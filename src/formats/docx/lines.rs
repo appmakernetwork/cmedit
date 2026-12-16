@@ -198,6 +198,18 @@ impl Font {
         let size = self.fmt.size.max(0.);
         [quant(a * size), quant(d * size), quant(g * size)]
     }
+    /// The line must accommodate the actual raised/lowered ink. Keep
+    /// this separate from run metrics and the shared selection baseline.
+    pub(super) fn ink_metrics(&self) -> [f32; 3] {
+        let mut m = self.metrics();
+        let shift = self.shift();
+        if shift != 0. && self.fmt.size > 0. {
+            let k = self.size() / self.fmt.size;
+            m[0] = quant(m[0] * k) + shift;
+            m[1] = (quant(m[1] * k) - shift).max(0.);
+        }
+        m
+    }
     pub fn display(&self, c: char) -> (char, f32) {
         if let Some(symbols) = self.fmt.symbols {
             if ('\u{f020}'..='\u{f0ff}').contains(&c) && self.face.glyph(c).is_some() {
@@ -388,8 +400,16 @@ fn units<'a>(p: &'a Paragraph, page: PageNumber<'_>, limit: &mut usize) -> Resul
     breaks::mark(&mut all, p.style.breaks.as_deref());
     Ok(all)
 }
-pub(super) fn auto_height(text: f32, k: i32) -> f32 {
-    pt((grid(text) * i64::from(k.clamp(1, 31680)) + 120).div_euclid(240))
+/// DocModel.line240Of rounds at 1/64 twip. The paragraph fitter
+/// follows Word in truncating both natural and scaled text to twips.
+pub(super) fn auto_height(text: f32, k: i32, whole_twips: bool) -> f32 {
+    let ratio = i64::from(k.clamp(1, 31680));
+    let n = grid(text);
+    pt(if whole_twips {
+        (n.div_euclid(64) * ratio).div_euclid(240) * 64
+    } else {
+        (n * ratio + 120).div_euclid(240)
+    })
 }
 fn measure(p: &Paragraph, atoms: &[Atom<'_>], last: bool, pitch: f32) -> (f32, f32, f32) {
     let mut metrics =
@@ -407,7 +427,7 @@ fn measure(p: &Paragraph, atoms: &[Atom<'_>], last: bool, pitch: f32) -> (f32, f
         } else if previous.is_none_or(|font| !Arc::ptr_eq(font, a.font)) {
             // Metrics depend on the run, not its number of characters.
             previous = Some(a.font);
-            let m = a.font.metrics();
+            let m = a.font.ink_metrics();
             for i in 0..3 {
                 metrics[i] = metrics[i].max(m[i])
             }
@@ -425,7 +445,7 @@ fn measure(p: &Paragraph, atoms: &[Atom<'_>], last: bool, pitch: f32) -> (f32, f
         Leading::Exact(x) => (x, asc + gap + (x - natural) * asc / natural.max(0.1)),
         Leading::AtLeast(x) => (x.max(natural), asc + gap + (x - natural).max(0.)),
         Leading::Auto(k) => {
-            let t = auto_height(text, k);
+            let t = auto_height(text, k, true);
             (natural + t - text, asc + gap)
         }
     };
@@ -544,7 +564,23 @@ pub fn continuation(
     skip: usize,
 ) -> Result<Vec<Line>> {
     let st = &p.style;
-    let atoms = units(p, area.page, fuel)?;
+    let mut wrapped = Vec::new();
+    let mut atoms = units(p, area.page, fuel)?;
+    let available = (area.width - st.indent[0] - st.indent[1]).max(1.);
+    for (i, atom) in atoms.iter().enumerate() {
+        if let Unit::Object(o) = atom.kind
+            && let Some(fitted) = math::fit_equation(o, available)
+        {
+            *fuel = fuel
+                .checked_sub(fitted.boxes.len())
+                .ok_or("DOCX equation work limit")?;
+            wrapped.push((i, Arc::new(fitted)));
+        }
+    }
+    for (i, o) in &wrapped {
+        atoms[*i].kind = Unit::Object(o);
+        atoms[*i].width = grid(o.w);
+    }
     let mut rest = &atoms[skip.min(atoms.len())..];
     let mut stretch = None;
     let mut y = 0.;

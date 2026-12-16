@@ -422,25 +422,6 @@ id	reason	observed
 10236	Chart strings are clipped without the reference ellipsis or truncation warning.	expected [true, true, true, true, true, true, true], saw [false, false, false, false, false, false, true]
 10237	The 16,384-glyph budget stops these long labels at 80 before the separate 500-label limit. Neither truncation warning is emitted.	expected (500, true, true, true, true), saw (80, false, false, true, true)
 10238	The model silently drops the seven unsupported chart features, without the reference notes.	expected (true, 7, true, true), saw (true, 0, true, true)
-10249	Multiple oMath children remain in one row and both alignment ampersands appear as glyphs.	expected ("a=1b=2", true), saw ("a&=1b&=2", false)
-10250	The math composer supports sty and literal runs but does not combine a separate Word rPr with double-struck math script and normal-text face selection.	expected true, saw false
-10255	The matrix uses a fixed 0.8 em horizontal gap with centered cells. Explicit row and column gaps and grouped justifications are ignored.	expected true, saw false
-10256	An ampersand produces visible ink. The explicit alignment marker does not create a shared alignment column.	expected ("x=1y=2", true), saw ("x&=1y=2", false)
-10257	The border box is an enclosing rectangle. Individual hidden edges and the horizontal strike are not represented.	expected true, saw false
-10258	STIX Two Math reaches the font resolver, without either of the two reference notes for dispDef and brkBin.	expected (true, 2), saw (true, 0)
-10259	The italic h and Greek pi map correctly. Double-struck, script and Fraktur requests fall back to italic Roman glyphs.	expected [Some('ℎ'), Some('ℝ'), Some('ℒ'), Some('ℭ'), Some('𝜋')], saw [Some('ℎ'), Some('𝑅'), Some('𝐿'), Some('𝐶'), Some('𝜋')]
-10272	Matrix cells are centered in every column, including the explicit left and right groups.	expected true, saw false
-10277	Equation rows are centered independently and the equals signs lack a common alignment point.	expected true, saw false
-10279	Both border variants use a single rectangle. The function name is laid out as italic variables. Phantom sizes and prescript placement agree.	expected (true, 4, 3, "sin", true, true, true), saw (true, 1, 1, "𝑠𝑖𝑛", true, true, true)
-10280	A display equation is an indivisible inline object. Halving the column width neither rebreaks it nor emits an overflow warning.	expected (true, true, true, true), saw (false, false, false, true)
-10287	The declared billion columns do not allocate by count. When supplied a full row Rust accepts 32 cells where the original cap is 64.	expected ("1", 64), saw ("1", 32)
-10289	The single-run limit is 8,192 and repeated text chunks consume a shared work budget. Neither form emits a run-cap note.	expected [Ok((4096, true, true)), Ok((4096, true, true))], saw [Ok((8192, false, true)), Ok((4100, false, true))]
-10290	Node visits and UTF-8 bytes of transformed glyphs share a work budget. These short italic runs yield 4,096 glyphs without a text-cap note.	expected Ok((16384, true, true)), saw Ok((4096, false, true))
-10291	Rows share one work counter with transformed UTF-8 text. The parser does not report hitting a separate equation character cap.	expected Ok((16384, true, true)), saw Ok((4365, false, true))
-10292	A Word text run inside an equation exceeds 4,096 characters without a cap note.	expected Ok((4096, true, true)), saw Ok((4596, false, true))
-10294	All three direct run styles use the 8,192 limit. None reports a 4,096-character cutoff.	expected [(4096, true, Ok((4096, true, true))), (4096, true, Ok((4096, true, true))), (4096, true, Ok((4096, true, true)))], saw [(8192, true, Ok((8192, false, true))), (8192, true, Ok((8192, false, true))), (8192, true, Ok((8192, false, true)))]
-10295	The work limit is spent on node visits and encoded glyphs before reaching 16,384 glyphs. Neither glyph nor delimiter limits produce notes.	expected ([Ok((16384, true, true)), Ok((16384, true, true))], Ok(true)), saw ([Ok((4096, false, true)), Ok((3986, false, true))], Ok(false))
-10296	Math requests one regular face and selects styled Unicode code points. It omits italic, bold and normal Word font requests.	expected [true, true, true, true], saw [true, false, false, false]
 10343	Paragraph styles and formatted fonts are distinct values even when equal. The family string is shared.	expected (true, true, true), saw (false, false, true)
 10380	The object retains the correct anchor position, extent and distances. Tight wrapping becomes square and the model has no relative Z index.	expected (1, Some((true, "tight", true, 72.0, true, Center, 9.0, 144.0))), saw (1, Some((true, "square", true, 72.0, true, Center, 9.0, 144.0)))
 10387	The per-series point cap truncates point arrays. All 120 charts are placed, without a cumulative million-point cutoff or a note.	expected Ok(((49, 71), true)), saw Ok(((120, 0), false))

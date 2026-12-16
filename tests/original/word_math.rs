@@ -827,6 +827,10 @@ fn binary(t: &mut Checks) {
     let mut composer = Composer {
         sheet: &mut sheet,
         left: MATH_WORK,
+        chars: MAX_CHARS,
+        glyphs: MAX_GLYPHS,
+        upright: false,
+        normal: Format::default(),
         base: Format {
             size: EM,
             ..Default::default()

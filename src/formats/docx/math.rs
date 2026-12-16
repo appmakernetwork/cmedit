@@ -8,7 +8,9 @@ use super::{
     *,
 };
 use crate::vector::{Matrix, Node, Path, Pixel, Point, Rect};
+mod arrays;
 mod draw;
+mod letters;
 mod row;
 mod scripts;
 use row::{Class, Style, pack, portion};
@@ -16,6 +18,9 @@ use scripts::Scripts;
 
 pub(super) const MATH_DEPTH: usize = 32;
 const MATH_WORK: usize = 16384;
+const MAX_RUN: usize = 4096;
+const MAX_CHARS: usize = 16384;
+const MAX_GLYPHS: usize = 16384;
 
 #[derive(Default)]
 struct MathBox {
@@ -27,9 +32,13 @@ struct MathBox {
     last: Class,
     single: bool,
     italic_end: bool,
+    alignment: Option<f32>,
 }
 impl MathBox {
     fn add(&mut self, other: Self, x: f32, y: f32) {
+        if self.alignment.is_none() {
+            self.alignment = other.alignment.map(|a| a + x);
+        }
         self.width = self.width.max(other.width + x);
         self.above = self.above.max(other.above - y);
         self.below = self.below.max(other.below + y);
@@ -64,6 +73,10 @@ impl MathBox {
 struct Composer<'a, 'b> {
     sheet: &'a mut Sheet<'b>,
     left: usize,
+    chars: usize,
+    glyphs: usize,
+    upright: bool,
+    normal: Format,
     base: Format,
     axis_ratio: f32,
     x_height_ratio: f32,
@@ -102,43 +115,79 @@ fn alphabet(c: char, bold: bool, italic: bool) -> Option<char> {
 }
 impl Composer<'_, '_> {
     fn text(&mut self, s: &str, em: f32, n: Option<&E<'_>>) -> MathBox {
-        if self.left == 0 || s.is_empty() {
+        if s.is_empty() {
             return MathBox::default();
         }
-        let mut fmt = self.base.clone();
-        if let Some(pr) = n.and_then(|c| c.child("rPr")) {
-            if pr.flag("nor") == Some(true) {
-                self.sheet.theme.character(&mut fmt, pr);
+        let props = n.and_then(|run| run.all("rPr").find(|p| p.ns != node::Ns::Word));
+        let word = n.and_then(|run| run.all("rPr").find(|p| p.ns == node::Ns::Word));
+        let normal = n.is_some_and(|e| e.ns == node::Ns::Word)
+            || props.is_some_and(|p| p.flag("nor") == Some(true));
+        let literal = props.is_some_and(|p| p.flag("lit") == Some(true));
+        let mut fmt = if normal {
+            self.normal.clone()
+        } else {
+            self.base.clone()
+        };
+        if let Some(pr) = word {
+            if normal {
+                fmt = self.sheet.run(&fmt, Some(pr));
             } else if let Some(color) = pr.child("color") {
-                fmt.color = self.sheet.theme.color(color, "val").unwrap_or(fmt.color)
-            }
-            if let Some(style) = pr.child("sty") {
-                fmt.style.italic = matches!(style.val().as_ref(), "i" | "bi");
-                fmt.style.bold = matches!(style.val().as_ref(), "b" | "bi")
+                fmt.color = self.sheet.theme.color(color, "val").unwrap_or(fmt.color);
             }
         }
+        if let Some(color) = props.and_then(|p| p.child("color")) {
+            fmt.color = self.sheet.theme.color(color, "val").unwrap_or(fmt.color);
+        }
+        let style = props.map(|p| p.get("sty")).unwrap_or_default();
+        let script = props.map(|p| p.get("scr")).unwrap_or_default();
+        let auto = style.is_empty() && !normal && !literal && !self.upright;
+        let bold = matches!(style.as_ref(), "b" | "bi");
+        let italic = matches!(style.as_ref(), "i" | "bi");
         fmt.size = em;
         fmt.script = 0;
         fmt.shift = 0.;
-        let auto = !n
-            .and_then(|c| c.child("rPr"))
-            .is_some_and(|p| p.child("sty").is_some() || p.child("nor").is_some());
-        let bold = fmt.style.bold;
-        let italic = fmt.style.italic;
-        fmt.style.bold = false;
-        fmt.style.italic = false;
-        let font = self.sheet.font(fmt);
-        let text = s
-            .chars()
-            .take(self.left.min(8192))
-            .map(|c| {
-                let variable = c.is_ascii_alphabetic() || matches!(c, 'α'..='ω');
-                alphabet(c, bold, italic || auto && variable)
+        let variable = |c: char| c.is_ascii_alphabetic() || matches!(c, 'α'..='ω');
+        // Retain regular math faces for their encoded mathematical
+        // alphabets. A missing variant can still use a styled face.
+        let styled = if !normal && !literal && (bold || italic || auto && s.chars().any(variable)) {
+            let mut wanted = fmt.clone();
+            wanted.style.bold = bold;
+            wanted.style.italic = italic || auto;
+            Some(self.sheet.font(wanted))
+        } else {
+            None
+        };
+        let mut font = self.sheet.font(fmt);
+        let mut substituted = false;
+        let mut used = 0usize;
+        let mut text = String::new();
+        for c in s.chars().take(MAX_RUN) {
+            if self.glyphs == 0 {
+                self.sheet.warn("equation glyph budget reached");
+                break;
+            }
+            self.glyphs -= 1;
+            used += 1;
+            let ch = if normal || literal {
+                c
+            } else {
+                letters::styled(c, &script, bold, italic || auto && variable(c))
                     .filter(|&ch| font.face.glyph(ch).is_some())
                     .unwrap_or(c)
-            })
-            .collect::<String>();
-        self.left = self.left.saturating_sub(text.len());
+            };
+            substituted |= ch != c;
+            text.push(ch);
+        }
+        if used == 0 {
+            return MathBox::default();
+        }
+        if !substituted
+            && let Some(fallback) = styled
+            && fallback.face.count > 0
+            && !Arc::ptr_eq(&font.face, &fallback.face)
+        {
+            font = fallback;
+        }
         let glyphs = font.shape(&text);
         let width = pt(glyphs.iter().map(lines::Glyph::units).sum());
         let ink = text
@@ -341,9 +390,12 @@ impl Composer<'_, '_> {
                 let left = prop(e, "dPr", "begChr", "(");
                 let right = prop(e, "dPr", "endChr", ")");
                 let sep = prop(e, "dPr", "sepChr", "|");
+                if e.all("e").nth(256).is_some() {
+                    self.sheet.warn("delimiter elements capped");
+                }
                 let parts = e
                     .all("e")
-                    .take(64)
+                    .take(256)
                     .map(|part| self.run(part, style, depth + 1))
                     .collect::<Vec<_>>();
                 let above = parts.iter().map(|b| b.above).fold(0., f32::max);
@@ -372,45 +424,19 @@ impl Composer<'_, '_> {
                 out.append(self.delimiter(&right, em, top, bottom, grow));
                 out = out.atom(Class::Inner);
             }
-            "m" | "eqArr" => {
-                let mut matrix = vec![];
-                let mut widths = [0f32; 32];
-                for row in e
-                    .children
-                    .iter()
-                    .filter(|c| matches!(c.name, "mr" | "e"))
-                    .take(64)
-                {
-                    let mut cells = vec![];
-                    if row.name == "e" {
-                        let item = self.run(row, style, depth + 1);
-                        widths[0] = widths[0].max(item.width);
-                        cells.push(item)
-                    } else {
-                        for (i, n) in row.all("e").take(32).enumerate() {
-                            let cell = self.run(n, style.cell(), depth + 1);
-                            widths[i] = widths[i].max(cell.width);
-                            cells.push(cell)
-                        }
+            "m" | "eqArr" => return self.array(e, style, depth),
+            "oMathPara" if e.all("oMath").nth(1).is_some() => return self.array(e, style, depth),
+            "fName" => {
+                let old = self.upright;
+                self.upright = true;
+                let mut atoms = vec![];
+                for entry in &e.children {
+                    if !entry.name.ends_with("Pr") {
+                        atoms.push(self.run(entry, style, depth + 1));
                     }
-                    matrix.push(cells)
                 }
-                let mut y = 0.;
-                for row in matrix {
-                    let a = row.iter().map(|c| c.above).fold(em * 0.70, f32::max);
-                    let d = row.iter().map(|c| c.below).fold(em * 0.25, f32::max);
-                    let mut x = 0.;
-                    y += a;
-                    for (i, cell) in row.into_iter().enumerate() {
-                        let pos = x + (widths[i] - cell.width) * 0.5;
-                        out.add(cell, pos, y);
-                        x += widths[i] + 0.8 * em
-                    }
-                    out.below = out.below.max(y + d);
-                    y += d + em * if e.name == "m" { 0.25 } else { 0.35 }
-                }
-                let offset = -out.height() * 0.5 - axis;
-                out = out.shift(offset);
+                self.upright = old;
+                return pack(atoms, style, em);
             }
             "bar" | "acc" | "groupChr" | "borderBox" => {
                 let b = child(self, "e", style);
@@ -429,17 +455,33 @@ impl Composer<'_, '_> {
                     out.add(accent, x, y + em * 0.3)
                 } else if e.name == "borderBox" {
                     let r = Rect::new(-t, -out.above - t, width + 2. * t, out.height() + 2. * t);
-                    let frame = Object {
-                        w: r.w,
-                        h: r.h,
-                        descent: 0.,
-                        float: None,
-                        rotate: 0.,
-                        boxes: vec![],
-                        graphic: Graphic::Shape(vec![Node::stroke(Path::rect(r), color, t)]),
-                    };
-                    out.body
-                        .push(Item::new(0., 0., Op::Object(Arc::new(frame))));
+                    let pr = e.child("borderBoxPr");
+                    let flag = |key| pr.and_then(|p| p.flag(key)) == Some(true);
+                    for (key, rect) in [
+                        ("hideTop", Rect::new(r.x, r.y, r.w, t)),
+                        ("hideBot", Rect::new(r.x, r.bottom() - t, r.w, t)),
+                        ("hideLeft", Rect::new(r.x, r.y, t, r.h)),
+                        ("hideRight", Rect::new(r.right() - t, r.y, t, r.h)),
+                    ] {
+                        if !flag(key) {
+                            out.line(rect, color);
+                        }
+                    }
+                    if flag("strikeH") {
+                        out.line(Rect::new(r.x, r.y + (r.h - t) * 0.5, r.w, t), color);
+                    }
+                    if flag("strikeV") {
+                        out.line(Rect::new(r.x + (r.w - t) * 0.5, r.y, t, r.h), color);
+                    }
+                    for (key, from, to) in [("strikeBLTR", 3, 1), ("strikeTLBR", 0, 2)] {
+                        if flag(key) {
+                            out.path(Node::stroke(
+                                Path::polygon(&[r.corners()[from], r.corners()[to]], false),
+                                color,
+                                t,
+                            ));
+                        }
+                    }
                 } else {
                     out.line(Rect::new(0., y, width, t), color)
                 }
@@ -513,11 +555,19 @@ fn compose(e: &E<'_>, sheet: &mut Sheet<'_>, font: &Font) -> MathBox {
     let mut cx = Composer {
         sheet,
         left: MATH_WORK,
+        normal: font.fmt.clone(),
+        chars: MAX_CHARS,
+        glyphs: MAX_GLYPHS,
+        upright: false,
         axis_ratio,
         x_height_ratio,
         base,
     };
-    cx.run(e, Style::new(display), 0)
+    let result = cx.run(e, Style::new(display), 0);
+    if cx.left == 0 {
+        cx.sheet.warn("equation work budget reached");
+    }
+    result
 }
 pub fn equation(e: &E<'_>, sheet: &mut Sheet<'_>, font: &Font, obj: &mut Object) {
     let eq = compose(e, sheet, font);
@@ -535,6 +585,73 @@ pub fn equation(e: &E<'_>, sheet: &mut Sheet<'_>, font: &Font, obj: &mut Object)
                 _ => Align::Center,
             }),
         )
+}
+
+/// Only single-baseline display expressions can be split after composition.
+/// Nested structures, matrices and literal runs stay together, and the page
+/// reports an overflow when even a single group exceeds its measure.
+pub(super) fn fit_equation(o: &Object, available: f32) -> Option<Object> {
+    let Graphic::Equation(Some(align)) = o.graphic else {
+        return None;
+    };
+    if o.w <= available || o.boxes.len() < 2 {
+        return None;
+    }
+    let base = o.boxes[0].m.5;
+    let mut pieces = Vec::new();
+    let mut start = 0;
+    let mut edge = 0.;
+    for (i, item) in o.boxes.iter().enumerate() {
+        let Op::Text(_, ref letters, _) = item.op else {
+            return None;
+        };
+        if (item.m.5 - base).abs() > 0.01 || item.m.4 < edge - 0.01 {
+            return None;
+        }
+        if i > 0
+            && let [op] = letters.as_ref()
+            && matches!(Class::of(op.ch), Class::Binary | Class::Relation)
+        {
+            pieces.push((start, i, edge));
+            start = i;
+        }
+        edge = item.m.4 + pt(letters.iter().map(lines::Glyph::units).sum());
+    }
+    if pieces.is_empty() {
+        return None;
+    }
+    pieces.push((start, o.boxes.len(), edge));
+    let mut rows = Vec::new();
+    let mut start = 0;
+    let mut right = 0.;
+    for (i, _, end) in pieces {
+        if i > start && end - o.boxes[start].m.4 > available {
+            rows.push((start, i, right - o.boxes[start].m.4));
+            start = i;
+        }
+        right = end;
+    }
+    rows.push((start, o.boxes.len(), right - o.boxes[start].m.4));
+    let height = o.h.max(1.) * 1.35;
+    if rows.len() <= 1 || rows.len() > 256 || height * rows.len() as f32 > 32000. {
+        return None;
+    }
+    let width = rows.iter().map(|r| r.2).fold(0f32, f32::max);
+    let mut fitted = o.clone();
+    fitted.w = width;
+    fitted.h += height * (rows.len() - 1) as f32;
+    for (line, (i, j, w)) in rows.into_iter().enumerate() {
+        let dx = match align {
+            Align::Right => width - w,
+            Align::Center => (width - w) * 0.5,
+            _ => 0.,
+        } - o.boxes[i].m.4;
+        let shift = Matrix::translate(dx, line as f32 * height);
+        for item in &mut fitted.boxes[i..j] {
+            item.m = shift * item.m;
+        }
+    }
+    Some(fitted)
 }
 
 #[cfg(test)]

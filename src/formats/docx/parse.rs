@@ -86,6 +86,15 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
     {
         cx.sheet.math_family = style::key(family.trim());
     }
+    if let Some(pr) = settings.as_ref().and_then(|s| s.child("mathPr")) {
+        if pr.flag("dispDef") == Some(false) {
+            cx.model.warn("Equations use their local display settings");
+        }
+        if pr.child("brkBin").is_some() {
+            cx.model
+                .warn("Math line breaking uses the available page width");
+        }
+    }
     let default_font = cx.sheet.font(cx.sheet.base.run.clone());
     cx.model.note_separator = default_font.metrics().into_iter().sum();
     let (root, _body_lines) = match node::body_root(body, stop, |e| cx.body(&e)) {
@@ -722,7 +731,7 @@ impl Parser<'_> {
                 });
                 if let Some(id) = id {
                     let mut f = font.fmt.clone();
-                    f.script = 1;
+                    f.note_mark = true;
                     let custom =
                         matches!(e.attr("customMarkFollows").as_ref(), "1" | "true" | "on");
                     push(p, Inline::NoteMark(id, custom), &self.sheet.font(f));

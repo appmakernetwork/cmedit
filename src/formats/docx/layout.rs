@@ -15,6 +15,7 @@ pub(super) const NEW_NOTES: usize = 64;
 
 pub struct Page {
     pub paper: crate::vector::Pixel,
+    pub warnings: Vec<&'static str>,
     pub width: f32,
     pub height: f32,
     pub section: usize,
@@ -78,6 +79,11 @@ impl Default for Position {
     }
 }
 impl Page {
+    fn warn(&mut self, note: &'static str) {
+        if self.warnings.len() < 16 && !self.warnings.contains(&note) {
+            self.warnings.push(note);
+        }
+    }
     fn add(&mut self, items: &[Item], x: f32, y: f32) -> Result<()> {
         if self.items.len() + items.len() > 150_000 {
             return Err("DOCX page display limit");
@@ -272,6 +278,7 @@ impl<'a> Flow<'a> {
         let width = (section.w - ml - mr).max(1.);
         let mut page = Page {
             paper: doc.paper.unwrap_or(WHITE),
+            warnings: vec![],
             width: section.w,
             height: section.h,
             section: pos.section,
@@ -388,6 +395,16 @@ impl<'a> Flow<'a> {
                 None
             };
             let initial = pos.row == 0 && pos.cut == 0. && pos.consumed == 0;
+            // An empty section break has a source ordinal, but does not
+            // occupy an extra line at the end of a non-final section.
+            if initial
+                && pos.block + 1 == sec.end
+                && sec.end < doc.blocks.len()
+                && para.is_some_and(|p| p.runs.is_empty() && p.style.numbering.is_none())
+            {
+                pos.block += 1;
+                continue;
+            }
             if initial && para.is_some_and(|p| p.style.new_page) && placed {
                 pos.natural = false;
                 break;
@@ -566,6 +583,9 @@ impl<'a> Flow<'a> {
             let mut merged = Vec::<MergedCell>::new();
             for _ in 0..fit.max(1).min(line_limit - lines_done) {
                 let row = &rows[pos.row];
+                if row.ops.iter().any(|i|matches!(&i.op, Op::Object(o) if matches!(o.graphic,Graphic::Equation(Some(_))) && o.w>width+0.01)){
+                    page.warn("A display equation is wider than the column");
+                }
                 let mut add_notes: Vec<(i32, Line)> = vec![];
                 let mut delta = 0.;
                 for item in &row.ops {

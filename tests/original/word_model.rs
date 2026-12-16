@@ -122,7 +122,7 @@ fn units(t: &mut Checks) {
         let Leading::Auto(k) = s.leading else {
             unreachable!()
         };
-        grid(lines::auto_height(pt(v), k))
+        grid(lines::auto_height(pt(v), k, false))
     };
     t.eq(
         8155,

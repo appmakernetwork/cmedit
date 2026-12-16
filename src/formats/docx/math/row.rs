@@ -85,7 +85,7 @@ pub(super) enum Class {
 }
 use Class::*;
 impl Class {
-    fn of(c: char) -> Self {
+    pub(super) fn of(c: char) -> Self {
         if "+-−±∓×÷·⋅∗∘∙⊕⊖⊗⊘⊙∧∨∩∪∖△▽†‡⨿".contains(c) {
             Binary
         } else if "=<>≤≥≠≈≡≢∼≃≅∝≪≫∈∉∋⊂⊃⊆⊇⊄⊅≺≻⪯⪰⊥∥⊢⊣⊨∣→←↔⇒⇐⇔↦⟶⟵⟷⟹⟸⟺≔≕≜:".contains(c)
@@ -164,20 +164,55 @@ impl Composer<'_, '_> {
     /// Keep adjacent ordinary symbols together so pair kerning survives,
     /// while exposing operators even in the middle of an OOXML text run.
     pub(super) fn atoms(&mut self, run: &E<'_>, em: f32, out: &mut Vec<MathBox>) {
-        let literal = run
-            .child("rPr")
-            .is_some_and(|p| p.flag("nor") == Some(true) || p.flag("lit") == Some(true));
+        let props = run.all("rPr").find(|p| p.ns != super::node::Ns::Word);
+        let literal = run.ns == super::node::Ns::Word
+            || props.is_some_and(|p| p.flag("nor") == Some(true) || p.flag("lit") == Some(true));
+        let mut marker = props
+            .is_some_and(|p| p.flag("aln") == Some(true))
+            .then_some(out.len());
+        let mut remaining = super::MAX_RUN;
         for node in run.all("t") {
             if self.left == 0 {
                 break;
             }
+            let room = remaining.min(self.chars);
+            let end = node
+                .text
+                .char_indices()
+                .nth(room)
+                .map_or(node.text.len(), |(i, _)| i);
+            if end < node.text.len() {
+                if self.chars <= remaining {
+                    self.sheet.warn("equation text capped");
+                    if self.glyphs <= room {
+                        self.sheet.warn("equation glyph budget reached");
+                    }
+                } else {
+                    self.sheet.warn("math run text capped");
+                }
+            }
+            let text = &node.text[..end];
+            let count = text.chars().count();
+            remaining -= count;
+            self.chars -= count;
+            if text.is_empty() {
+                continue;
+            }
             if literal {
-                out.push(self.text(&node.text, em, Some(run)).atom(Literal));
+                out.push(self.text(text, em, Some(run)).atom(Literal));
                 continue;
             }
             let mut ord = String::new();
             let mut space = false;
-            for c in node.text.chars().take(self.left.min(8192)) {
+            for c in text.chars() {
+                if c == '&' {
+                    if !ord.is_empty() {
+                        out.push(self.text(&ord, em, Some(run)));
+                        ord.clear();
+                    }
+                    marker.get_or_insert(out.len());
+                    continue;
+                }
                 if c.is_whitespace() {
                     space = true;
                     continue;
@@ -206,6 +241,11 @@ impl Composer<'_, '_> {
             if !ord.is_empty() && self.left > 0 {
                 out.push(self.text(&ord, em, Some(run)));
             }
+        }
+        if let Some(i) = marker
+            && let Some(item) = out.get_mut(i)
+        {
+            item.alignment = Some(0.);
         }
     }
 }
