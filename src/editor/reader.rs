@@ -269,6 +269,16 @@ impl Document {
         self.mark_saved()
     }
 
+    pub(super) fn unit_status(&self, reader: &Reader) -> String {
+        let n = reader.current + 1;
+        let total = reader.parts.len();
+        match self.unit() {
+            Some("Chapter") => format!("Ch {n}/{total}   "),
+            Some("Sheet") => format!("Sheet {n}/{total}   "),
+            Some(unit) => format!("{unit} {n} of {total}   "),
+            None => String::new(),
+        }
+    }
     pub fn unit(&self) -> Option<&'static str> {
         if self.pages().is_some() {
             return Some("Page");

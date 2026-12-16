@@ -943,9 +943,7 @@ impl Editor {
                 > self.cols
         {
             let reader = d.reader.as_ref().unwrap();
-            let unit = d.unit().map_or_else(String::new, |u| {
-                format!("{u} {} of {}   ", reader.current + 1, reader.parts.len())
-            });
+            let unit = d.unit_status(reader);
             right = format!(
                 "{unit}Ln {} of {}   {} ",
                 d.top.line + 1,
@@ -1017,21 +1015,26 @@ impl Editor {
         }
         if let Some(r) = &d.reader {
             let kind = if r.show_listing { "ZIP" } else { r.kind.name() };
-            let unit = d.unit().map_or_else(String::new, |unit| {
-                let mut label = format!("{unit} {} of {}   ", r.current + 1, r.parts.len());
-                if r.kind == crate::formats::Kind::Epub && self.cols >= 90 && self.status.is_empty()
-                {
-                    label.push_str(crate::width::take_cells(&r.parts[r.current].title, 24));
-                    label.push_str("   ");
+            let mut unit = d.unit_status(r);
+            // This block shares its one-cell-per-character geometry with
+            // status hit testing. The open/jump message retains the full title.
+            let title = || {
+                let s = crate::width::take_cells(&r.parts[r.current].title, 24);
+                if s.is_empty() || !s.chars().all(|c| crate::width::char_width(c) == 1) {
+                    String::new()
+                } else {
+                    format!("{s}   ")
                 }
-                label
-            });
+            };
             if let Some(t) = &d.table {
-                return format!(
-                    "Cell {}   {}   {unit}{kind} ",
-                    t.current.name(),
-                    r.parts[r.current].title
-                );
+                return format!("Cell {}   {}{unit}{kind} ", t.current.name(), title());
+            }
+            if !r.show_listing
+                && r.kind == crate::formats::Kind::Epub
+                && self.cols >= 90
+                && self.status.is_empty()
+            {
+                unit.push_str(&title());
             }
             if let Some(layout) = r
                 .view()

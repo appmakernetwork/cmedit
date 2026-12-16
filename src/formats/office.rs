@@ -228,7 +228,7 @@ impl Grid {
         Ok(())
     }
     fn cell(&mut self, index: usize, value: &str) -> Result<()> {
-        if index >= 4096 || index < self.col || value.len() > 1_000_000 {
+        if index >= crate::csv::MAX_FIELDS || index < self.col || value.len() > 1_000_000 {
             return Err("Invalid sheet cell or column");
         }
         self.fields += index + 1 - self.col;
@@ -312,12 +312,17 @@ impl Grid {
     }
 }
 
+const XLSX_COLUMNS: usize = 16_384;
+
 fn column(reference: &str) -> Option<usize> {
     let mut n = 0usize;
     for c in reference.bytes().take_while(u8::is_ascii_alphabetic) {
-        n = n
-            .checked_mul(26)?
-            .checked_add((c.to_ascii_uppercase() - b'A' + 1) as usize)?;
+        n = n * 26 + (c.to_ascii_uppercase() - b'A' + 1) as usize;
+        // Distinguish an impossible coordinate from an omitted one even
+        // when the letters would otherwise overflow the accumulator.
+        if n > XLSX_COLUMNS {
+            return Some(XLSX_COLUMNS);
+        }
     }
     n.checked_sub(1)
 }
@@ -381,11 +386,15 @@ fn worksheet_within(
                 grid.new_row(row)?
             }
             Start(t) if t.name == "c" => {
-                inside = true;
+                col = t.attr("r").and_then(|x| column(&x)).unwrap_or(grid.col);
+                field = "";
+                inside = col < XLSX_COLUMNS;
+                if !inside {
+                    continue;
+                }
                 if grid.rows == 0 {
                     grid.new_row(0)?
                 }
-                col = t.attr("r").and_then(|x| column(&x)).unwrap_or(grid.col);
                 kind = t.attr("t").unwrap_or_default();
                 val.clear();
                 has_formula = false;
@@ -696,6 +705,17 @@ mod tests {
         assert_eq!(book.formula_counts, (1, 0));
         assert_eq!(book.body().text(), "\"a,b\",,2\n,,\n,2,");
         assert!(worksheet("<row r='99999999'/>", &[], &|| false).is_err());
+    }
+    #[test]
+    fn impossible_columns_do_not_displace_the_next_implicit_cell() {
+        let xml = "<row><c><v>A</v></c><c r='XFE1'><v>X</v></c>
+                   <c r='ZZZZZZZZZZZZZZZZZZZZZ1'><f>1</f></c><c><v>B</v></c></row>";
+        let grid = worksheet(xml, &[], &|| false).unwrap();
+        assert_eq!(grid.text, "A,B");
+        assert_eq!(column("XFD1"), Some(16383));
+        // A valid coordinate above the local materialisation budget must
+        // still return an explicit error, never a silent partial sheet.
+        assert!(worksheet("<row><c r='XFD1'><v>x</v></c></row>", &[], &|| false).is_err());
     }
     #[test]
     fn cached_and_shared_cells_are_never_invented() {
