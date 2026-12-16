@@ -1,7 +1,10 @@
 //! ImageEditSpec save, save-as, clipboard effects, write cancellation
 //! and quit. Publish actual encoded images only inside a private directory.
 //! Inject clipboard outcomes at the result boundary; never run a helper.
-use super::{Jobs, apply, picture as driver};
+use super::{
+    Jobs, apply,
+    picture::{self as driver, Output},
+};
 use crate::{
     dialog::{Field, Kind},
     editor::{
@@ -113,7 +116,10 @@ fn write(t: &mut Checks) {
     let mut failed = annotated();
     failed.update(Key::Ctrl('s'));
     failed.submit(0);
-    driver::finish(&mut failed, Err(io::Error::other("disk full")));
+    driver::finish(
+        &mut failed,
+        Output::File(Err(io::Error::other("disk full"))),
+    );
     t.ok(
         5703,
         failed.doc().modified() && field(&failed, Kind::Message),
@@ -180,12 +186,9 @@ fn export(t: &mut Checks) {
     );
     let mut e = annotated();
     t.eq(5715, e.update(Key::Ctrl('c')), [Effect::PictureOut(None)]);
-    driver::finish(
-        &mut e,
-        Err(io::Error::other("No image clipboard available")),
-    );
+    driver::finish(&mut e, Output::Clipboard(Ok(false)));
     t.ok(5716, e.status.contains("xclip"));
-    driver::finish(&mut e, Ok(None));
+    driver::finish(&mut e, Output::Clipboard(Ok(true)));
     t.ok(5717, e.status.contains("copied") && !e.picture_busy);
     let mut e = picture("/tmp/cells.png", "PNG", 200, 100, false);
     t.eq(5718, e.update(Key::Ctrl('c')), [Effect::PictureOut(None)]);
@@ -256,7 +259,7 @@ fn capture(
     e: &mut Editor,
     jobs: &mut Jobs,
     fx: Vec<Effect>,
-) -> (crate::jobs::Cancellation, mpsc::SyncSender<driver::Result>) {
+) -> (crate::jobs::Cancellation, mpsc::SyncSender<Output>) {
     assert!(matches!(fx.as_slice(), [Effect::PictureOut(_)]));
     let (tx, rx) = mpsc::channel();
     e.picture_busy = true;
@@ -278,7 +281,7 @@ fn tokens(t: &mut Checks) {
     let second = save_as(&mut e, &dir.0.join("b.png"));
     let (b, current) = capture(&mut e, &mut jobs, second);
     t.ok(5736, a.stopped() && !b.stopped());
-    let cancelled = old.send(Err(io::ErrorKind::Interrupted.into()));
+    let cancelled = old.send(Output::File(Err(io::ErrorKind::Interrupted.into())));
     t.ok(
         5733,
         cancelled.is_err()
@@ -286,7 +289,7 @@ fn tokens(t: &mut Checks) {
             && e.picture_busy
             && !b.stopped(),
     );
-    let late = old.send(Err(io::Error::other("boom")));
+    let late = old.send(Output::File(Err(io::Error::other("boom"))));
     if let Some(result) = reader.cancellable(&mut jobs.picture) {
         driver::finish(&mut e, result);
     }
@@ -298,12 +301,12 @@ fn tokens(t: &mut Checks) {
     apply(&mut e, vec![Effect::CancelPicture], &mut jobs);
     let copy = e.update(Key::Ctrl('c'));
     let (_, own) = capture(&mut e, &mut jobs, copy);
-    let stale = old.send(Ok(None));
+    let stale = old.send(Output::Clipboard(Ok(true)));
     t.ok(
         5741,
         stale.is_err() && reader.cancellable(&mut jobs.picture).is_none() && e.picture_busy,
     );
-    own.send(Ok(None)).unwrap();
+    own.send(Output::Clipboard(Ok(true))).unwrap();
     driver::finish(&mut e, reader.cancellable(&mut jobs.picture).unwrap());
     t.ok(5742, !e.picture_busy && e.status.contains("copied"));
     // A fully encoded file is the last point at which the Rust loop

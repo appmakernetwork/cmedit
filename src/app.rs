@@ -162,7 +162,7 @@ pub struct Jobs {
     location: location::Driver,
     vectors: vector::Driver,
     fonts: fonts::Driver,
-    picture: crate::jobs::Worker<picture::Result>,
+    picture: crate::jobs::Worker<picture::Output>,
     raster: crate::jobs::Worker<Result<crate::picture::Product, &'static str>>,
     link: crate::jobs::Worker<Result<(), String>>,
     store: store::Store,
@@ -185,8 +185,13 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
     while let Some(effect) = pending.pop_front() {
         match effect {
             Effect::PictureOut(path) => {
+                let saving = path.is_some();
                 if let Err(err) = picture::start(e, path, &mut jobs.picture) {
-                    e.report_error("Picture", format!("Picture: {err}"))
+                    if saving {
+                        e.report_error("Save failed", format!("Could not save picture: {err}"))
+                    } else {
+                        e.error(format!("Could not copy picture: {err}"))
+                    }
                 }
             }
             Effect::Raster(work) => {

@@ -23,7 +23,12 @@ pub(super) struct Prepared {
     stamp: Stamp,
     kind: &'static str,
 }
-pub(super) type Result = io::Result<Option<Prepared>>;
+// A failed file write needs acknowledgement, while clipboard feedback
+// must not take the next key away from the picture editor.
+pub(super) enum Output {
+    File(io::Result<Prepared>),
+    Clipboard(io::Result<bool>),
+}
 
 fn check(e: &Editor, path: &Path) -> io::Result<()> {
     if e.docs
@@ -41,7 +46,7 @@ fn check(e: &Editor, path: &Path) -> io::Result<()> {
 pub(super) fn start(
     e: &mut Editor,
     target: Option<Target>,
-    worker: &mut Worker<Result>,
+    worker: &mut Worker<Output>,
 ) -> io::Result<()> {
     let target = if let Some((path, expected)) = target {
         let path = file::canonical(&super::expand(&path))?;
@@ -86,7 +91,16 @@ pub(super) fn start(
             }
             &rendered
         };
-        let result = prepare(id, state, img, target, &stop);
+        let result = match target {
+            Some(target) => Output::File(prepare(id, state, img, target, &stop)),
+            None => {
+                let mut bytes = vec![];
+                let result = Encoding::Png
+                    .write(img, &mut bytes, || stop.stopped())
+                    .map(|_| !stop.stopped() && crate::platform::copy_png(&bytes));
+                Output::Clipboard(result)
+            }
+        };
         let _ = tx.send(result);
     });
     Ok(())
@@ -95,18 +109,9 @@ fn prepare(
     id: u64,
     state: u64,
     img: &Image,
-    target: Option<Target>,
+    (path, expected): Target,
     stop: &Cancellation,
-) -> Result {
-    let Some((path, expected)) = target else {
-        let mut bytes = vec![];
-        Encoding::Png.write(img, &mut bytes, || stop.stopped())?;
-        return if !stop.stopped() && crate::platform::copy_png(&bytes) {
-            Ok(None)
-        } else {
-            Err(io::Error::other("No image clipboard available"))
-        };
-    };
+) -> io::Result<Prepared> {
     let enc = Encoding::for_name(&path).ok_or_else(|| io::Error::other("Choose .png or .jpg"))?;
     let (pending, file) = file::temporary(&path)?;
     let mut out = BufWriter::with_capacity(65536, &file);
@@ -122,7 +127,7 @@ fn prepare(
         len: m.len(),
         modified: m.modified()?,
     };
-    Ok(Some(Prepared {
+    Ok(Prepared {
         id,
         state,
         path,
@@ -130,14 +135,25 @@ fn prepare(
         pending,
         stamp,
         kind: enc.name(),
-    }))
+    })
 }
-pub(super) fn finish(e: &mut Editor, result: Result) -> Vec<Effect> {
+pub(super) fn finish(e: &mut Editor, result: Output) -> Vec<Effect> {
     e.picture_busy = false;
     match result {
-        Err(err) => e.report_error("Picture", format!("Picture: {err}")),
-        Ok(None) => e.status = "Picture copied to the clipboard".into(),
-        Ok(Some(p)) => {
+        Output::Clipboard(Ok(true)) => e.status = "Picture copied to the clipboard (PNG)".into(),
+        Output::Clipboard(Ok(false)) => e.error(
+            if cfg!(windows) {
+                "Could not copy picture to the clipboard"
+            } else {
+                "Picture clipboard unavailable — check wl-copy (Wayland) or xclip (X11)"
+            }
+            .into(),
+        ),
+        Output::Clipboard(Err(err)) => e.error(format!("Could not copy picture: {err}")),
+        Output::File(Err(err)) => {
+            e.report_error("Save failed", format!("Could not save picture: {err}"))
+        }
+        Output::File(Ok(p)) => {
             if e.doc().id != p.id || e.doc().picture.as_ref().is_some_and(|s| s.state != p.state) {
                 e.error("Picture changed — save again".into());
                 return vec![];
@@ -169,6 +185,16 @@ mod tests {
     };
 
     #[test]
+    fn clipboard_errors_leave_escape_to_the_editor() {
+        let mut e = Editor::new(24, 80, Config::default());
+        for result in [Ok(false), Err(io::Error::other("encoding failed"))] {
+            e.picture_busy = true;
+            assert!(finish(&mut e, Output::Clipboard(result)).is_empty());
+            assert!(!e.status.is_empty() && e.dialog.is_none() && !e.picture_busy);
+        }
+    }
+
+    #[test]
     fn publication_rechecks_stamps_tabs_version_and_permissions() {
         let temp = std::env::temp_dir().join(format!("cmedit-rs-picture-{}", std::process::id()));
         fs::create_dir(&temp).unwrap();
@@ -190,13 +216,13 @@ mod tests {
         doc.picture = Some(Default::default());
         let id = doc.id;
         let stage = |expected| {
-            prepare(
+            Output::File(prepare(
                 id,
                 0,
                 &img,
-                Some((path.clone(), expected)),
+                (path.clone(), expected),
                 &Cancellation::default(),
-            )
+            ))
         };
         // The encoder finishing does not imply permission to publish.
         let result = stage(None);

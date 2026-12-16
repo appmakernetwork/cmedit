@@ -332,7 +332,6 @@ id	reason	observed
 5684	The reduced text toolbar has no direct blue swatch.	expected [30, 136, 229, 255], saw [230, 40, 47, 255]
 5687	The colour well opens the dialog instead of recalling a custom swatch.	expected true, saw false
 5692	Middle press does not start a pan while editing a zoomed picture.	expected true, saw false
-5716	The generic clipboard failure message does not name xclip.	expected true, saw false
 5734	A prepared output remains cancellable until publication. Rust never reports a too-late stage between those two steps.	expected true, saw false
 5763	A fresh press after a lost release continues the old drag.	expected true, saw false
 5764	The stale drag consumes the next menu-bar press.	expected true, saw false
