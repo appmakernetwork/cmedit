@@ -34,25 +34,25 @@ impl Issues {
             .min_by_key(|d| (d.severity, d.pos.col))
     }
     fn update_badge(&mut self) {
-        let mut badge = String::new();
-        for tool in crate::lint::TOOLS.into_iter().chain([Tool::Terminal]) {
-            let mut count = [0; 3];
-            for d in self.attached.iter().filter(|d| d.tool == tool) {
-                count[d.severity as usize] += 1
-            }
-            if count == [0; 3] {
-                continue;
-            }
-            badge.push_str(tool.name());
-            badge.push(':');
-            for (n, suffix) in count.into_iter().zip(['E', 'W', 'I']) {
-                if n > 0 {
-                    badge.push_str(&format!(" {n}{suffix}"))
-                }
-            }
-            badge.push_str("  ")
+        if self.attached.is_empty() {
+            self.badge.clear();
+            return;
         }
-        self.badge = badge
+        let mut names = vec![];
+        for tool in crate::lint::TOOLS.into_iter().chain([Tool::Terminal]) {
+            if self.attached.iter().any(|d| d.tool == tool) {
+                names.push(tool.name());
+            }
+        }
+        let errors = self
+            .attached
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .count();
+        // The status zone has only two counts. Keep the full severity
+        // on each diagnostic for its underline, gutter and description.
+        let warnings = self.attached.len() - errors;
+        self.badge = format!("{}: {errors}E {warnings}W  ", names.join("+"));
     }
     pub fn on_path(&self, id: u64, rev: u64, path: Option<&Path>) -> bool {
         self.current

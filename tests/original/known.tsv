@@ -96,9 +96,6 @@ id	reason	observed
 3763	Settings checks metadata and file prefixes without executing ruff --version.	expected (true, true), saw (false, false)
 3765	Package-runner wrappers show as unavailable rather than installed with an unchecked version.	expected true, saw false
 3778	Rust currently exposes 47 Settings rows, six more than the reference.	expected 41, saw 47
-3809	Rust keeps information and warning counts separate in the badge.	expected true, saw false
-3810	Each linter has its own counts rather than a shared list of tool names.	expected true, saw false
-3812	Next Problem is offered only after diagnostics exist.	expected true, saw false
 3815	A completed result for an inactive file is discarded when the active document changes.	expected true, saw false
 3820	While tool detection is pending the row reads Checking availability….	expected true, saw false
 3879	Rust reports how many documents it skipped; Haskell includes “cannot write” in the explanation.	expected true, saw false

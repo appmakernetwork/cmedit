@@ -265,7 +265,15 @@ impl Editor {
                     !picture && (d.reader.is_none() || d.unit().is_some())
                 }
                 Key::Function(8, _) => {
-                    source && (!self.issues.terminal.is_empty() || !self.issues.attached.is_empty())
+                    source
+                        && (!self.issues.terminal.is_empty()
+                            || !self.issues.attached.is_empty()
+                            || self.config.lint
+                                && d.path.as_deref().is_some_and(|path| {
+                                    crate::lint::TOOLS.iter().any(|&tool| {
+                                        self.config.lint_tools[tool as usize] && tool.matches(path)
+                                    })
+                                }))
                 }
                 _ => true,
             }
