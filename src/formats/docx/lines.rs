@@ -207,7 +207,11 @@ impl Font {
         let (ch, size) = self.display(c);
         let id = self.face.glyph(ch).unwrap_or(0);
         let width = self.face.advance(id);
-        let mut advance = grid(if id == 0 { width.clamp(0.5, 1.) } else { width } * size);
+        // Face metrics are f32. Scale them onto the layout grid at
+        // that precision before resolving half-unit ties. Widening a
+        // rounded small-cap size first can move every subsequent glyph.
+        let width = if id == 0 { width.clamp(0.5, 1.) } else { width };
+        let mut advance = (width * size * 1280.).round_ties_even() as Twip64;
         if self.fmt.kern > 0.
             && self.fmt.size >= self.fmt.kern
             && let Some(r) = next
