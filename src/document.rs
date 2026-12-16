@@ -271,12 +271,10 @@ impl Document {
         }
     }
     pub(crate) fn syntax_path(&self) -> Option<&std::path::Path> {
-        self.path.as_deref().or_else(|| {
-            if matches!(self.generated, Generated::None) {
-                None
-            } else {
-                self.label.as_deref().map(std::path::Path::new)
-            }
+        self.path.as_deref().or_else(|| match self.generated {
+            Generated::None => None,
+            Generated::Activity(_) => Some(std::path::Path::new(crate::terminal::report::URI)),
+            _ => self.label.as_deref().map(std::path::Path::new),
         })
     }
     pub fn is_activity(&self) -> bool {

@@ -12,6 +12,18 @@ const HISTORY: usize = 200;
 const SPARK: usize = 120;
 const PROGRAMS: usize = 512;
 const TRACKED: usize = 256;
+const RANKED: usize = 32;
+
+/// The peak processes are retained with a finished run. The independent
+/// aggregation table is transient, so small compilers in a build can
+/// contribute to program totals even when they fall out of this ranking.
+#[derive(Debug)]
+pub struct ProcessPeak {
+    pub pid: u32,
+    pub start: u64,
+    pub name: String,
+    pub peak: u64,
+}
 
 #[derive(Default, Clone, Copy, Debug)]
 pub struct Clock {
@@ -24,6 +36,7 @@ pub struct Clock {
 #[derive(Default)]
 pub(crate) struct Process {
     pub pid: u32,
+    pub parent: u32,
     pub group: u32,
     /// Boot-clock ticks distinguish two processes that reuse a pid.
     pub start: u64,
@@ -46,6 +59,45 @@ pub(crate) struct Sample {
     pub shell: u32,
     pub memory: u64,
     pub processes: Vec<Process>,
+}
+
+impl Sample {
+    /// Order the already scoped snapshot for display. A missing parent or
+    /// cycle in a racing snapshot must not hide a process or loop forever.
+    pub(super) fn tree(&self) -> Vec<(&Process, u8)> {
+        let mut children = BTreeMap::<u32, Vec<&Process>>::new();
+        let mut all = BTreeMap::new();
+        for p in &self.processes {
+            if p.pid != self.shell {
+                all.insert(p.pid, p);
+            }
+        }
+        for &p in all.values() {
+            children.entry(p.parent).or_default().push(p);
+        }
+        let mut pending: Vec<_> = all
+            .values()
+            .rev()
+            .filter(|p| !all.contains_key(&p.parent))
+            .map(|&p| (p, if p.parent == 0 { p.depth.max(1) } else { 1 }))
+            .collect();
+        let mut out = Vec::with_capacity(all.len());
+        while let Some((_, &p)) = all.first_key_value() {
+            if pending.is_empty() {
+                pending.push((p, 1));
+            }
+            while let Some((item, depth)) = pending.pop() {
+                if all.remove(&item.pid).is_none() {
+                    continue;
+                }
+                out.push((item, depth));
+                if let Some(kids) = children.remove(&item.pid) {
+                    pending.extend(kids.into_iter().rev().map(|k| (k, depth.saturating_add(1))));
+                }
+            }
+        }
+        out
+    }
 }
 
 #[derive(Default)]
@@ -75,7 +127,9 @@ pub struct Run {
     pub id: u64,
     pub group: u32,
     pub name: String,
-    pub start: u64,
+    /// Wall time with the same backdating as the monotonic start.
+    pub start_ms: u64,
+    pub processes: Vec<ProcessPeak>,
     pub ms: u64,
     pub exit: Option<i32>,
     pub line: Option<usize>,
@@ -114,6 +168,36 @@ pub struct Stats {
 }
 
 impl Run {
+    fn rank(&mut self, proc: &Process, high: u64) {
+        let rows = &mut self.processes;
+        if rows.len() == RANKED && rows[RANKED - 1].peak >= high {
+            return;
+        }
+        let candidate = if let Some(index) = rows
+            .iter()
+            .position(|v| (v.pid, v.start) == (proc.pid, proc.start))
+        {
+            if rows[index].peak >= high {
+                return;
+            }
+            let mut existing = rows.remove(index);
+            existing.peak = high;
+            existing.name.clone_from(&proc.name);
+            existing
+        } else {
+            if rows.len() == RANKED {
+                rows.pop();
+            }
+            ProcessPeak {
+                pid: proc.pid,
+                start: proc.start,
+                name: proc.name.clone(),
+                peak: high,
+            }
+        };
+        let index = rows.partition_point(|v| v.peak >= high);
+        rows.insert(index, candidate);
+    }
     pub fn duration(&self) -> String {
         duration(self.ms)
     }
@@ -121,7 +205,7 @@ impl Run {
         bytes(self.peak)
     }
     pub fn clock(&self) -> String {
-        clock(self.start, 0)
+        clock(self.start_ms / 1000, 0)
     }
     pub fn signal(&mut self, s: Signal) {
         let code = match s {
@@ -189,7 +273,7 @@ impl Stats {
             id: self.serial,
             group,
             started: now.ms,
-            start: now.unix,
+            start_ms: now.unix.saturating_mul(1000),
             name: block.map_or_else(String::new, |b| b.command.trim().to_owned()),
             line: block.and_then(|b| b.output),
             trusted: block.is_some_and(|b| b.trusted),
@@ -321,6 +405,30 @@ fn program(name: &str) -> Option<String> {
 }
 
 impl Stats {
+    /// A final sample may arrive after another command has started. Only
+    /// account processes from that foreground group alive at the boundary.
+    /// Never overwrite the current tree, its deltas or the new command.
+    pub(crate) fn closing_sample(&mut self, id: u64, group: u32, ms: u64, sample: &Sample) -> bool {
+        let Some(run) = self.history.iter_mut().find(|r| r.id == id) else {
+            return false;
+        };
+        let end = run.started.saturating_add(run.ms);
+        let mut changed = false;
+        for p in &sample.processes {
+            if p.pid != sample.shell
+                && p.group == group
+                && ms.saturating_sub(p.age_ms) <= end
+                && ms.saturating_sub(p.age_ms) >= run.started.saturating_sub(20)
+            {
+                let high = p.hwm.max(p.rss);
+                run.rank(p, high);
+                changed |= high > run.peak;
+                run.peak = run.peak.max(high);
+                run.measured = true;
+            }
+        }
+        changed
+    }
     /// Fold exactly one sample. The driver verifies its tab and run ids.
     /// CPU is calculated from deltas, never a process's lifetime average.
     pub(crate) fn observe(&mut self, ms: u64, mut snapshot: Sample) {
@@ -350,6 +458,9 @@ impl Stats {
         {
             let earliest = previous.unwrap_or_else(|| ms.saturating_sub(2000));
             let estimate = ms.saturating_sub(p.age_ms).max(earliest);
+            r.start_ms = r
+                .start_ms
+                .saturating_sub(r.started.saturating_sub(estimate));
             r.started = r.started.min(estimate);
             r.ms = self.clock.ms.max(ms).saturating_sub(r.started);
         }
@@ -396,6 +507,7 @@ impl Stats {
             };
             run.peak = run.peak.max(high);
             run.measured = true;
+            run.rank(proc, high);
             rss = rss.saturating_add(proc.rss);
             cpu_ms = cpu_ms.saturating_add(usage);
             if proc.pid == run.group
@@ -495,6 +607,13 @@ pub(super) fn bytes(n: u64) -> String {
     unreachable!()
 }
 pub(super) fn duration(ms: u64) -> String {
+    duration_seconds(ms as f64 / 1000.)
+}
+pub(super) fn duration_seconds(seconds: f64) -> String {
+    if !seconds.is_finite() {
+        return "?".to_owned();
+    }
+    let ms = (seconds.max(0.) * 1000.).round_ties_even() as u64;
     if ms < 1000 {
         return format!("{ms} ms");
     }

@@ -358,7 +358,7 @@ fn hub(t: &mut Checks) {
             .stats
             .history
             .iter()
-            .any(|r| r.name == "make" && r.start == 1_000_003 && r.ms == 1500),
+            .any(|r| r.name == "make" && r.start_ms == 1_000_003_000 && r.ms == 1500),
     );
     t.ok(
         7792,

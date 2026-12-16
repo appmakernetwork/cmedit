@@ -267,7 +267,7 @@ fn process_tree(t: &mut Checks, tmp: &Scratch) {
     );
     // Simulate a Linux host with no task/children listings. The shell and
     // child are still real, and both appeared in the preceding snapshot.
-    let fallback = crate::platform::procstat::tree_from(pid, &|| false, |_, _, _, _| vec![]).sample;
+    let fallback = crate::platform::procstat::tree_from(pid, &|| false, |_, _, _, _| None).sample;
     t.ok(
         6829,
         fallback.processes.iter().any(|c| c.pid == pid && c.rss > 0)

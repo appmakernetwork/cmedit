@@ -318,6 +318,8 @@ fn writer(t: &mut Checks) {
     let mut live = Live {
         pty,
         pending: Default::default(),
+        next_group: 0,
+        final_run: None,
         size: (24, 80, None),
         sync: None,
         started: Instant::now(),
@@ -332,7 +334,7 @@ fn writer(t: &mut Checks) {
     while !pending.is_empty() {
         let slice = Live::front(&pending, 2);
         chunks.push(std::str::from_utf8(slice).unwrap().to_owned());
-        pending.drain(..slice.len());
+        pending.consume(slice.len());
     }
     t.eq(
         7877,
@@ -342,7 +344,7 @@ fn writer(t: &mut Checks) {
     t.ok(
         7878,
         !live.enqueue_up_to(b"xyz", 10)
-            && live.pending == b"abcdefgh"
+            && live.pending.bytes == b"abcdefgh"
             && live.enqueue_up_to(b"xyz", 11),
     );
     live.pending.clear();
@@ -453,7 +455,7 @@ fn command_notes(t: &mut Checks) {
     t.ok(6666, end(1, 22500, true).is_empty());
 }
 fn schedule(t: &mut Checks) {
-    use super::{Shells, sample_gap};
+    use super::{Shells, sample_gap, tree_gap};
     use crate::editor::original_activity::{mark, rep, report, running, shell};
     let mut driver = Shells::default();
     let interval = |d: &mut Shells, e: &mut Editor, ms| {
@@ -504,7 +506,7 @@ fn schedule(t: &mut Checks) {
     );
     let idle = shell();
     t.eq(6775, sample_gap(tab(&idle), false, &mut 0), Some(1000));
-    t.eq(6776, sample_gap(tab(&idle), false, &mut 0), Some(10000));
+    t.eq(6776, tree_gap(tab(&idle), false, &mut 0), Some(10000));
     t.eq(6777, sample_gap(tab(&idle), true, &mut 0), Some(1000));
     let mut e = rep();
     e.update(crate::input::Key::Ctrl('n'));
@@ -514,7 +516,7 @@ fn schedule(t: &mut Checks) {
     t.ok(
         6780,
         sample_gap(tab(&idle_mark), active_report, &mut 0).is_none()
-            && sample_gap(tab(&idle), active_report, &mut 0) == Some(10000),
+            && tree_gap(tab(&idle), active_report, &mut 0) == Some(10000),
     );
     t.eq(
         6782,

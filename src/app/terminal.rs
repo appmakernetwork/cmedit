@@ -24,6 +24,7 @@ struct Target {
     shell: u32,
     run: Option<u64>,
     finished: u64,
+    closing: Option<(u64, u32)>,
 }
 struct Reading {
     target: Target,
@@ -42,6 +43,15 @@ fn sample_gap(t: &Tab, report: bool, ramp: &mut usize) -> Option<u64> {
         Some(1000)
     } else {
         None
+    }
+}
+// An unmarked idle shell still needs a foreground-group check each
+// second. Walking its entire process tree can wait for the idle refresh.
+fn tree_gap(t: &Tab, report: bool, ramp: &mut usize) -> Option<u64> {
+    if !report && t.stats.job.is_none() && !t.stats.marks && t.stats.sample.processes.len() <= 1 {
+        Some(10_000)
+    } else {
+        sample_gap(t, report, ramp)
     }
 }
 fn command_notice(t: &mut Tab, finished: u64, notify: usize, message: &mut String) {
@@ -153,12 +163,56 @@ pub(super) struct Shells {
     live: BTreeMap<u64, Live>,
     server: Option<Server>,
     sampler: Worker<Reading>,
+    waiting: VecDeque<(Target, Instant)>,
     report: Option<(u64, Instant)>,
 }
 type Size = (usize, usize, Option<(usize, usize)>);
+/// Keep write boundaries across short writes and EAGAIN. Coalesce the
+/// tail under a flood of tiny inputs so bookkeeping stays bounded.
+#[derive(Default, Clone)]
+struct WriteQueue {
+    bytes: VecDeque<u8>,
+    lengths: VecDeque<usize>,
+}
+impl WriteQueue {
+    fn len(&self) -> usize {
+        self.bytes.len()
+    }
+    fn is_empty(&self) -> bool {
+        self.bytes.is_empty()
+    }
+    fn extend(&mut self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        self.bytes.extend(bytes);
+        if self.lengths.len() < 4096 {
+            self.lengths.push_back(bytes.len());
+        } else if let Some(tail) = self.lengths.back_mut() {
+            *tail += bytes.len();
+        }
+    }
+    fn consume(&mut self, n: usize) {
+        self.bytes.drain(..n);
+        if let Some(len) = self.lengths.front_mut() {
+            *len -= n;
+            if *len == 0 {
+                self.lengths.pop_front();
+            }
+        }
+        if self.is_empty() && self.bytes.capacity() > 65536 {
+            self.clear();
+        }
+    }
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
 struct Live {
     pty: Pty,
-    pending: VecDeque<u8>,
+    pending: WriteQueue,
+    next_group: u64,
+    final_run: Option<(u64, u32)>,
     size: Size,
     sync: Option<Instant>,
     started: Instant,
@@ -229,7 +283,9 @@ impl Live {
     fn new(pty: Pty, size: Size, started: Instant) -> Self {
         Self {
             pty,
-            pending: VecDeque::new(),
+            pending: WriteQueue::default(),
+            next_group: 0,
+            final_run: None,
             size,
             sync: None,
             started,
@@ -248,9 +304,10 @@ impl Live {
         self.pending.extend(bytes);
         true
     }
-    fn front(pending: &VecDeque<u8>, max: usize) -> &[u8] {
-        let bytes = pending.as_slices().0;
-        &bytes[..max.min(bytes.len())]
+    fn front(pending: &WriteQueue, max: usize) -> &[u8] {
+        let bytes = pending.bytes.as_slices().0;
+        let n = pending.lengths.front().copied().unwrap_or_default();
+        &bytes[..max.min(bytes.len()).min(n)]
     }
     fn write(&mut self) -> io::Result<()> {
         let mut left = BATCH;
@@ -259,7 +316,7 @@ impl Live {
             match self.pty.write(slice) {
                 Ok(0) => break,
                 Ok(n) => {
-                    self.pending.drain(..n);
+                    self.pending.consume(n);
                     left -= n
                 }
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
@@ -269,9 +326,6 @@ impl Live {
                     return Err(err);
                 }
             }
-        }
-        if self.pending.is_empty() && self.pending.capacity() > 65536 {
-            self.pending = VecDeque::new()
         }
         Ok(())
     }
@@ -331,6 +385,7 @@ impl Live {
             shell: self.pty.id(),
             run: t.stats.current(),
             finished: t.stats.finished,
+            closing: None,
         }
     }
     fn advance(
@@ -344,8 +399,13 @@ impl Live {
         if let Some(exit) = t.exit {
             t.stats.tick(now);
             t.stats.end(Some(exit));
+        } else if now.ms >= self.next_group || t.stats.job.is_some() || self.target(t) != before {
+            t.stats.foreground(now, &t.cwd, self.pty.job());
+            self.next_group = now
+                .ms
+                .saturating_add(sample_gap(t, false, &mut 0).unwrap_or(1000));
         } else {
-            t.stats.foreground(now, &t.cwd, self.pty.job())
+            t.stats.tick(now);
         }
         self.reschedule(t, before, notify, message, Instant::now)
     }
@@ -360,6 +420,19 @@ impl Live {
         if before == self.target(t) {
             return false;
         }
+        if t.stats.finished > before.finished
+            && let Some(id) = before.run
+            && let Some(run) = t.stats.history.iter().find(|r| r.id == id)
+        {
+            self.final_run = Some((
+                id,
+                if run.group == 0 {
+                    before.shell
+                } else {
+                    run.group
+                },
+            ));
+        }
         command_notice(t, before.finished, notify, message);
         self.due = Some(now());
         self.ramp = 0;
@@ -372,7 +445,7 @@ impl Live {
         report: bool,
         now: impl FnOnce() -> Instant,
     ) -> Option<(Target, Instant)> {
-        if t.exit.is_some() || !can_sample {
+        if t.exit.is_some() || (!can_sample && self.final_run.is_none()) {
             return None;
         }
         let due = self.due?;
@@ -380,9 +453,13 @@ impl Live {
         if at < due {
             return None;
         }
-        let interval = sample_gap(t, report, &mut self.ramp);
-        self.due = interval.map(|n| at + Duration::from_millis(n));
-        Some((self.target(t), self.started))
+        let mut target = self.target(t);
+        target.closing = self.final_run.take();
+        if target.closing.is_none() || can_sample && target.run.is_none() {
+            let interval = tree_gap(t, report, &mut self.ramp);
+            self.due = interval.map(|n| at + Duration::from_millis(n));
+        }
+        Some((target, self.started))
     }
 }
 impl Shells {
@@ -490,7 +567,16 @@ impl Shells {
             })
     }
     fn start_sampler(&mut self, requests: Vec<(Target, Instant)>) {
-        if !requests.is_empty() {
+        if self.sampler.running() {
+            // A closing mark can arrive while the previous sample is
+            // still in flight. Queue it behind that batch, never replace it.
+            for request in requests {
+                if self.waiting.len() == 200 {
+                    self.waiting.pop_front();
+                }
+                self.waiting.push_back(request);
+            }
+        } else if !requests.is_empty() {
             self.sampler.start(move |stop, out| {
                 for (target, started) in requests {
                     if stop.stopped() {
@@ -505,9 +591,21 @@ impl Shells {
             })
         }
     }
+    fn take_reading(&mut self) -> Option<Reading> {
+        let next = self.sampler.receive();
+        if !self.sampler.running() && !self.waiting.is_empty() {
+            let batch = self
+                .waiting
+                .drain(..)
+                .filter(|(s, _)| self.live.get(&s.tab).is_some_and(|l| l.pty.id() == s.shell))
+                .collect();
+            self.start_sampler(batch);
+        }
+        next
+    }
     fn readings(&mut self, e: &mut Editor) -> bool {
         let mut changed = false;
-        while let Some(reading) = self.sampler.receive() {
+        while let Some(reading) = self.take_reading() {
             changed |= self.land(e, reading);
         }
         changed && e.terminal.visible
@@ -516,9 +614,15 @@ impl Shells {
         let mut changed = false;
         if let Some(l) = self.live.get(&target.tab)
             && let Some(t) = e.terminal.by_id(target.tab)
-            && l.target(t) == target
+            && l.pty.id() == target.shell
             && t.exit.is_none()
         {
+            if let Some((id, group)) = target.closing {
+                return t.stats.closing_sample(id, group, ms, &data.sample);
+            }
+            if l.target(t) != target {
+                return false;
+            }
             if target.run.is_none()
                 && let Some(cwd) = data.cwd
                 && cwd != t.cwd
@@ -595,6 +699,7 @@ impl Shells {
             }
         }
         if self.live.is_empty() {
+            self.waiting.clear();
             if self.sampler.running() {
                 self.sampler.cancel();
             }

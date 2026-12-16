@@ -141,7 +141,7 @@ fn format(t: &mut Checks) {
     ] {
         t.eq(id, duration(ms), want)
     }
-    let seconds = |s: f64| duration((s * 1000.).round_ties_even() as u64);
+    let seconds = super::duration_seconds;
     t.eq(7555, [0.9996, 59.97].map(seconds), ["1.0 s", "1m 00s"]);
     t.eq(
         7556,
@@ -219,7 +219,7 @@ fn marks(t: &mut Checks) {
     );
     t.eq(
         7571,
-        (r.started, r.started + r.ms, r.start),
+        (r.started, r.started + r.ms, r.start_ms / 1000),
         (10000, 12000, WALL + 10),
     );
     t.eq(7572, r.samples, 6);
@@ -404,33 +404,17 @@ fn cpu(t: &mut Checks) {
         vec![process(700, 700, "b", "b", 20, 20500, 1)],
     );
     t.eq(7600, s.sample.processes[1].cpu, 20.);
-    // Rust determines order in the process walker before observing a
-    // sample. Supply the parent graph in the original enumeration order.
-    #[cfg(target_os = "linux")]
+    // The reference orders a complete snapshot for the report. The
+    // process walker filters unrelated PIDs before this step.
     {
         let tree = |entries: &[(u32, u32, u32, &str)], ms| {
-            let ps = crate::platform::procstat::walk(
-                100,
-                &|| false,
-                &mut Vec::new(),
-                |pid, parent, _| {
-                    if pid == 100 {
-                        return Some(process(pid, 100, "bash", "bash", 0, 0, 5));
-                    }
-                    let &(_, pp, g, name) = entries.iter().find(|e| e.0 == pid)?;
-                    (parent == Some(pp)).then(|| process(pid, g, name, name, 0, 1000, 1))
-                },
-                |pid, _, _, left| {
-                    let v = entries
-                        .iter()
-                        .filter(|e| e.1 == pid)
-                        .map(|e| e.0)
-                        .take(*left)
-                        .collect::<Vec<_>>();
-                    *left -= v.len();
-                    v
-                },
-            );
+            let ps = entries
+                .iter()
+                .map(|&(pid, parent, g, name)| Process {
+                    parent,
+                    ..process(pid, g, name, name, 0, 1000, 1)
+                })
+                .collect();
             let mut s = born();
             s.observe(
                 ms,
@@ -441,10 +425,9 @@ fn cpu(t: &mut Checks) {
                 },
             );
             s.sample
-                .processes
+                .tree()
                 .into_iter()
-                .filter(|p| p.pid != 100)
-                .map(|p| (p.pid, p.depth - 1))
+                .map(|(p, depth)| (p.pid, depth - 1))
                 .collect::<Vec<_>>()
         };
         t.eq(
@@ -487,7 +470,7 @@ fn heuristics(t: &mut Checks) {
     let r = &s.history[0];
     t.ok(7607, r.exit.is_none() && !r.trusted && r.line.is_none());
     t.eq(7608, (r.started, r.started + r.ms), (1600, 4000));
-    t.eq(7609, r.start * 1000, WALL * 1000 + 1600);
+    t.eq(7609, r.start_ms, WALL * 1000 + 1600);
     t.eq(7610, (r.samples, r.cpu_ms), (2, 20));
     let vim = || process(310, 310, "vim", "vim a", 0, 4900, 1);
     snap(&mut s, 5000, 310, vec![vim()]);
@@ -589,6 +572,8 @@ fn retained(s: &Stats) -> usize {
     assert!(s.history.is_empty() && s.programs.is_empty());
     r.name.capacity()
         + r.cwd.len()
+        + r.processes.capacity() * size_of::<super::ProcessPeak>()
+        + r.processes.iter().map(|p| p.name.capacity()).sum::<usize>()
         + (r.cpu_trace.capacity() + r.ram_trace.capacity()) * size_of::<u64>()
         + s.sample.processes.capacity() * size_of::<Process>()
         + s.sample
@@ -646,7 +631,10 @@ fn limits(t: &mut Checks) {
     }
     let r = s.job.as_ref().unwrap();
     t.eq(7629, (r.ram_trace.len(), r.cpu_trace.len()), (120, 120));
-    t.eq(7630, s.tracked.len(), 32);
+    t.ok(
+        7630,
+        r.processes.len() == 32 && r.processes.windows(2).all(|p| p[0].peak >= p[1].peak),
+    );
     t.eq(7631, r.samples, 1000);
     t.eq(
         7632,
@@ -696,8 +684,7 @@ fn limits(t: &mut Checks) {
     t.eq(7633, s.job.as_ref().unwrap().samples, 100_000);
     t.ok(7634, retained(&s) < before + 200_000);
     done(&mut s, 60_000_000, Some(0));
-    // Rust drains the per-process map on completion, keeping aggregates.
-    t.eq(7635, s.tracked.len(), 32);
+    t.eq(7635, s.history[0].processes.len(), 32);
 }
 
 #[derive(Clone, Copy)]
@@ -1150,8 +1137,7 @@ fn reports(t: &mut Checks) {
             .filter(|(_, l)| l.starts_with(['#', '>', ' ', '-', '`', '*']))
             .all(|(i, _)| !rep.lines[i].run_header()),
     );
-    // Feed untagged report lines. In Rust the stored target is
-    // authoritative even if the line looks like a command heading.
+    // The report can also identify a command heading without a stored target.
     let rows = [
         "✓  #14  09:00:00",
         "#7",
@@ -1286,7 +1272,8 @@ fn reports(t: &mut Checks) {
     t.ok(
         7671,
         TITLE == "Terminal Activity"
-            && e.doc().path.as_deref() == Some(Path::new("cmedit://Terminal Activity.md")),
+            && e.doc().path.is_none()
+            && e.doc().syntax_path() == Some(Path::new("cmedit://Terminal Activity.md")),
     );
     let mut s = born();
     s.mark(

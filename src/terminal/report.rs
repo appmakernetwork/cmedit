@@ -12,6 +12,7 @@ const WIDTH: usize = 100;
 const RECENT: usize = 40;
 const DASH: &str = "–";
 pub const TITLE: &str = "Terminal Activity";
+pub(crate) const URI: &str = "cmedit://Terminal Activity.md";
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Line {
@@ -122,10 +123,11 @@ impl Panel {
             String::new()
         };
         out.push(format!(
-            "**{}** · {status} · **{}** resident{proportion} · updated {}",
+            "**{}** · {status} · **{}** resident{proportion} · updated {}{}",
             plural(count, "terminal"),
             bytes(resident),
-            clock(unix, zone)
+            clock(unix, zone),
+            if zone == 0 { " UTC" } else { "" }
         ));
         out.push("");
         if count == 0 {
@@ -158,7 +160,7 @@ pub(super) fn activity_rows<'a>(
     for (name, stats) in terms {
         let name = crate::csv::quote(&name, ',');
         for r in stats.history.iter().rev() {
-            let _ = write!(out, "{},{},{},", name, r.id, iso(r.start));
+            let _ = write!(out, "{},{},{},", name, r.id, iso(r.start_ms / 1000));
             for field in [&*r.name, &*r.cwd] {
                 let quoted = crate::csv::quote(field, ',');
                 if (field.starts_with(' ') || field.ends_with(' ')) && !quoted.starts_with('"') {
@@ -263,9 +265,33 @@ fn iso(unix: u64) -> String {
     let (year, m, d) = crate::calendar::civil_day((unix / 86400) as i64);
     format!("{year:04}-{m:02}-{d:02}T{}Z", clock(unix, 0))
 }
+/// Only column-zero command headings are actionable. A bare number
+/// in program output cannot create a trusted command or a terminal id.
+fn heading_id(s: &str) -> Option<u64> {
+    let rest = if s.starts_with('#') {
+        s
+    } else {
+        let (mark, rest) = s.split_once(' ')?;
+        if !matches!(mark, "✓" | "✗" | "⚡" | "●" | "|" | "–" | "?") {
+            return None;
+        }
+        rest.trim_start_matches(' ')
+    };
+    let number = rest.strip_prefix('#')?.split_whitespace().next()?;
+    if !rest.as_bytes().get(1)?.is_ascii_digit() || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    number.parse().ok()
+}
 impl Report {
     pub(super) fn push(&mut self, s: impl AsRef<str>) {
-        self.lines.push(self.target);
+        let mut line = self.target;
+        if line.run == 0
+            && let Some(run) = heading_id(s.as_ref())
+        {
+            line.run = run;
+        }
+        self.lines.push(line);
         if self.target.run != 0 {
             self.target.offset += 1;
         }
@@ -321,16 +347,12 @@ impl Report {
             plural(s.finished as usize, "command")
         ));
         self.push("");
-        let mut procs = s
-            .sample
-            .processes
-            .iter()
-            .filter(|p| p.pid != s.sample.shell);
+        let mut procs = s.sample.tree().into_iter();
         let idw = s
             .runs()
             .next()
             .map_or(4, |r| 4.max(r.id.to_string().len() + 1));
-        let live = procs.clone().count();
+        let live = procs.len();
         if s.history.is_empty() && s.job.is_none() && live == 0 {
             self.push(if t.alive {
                 "No commands yet — run something in the terminal (View > Terminal)."
@@ -379,8 +401,8 @@ impl Report {
                 ])
             ));
             let io = |n: Option<u64>| n.map_or_else(|| DASH.into(), bytes);
-            for p in procs.by_ref().take(24) {
-                let indent = "  ".repeat(usize::from(p.depth.saturating_sub(1).min(6)));
+            for (p, depth) in procs.by_ref().take(24) {
+                let indent = "  ".repeat(usize::from(depth.saturating_sub(1).min(6)));
                 let name = format!("{indent}{}", clean(&p.name));
                 let peak = if p.hwm > 0 { bytes(p.hwm) } else { DASH.into() };
                 self.push(format!(
@@ -437,7 +459,7 @@ impl Report {
         self.push(format!(
             "{}since {} · {}{note}",
             readout("elapsed", r.duration()),
-            clock(r.start, zone),
+            clock(r.start_ms / 1000, zone),
             plural(r.samples, "sample")
         ));
         self.push(format!(
@@ -489,7 +511,7 @@ impl Report {
                 DASH.into()
             };
             let values = row([
-                &clock(r.start, zone),
+                &clock(r.start_ms / 1000, zone),
                 &r.duration(),
                 &exit,
                 &num(bytes(r.peak)),

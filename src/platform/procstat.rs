@@ -16,14 +16,14 @@ pub(crate) fn tree(_: u32, _: &dyn Fn() -> bool) -> Snapshot {
 #[cfg(target_os = "linux")]
 pub(crate) use linux::tree;
 #[cfg(all(test, target_os = "linux"))]
-pub(crate) use linux::{io_fields, stat, status_fields, ticks, tree_from, walk};
+pub(crate) use linux::{io_fields, stat, status_fields, ticks, tree_from};
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
     use crate::terminal::Process;
     use std::{
         borrow::Cow,
-        collections::HashSet,
+        collections::{HashMap, HashSet},
         fs::{self, File},
         io::Read,
         os::raw::c_long,
@@ -69,6 +69,7 @@ mod linux {
             parent,
             Process {
                 pid: pid.trim().parse().ok()?,
+                parent,
                 group,
                 start,
                 state,
@@ -80,10 +81,12 @@ mod linux {
             },
         ))
     }
-    fn children(pid: u32, threads: u32, buf: &mut Vec<u8>, left: &mut usize) -> Vec<u32> {
+    fn children(pid: u32, threads: u32, buf: &mut Vec<u8>, left: &mut usize) -> Option<Vec<u32>> {
         let mut result = vec![];
+        let mut available = false;
         let mut from_tid = |tid: u32| {
             if let Some(ids) = read(&format!("/proc/{pid}/task/{tid}/children"), buf, 32768) {
+                available = true;
                 for c in ids.split_ascii_whitespace().take(*left) {
                     if let Ok(child) = c.parse() {
                         result.push(child);
@@ -104,7 +107,33 @@ mod linux {
                 }
             }
         }
-        result
+        available.then_some(result)
+    }
+    // Some kernels lack task/children. Build only a bounded parent index
+    // once, then let walk recheck every parent before loading any details.
+    fn parents(stop: &dyn Fn() -> bool, buf: &mut Vec<u8>) -> HashMap<u32, Vec<u32>> {
+        let mut tree = HashMap::<u32, Vec<u32>>::new();
+        if let Ok(entries) = fs::read_dir("/proc") {
+            for e in entries.take(4 * PROCESSES).flatten() {
+                if stop() {
+                    break;
+                }
+                let Ok(pid) = e.file_name().to_string_lossy().parse::<u32>() else {
+                    continue;
+                };
+                if let Some(parent) = read(&format!("/proc/{pid}/stat"), buf, 4096).and_then(|s| {
+                    s.rsplit_once(')')?
+                        .1
+                        .split_ascii_whitespace()
+                        .nth(1)?
+                        .parse::<u32>()
+                        .ok()
+                }) {
+                    tree.entry(parent).or_default().push(pid);
+                }
+            }
+        }
+        tree
     }
     pub(crate) fn ticks() -> u64 {
         // SAFETY: sysconf takes a fixed constant and has no pointer arguments.
@@ -128,7 +157,7 @@ mod linux {
     pub(crate) fn tree_from(
         shell: u32,
         stop: &dyn Fn() -> bool,
-        children: impl Fn(u32, u32, &mut Vec<u8>, &mut usize) -> Vec<u32>,
+        children: impl Fn(u32, u32, &mut Vec<u8>, &mut usize) -> Option<Vec<u32>>,
     ) -> Snapshot {
         let hz = ticks();
         let mut buf = Vec::with_capacity(8192);
@@ -141,6 +170,7 @@ mod linux {
             .unwrap_or(0)
             .saturating_mul(1024);
         let cwd = fs::read_link(format!("/proc/{shell}/cwd")).ok();
+        let mut fallback = None;
         let processes = walk(
             shell,
             stop,
@@ -158,9 +188,7 @@ mod linux {
                     if let Some(s) = read(&format!("/proc/{pid}/io"), buf, 1024) {
                         io_fields(&mut proc, &s);
                     }
-                    if pid == proc.group
-                        && let Some(s) = read(&format!("/proc/{pid}/cmdline"), buf, 4096)
-                    {
+                    if let Some(s) = read(&format!("/proc/{pid}/cmdline"), buf, 4096) {
                         proc.command = s
                             .trim_end_matches('\0')
                             .replace('\0', " ")
@@ -172,7 +200,16 @@ mod linux {
                 }
                 Some(proc)
             },
-            children,
+            |pid, threads, buf, left| {
+                if let Some(ids) = children(pid, threads, buf, left) {
+                    return ids;
+                }
+                let tree = fallback.get_or_insert_with(|| parents(stop, buf));
+                let mut ids = tree.remove(&pid).unwrap_or_default();
+                ids.truncate(*left);
+                *left -= ids.len();
+                ids
+            },
         );
         Snapshot {
             sample: Sample {
@@ -191,7 +228,7 @@ mod linux {
         stop: &dyn Fn() -> bool,
         buf: &mut Vec<u8>,
         mut load: impl FnMut(u32, Option<u32>, &mut Vec<u8>) -> Option<Process>,
-        children: impl Fn(u32, u32, &mut Vec<u8>, &mut usize) -> Vec<u32>,
+        mut children: impl FnMut(u32, u32, &mut Vec<u8>, &mut usize) -> Vec<u32>,
     ) -> Vec<Process> {
         let mut found = vec![];
         let mut pending = vec![(shell, 0, 0u8)];

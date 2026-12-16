@@ -183,11 +183,12 @@ fn queue(t: &mut Checks, tmp: &Scratch) {
     let last = first.request(tab(&e), !d.sampler.running(), false, Instant::now);
     t.ok(6789, last.is_some() && d.sampler.running());
 
+    d.start_sampler(last.into_iter().collect());
     // Dequeue without landing results until all responses are here.
     let mut waiting: Vec<Reading> = vec![];
     let cutoff = Instant::now() + Duration::from_secs(5);
     while Instant::now() < cutoff {
-        if let Some(reading) = d.sampler.receive() {
+        if let Some(reading) = d.take_reading() {
             waiting.push(reading);
         } else if d.sampler.running() {
             std::thread::yield_now();
@@ -199,12 +200,11 @@ fn queue(t: &mut Checks, tmp: &Scratch) {
     t.eq(6790, taken, [1, 2, 1]);
     let finals = waiting
         .iter()
-        .map(|r| r.target.finished > before.finished)
+        .map(|r| r.target.finished > before.finished && r.target.closing.is_some())
         .collect::<Vec<_>>();
     let last_group = waiting
         .last()
-        .and_then(|r| r.data.sample.processes.first())
-        .map(|p| p.group);
+        .and_then(|r| r.target.closing.map(|(_, group)| group));
     t.eq(
         6791,
         (finals, last_group == Some(before.shell)),

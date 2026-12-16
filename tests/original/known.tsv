@@ -120,23 +120,6 @@ id	reason	observed
 6593	Completion is clipped to the document area. The last row of the shorter popup remains clickable.	expected true, saw false
 6609	Rust lists individual tabs without a next-tab accelerator and hides command actions until authenticated integration.	expected [[Some("Ctrl+PgDn"), Some("")], [Some("Ctrl+Shift+↑"), Some("")]], saw [[Some(""), Some("")], [None, None]]
 6621	The panel command is hidden when PTYs are unavailable, but Rust has no host-split menu.	expected true, saw false
-6776	Rust samples the unmarked idle shell tree every second. Haskell separates the one-second foreground check from a ten-second tree refresh.	expected Some(10000), saw Some(1000)
-6780	An inactive report still leaves the unmarked idle shell on a one-second tree refresh.	expected true, saw false
-6783	The ramp resets, but the driver requests an idle tree every second rather than every ten seconds.	expected true, saw false
-6789	During a pending batch an end mark schedules a later poll without queueing a separate final reading.	expected true, saw false
-6790	The batch delivers tabs 1 and 2 in order but omits the final sample of tab 1.	expected [1, 2, 1], saw [1, 2]
-6791	The two returned readings carry no final sample for the first foreground group.	expected ([false, false, true], true), saw ([false, false], false)
-6793	Only one result per tab awaits delivery. There is no additional final result for tab 1.	expected [2, 1], saw [1, 1]
-6828	The bounded /proc walker reads argv for process group leaders only. A sleep child in the shell’s group has RSS and a name but no command line.	expected true, saw false
-6829	Without per-task children files, Rust only sees the shell. There is no fallback scan of all processes.	expected true, saw false
-7556	Timing uses unsigned milliseconds. Converting NaN at the adapter boundary produces zero milliseconds instead of a question mark.	expected ["3d 04h", "0 ms", "0 ms", "?"], saw ["3d 04h", "0 ms", "0 ms", "0 ms"]
-7602	The Linux walker only sees descendants of the selected shell. It drops a disconnected parent cycle.	expected [50, 51], saw []
-7609	The inferred monotonic start is backdated, but wall time is recorded in whole seconds at the first sample.	expected 1796461201600, saw 1796461202000
-7630	The running-command tracker holds 256 process identities. Haskell retains a ranked list of 32.	expected 32, saw 256
-7635	Per-process tracking is drained into per-program totals at completion. The finished Rust run retains no individual processes.	expected 32, saw 0
-7639	The report formats a zero-offset time without a UTC suffix.	expected true, saw false
-7657	Terminal Activity actions use line metadata. Typing a command number into a Markdown row does not create a target.	expected [Some(14), Some(7), Some(12), Some(130), None, None, None, None, None], saw [None, None, None, None, None, None, None, None, None]
-7671	Generated activity reports are identified by a label and a typed document kind. They have no cmedit:// path.	expected true, saw false
 7724	The command label contains a badge and exit code. Its duration appears only in Terminal Activity.	expected "make -j8 · exit 2 · 12.4 s", saw "✗ make -j8  [exit 2]"
 7734	The running command label omits elapsed time.	expected true, saw false
 7736	Rust has a fixed 200-block limit. The reference can also request a 50-block limit.	expected 50, saw 200
@@ -155,7 +138,6 @@ id	reason	observed
 7872	Four 16 MiB texts plus their framing exceed the 64 MiB pending-wire limit, leaving three peers.	expected 4, saw 3
 7874	Three peers remain after refusal because the fourth frame had already exceeded the pending-wire limit.	expected 4, saw 3
 7875	The pending budget includes the 14 received bytes of frame metadata as well as the text.	expected (16777216, 67108864), saw (16777230, 67108864)
-7877	Input is one byte deque. Slicing keeps the byte order but merges adjacent writes across chunk boundaries.	expected (["ab", "c", "de", "fg", "h"], 8), saw (["ab", "cd", "ef", "gh"], 8)
 7886	The primary screen shows gutter marks but no scrollbar marks for failed commands.	expected true, saw false
 7891	The terminal scrollbar still lacks failure marks on returning to the primary screen.	expected true, saw false
 7896	An invalid UTF-8 file URI is refused instead of opening a replacement-character path.	expected Some("/tmp/a�b"), saw None
