@@ -150,13 +150,24 @@ pub(crate) fn arrive(e: &mut Editor) {
     }));
     e.caps = Caps::window((8, 16));
     e.config.text_font = "Fixture".into();
-    driver.tick_with(e, false, |_, _, _| {
+    // An immediately ready resolver can be consumed by tick_with itself,
+    // especially on one CPU. The vector tests need a *later* face arrival.
+    let (release, gate) = mpsc::channel();
+    let version = e.faces.version;
+    let immediate = driver.tick_with(e, false, move |_, _, _| {
+        gate.recv_timeout(LIMIT)
+            .expect("font resolver was not released");
         crate::vector::font::Face::parse(
             include_bytes!("../data/font/simple.ttf").as_slice().into(),
             0,
         )
         .map(Arc::new)
     });
+    assert!(!immediate);
+    assert_eq!(e.faces.version, version);
+    release.send(()).unwrap();
     rx.recv_timeout(LIMIT).unwrap();
     assert!(driver.tick(e, false) && e.faces.primary.is_some());
+    assert!(!driver.tick(e, false));
+    assert_eq!(e.faces.version, version.wrapping_add(1));
 }
