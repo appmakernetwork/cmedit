@@ -393,7 +393,7 @@ pub struct Sheet<'a> {
     paragraphs: HashMap<Arc<str>, ParagraphStyle>,
     recent_styles: std::collections::VecDeque<Arc<ParagraphStyle>>,
     recent_fonts: std::collections::VecDeque<std::sync::Weak<Font>>,
-    embedded: HashMap<(String, bool, bool), Arc<Face>>,
+    pub(super) embedded: HashMap<(String, bool, bool), Arc<Face>>,
     alternatives: HashMap<String, Vec<Arc<str>>>,
     pub book: font::Book<'a>,
 }

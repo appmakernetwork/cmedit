@@ -109,31 +109,11 @@ id	reason	observed
 4260	A zero-area source rectangle yields a non-finite fit matrix instead of falling back to translation.	expected [Matrix(0.5, 0.0, 0.0, 0.5, 0.0, 25.0), Matrix(1.0, 0.0, 0.0, 1.0, -10.0, -10.0)], saw [Matrix(0.5, 0.0, 0.0, 0.5, 0.0, 25.0), Matrix(NaN, NaN, NaN, NaN, NaN, NaN)]
 4267	Non-finite and huge points can leave partial ink. The renderer skips individual edges and does not count three rejected commands.	expected (0.0, 3), saw (28.007843137254902, 0)
 4269	The 1e11-coordinate rectangle disappears during clipping instead of filling the upper half of the image.	expected 200.0, saw 0.0
-4293	The bare CFF decoder supplies a default -0.2 descent instead of deriving -0.02 from FontBBox.	expected true, saw false
-4294	The bare CFF face uses default underline and strike metrics despite the Top DICT values.	expected ((-0.15, 0.07), 0.07), saw ((-0.1, 0.05), 0.05)
-4295	Type 1 faces also use the fallback descent rather than reading the fixture's FontBBox.	expected true, saw false
-4296	The Type 1 header reader does not expose FontInfo underline position and thickness.	expected (-0.133, 0.047), saw (-0.1, 0.05)
-4318	The substitute list has math and Symbol aliases, but no corresponding Wingdings or CJK fallback classes or full-width family folding.	expected ["STIXTwoMath-Regular.otf", "STIXTwoMath-Regular.otf", "NotoSansSymbols2-Regular.ttf", "NotoSansSymbols2-Regular.ttf", "NotoSansSymbols2-Regular.ttf", "NotoSansCJK-Regular.ttc", "NotoSerifCJK-Regular.…, saw ["STIXTwoMath-Regular.otf", "STIXTwoMath-Regular.otf", "", "", "", "", "", "", "", "", "", "", "", "Cambria.ttf", "StandardSymbolsPS.otf"]
-4319	Cambria Math on the supplied Windows list falls back to Arial. The Linux fallback chain agrees.	expected ["STIXTwoMath-Regular.otf", "latinmodern-math.otf", "DejaVuMathTeXGyre.ttf", "DejaVuSerif.ttf", "cambria.ttc"], saw ["STIXTwoMath-Regular.otf", "latinmodern-math.otf", "DejaVuMathTeXGyre.ttf", "DejaVuSerif.ttf", "arial.ttf"]
-4320	Wingdings and Webdings resolve to general text faces in the Windows and Linux fixtures.	expected ["wingding.ttf", "WINGDNG2.TTF", "seguisym.ttf", "NotoSansSymbols2-Regular.ttf", "Symbola_hint.ttf"], saw ["arial.ttf", "arial.ttf", "arial.ttf", "DejaVuSans.ttf", "DejaVuSans.ttf"]
-4321	Only literal file-name matches work for some CJK requests. The regional and pan-CJK fallbacks differ.	expected ["NotoSansCJK-Regular.ttc", "NotoSansCJK-Bold.ttc", "NotoSerifCJK-Regular.ttc", "NotoSerifCJK-Regular.ttc", "DejaVuSans.ttf", "DroidSansFallbackFull.ttf", "HanaMinA.ttf", "HanaMinA.ttf", "simsun.ttc",…, saw ["DejaVuSans.ttf", "", "DejaVuSans.ttf", "", "DejaVuSans.ttf", "DejaVuSans.ttf", "DejaVuSans.ttf", "DejaVuSans.ttf", "simsun.ttc", "arial.ttf", "msgothic.ttc", "arial.ttf", "", "arial.ttf", "arial.ttf…
-4322	The ordinary Calibri fallback uses Liberation Sans before DejaVu Sans. Explicitly preferring the CJK face works.	expected [true, true, true], saw [false, true, true]
-4324	The document book can allocate 32 independent face slots. Haskell can reserve up to 4096 provider keys per call.	expected (0, 0, 4096, 1, 0), saw (0, 0, 32, 1, 0)
-4343	The aliases table has no synthetic u1F600 name for a supplementary character. The standard name vectors and the other mappings agree.	expected [true, true, true, true, true, true, true], saw [true, true, true, true, true, true, false]
-4345	The Type 1 reader retains names, style and a boolean italic flag. It drops the numeric angle and box and uses the fallback descent rather than the -20 unit baseline offset.	expected [true, true, true], saw [true, true, false]
-4354	The Type 1 reader retains names, style and a boolean italic flag. It drops the numeric angle and box and uses the fallback descent rather than the -20 unit baseline offset.	expected [true, true, true], saw [true, true, false]
-4363	The Type 1 reader retains names, style and a boolean italic flag. It drops the numeric angle and box and uses the fallback descent rather than the -20 unit baseline offset.	expected [true, true, true], saw [true, true, false]
-4379	NewCenturySchlbk-Roman does not fall back to C059 Bold.	expected ["NimbusSans-Bold.otf", "P052-Roman.otf", "C059-Bold.otf"], saw ["NimbusSans-Bold.otf", "P052-Roman.otf", "DejaVuSans.ttf"]
-4381	With a nonempty unknown BaseFont, the PDF resolver uses sans-serif regardless of the mono and serif descriptor flags.	expected ["DejaVuSansMono.ttf", "DejaVuSerif.ttf", "DejaVuSans.ttf"], saw ["DejaVuSans.ttf", "DejaVuSans.ttf", "DejaVuSans.ttf"]
-4384	The Windows roots require WINDIR or LOCALAPPDATA. The default paths and SystemRoot fallback are missing.	expected [true, true, true, true], saw [true, false, true, false]
 4819	The SVG viewport uses floating-point coordinates in the 48-by-48 source scene. The 2^24 integer grid is absent.	expected (16777216, 16777216), saw (48, 48)
 4820	The aspect ratio is preserved in 200-by-100 source units without scaling the longer side to 2^24.	expected (16777216, 8388608), saw (200, 100)
 4821	At a 1000:1 aspect ratio the floating-point short axis remains one source unit.	expected true, saw false
 4856	The first frame has no raster at all. Rust has no 1×1 placeholder image.	expected Some((1, 1)), saw None
 4859	The worker keeps its result receiver until the consumer drains the completion, even after the worker has returned.	expected true, saw false
-5113	Word resolves the Latin run family and makes no separate class-based CJK request.	expected true, saw false
-5114	The CJK run requests Liberation Sans. Rust does not prefer Noto Sans CJK over the run's literal family.	expected Some("NotoSansCJK-Regular.ttc"), saw Some("LiberationSans-Regular.ttf")
-5115	The run's weight reaches the resolver but there is no bold per-character CJK fallback.	expected true, saw false
 6445	The bookmark is added. Rust appends its line number to the status text.	expected "Bookmark added", saw "Bookmark added at line 1"
 6494	The panel checks the current job state and closes idle tabs directly. There is no separate PTY busy query on Close.	expected true, saw false
 6523	Tab numbers use spaces where Haskell places colons.	expected true, saw false

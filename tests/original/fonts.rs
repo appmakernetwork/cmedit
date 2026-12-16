@@ -559,8 +559,8 @@ fn type1(t: &mut Checks) {
                 && (0..256).filter(|&i| name(Standard, i).is_some()).count() == 149,
             name(WinAnsi, 0x80) == Some("Euro") && name(MacRoman, 0xdb) == Some("currency"),
             ["uni20AC", "a.sc", "Eacute"].map(unicode) == ['€', 'a', 'É'].map(Some),
-            aliases('µ').first() == Some(&"mu"),
-            aliases('😀').last() == Some(&"u1F600"),
+            aliases('µ').next().as_deref() == Some("mu"),
+            aliases('😀').last().as_deref() == Some("u1F600"),
         ],
         [true; 7],
     );
@@ -571,14 +571,15 @@ fn type1(t: &mut Checks) {
     );
     for (id, bytes) in [(4345, PFA), (4354, HEX), (4363, PFB)] {
         let f = face(bytes);
-        // The public metrics project the font box onto its y axis and the
-        // italic angle onto a flag. Test the values that survive parsing.
+        let program = f.program.as_ref().unwrap();
         t.eq(
             id,
             [
                 f.is_type1() && f.count == 7 && f.ps_name == "TestT1" && f.family == "Test (Serif)",
-                f.bold && f.italic && f.fixed,
-                f.metrics.ascent == 0.8 && f.metrics.descent == -0.02,
+                f.bold && f.italic && f.fixed && program.angle == -12.,
+                f.metrics.ascent == 0.8
+                    && f.metrics.descent == -0.02
+                    && program.bbox == Some([-10., -20., 900., 800.]),
             ],
             [true; 3],
         );

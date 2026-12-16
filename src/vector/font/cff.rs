@@ -277,7 +277,14 @@ pub(super) fn parse(s: &[u8]) -> Option<Program> {
         family: field(3),
         style: field(4),
         full_name: field(2),
-        italic: get(&t, 1202).is_some_and(|v| v != 0.),
+        angle: get(&t, 1202).filter(|v| v.is_finite()).unwrap_or_default(),
+        bbox: t
+            .get(&5)
+            .and_then(|b| <[f64; 4]>::try_from(b.as_slice()).ok())
+            .map(|b| b.map(|v| v as f32))
+            .filter(|b| b.iter().all(|v| v.is_finite())),
+        underline_pos: get(&t, 1203),
+        underline_thickness: get(&t, 1204),
         fixed: get(&t, 1201) == Some(1.),
         global: Pool::Indexed(global),
         glyphs: Pool::Indexed(cs),

@@ -59,7 +59,8 @@ pub(crate) fn bundled_face(family: &str) -> &'static BundledFace {
 pub struct Book<'a> {
     resolve: &'a Resolver<'a>,
     faces: Vec<Arc<Face>>,
-    keys: HashMap<(String, bool, bool), u8>,
+    keys: HashMap<(String, bool, bool), u16>,
+    ids: HashMap<usize, u16>,
     bytes: usize,
     substitute: bool,
     pub(crate) missing: bool,
@@ -70,6 +71,7 @@ impl<'a> Book<'a> {
             resolve,
             faces: vec![],
             keys: HashMap::new(),
+            ids: HashMap::new(),
             bytes: 0,
             substitute: true,
             missing: false,
@@ -84,7 +86,7 @@ impl<'a> Book<'a> {
             ..Self::new(resolve)
         }
     }
-    pub fn select(&mut self, family: &str, bold: bool, italic: bool) -> u8 {
+    pub fn select(&mut self, family: &str, bold: bool, italic: bool) -> u16 {
         let name = if family.len() > 512 {
             "sans-serif"
         } else {
@@ -95,7 +97,7 @@ impl<'a> Book<'a> {
             return *id;
         }
         let (keys, faces) = if self.substitute {
-            (64, 32)
+            (4096, 4096)
         } else {
             (256, WORD_FACES)
         };
@@ -110,21 +112,23 @@ impl<'a> Book<'a> {
                 Face::missing()
             }
         });
-        let id = if let Some(i) = self.faces.iter().position(|f| Arc::ptr_eq(f, &face)) {
-            i as u8
-        } else {
-            let i = self.faces.len() as u8;
-            self.bytes += face.bytes();
-            self.faces.push(face);
-            i
-        };
+        // The book owns every indexed Arc until the book is dropped.
+        let id = *self
+            .ids
+            .entry(Arc::as_ptr(&face) as usize)
+            .or_insert_with(|| {
+                let i = self.faces.len() as u16;
+                self.bytes += face.bytes();
+                self.faces.push(face);
+                i
+            });
         self.keys.insert(key, id);
         id
     }
-    pub fn get(&self, id: u8) -> &Face {
+    pub fn get(&self, id: u16) -> &Face {
         &self.faces[id as usize]
     }
-    pub fn shared(&self, id: u8) -> Arc<Face> {
+    pub fn shared(&self, id: u16) -> Arc<Face> {
         self.faces[id as usize].clone()
     }
 }

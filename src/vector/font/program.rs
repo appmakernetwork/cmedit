@@ -67,6 +67,10 @@ pub(super) struct Program {
     pub full_name: String,
     pub fixed: bool,
     pub italic: bool,
+    pub angle: f32,
+    pub bbox: Option<[f32; 4]>,
+    pub underline_pos: Option<f32>,
+    pub underline_thickness: Option<f32>,
 }
 impl Program {
     pub fn set_encoding(&mut self, encoding: Encoding) {

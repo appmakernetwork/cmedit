@@ -3,6 +3,7 @@
 mod book;
 mod cff;
 mod cmap;
+pub(crate) mod family;
 mod program;
 pub mod text;
 mod type1;
@@ -337,16 +338,42 @@ impl Face {
             .abs()
             .recip()
             .clamp(16., 16384.);
+        // Round off the small reciprocal error of a 0.001 font matrix.
+        let em = p.dictionaries[0].matrix.3.abs().recip();
+        let em = if !em.is_finite() || !(16.0..=16384.0).contains(&em) {
+            units
+        } else if (em - em.round()).abs() < 0.001 {
+            em.round()
+        } else {
+            em
+        };
+        let mut metrics = Metrics::read(&[], &[], &[], em);
+        if let Some([_, lo, _, hi]) = p.bbox {
+            if hi > 0. && hi <= 16. * em {
+                metrics.ascent = hi / em;
+            }
+            if lo < 0. && lo >= -16. * em {
+                metrics.descent = lo / em;
+            }
+            metrics.win = [metrics.ascent, metrics.descent];
+            metrics.typo = [metrics.ascent, metrics.descent, 0.];
+        }
+        let pos = p.underline_pos.map_or(-0.1, |v| v / em);
+        let thick = p.underline_thickness.map_or(0.05, |v| v / em);
+        if pos.abs() <= 2. && thick > 0. && thick <= 2. {
+            metrics.underline = (pos, thick);
+        }
+        metrics.strike = (metrics.ascent * 0.3, metrics.underline.1);
         Some(Self {
             count: p.glyphs.len(),
             units,
-            metrics: Metrics::read(&[], &[], &[], units),
+            metrics,
             family: p.family.clone(),
             style: p.style.clone(),
             full_name: p.full_name.clone(),
             ps_name: p.ps_name.clone(),
             bold,
-            italic: p.italic,
+            italic: p.italic || p.angle != 0.,
             fixed: p.fixed,
             weight: if bold { 700 } else { 400 },
             data,
@@ -397,10 +424,7 @@ impl Face {
             .find_map(|m| m.glyph(data, c).filter(|&g| g < self.count))
             .or_else(|| {
                 if self.program.is_some() && !self.is_cid() {
-                    names::aliases(c)
-                        .iter()
-                        .find_map(|s| self.named(s))
-                        .or_else(|| self.named(&format!("uni{:04X}", c as u32)))
+                    names::aliases(c).find_map(|s| self.named(&s))
                 } else {
                     None
                 }

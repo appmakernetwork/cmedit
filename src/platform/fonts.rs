@@ -15,11 +15,17 @@ fn roots() -> Vec<PathBuf> {
 fn roots_for(windows: bool, env: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
     let mut roots = vec![];
     if windows {
-        if let Some(r) = env("WINDIR") {
-            roots.push(PathBuf::from(r).join("Fonts"))
-        }
-        if let Some(r) = env("LOCALAPPDATA") {
-            roots.push(PathBuf::from(r).join("Microsoft/Windows/Fonts"))
+        let system = env("WINDIR")
+            .or_else(|| env("SystemRoot"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| "C:/Windows".into());
+        roots.push(system.join("Fonts"));
+        if let Some(local) = env("LOCALAPPDATA").map(PathBuf::from).or_else(|| {
+            env("USERPROFILE")
+                .or_else(|| env("HOME"))
+                .map(|p| PathBuf::from(p).join("AppData/Local"))
+        }) {
+            roots.push(local.join("Microsoft/Windows/Fonts"))
         }
     } else {
         for path in [
@@ -39,13 +45,7 @@ fn roots_for(windows: bool, env: impl Fn(&str) -> Option<std::ffi::OsString>) ->
     }
     roots
 }
-fn norm(name: &str) -> String {
-    name.chars()
-        .take(128)
-        .filter(char::is_ascii_alphanumeric)
-        .map(|c| c.to_ascii_lowercase())
-        .collect()
-}
+use font::family::normalize as norm;
 type Index = BTreeMap<String, Vec<PathBuf>>;
 fn files() -> &'static Index {
     static LIST: OnceLock<Index> = OnceLock::new();
@@ -238,9 +238,30 @@ fn resolve_with<T>(
             "couriernew" => &["liberationmono", "cour", "nimbusmonops"],
             "symbol" => &["standardsymbolsps", "symbol"],
             "zapfdingbats" => &["d050000l", "zapfdingbats"],
-            "calibri" | "aptos" => &["calibri", "carlito", "liberationsans"],
+            "calibri" | "aptos" => &["calibri", "carlito", "dejavusans", "liberationsans"],
+            "newcenturyschlbk"
+            | "newcenturyschlbkroman"
+            | "centuryschoolbook"
+            | "texgyreschola" => &["c059", "c059bold", "texgyreschola", "dejavuserif"],
+            "wingdings" | "wingdings2" | "wingdings3" | "webdings" => {
+                let stem = match f {
+                    "wingdings" => "wingding",
+                    "wingdings2" => "wingdng2",
+                    "wingdings3" => "wingdng3",
+                    _ => "webdings",
+                };
+                candidates.extend([stem.to_owned(), f.to_owned()]);
+                &[
+                    "seguisym",
+                    "notosanssymbols2",
+                    "symbolahint",
+                    "symbola",
+                    "notosanssymbols",
+                ]
+            }
             "cambria" => &["cambria", "caladea", "liberationserif"],
-            "cambriamath" | "math" => &[
+            "cambriamath" | "math" | "stixtwomath" | "stixmath" | "latinmodernmath"
+            | "notosansmath" => &[
                 "cambriamath",
                 "stixtwomath",
                 "stix2math",
@@ -251,6 +272,7 @@ fn resolve_with<T>(
                 "texgyredejavumath",
                 "notosansmath",
                 "libertinusmath",
+                "cambria",
                 "dejavuserif",
             ],
             "consolas" => &["consola", "liberationmono", "dejavusansmono"],
@@ -261,7 +283,14 @@ fn resolve_with<T>(
             }
             "palatino" | "palatinolinotype" => &["p052", "palatino", "liberationserif"],
             "avantgarde" => &["urwgothic", "liberationsans"],
-            _ => &[],
+            _ => {
+                if let Some(matches) = font::family::cjk(f) {
+                    candidates.push(f.to_owned());
+                    matches
+                } else {
+                    &[]
+                }
+            }
         };
         if aliases.is_empty() {
             candidates.push(f.to_owned());

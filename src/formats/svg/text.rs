@@ -127,7 +127,7 @@ struct Run<'a> {
 struct Character {
     c: char,
     gid: usize,
-    face: u8,
+    face: u16,
     run: usize,
     x: Option<f32>,
     y: Option<f32>,
@@ -183,7 +183,7 @@ impl<'a> Builder<'a, '_, '_> {
         );
         let italic = matches!(st.prop("font-style"), "italic" | "oblique");
         let primary = self.work.fonts.select(family, bold, italic);
-        let mut fallback: Option<Vec<u8>> = None;
+        let mut fallback: Option<Vec<u16>> = None;
         let preserve =
             st.prop("xml:space") == "preserve" || st.prop("white-space").starts_with("pre");
         let kern = st.prop("font-kerning") != "none";

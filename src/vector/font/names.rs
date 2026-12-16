@@ -60,8 +60,22 @@ pub fn unicode(name: &str) -> Option<char> {
     }
     char::from_u32(u32::from_str_radix(n, 16).ok()?)
 }
-pub fn aliases(c: char) -> &'static [&'static str] {
-    tables().names.get(&c).map_or(&[], Vec::as_slice)
+pub fn aliases(c: char) -> impl Iterator<Item = std::borrow::Cow<'static, str>> {
+    use std::borrow::Cow;
+    tables()
+        .names
+        .get(&c)
+        .into_iter()
+        .flatten()
+        .copied()
+        .map(Cow::Borrowed)
+        .chain(std::iter::once_with(move || {
+            Cow::Owned(if c as u32 <= 0xffff {
+                format!("uni{:04X}", c as u32)
+            } else {
+                format!("u{:X}", c as u32)
+            })
+        }))
 }
 pub fn mac(byte: u8) -> char {
     if byte < 128 {

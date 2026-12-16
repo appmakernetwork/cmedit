@@ -154,14 +154,19 @@ impl Engine<'_> {
                 }
             }
             if face.is_none() {
-                let family = if name.is_empty() {
-                    if flags & 1 != 0 {
-                        "monospace"
-                    } else if flags & 2 != 0 {
-                        "serif"
-                    } else {
-                        "sans-serif"
-                    }
+                let generic = if flags & 1 != 0 {
+                    "monospace"
+                } else if flags & 2 != 0 {
+                    "serif"
+                } else {
+                    "sans-serif"
+                };
+                let request;
+                let family = if name.is_empty() || name.len() > 496 {
+                    generic
+                } else if flags & 3 != 0 {
+                    request = format!("{name}, {generic}");
+                    &request
                 } else {
                     name
                 };

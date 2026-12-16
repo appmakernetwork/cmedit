@@ -114,7 +114,7 @@ impl Chain {
             let fmt = &self.primary.fmt;
             let names = [
                 preferred,
-                "sans-serif",
+                if bit == 2 { "" } else { "sans-serif" },
                 "Noto Sans Symbols 2",
                 "DejaVu Sans",
             ];
@@ -176,7 +176,39 @@ impl Sheet<'_> {
     /// Do not request a run's ASCII font if all of its text names a
     /// different slot. Keep the original formatting on the resolved run.
     pub(super) fn text_font(&mut self, fmt: Format, run: &Element<'_>) -> Arc<Font> {
-        if let Some(slots) = &fmt.slots {
+        let slots = fmt.slots.as_deref();
+        if slots.is_none_or(|s| s.east.is_none())
+            && run
+                .children
+                .iter()
+                .any(|n| n.name == "t" && !n.text.is_empty())
+            && run
+                .children
+                .iter()
+                .all(|n| n.name == "rPr" || n.name == "t" && n.text.chars().all(breaks::east_asian))
+        {
+            use crate::vector::font::family::{cjk, normalize};
+            // Give the resolver the script as well as the original family.
+            // Explicit Asian faces, slot choices and embedded fonts win.
+            if fmt.family.len() <= 480
+                && cjk(&normalize(&fmt.family)).is_none()
+                && !self.embedded.contains_key(&(
+                    fmt.family.to_ascii_lowercase(),
+                    fmt.style.bold,
+                    fmt.style.italic,
+                ))
+            {
+                let name = format!("Noto Sans CJK, {}", fmt.family);
+                let id = self.book.select(&name, fmt.style.bold, fmt.style.italic);
+                if self.book.get(id).count > 0 {
+                    return Arc::new(Font {
+                        face: self.book.shared(id),
+                        fmt,
+                    });
+                }
+            }
+        }
+        if let Some(slots) = slots {
             let mut slot = None;
             for n in &run.children {
                 if n.name == "rPr" {

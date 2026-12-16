@@ -299,7 +299,7 @@ struct Builder<'a, 'b, 'c> {
     paths: HashMap<usize, Arc<Path>>,
     arc_points: HashMap<usize, Vec<usize>>,
     instances: HashMap<Instance<'a>, (Node, usize)>,
-    glyphs: HashMap<(u8, usize), Arc<Path>>,
+    glyphs: HashMap<(u16, usize), Arc<Path>>,
     images: HashMap<usize, (Node, Rect)>,
 }
 fn combine(mut nodes: Vec<Node>) -> Option<Node> {

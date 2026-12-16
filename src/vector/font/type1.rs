@@ -155,9 +155,23 @@ fn header(mut clear: &[u8], p: &mut Program) -> (Matrix, bool, HashMap<u8, Strin
             b"/FullName" => p.full_name = label(word(&mut clear).unwrap_or_default()),
             b"/Weight" => p.style = label(word(&mut clear).unwrap_or_default()),
             b"/ItalicAngle" => {
-                p.italic = word(&mut clear)
+                p.angle = word(&mut clear)
                     .and_then(number::<f32>)
-                    .is_some_and(|x| x != 0.)
+                    .filter(|x| x.is_finite())
+                    .unwrap_or_default()
+            }
+            b"/UnderlinePosition" => p.underline_pos = word(&mut clear).and_then(number),
+            b"/UnderlineThickness" => p.underline_thickness = word(&mut clear).and_then(number),
+            b"/FontBBox" => {
+                let mut words = clear;
+                if matches!(word(&mut words), Some(b"[" | b"{")) {
+                    let nums: Vec<f32> = std::iter::from_fn(|| number(word(&mut words)?))
+                        .take(4)
+                        .collect();
+                    if nums.iter().all(|v| v.is_finite()) {
+                        p.bbox = nums.try_into().ok();
+                    }
+                }
             }
             b"/isFixedPitch" => p.fixed = word(&mut clear) == Some(b"true"),
             b"/FontMatrix" => {
