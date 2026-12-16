@@ -813,7 +813,15 @@ impl Editor {
         if let Some(img) = d.image.as_mut() {
             Arc::make_mut(img).kind = kind
         }
-        self.status = format!("Saved {} ({kind}, {} bytes)", d.name(), stamp.len);
+        let scale = d.photo.as_mut().map_or_else(String::new, |p| {
+            p.pending = None;
+            if p.den > 1 {
+                format!(" at 1/{} scale", p.den)
+            } else {
+                String::new()
+            }
+        });
+        self.status = format!("Saved {}{scale} ({kind}, {} bytes)", d.name(), stamp.len);
         self.resume()
     }
     pub(super) fn sync_picture_size(&mut self, changed: usize) {

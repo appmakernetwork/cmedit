@@ -244,6 +244,17 @@ fn zoomed(e: &Editor) -> bool {
 // Derive original-pixel coordinates from the cell renderer's placement.
 fn pointer(e: &Editor) -> (f64, f64, f64) {
     let v = e.layout().view;
+    if let Some(photo) = &e.doc().photo {
+        // Like render::image::draw, measure the zoomed source interval
+        // in cells horizontally and half-blocks vertically.
+        let fit = photo.cell_fit((v.width, v.height), None);
+        let src = photo.source();
+        return (
+            src.x as f64 + (20.5 - fit.x as f64) * src.w as f64 / fit.w as f64,
+            src.y as f64 + (11. - fit.y as f64) * src.h as f64 / fit.h as f64,
+            src.w as f64,
+        );
+    }
     let img = e.doc().image.as_ref().unwrap();
     let g = img.geometry(v.width, v.height);
     let x = 20.5 + g.left as f64 - (v.width.saturating_sub(g.width) / 2) as f64;

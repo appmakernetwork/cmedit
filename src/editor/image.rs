@@ -57,7 +57,10 @@ impl Editor {
         match self.overlay_protocol(img) {
             Some((Protocol::Kitty, cw, ch)) if !self.caps.windowed() => {
                 let g = img.pixel_geometry(v.width, v.height, cw, ch);
-                if g.width > v.width || g.height > v.height {
+                if g.width > v.width
+                    || g.height > v.height
+                    || self.doc().photo.as_ref().is_some_and(|p| p.crop.is_some())
+                {
                     // Zoomed crops would need a full new transmission per tick.
                     None
                 } else if self.caps.kitty_animation() {
@@ -93,6 +96,23 @@ impl Editor {
     pub(super) fn image_key(&mut self, key: &Key) -> Option<Vec<Effect>> {
         if let Some(effects) = self.picture_key(key) {
             return Some(effects);
+        }
+        // Reuse the source-pixel crop for ordinary pictures too. A
+        // 1:1 decode needs no refinement worker. Keep annotated pictures
+        // on the annotation canvas so ink and pixels share a transform.
+        if let Key::Mouse(m) = key
+            && matches!(m.button, Button::WheelUp | Button::WheelDown)
+            && self.doc().photo.is_none()
+            && self.doc().picture.is_none()
+            && let Some(img) = self.doc().image.as_ref().filter(|im| im.zoom == 0)
+        {
+            let l = self.layout();
+            let dims = (img.width, img.height);
+            if (l.left..l.left + l.view.width).contains(&m.x)
+                && (l.top..l.top + l.view.height).contains(&m.y)
+            {
+                let _ = self.doc_mut().track_photo(dims, 1);
+            }
         }
         if self.doc().photo.is_some() && self.photo_key(key) {
             return Some(vec![]);

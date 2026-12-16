@@ -29,7 +29,7 @@ impl Editor {
         };
         let (v, c) = self.photo_view();
         if p.failed {
-            format!(" (1/{} scale · changed since opening)", p.den)
+            format!(" (1/{} scale) · changed since opening", p.den)
         } else if p.den > p.need(v, c) || p.finest() > 1 {
             format!(" (1/{} scale)", p.den)
         } else {
@@ -39,6 +39,12 @@ impl Editor {
     pub(crate) fn photo_want(&self) -> Option<usize> {
         let p = self.doc().photo.as_ref()?;
         if self.loading.is_some()
+            || self.picture_busy
+            || self
+                .doc()
+                .picture
+                .as_ref()
+                .is_some_and(|edit| edit.pinned())
             || p.failed
             || p.den <= p.finest()
             || p.refinements >= 2 && p.pending.is_none()
@@ -66,7 +72,18 @@ impl Editor {
         true
     }
     pub(crate) fn refined(&mut self, den: usize, result: Result<Image, String>) -> Vec<Effect> {
-        if self.photo_want() != Some(den) {
+        let Some(wanted) = self.photo_want() else {
+            return vec![];
+        };
+        let p = self.doc().photo.as_ref().unwrap();
+        // A finer valid result satisfies an outstanding coarser request.
+        // Never install a downgrade, a cancelled result, or a failed
+        // unsolicited decode. The driver also checks the document stamp.
+        if den > wanted
+            || !den.is_power_of_two()
+            || den < p.finest()
+            || (den != wanted && result.is_err())
+        {
             return vec![];
         }
         let doc = self.doc_mut();
@@ -107,6 +124,7 @@ impl Editor {
             return false;
         };
         let mut zoom = 3;
+        let mut at_limit = false;
         match key {
             Key::Mouse(m)
                 if m.x >= l.left
@@ -115,12 +133,14 @@ impl Editor {
                     && m.y < l.top + view.1
                     && matches!(m.button, Button::WheelUp | Button::WheelDown) =>
             {
+                let previous = p.crop;
                 p.wheel(
                     view,
                     cell,
                     (m.x - l.left, m.y - l.top),
                     m.button == Button::WheelUp,
                 );
+                at_limit = m.button == Button::WheelUp && previous == p.crop;
             }
             Key::Char('+' | '=' | '-' | '_') => {
                 p.wheel(
@@ -187,7 +207,11 @@ impl Editor {
             _ => return false,
         }
         Arc::make_mut(img).fit(if p.crop.is_some() { zoom } else { 0 });
-        self.status.clear();
+        if at_limit {
+            self.status = "Maximum zoom".into();
+        } else {
+            self.status.clear();
+        }
         true
     }
 }
@@ -214,6 +238,23 @@ mod tests {
         e.doc_mut().track_photo((1200, 800), 2).unwrap();
         e.doc_mut().readonly = true;
         e
+    }
+    #[test]
+    fn writing_or_pinning_a_picture_invalidates_an_inflight_decode() {
+        let mut e = reduced();
+        e.update(Key::CtrlShift('s'));
+        assert_eq!(e.photo_want(), Some(1));
+        e.picture_busy = true;
+        e.refined(1, Ok(raster(1)));
+        assert_eq!(e.doc().image.as_ref().unwrap().width, 600);
+        e.picture_busy = false;
+        e.doc_mut()
+            .picture
+            .get_or_insert_with(Default::default)
+            .saved();
+        assert_eq!(e.photo_want(), None);
+        e.refined(1, Ok(raster(1)));
+        assert_eq!(e.doc().image.as_ref().unwrap().width, 600);
     }
     #[test]
     fn never_export_a_preview_or_publish_a_cancelled_result() {

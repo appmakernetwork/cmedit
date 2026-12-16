@@ -117,7 +117,7 @@ pub fn load(e: &mut Editor, path: &Path) {
         return;
     }
     if let Some(i) = e.docs.iter().position(|d| d.path.as_ref() == Some(&path)) {
-        e.explorer.focused = false;
+        e.explorer.focused &= e.docs[i].image.is_some();
         e.switch(i);
         return;
     }
@@ -127,7 +127,8 @@ pub fn load(e: &mut Editor, path: &Path) {
             if d.pager.is_some() || d.reader.is_some() || d.image.is_some() {
                 store::load_position(&mut d)
             }
-            e.explorer.focused = false;
+            // Keep arrow-key navigation in the tree while previewing pictures.
+            e.explorer.focused &= d.image.is_some();
             e.loaded(d)
         }
         Err(err) => e.open_error(format!("{}: {err}", path.display())),

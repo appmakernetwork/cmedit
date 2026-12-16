@@ -216,7 +216,7 @@ impl Loader {
                 if matches!(target, Target::Pipe)
                     || file::stamp(path).ok() == Some(loaded.doc.stamp) =>
             {
-                e.explorer.focused = false;
+                e.explorer.focused &= loaded.doc.image.is_some();
                 if let Target::Revert(id) = *target {
                     e.image_reloaded(loaded.doc, id);
                 } else {

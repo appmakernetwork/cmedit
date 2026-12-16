@@ -16,9 +16,6 @@ id	reason	observed
 489	Whole-file PNG validation requires valid checksums and PLTE before image data.	expected true, saw false
 490	The PNG reader reports a missing first header directly. It does not retry with the whole file.	expected [None, None], saw [Some(Err("Missing PNG header")), Some(Err("Missing PNG header"))]
 493	Font discovery is lazy. The idle editor with its built-in font starts no delayed directory scan.	expected true, saw false
-514	Loading an image transfers focus away from the explorer.	expected true, saw false
-524	Kitty animation ignores an explicit zoom crop on the two-frame image.	expected true, saw false
-528	Static Kitty animation continues scheduling frames with an explicit zoom crop.	expected None, saw Some(500000)
 549	The Rust driver has no live statistics segment in the right-hand status line. An ordinary driver message goes in the middle.	expected true, saw false
 552	The config parser rejects debug-stats. The exit statistics flag is separate.	expected true, saw false
 692	Rust reads EXIF through the JPEG parser, which reports the short input instead of returning a default orientation.	expected Ok(1), saw Err("Truncated JPEG")
@@ -101,16 +98,7 @@ id	reason	observed
 3168	Rust puts the staged replacement on the undo stack. Undo reverts the replacement and returns the file to clean.	expected true, saw false
 3169	The staged edit can be undone in Rust, so its journal ceases to be live when undo restores the disk bytes.	expected true, saw false
 3176	Rust keeps the dirty document open and shows Save All errors on the status line without the expected dialog.	expected true, saw false
-3248	The ordinary raster wheel path scrolls instead of zooming.	expected true, saw false
-3250	No centred first zoom step for ordinary raster images.	expected true, saw false
-3254	Repeated wheel-up leaves the normal raster crop width unchanged.	expected true, saw false
-3255	The ordinary raster wheel path never reports maximum zoom.	expected true, saw false
-3259	No wheel zoom to fill for native-size pictures.	expected true, saw false
 3290	A second identical cell frame redraws the image at viewport size. The terminal diff cache does not cache the cell raster.	expected ((1, 79, 21), 0), saw ((1, 79, 21), 1)
-3309	Rust includes the change warning inside the scale parentheses.	expected true, saw false
-3312	Rust accepts only the requested 1/2 decode; a finer unsolicited 1/1 result is discarded.	expected 1, saw 4
-3313	After dropping the unsolicited full-size result Rust still accepts the requested 1/2.	expected 1, saw 2
-3314	Since the full-size result was discarded, further zoom can still request it.	expected None, saw Some(1)
 3316	Rust ignores the second unsolicited refinement while 1/2 already covers this view.	expected 2, saw 1
 3388	The Rust recent-file list expects absolute paths alone and ignores the original line:column:path records.	expected 3, saw 0
 3389	The original recent cursor and path are not parsed.	expected true, saw false
@@ -414,11 +402,6 @@ id	reason	observed
 5977	After three crop undos Rust says Nothing to undo and does not distinguish trimmed history.	expected true, saw false
 5978	The full decode blocks entering edit mode. The message says Loading picture detail, without the reference still-being-read explanation.	expected (false, true), saw (false, false)
 5979	Rust refuses editing after a failed JPEG refinement. There is no fallback for cropping a stuck reduced preview.	expected true, saw false
-5983	A synthetic pending edit plus a busy write still requests the full-resolution JPEG. The normal editor defers editing until it has that decode.	expected None, saw Some(1)
-5984	Delivering the requested JPEG during a simulated write replaces the half-size preview with full-size pixels.	expected (2, false), saw (1, false)
-5985	The picture-saved message reports bytes and format without the written resolution scale.	expected true, saw false
-5986	The simulated write already received the full decode, so after Save As the scale is 1 rather than 2.	expected (None, 2), saw (None, 1)
-5987	The written flag in the picture history does not invalidate a pending JPEG refinement.	expected 2, saw 1
 5995	Rust freezes playback but retains the second frame in the animation timeline while the crop is active.	expected (1, true), saw (2, true)
 6027	A reversible Rust patch retains only one side of each 10×10 edit, 400 bytes instead of 800.	expected ([false, false], 2, 1600), saw ([false, false], 2, 800)
 6028	All four single-sided patches fit in 2,000 bytes. The reference evicts two.	expected ([true, true], 2, true, [4, 3]), saw ([false, false], 4, true, [4, 3, 2, 1])
@@ -468,7 +451,6 @@ id	reason	observed
 6180	Zoom preserves source sizes but the marker, text and badge use different factors.	expected [true, true, true, true, true, true, true, true], saw [true, false, true, true, true, true, false, false]
 6181	The Rust draft is in decoded image units. Full-resolution stroke widths vary with the preview denominator.	expected [true, true, true, true, true, true, true], saw [false, false, false, false, false, false, false]
 6182	A 20-pixel brush on a reduced image scales with the denominator instead of keeping its full-size radius.	expected [[Some(10.0), Some(10.0), Some(10.0)], [Some(10.0), Some(10.0), Some(10.0)], [Some(1.5), Some(2.0), Some(4.0)]], saw [[Some(10.0), Some(10.0), Some(10.0)], [Some(10.0), Some(20.0), Some(40.0)], [Some(1.5), Some(3.0), Some(6.0)]]
-6192	In picture view, the wheel scrolls vertically instead of zooming.	expected (3, true), saw (3, false)
 6445	The bookmark is added. Rust appends its line number to the status text.	expected "Bookmark added", saw "Bookmark added at line 1"
 6494	The panel checks the current job state and closes idle tabs directly. There is no separate PTY busy query on Close.	expected true, saw false
 6523	Tab numbers use spaces where Haskell places colons.	expected true, saw false
