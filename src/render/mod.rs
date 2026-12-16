@@ -543,7 +543,11 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
         } else {
             widest = widest.max(x)
         }
-        if row == cursor_row && (d.reader.is_none() || (info.is_some() && d.anchor.is_some())) {
+        if row == cursor_row
+            && (d.reader.is_none()
+                || (info.is_some() && d.anchor.is_some())
+                || d.pdf_text() && d.anchor.is_some() && !d.pdf_all())
+        {
             let col = d.display(d.cursor, v.tab);
             if (offset..max).contains(&col) {
                 s.cursor = Some((y, left + col - offset));

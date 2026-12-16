@@ -1,5 +1,6 @@
 //! Everything that belongs to one open text document, including its viewport.
 mod animation;
+mod pdf;
 pub(crate) mod photo;
 use crate::{
     buffer::{Buffer, Pos, WrapQuery},
@@ -186,6 +187,7 @@ pub struct Document {
     pub(crate) photo: Option<Box<photo::Photo>>,
     pub pager: Option<crate::pager::Pager>,
     pub reader: Option<crate::formats::Reader>,
+    pdf_index: Option<Box<pdf::Index>>,
     pub(crate) restore_word: Option<crate::vector::pages::Goal>,
     pub cursor: Pos,
     pub anchor: Option<Pos>,
@@ -248,6 +250,7 @@ impl Document {
             picture: None,
             pager: None,
             reader: None,
+            pdf_index: None,
             restore_word: None,
             buffer,
             cursor: Pos::ZERO,
@@ -447,14 +450,25 @@ impl Document {
         (a != b).then_some((a.min(b), a.max(b)))
     }
     pub fn select(&mut self, start: Pos, end: Pos) {
+        if let Some(idx) = self.pdf_index.as_mut() {
+            idx.all = false;
+        }
         self.anchor = Some(self.buffer.clamp(start));
         self.cursor = self.buffer.clamp(end);
         self.last = Edit::None;
     }
     pub fn select_all(&mut self) {
-        self.select(Pos::ZERO, self.buffer.end())
+        self.select(Pos::ZERO, self.buffer.end());
+        if let Some(idx) = self.pdf_index.as_mut() {
+            idx.all = true;
+        }
     }
     pub fn clipboard_text(&self) -> String {
+        if self.pdf_all()
+            && let Some(r) = &self.reader
+        {
+            return r.export().text().into_owned();
+        }
         if let Some((a, b)) = self.selection() {
             self.buffer.range(a, b).into_owned()
         } else {
@@ -462,6 +476,9 @@ impl Document {
         }
     }
     pub fn move_to(&mut self, p: Pos, extend: bool) {
+        if let Some(idx) = self.pdf_index.as_mut() {
+            idx.all = false;
+        }
         let old = self.cursor;
         self.cursor = self.buffer.clamp(p);
         let anchor = self.anchor.unwrap_or(old);
@@ -627,6 +644,13 @@ impl Document {
         }
     }
     pub fn scroll(&mut self, delta: isize, v: Viewport) {
+        if self.pdf_text() {
+            self.fit_pdf(v);
+            if let Some((_, offset)) = self.pdf_extent() {
+                self.pdf_scroll_to(offset.saturating_add_signed(delta), v);
+            }
+            return;
+        }
         let old = self.top;
         self.top = self.step_row(self.top, delta, v);
         if self.laid_out() {

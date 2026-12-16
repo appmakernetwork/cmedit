@@ -112,6 +112,9 @@ impl Document {
     /// Rebuild only at a geometry change. Release old line numbers before
     /// a different piece of text can be highlighted at those coordinates.
     pub(super) fn fit_reader(&mut self, v: Viewport) -> bool {
+        if self.pdf_text() {
+            return self.fit_pdf(v);
+        }
         let Some(reader) = self.reader.as_mut().filter(|r| !r.show_listing) else {
             return false;
         };
@@ -510,6 +513,30 @@ impl Editor {
         }
         let r = d.reader.as_ref()?;
         match key {
+            Key::Nav(nav, mods)
+                if d.pdf_text()
+                    && !mods.shift
+                    && matches!(
+                        nav,
+                        Nav::Up | Nav::Down | Nav::PageUp | Nav::PageDown | Nav::Home | Nav::End
+                    ) =>
+            {
+                let v = self.layout().view;
+                let d = self.doc_mut();
+                let page = v.height.max(1) as isize;
+                match nav {
+                    Nav::Home => {
+                        d.set_part(0);
+                        d.scroll(0, v);
+                    }
+                    Nav::End => d.scroll(isize::MAX, v),
+                    Nav::Up => d.scroll(-1, v),
+                    Nav::Down => d.scroll(1, v),
+                    Nav::PageUp => d.scroll(-page, v),
+                    _ => d.scroll(page, v),
+                }
+                return Some(vec![]);
+            }
             Key::Nav(nav, mods) if d.laid_out() && !matches!(nav, Nav::Insert | Nav::Delete) => {
                 let v = self.layout().view;
                 self.doc_mut().reader_nav(*nav, mods.shift, mods.ctrl, v);

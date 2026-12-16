@@ -202,6 +202,9 @@ impl Editor {
             let track = view.track(l.body_height());
             return Bar::vertical(l, view.height, track.pixels + view.height, track.offset);
         }
+        if let Some((total, offset)) = d.pdf_extent() {
+            return Bar::vertical(l, l.view.height, total, offset);
+        }
         let total = d
             .pager
             .as_ref()
@@ -347,6 +350,8 @@ impl Editor {
                 doc.top.line,
                 (doc.top.line + l.view.height - 1).min(p.total - 1),
             );
+        } else if doc.pdf_text() {
+            doc.pdf_scroll_to(target, l.view);
         } else if doc.reader.is_some() {
             doc.top = crate::document::Row {
                 line: target.min(doc.buffer.lines() - 1),
