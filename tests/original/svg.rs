@@ -272,14 +272,20 @@ fn xml_tests(t: &mut Checks) {
         4647,
         parse(illustrator.as_bytes()).is_ok_and(|sc| !fills(&sc).is_empty()),
     );
-    let events =
-        xml::parse("<!DOCTYPE a [<!ENTITY x \"why\">]><a b='&x;'>&x;!</a>").collect::<Vec<_>>();
-    t.ok(4648,matches!(events.as_slice(),[Event::Start(a),Event::Text(s),Event::End("a")] if a.name=="a" && a.attr("b").as_deref()==Some("why") && s=="why!"));
+    // Illustrator literals are local to the SVG reader. Run the same
+    // nonrecursive expander and limits as Tree::read, including the
+    // document-wide counter shared by text and attribute values.
+    use super::dom::Literals;
+    let input = "<!DOCTYPE a [<!ENTITY x \"why\">]><a b='&x;'>&x;!</a>";
+    let mut literals = Literals::new(input);
+    let events = xml::qualified(input).collect::<Vec<_>>();
+    t.ok(4648,matches!(events.as_slice(),[Event::Start(a),Event::Text(s),Event::End("a")] if a.name=="a" && a.attr("b").map(|v|literals.expand(v)).as_deref()==Some("why") && literals.expand(s.clone())=="why!"));
     let text_size = |s: &str| {
-        xml::parse(s)
+        let mut literals = Literals::new(s);
+        xml::qualified(s)
             .filter_map(|e| {
                 if let Event::Text(v) = e {
-                    Some(v.chars().count())
+                    Some(literals.expand(v).chars().count())
                 } else {
                     None
                 }
@@ -302,13 +308,14 @@ fn xml_tests(t: &mut Checks) {
     };
     let attrs = many(&format!("<g id=\"{refs}\"/>"));
     let values = |input: &str, n| {
-        xml::parse(input)
+        let mut literals = Literals::new(input);
+        xml::qualified(input)
             .take(n)
             .filter_map(|e| {
                 if let Event::Start(a) = e {
                     Some(
                         a.attributes()
-                            .map(|(_, s)| s.into_owned())
+                            .map(|(_, s)| literals.expand(s))
                             .collect::<Vec<_>>(),
                     )
                 } else {
@@ -342,7 +349,7 @@ fn xml_tests(t: &mut Checks) {
             .collect::<Vec<_>>(),
         [data.len()],
     );
-    let names = xml::parse("<a:b xlink:href='x'/>").collect::<Vec<_>>();
+    let names = xml::qualified("<a:b xlink:href='x'/>").collect::<Vec<_>>();
     t.ok(4655,matches!(names.as_slice(),[Event::Start(a),Event::End("a:b")] if a.qualified=="a:b" && a.attributes().eq([("xlink:href","x".into())])));
     let foreign = picture(
         "<circle xmlns:sodipodi='http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd' sodipodi:cx='50' cx='10' r='1'/>",

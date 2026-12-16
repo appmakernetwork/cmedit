@@ -34,7 +34,7 @@ pub fn parse_with(
     resources: &Resources<'_>,
     stop: &dyn Fn() -> bool,
 ) -> Result<Scene, &'static str> {
-    parse_with_fonts(s, resources, &|_, _, _| None, stop)
+    parse_with_fonts(s, resources, &|name, _, _| Some(font::bundled(name)), stop)
 }
 pub fn parse_with_fonts(
     s: &str,
@@ -48,7 +48,7 @@ pub fn parse_with_fonts(
     let mut work = Work {
         stop,
         resources,
-        fonts: font::Book::new(fonts),
+        fonts: font::Book::provided(fonts),
         bytes: LIMIT * 2,
         pixels: 16 * 1024 * 1024,
         steps: 300_000,
@@ -60,6 +60,7 @@ pub fn parse_with_fonts(
     if stop() {
         return Err("Cancelled");
     }
+    scene.missing_fonts = work.fonts.missing;
     scene.warnings = work.notes;
     Ok(scene)
 }
@@ -83,7 +84,7 @@ impl Work<'_> {
     fn charge(&mut self, count: usize) -> bool {
         if count > self.steps || (self.stop)() {
             self.steps = 0;
-            self.warn("SVG expansion limit reached");
+            self.warn("SVG too complex. Expansion limit reached");
             return false;
         }
         self.steps -= count;
@@ -254,6 +255,17 @@ impl<'a> Style<'a> {
         length(s, self.size.y, self.em).unwrap_or(0.)
     }
     fn d(&self, s: &str) -> f32 {
+        if let Some(percent) = s
+            .trim()
+            .strip_suffix('%')
+            .and_then(|p| p.parse::<f64>().ok())
+            .filter(|n| n.is_finite() && n.abs() <= 1e8)
+        {
+            return ((self.size.x as f64).hypot(self.size.y as f64)
+                * std::f64::consts::FRAC_1_SQRT_2
+                * percent
+                / 100.) as f32;
+        }
         length(s, self.diag(), self.em).unwrap_or(0.)
     }
     fn pos(&self, e: &Element) -> Point {
@@ -434,7 +446,11 @@ impl<'a> Builder<'a, '_, '_> {
             "image" if st.visible() && !st.clip => self.image(i, &st),
             "text" => self.text(i, &st),
             "foreignObject" | "script" => {
-                self.work.warn("Skipped non-static SVG content");
+                self.work.warn(if e.tag == "foreignObject" {
+                    "Skipped unsupported SVG foreignObject"
+                } else {
+                    "Skipped non-static SVG script"
+                });
                 None
             }
             _ => None,

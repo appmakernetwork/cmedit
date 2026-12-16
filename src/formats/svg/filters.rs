@@ -25,7 +25,12 @@ fn matrix(kind: &str, value: &str) -> Option<[f32; 20]> {
     m[18] = 1.;
     let v = path::list(value, 21);
     match kind {
-        "matrix" | "" => return v.try_into().ok(),
+        "matrix" | "" => {
+            m[0] = 1.;
+            m[6] = 1.;
+            m[12] = 1.;
+            return Some(v.try_into().unwrap_or(m));
+        }
         "saturate" => {
             let sat = v.first().copied().unwrap_or(1.).max(0.);
             for row in 0..3 {
@@ -175,7 +180,8 @@ impl<'a> Builder<'a, '_, '_> {
                 .iter()
                 .any(|k| p.get(k).starts_with("Background"))
             {
-                self.work.warn("Unsupported SVG filter input");
+                self.work
+                    .warn("Unsupported SVG filter input BackgroundImage or BackgroundAlpha");
                 return Some(vec![]);
             }
             let input = source(p.get("in"));
@@ -237,7 +243,11 @@ impl<'a> Builder<'a, '_, '_> {
                     Primitive::Transfer(lut)
                 }
                 _ => {
-                    self.work.warn("Unsupported SVG filter");
+                    self.work.warn(if p.tag == "feTurbulence" {
+                        "Unsupported SVG filter feTurbulence"
+                    } else {
+                        "Unsupported SVG filter"
+                    });
                     return Some(vec![]);
                 }
             };

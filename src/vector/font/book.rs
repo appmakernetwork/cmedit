@@ -76,6 +76,9 @@ impl<'a> Book<'a> {
         }
     }
     pub(crate) fn word(resolve: &'a Resolver<'a>) -> Self {
+        Self::provided(resolve)
+    }
+    pub(crate) fn provided(resolve: &'a Resolver<'a>) -> Self {
         Self {
             substitute: false,
             ..Self::new(resolve)

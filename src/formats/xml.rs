@@ -129,6 +129,7 @@ pub enum Event<'a> {
 }
 
 pub struct Events<'a> {
+    qualified_ends: bool,
     rest: &'a str,
     pending: Option<&'a str>,
     depth: usize,
@@ -143,11 +144,20 @@ pub fn parse(source: &str) -> Events<'_> {
         ..namespaced(source)
     }
 }
+/// SVG must pair a prefixed end tag with the exact opening name.
+/// Other readers consume local names and manage their own namespace stack.
+pub(crate) fn qualified(source: &str) -> Events<'_> {
+    Events {
+        qualified_ends: true,
+        ..parse(source)
+    }
+}
 /// Word's namespace reader keeps at most 256 open elements. When it
 /// reaches that limit, skip the deeper subtree, including its text, and
 /// resume at the parent's closing tag. No synthetic ends at ordinary EOF.
 pub(crate) fn namespaced(source: &str) -> Events<'_> {
     Events {
+        qualified_ends: false,
         depth_cap: 256,
         skip_deep: true,
         rest: source.trim_start_matches('\u{feff}'),
@@ -234,7 +244,11 @@ impl<'a> Iterator for Events<'a> {
                 if hidden {
                     continue;
                 }
-                return Some(Event::End(local(name.trim())));
+                return Some(Event::End(if self.qualified_ends {
+                    name.trim()
+                } else {
+                    local(name.trim())
+                }));
             }
             let empty = tag.ends_with('/');
             let tag = tag.trim_end_matches('/').trim();
@@ -244,7 +258,11 @@ impl<'a> Iterator for Events<'a> {
                 if self.skip_deep && self.depth >= self.depth_cap {
                     continue;
                 }
-                self.pending = Some(name)
+                self.pending = Some(if self.qualified_ends {
+                    &tag[..space]
+                } else {
+                    name
+                })
             } else {
                 self.depth += 1;
                 if self.depth > self.depth_cap {

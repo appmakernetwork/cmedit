@@ -113,12 +113,12 @@ impl Element {
 // Older Illustrator files put style strings in a DOCTYPE internal
 // subset. Only accept literal values. Never expand a second level,
 // process markup from an entity or read an external DTD.
-struct Literals<'a> {
+pub(super) struct Literals<'a> {
     map: HashMap<&'a str, &'a str>,
     room: usize,
 }
 impl<'a> Literals<'a> {
-    fn new(source: &'a str) -> Self {
+    pub(super) fn new(source: &'a str) -> Self {
         let mut map = HashMap::new();
         let head = &source[..source.floor_char_boundary((512 * 1024).min(source.len()))];
         if let Some((_, doctype)) = head.split_once("<!DOCTYPE")
@@ -147,7 +147,7 @@ impl<'a> Literals<'a> {
             room: 4 * 1024 * 1024,
         }
     }
-    fn expand(&mut self, v: Cow<'a, str>) -> String {
+    pub(super) fn expand(&mut self, v: Cow<'a, str>) -> String {
         if self.room == 0 || self.map.is_empty() || !v.contains('&') {
             return v.into_owned();
         }
@@ -187,12 +187,13 @@ impl Tree {
             nodes: vec![],
             ids: HashMap::new(),
         };
-        let mut stack = Vec::<(usize, usize)>::new();
+        let mut stack = Vec::<(usize, usize, &str)>::new();
         let mut rules = String::new();
         let mut prefix = "";
         let mut left = 1_000_000usize;
         let mut literals = Literals::new(source);
-        for event in xml::parse(source) {
+        for event in xml::qualified(source) {
+            let mut qualified = "";
             if tree.nodes.len() >= 300_000 {
                 return Err("Too many SVG elements");
             }
@@ -201,6 +202,7 @@ impl Tree {
             }
             let mut node = match event {
                 Event::Start(tag) => {
+                    qualified = tag.qualified;
                     if tree.nodes.is_empty() {
                         if tag.name != "svg" {
                             return Err("Expected an SVG root");
@@ -231,7 +233,7 @@ impl Tree {
                     }
                 }
                 Event::Text(text) => {
-                    let Some(&(i, _)) = stack.last() else {
+                    let Some(&(i, _, _)) = stack.last() else {
                         continue;
                     };
                     match tree.get(i).tag.as_str() {
@@ -248,10 +250,8 @@ impl Tree {
                     }
                 }
                 Event::End(name) => {
-                    let (i, _) = stack.pop().ok_or("Unexpected SVG close tag")?;
-                    if !matches!(tree.get(i).tag.as_str(), "foreignObject")
-                        && tree.get(i).tag != name
-                    {
+                    let (_, _, opening) = stack.pop().ok_or("Unexpected SVG close tag")?;
+                    if opening != name {
                         return Err("Mismatched SVG close tag");
                     }
                     if stack.is_empty() {
@@ -261,7 +261,7 @@ impl Tree {
                 }
             };
             let id = tree.nodes.len();
-            if let Some((p, num)) = stack.last_mut() {
+            if let Some((p, num, _)) = stack.last_mut() {
                 if !node.tag.is_empty() {
                     *num += 1
                 }
@@ -270,7 +270,7 @@ impl Tree {
                 tree.nodes[*p].children.push(id);
             }
             if !node.tag.is_empty() {
-                stack.push((id, 0));
+                stack.push((id, 0, qualified));
                 if let Some(k) = node.attr("id").filter(|k| !k.is_empty() && k.len() < 4096) {
                     tree.ids.entry(k.to_owned()).or_insert(id);
                 }

@@ -259,6 +259,9 @@ impl<'a> Builder<'a, '_, '_> {
                             .find_map(|&id| self.work.fonts.get(id).glyph(c).map(|gid| (id, gid)))
                             .unwrap_or((primary, 0))
                     };
+                    if self.work.fonts.get(face).count == 0 {
+                        self.work.warn("SVG text omitted: no font available");
+                    }
                     let font = self.work.fonts.get(face);
                     let k = block
                         .letters

@@ -90,10 +90,20 @@ impl<'a> Builder<'a, '_, '_> {
             "" => "black",
             v => v,
         };
-        let fill = self.brush(st, fill, box_).map(|b| {
-            Node::new(Kind::Fill(path.clone(), b, rule(st.prop("fill-rule"))))
-                .alpha(opacity(st.prop("fill-opacity")))
-        });
+        let fill = if e.tag == "line" {
+            None
+        } else {
+            self.brush(st, fill, box_).map(|b| {
+                let a = opacity(st.prop("fill-opacity"));
+                let layered = a < 1. && matches!(b, Brush::Pattern { .. });
+                let n = Node::new(Kind::Fill(path.clone(), b, rule(st.prop("fill-rule"))));
+                if layered {
+                    Node::group(vec![n]).alpha(a)
+                } else {
+                    n.alpha(a)
+                }
+            })
+        };
         let stroke = st.prop("stroke");
         let has_markers = ["marker", "marker-start", "marker-mid", "marker-end"]
             .iter()
@@ -310,20 +320,39 @@ impl<'a> Builder<'a, '_, '_> {
             return Some(child.alpha(opacity));
         }
         let bbox = geometry.or_else(|| child.bounds()).unwrap_or_default();
+        let filters = if filtered {
+            self.filter_chain(filter, st, bbox)?
+        } else {
+            vec![]
+        };
+        if filters.is_empty() && clip.is_none() && mask.is_none() && blend == Blend::Normal {
+            return Some(child.alpha(opacity));
+        }
         let mut group = Group {
+            filters: filters.into(),
             children: Arc::new([child]),
             ..Default::default()
         };
         if let Some(id) = clip {
-            let item = self.constraint(id, st, bbox, true)?;
-            group.clip = Some(Arc::new([item]))
+            if self.get(id).children.is_empty() {
+                group.clip = Some(Arc::new([]));
+            } else {
+                let item = self.constraint(id, st, bbox, true)?;
+                let nested = self
+                    .get(id)
+                    .children
+                    .iter()
+                    .any(|&i| self.reference(self.get(i).get("clip-path")).is_some());
+                if nested && mask.is_none() {
+                    group.mask = Some((Arc::new([item]), false));
+                } else {
+                    group.clip = Some(Arc::new([item]));
+                }
+            }
         }
         if let Some(id) = mask {
             let item = self.constraint(id, st, bbox, false)?;
             group.mask = Some((Arc::new([item]), self.get(id).get("mask-type") != "alpha"))
-        }
-        if filtered {
-            group.filters = self.filter_chain(filter, st, bbox)?.into()
         }
         let mut node = Node::new(Kind::Group(group)).alpha(opacity);
         node.blend = blend;
@@ -396,7 +425,7 @@ impl<'a> Builder<'a, '_, '_> {
     pub(super) fn image(&mut self, id: usize, st: &Style<'a>) -> Option<Node> {
         let e = self.get(id);
         let Some((src, r)) = self.asset(id) else {
-            self.work.warn("Unavailable SVG image");
+            self.work.warn("Unavailable external or embedded SVG image");
             return None;
         };
         let (w, h) = (

@@ -17,7 +17,7 @@ pub(super) use tools::Tools;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Placement {
     protocol: Protocol,
-    vector:bool,
+    vector: bool,
     frame: usize,
     photo: Option<crate::document::photo::Placement>,
     upload: Upload,
@@ -74,7 +74,7 @@ impl Placement {
         Some(Self {
             protocol,
             photo,
-            vector:e.doc().showing_vector() && !e.doc().pages().is_some_and(|p|p.width),
+            vector: e.doc().showing_vector() && !e.doc().pages().is_some_and(|p| p.width),
             frame: e.doc().playing().map_or(0, |a| a.index()),
             upload: Upload::for_editor(e),
             doc: e.doc().id,
@@ -148,7 +148,15 @@ impl Placement {
     fn raster_size(self) -> (usize, usize) {
         let (w, h) = (self.w * self.cell_w, self.h * self.cell_h);
         if self.kitty() {
-            fit_samples(w, h, if self.vector{crate::caps::VECTOR_PIXELS}else{crate::caps::STILL_PIXELS})
+            fit_samples(
+                w,
+                h,
+                if self.vector {
+                    crate::caps::VECTOR_PIXELS
+                } else {
+                    crate::caps::STILL_PIXELS
+                },
+            )
         } else {
             (w, h)
         }
@@ -437,7 +445,7 @@ impl Placement {
     ) {
         let p = Self {
             protocol: Protocol::Sixel,
-            vector:false,
+            vector: false,
             doc: 0,
             frame: 0,
             photo: None,
@@ -475,7 +483,7 @@ mod tests {
     fn large_kitty_crop_shares_one_transform_for_pixels_draft_and_committed_ink() {
         let p = Placement {
             protocol: Protocol::Kitty,
-            vector:false,
+            vector: false,
             doc: 1,
             frame: 0,
             photo: None,

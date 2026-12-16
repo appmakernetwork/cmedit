@@ -304,7 +304,10 @@ impl Driver {
                     svg::parse_with_fonts(
                         &buffer.text(),
                         &resolver,
-                        &crate::platform::fonts::resolve,
+                        &|name, b, i| {
+                            crate::platform::fonts::resolve(name, b, i)
+                                .or_else(|| Some(vector::font::bundled(name)))
+                        },
                         &|| stop.stopped(),
                     )
                 };

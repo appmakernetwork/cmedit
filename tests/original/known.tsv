@@ -155,31 +155,11 @@ id	reason	observed
 4534	Unknown image filters receive the same generic stream error as corrupt data. The decoder cannot distinguish unsupported from invalid here.	expected Some("unsupported"), saw Some("Invalid or unsupported PDF stream")
 4535	Bad dimensions are rejected as invalid. A 3-bit sample depth is reported as unsupported rather than corrupt.	expected [Some("corrupt"), Some("corrupt"), Some("corrupt")], saw [Some("corrupt"), Some("corrupt"), Some("unsupported")]
 4541	The inline reader expands keys but leaves filter and colour-space names abbreviated. Rendering resolves those aliases later.	expected (Some(8), ["ASCII85Decode", "FlateDecode"], "DeviceCMYK"), saw (Some(8), ["A85", "Fl"], "CMYK")
-4617	An invalid inline fill replaces the presentation attribute and the result defaults to black.	expected [[0, 0, 255, 255]], saw [[0, 0, 0, 255]]
-4645	The f32 percentage radius differs by about 0.0000038 from the normalised diagonal, outside the 1e-6 tolerance.	expected Some(35.35533905932738), saw Some(35.3553352355957)
-4648	The streaming XML reader leaves DTD-defined references unexpanded in attributes and text.	expected true, saw false
-4655	The pull parser keeps a qualified start tag and attribute but strips the prefix from the closing tag.	expected true, saw false
-4689	A translucent pattern has opacity on the fill node itself. There is no separate compositing group with that opacity.	expected true, saw false
-4698	The exponential expansion is bounded and reported on time. The warning says “SVG expansion limit reached” without the reference phrase “too complex”.	expected (true, Ok(["too complex"])), saw (true, Ok(["SVG expansion limit reached"]))
-4717	A clip path on a child becomes a nested clip. Rust does not convert that subtree to a separate alpha mask.	expected true, saw false
-4719	Rust drops the entire node under an empty clip. No zero-length clipping command remains in the scene.	expected [0], saw []
-4725	The end marker has the expected orientation, scale and position. The line contributes an extra zero-area fill.	expected (1, true), saw (2, true)
-4726	The start marker is reversed correctly, but the underlying line also emits a zero-area fill.	expected (1, true), saw (2, true)
-4733	The resolver gives one image as expected, but the warning for the missing file omits the word “external”.	expected (1, true), saw (1, false)
-4735	The warning for a foreignObject says “Skipped non-static SVG content” without naming the unsupported element.	expected true, saw false
-4750	When no system font is supplied, Rust renders all five letters with bundled glyphs and issues no missing-font warning.	expected (0, true), saw (5, false)
-4752	The SVG style system does not expand the font shorthand into the family list, bold weight and italic style passed to the resolver.	expected true, saw false
-4758	A final matrix containing just two entries makes the Rust filter parser discard the chain. The reference substitutes an identity matrix there.	expected ([20, 20, 20, 20], true), saw ([], false)
-4763	The unfiltered fill remains wrapped in a group and the unsupported-filter warning omits feTurbulence.	expected (0, 1, true), saw (1, 1, false)
-4764	The fallback draws the element but the generic unsupported-input warning does not name BackgroundImage.	expected (1, true), saw (1, false)
 4819	The SVG viewport uses floating-point coordinates in the 48-by-48 source scene. The 2^24 integer grid is absent.	expected (16777216, 16777216), saw (48, 48)
 4820	The aspect ratio is preserved in 200-by-100 source units without scaling the longer side to 2^24.	expected (16777216, 8388608), saw (200, 100)
 4821	At a 1000:1 aspect ratio the floating-point short axis remains one source unit.	expected true, saw false
-4843	The SVG parser requests the family list and probes individual fallbacks only on demand. There is no eager query for each generic family.	expected [true, true, true], saw [false, false, false]
-4850	Bundled fonts supply the text without a missing-font note.	expected true, saw false
 4856	The first frame has no raster at all. Rust has no 1×1 placeholder image.	expected Some((1, 1)), saw None
 4859	The worker keeps its result receiver until the consumer drains the completion, even after the worker has returned.	expected true, saw false
-4867	The Rust still-image ceiling is 2 Mi pixels, so the entire 1600×800 Kitty payload exceeds the reference 1,200,000-pixel ceiling.	expected Some((true, true, true)), saw Some((false, true, true))
 5113	Word resolves the Latin run family and makes no separate class-based CJK request.	expected true, saw false
 5114	The CJK run requests Liberation Sans. Rust does not prefer Noto Sans CJK over the run's literal family.	expected Some("NotoSansCJK-Regular.ttc"), saw Some("LiberationSans-Regular.ttf")
 5115	The run's weight reaches the resolver but there is no bold per-character CJK fallback.	expected true, saw false

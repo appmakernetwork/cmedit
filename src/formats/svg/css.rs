@@ -58,11 +58,66 @@ fn decls(mut text: &str) -> Vec<Decl<'_>> {
             continue;
         }
         let force = value.strip_suffix("!important");
-        out.push(Decl {
+        let value = force.unwrap_or(value).trim_end();
+        let important = force.is_some();
+        if matches!(
             key,
-            value: force.unwrap_or(value).trim_end(),
-            important: force.is_some(),
-        });
+            "fill" | "stroke" | "color" | "stop-color" | "flood-color"
+        ) && !matches!(
+            value,
+            "inherit" | "none" | "initial" | "unset" | "context-fill" | "context-stroke"
+        ) && !value.starts_with("url(")
+            && super::color(value, super::BLACK).is_none()
+        {
+            continue;
+        }
+        if key == "font" {
+            let mut rest = value;
+            let mut style = "normal";
+            let mut weight = "normal";
+            for word in value.split_ascii_whitespace().take(10) {
+                rest = rest[word.len()..].trim_start();
+                match word {
+                    "normal" | "small-caps" => continue,
+                    "italic" | "oblique" => style = word,
+                    "bold" | "bolder" | "lighter" | "100" | "200" | "300" | "400" | "500"
+                    | "600" | "700" | "800" | "900" => weight = word,
+                    size => {
+                        let size = size.split('/').next().unwrap_or("");
+                        if super::length(size, 1., 1.).is_none() {
+                            break;
+                        }
+                        if let Some(line) = rest.strip_prefix('/') {
+                            let line = line.trim_start();
+                            rest = line
+                                .split_once(char::is_whitespace)
+                                .map_or("", |s| s.1.trim_start());
+                        }
+                        if !rest.is_empty() {
+                            for (key, value) in [
+                                ("font-style", style),
+                                ("font-weight", weight),
+                                ("font-size", size),
+                                ("font-family", rest),
+                            ] {
+                                out.push(Decl {
+                                    key,
+                                    value,
+                                    important,
+                                });
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        } else {
+            out.push(Decl {
+                key,
+                value,
+                important,
+            });
+        }
     }
     out
 }

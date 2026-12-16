@@ -32,7 +32,7 @@ fn tx(local: Option<&mut dyn transport::Local>, zlib: bool) -> Transport<'_> {
 fn place(x: usize, y: usize, w: usize, h: usize) -> Placement {
     Placement {
         protocol: Protocol::Kitty,
-        vector:false,
+        vector: false,
         frame: 0,
         photo: None,
         upload: Upload::Still,

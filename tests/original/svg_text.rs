@@ -129,7 +129,16 @@ pub(super) fn run(t: &mut Checks) {
         origins("<text y='100' font-size='10' dominant-baseline='central'>a</text>"),
         [p(0., 103.)],
     );
-    let missing = picture("<text>hello</text>");
+    // The default SvgSpec environment has an empty provider. Rust's
+    // convenience parse() installs bundled faces, so supply that empty
+    // environment explicitly here.
+    let missing = parse_with_fonts(
+        &wrap("<text>hello</text>"),
+        &|_| None,
+        &|_, _, _| None,
+        &|| false,
+    )
+    .unwrap();
     t.eq(
         4750,
         (
