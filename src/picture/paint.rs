@@ -269,6 +269,42 @@ impl<'a> Canvas<'a> {
             }
         }
     }
+    // With integer edges every pixel centre is at least half a pixel
+    // from a boundary. Draw the covered spans directly, skipping the empty
+    // interior of an outline even for very large annotations.
+    fn integer_rectangle(&mut self, a: Point, b: Point, edge: f32, color: Pixel) {
+        let x0 = a.x.min(b.x);
+        let x1 = a.x.max(b.x);
+        let y0 = a.y.min(b.y);
+        let y1 = a.y.max(b.y);
+        let clip = self.clip;
+        let left = ((x0 - edge) as usize).max(clip.x);
+        let right = ((x1 + edge) as usize).min(clip.x + clip.w);
+        let gap_start = ((x0 + edge) as usize).min(right);
+        let gap_end = ((x1 - edge) as usize).max(left);
+        let top = ((y0 - edge) as usize).max(clip.y);
+        let bottom = ((y1 + edge) as usize).min(clip.y + clip.h);
+        if right <= left || bottom <= top {
+            return;
+        }
+        for y in top..bottom {
+            let gap = edge > 0.
+                && gap_start < gap_end
+                && y >= (y0 + edge) as usize
+                && y < ((y1 - edge) as usize);
+            let mut span = |l, r| {
+                for x in l..r {
+                    self.dot(x as i32, y as i32, color, 1.);
+                }
+            };
+            if gap {
+                span(left, gap_start);
+                span(gap_end, right);
+            } else {
+                span(left, right);
+            }
+        }
+    }
     pub fn shape(&mut self, s: &Shape, caret: Option<usize>) {
         use Tool::*;
         let a = self.project(s.a());
@@ -319,6 +355,13 @@ impl<'a> Canvas<'a> {
                 let (w, h) = ((b.x - a.x).abs() * 0.5, (b.y - a.y).abs() * 0.5);
                 let filled = s.style.fill && matches!(s.tool, Rect | Oval);
                 let edge = if matches!(s.tool, Rect | Oval) { r } else { 1. };
+                if s.tool == Rect
+                    && (filled || edge.fract() == 0.)
+                    && [a.x, a.y, b.x, b.y].iter().all(|n| n.fract() == 0.)
+                {
+                    self.integer_rectangle(a, b, if filled { 0. } else { edge }, color);
+                    return;
+                }
                 self.scan(a, b, edge + 1., color, |p| {
                     let (x, y) = ((p.x - mid.x).abs(), (p.y - mid.y).abs());
                     let distance = if s.tool == Oval {

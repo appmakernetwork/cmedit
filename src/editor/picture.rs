@@ -314,12 +314,20 @@ impl Editor {
             Pick(t) => p.pick(t),
             Undo | Redo => {
                 let redo = action == Redo;
-                if img.pixels.len() > 1024 * 1024
-                    && let Some(op) = p.pending_turn(redo)
-                {
-                    return self.begin_raster(Work::History(redo, op));
+                if img.pixels.len() > 1_000_000 {
+                    if let Some(op) = p.pending_turn(redo) {
+                        return self.begin_raster(Work::History(redo, op));
+                    }
+                    if p.has_patch(redo) {
+                        return self.begin_raster(Work::Patch(redo));
+                    }
                 }
-                p.undo(img, redo)
+                let state = p.state;
+                let message = p.undo(img, redo);
+                if p.state != state {
+                    p.swap_animation(&mut d.animation, !redo);
+                }
+                message
             }
             Turn(t) => {
                 p.place_text();
@@ -1154,8 +1162,8 @@ impl Editor {
         let name = match work {
             Work::Stroke => "Painting",
             Work::Rotate(_) => "Turning",
-            Work::History(true, _) => "Redoing",
-            Work::History(false, _) => "Undoing",
+            Work::History(true, _) | Work::Patch(true) => "Redoing",
+            Work::History(false, _) | Work::Patch(false) => "Undoing",
             Work::Resize(_, _) => "Resizing",
             Work::Crop(_) => "Cropping",
         };
@@ -1240,7 +1248,14 @@ impl Editor {
         let d = self.doc_mut();
         let img = Arc::make_mut(d.image.as_mut().unwrap());
         let p = d.picture.as_mut().unwrap();
+        let state = p.state;
         let result = p.land(img, product);
+        if p.state != state {
+            p.swap_animation(
+                &mut d.animation,
+                matches!(work, Work::History(false, _) | Work::Patch(false)),
+            );
+        }
         if !p.strokes.is_empty() {
             return self.begin_raster(Work::Stroke);
         }

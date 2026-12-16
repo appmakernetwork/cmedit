@@ -220,7 +220,7 @@ fn storage(t: &mut Checks) {
             layers: v,
             ..Picture::default()
         };
-        p.record("Clone", crate::picture::Change::Pixels(result.edits));
+        p.record("Clone", crate::picture::Change::Pixels(result.edits.into()));
         for &i in result.baked.iter().rev() {
             p.layers.remove(i);
         }

@@ -8,13 +8,13 @@ use std::sync::Arc;
 
 const BLOCK: usize = 64;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(in crate::picture) struct Block {
     start: usize,
     data: [Pixel; BLOCK],
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(in crate::picture) enum Edits {
     Rectangle(Patch),
     Blocks(Vec<Block>),
@@ -23,7 +23,7 @@ pub(in crate::picture) enum Edits {
 impl Edits {
     pub(in crate::picture) fn bytes(&self) -> usize {
         match self {
-            Self::Rectangle(p) => p.data.capacity() * size_of::<Pixel>(),
+            Self::Rectangle(p) => p.data.len() * size_of::<Pixel>(),
             Self::Blocks(blocks) => blocks.capacity() * size_of::<Block>(),
         }
     }
@@ -173,6 +173,21 @@ impl<'a> Pixels<'a> {
             let len = BLOCK.min(self.base.pixels.len() - b.start);
             self.base.pixels[b.start..b.start + len] != b.data[..len]
         });
+        // A dense block list costs more than a contiguous patch and
+        // carries no useful sparsity. Compact before storing it in history.
+        if self.blocks.len() * size_of::<Block>() >= self.base.pixels.len() * size_of::<Pixel>() {
+            let mut data = self.base.pixels.clone();
+            for b in self.blocks {
+                let n = BLOCK.min(data.len() - b.start);
+                data[b.start..b.start + n].copy_from_slice(&b.data[..n]);
+            }
+            return Edits::Rectangle(Patch {
+                x: 0,
+                y: 0,
+                width: self.width,
+                data,
+            });
+        }
         self.blocks.shrink_to_fit();
         Edits::Blocks(self.blocks)
     }

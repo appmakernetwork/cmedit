@@ -400,7 +400,7 @@ impl Shape {
         }
     }
 }
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Patch {
     pub x: usize,
     pub y: usize,
@@ -411,7 +411,7 @@ pub struct Patch {
 enum Change {
     Draw,
     Snapshot(Image),
-    Pixels(retouch::Edits),
+    Pixels(Arc<retouch::Edits>),
     Turn(Turn),
 }
 #[derive(Debug)]
@@ -420,15 +420,29 @@ struct Step {
     state: u64,
     change: Change,
     layers: Vec<Arc<Shape>>,
+    expected: Option<Box<[std::sync::Weak<Shape>]>>,
+    animation: Option<Box<crate::document::Animation>>,
 }
 impl Step {
     fn bytes(&self) -> usize {
-        self.layers.capacity() * std::mem::size_of::<Arc<Shape>>()
-            + match &self.change {
-                Change::Pixels(p) => p.bytes(),
-                Change::Snapshot(_) => 0,
-                _ => 0,
-            }
+        // Charge both directions of the logical patch, as in the original
+        // 64 MiB history policy. Keep just the side outside the live image.
+        match &self.change {
+            Change::Pixels(p) => 2 * p.bytes(),
+            _ => 0,
+        }
+    }
+    fn watch(&mut self, layers: &[Arc<Shape>]) {
+        self.expected = Some(layers.iter().map(Arc::downgrade).collect());
+    }
+    fn matches(&self, layers: &[Arc<Shape>]) -> bool {
+        self.expected.as_ref().is_none_or(|expected| {
+            expected.len() == layers.len()
+                && expected
+                    .iter()
+                    .zip(layers)
+                    .all(|(a, b)| std::ptr::eq(a.as_ptr(), Arc::as_ptr(b)))
+        })
     }
 }
 #[derive(Debug)]
@@ -578,6 +592,8 @@ impl Picture {
             name,
             state: self.state,
             change,
+            expected: None,
+            animation: None,
             layers: self.layers.clone(),
         };
         self.future.clear();
@@ -600,6 +616,39 @@ impl Picture {
         self.undo_prepared(img, redo, None)
     }
     fn undo_prepared(&mut self, img: &mut Image, redo: bool, prepared: Option<Image>) -> String {
+        self.apply_history(img, redo, prepared, None)
+    }
+    pub(crate) fn swap_animation(
+        &mut self,
+        animation: &mut Option<Box<crate::document::Animation>>,
+        undo: bool,
+    ) {
+        let step = if undo {
+            self.future.last_mut()
+        } else {
+            self.history.back_mut()
+        };
+        if let Some(step) = step
+            && !matches!(step.change, Change::Draw)
+        {
+            std::mem::swap(animation, &mut step.animation);
+        }
+    }
+    fn apply_history(
+        &mut self,
+        img: &mut Image,
+        redo: bool,
+        prepared: Option<Image>,
+        pixels: Option<(Image, retouch::Edits)>,
+    ) -> String {
+        let change = if redo {
+            self.future.last()
+        } else {
+            self.history.back()
+        };
+        if change.is_some_and(|step| !step.matches(&self.layers)) {
+            return "Drawing history is out of sync".into();
+        }
         self.cancel();
         self.selected = None;
         self.panel.revision += 1;
@@ -611,27 +660,33 @@ impl Picture {
             return if redo {
                 "Nothing to redo"
             } else if self.history_trimmed {
-                "Earlier edits trimmed — history limits: 2500 steps, 64 MiB, 3 snapshots"
+                "Nothing to undo — older history was trimmed (2500 steps, 64 MiB, 3 snapshots)"
             } else {
                 "Nothing to undo"
             }
             .into();
         };
-        if let Change::Pixels(p) = &mut step.change
-            && let Err(msg) = p.swap(img)
-        {
-            if redo {
-                self.future.push(step)
-            } else {
-                self.history.push_back(step)
+        if let Change::Pixels(p) = &mut step.change {
+            if let Some((image, patch)) = pixels {
+                *img = image;
+                *p = Arc::new(patch);
+            } else if let Err(msg) = Arc::make_mut(p).swap(img) {
+                if redo {
+                    self.future.push(step)
+                } else {
+                    self.history.push_back(step)
+                }
+                return msg.into();
             }
-            return msg.into();
         }
         if !redo {
             self.retained -= step.bytes();
             self.snapshots -= usize::from(matches!(step.change, Change::Snapshot(_)))
         }
         std::mem::swap(&mut step.layers, &mut self.layers);
+        if step.expected.is_some() {
+            step.watch(&self.layers);
+        }
         std::mem::swap(&mut step.state, &mut self.state);
         match &mut step.change {
             Change::Snapshot(old) => std::mem::swap(old, img),

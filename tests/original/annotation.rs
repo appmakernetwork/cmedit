@@ -196,7 +196,7 @@ pub(crate) fn snapshot_sizes(p: &Picture) -> Vec<usize> {
 }
 
 // A Rust patch swaps sides in place. Compare the original 2,000 byte
-// budget literally, then force the same two evictions for the status test.
+// budget and verify the same two evictions for the status test.
 fn budgets(t: &mut Checks) {
     use crate::editor::original_picture_ui::{actions::pattern, pic};
     use crate::input::Key;
@@ -221,7 +221,7 @@ fn budgets(t: &mut Checks) {
         };
         p.record_within(
             "Heal",
-            super::Change::Pixels(super::retouch::Edits::Rectangle(patch)),
+            super::Change::Pixels(super::retouch::Edits::Rectangle(patch).into()),
             budget,
         );
         p.history.len() <= before
@@ -249,7 +249,7 @@ fn budgets(t: &mut Checks) {
     );
     let mut e = crate::editor::original_picture_ui::actions::base();
     let p = e.doc_mut().picture.as_mut().unwrap();
-    let evictions = std::array::from_fn(|_| push(p, 1000));
+    let evictions = std::array::from_fn(|_| push(p, 2000));
     assert_eq!(evictions, [false, false, true, true]);
     assert_eq!(after(p), [4, 3]);
     for _ in 0..3 {
@@ -275,12 +275,15 @@ pub(crate) fn seed_patch(p: &mut Picture, source: &crate::formats::image::Image)
         .collect();
     p.record(
         "Heal",
-        super::Change::Pixels(super::retouch::Edits::Rectangle(super::Patch {
-            x: 0,
-            y: 0,
-            width: 4,
-            data,
-        })),
+        super::Change::Pixels(
+            super::retouch::Edits::Rectangle(super::Patch {
+                x: 0,
+                y: 0,
+                width: 4,
+                data,
+            })
+            .into(),
+        ),
     );
 }
 pub(crate) fn trim_history(p: &mut Picture) -> usize {

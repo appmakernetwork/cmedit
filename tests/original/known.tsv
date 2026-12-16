@@ -303,29 +303,12 @@ id	reason	observed
 5770	Closing the half-size JPEG has no unsaved annotation to prompt for.	expected true, saw false
 5786	The bundled font lets Rust place a number even with no external font available.	expected true, saw false
 5787	There is no pending-font state for the badge tool. Its built-in face is immediately available.	expected true, saw false
-5977	After three crop undos Rust says Nothing to undo and does not distinguish trimmed history.	expected true, saw false
 5979	Rust refuses editing after a failed JPEG refinement. There is no fallback for cropping a stuck reduced preview.	expected true, saw false
-5995	Rust freezes playback but retains the second frame in the animation timeline while the crop is active.	expected (1, true), saw (2, true)
-6027	A reversible Rust patch retains only one side of each 10×10 edit, 400 bytes instead of 800.	expected ([false, false], 2, 1600), saw ([false, false], 2, 800)
-6028	All four single-sided patches fit in 2,000 bytes. The reference evicts two.	expected ([true, true], 2, true, [4, 3]), saw ([false, false], 4, true, [4, 3, 2, 1])
-6029	Undo stops at the oldest retained step but says Nothing to undo without the trim notice or MiB limit.	expected true, saw false
 6084	Rust refuses to enter Edit on this half-sized JPEG after refinement fails.	expected true, saw false
 6085	If a half-size JPEG is already being edited the worker resizes the pixels but retains the earlier photo dimensions and scale.	expected ((60, 45), ((60, 45), (1, 1))), saw ((60, 45), ((80, 60), (2, 2)))
-6102	Patch swaps run inline regardless of image dimensions. Rust offloads only large inverse turns.	expected [true, true, true], saw [true, false, true]
-6105	Editing suspends playback and keeps the GIF timeline attached to the document.	expected [2, 1, 2], saw [2, 2, 2]
-6106	A turn changes the current frame, retaining the other GIF frames.	expected true, saw false
-6121	Rust identifies the merge count and Ctrl+Z with shorter wording.	expected true, saw false
-6124	The singular merge status omits into the picture (Ctrl+Z restores it).	expected true, saw false
-6125	Redo swaps the saved layer vector without checking the identities of removed items.	expected true, saw false
-6126	The prepared undo and redo restore layer order but do not reject changed layer identities.	expected [true, true, true], saw [true, true, false]
 6128	Rust has a built-in font and draws and retouches text without an application-supplied face.	expected true, saw false
 6131	With the synthetic test face Rust finds no painted glyph under the dab above the text origin, so the label stays editable.	expected (0, true), saw (1, false)
-6134	The corner edit restores exactly under 64 KiB. History charges one reversible block list and layer handles, not two sets of patches.	expected true, saw false
-6135	Rust retains one swappable block list rather than two whole-image patches for a full fill.	expected true, saw false
-6141	Rust scans the outer outline and lower layer for actual paint overlap even for disjoint nested outlines.	expected (Ok([1]), 0), saw (Ok([1]), 37424201)
-6142	The crossing is found but scanning the upper outline first exceeds the 64 Ki sample limit.	expected (Ok([0, 1]), true, true), saw (Ok([0, 1]), true, false)
 6148	The embedded fallback face allows the overlapping half-sized text edit.	expected true, saw false
-6149	The GIF timeline and current index remain attached during pixel edits. Undo restores pixels and vector identities.	expected ([(3, 1), (1, 0), (3, 1), (1, 0)], true, true), saw ([(3, 1), (3, 1), (3, 1), (3, 1)], true, true)
 6167	Sixel redraws the old and new marker rectangles independently even when the rectangles touch.	expected (2, true, true, 2, true), saw (2, false, false, 2, true)
 6445	The bookmark is added. Rust appends its line number to the status text.	expected "Bookmark added", saw "Bookmark added at line 1"
 6494	The panel checks the current job state and closes idle tabs directly. There is no separate PTY busy query on Close.	expected true, saw false

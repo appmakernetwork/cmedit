@@ -229,6 +229,7 @@ pub enum Work {
     Stroke,
     Rotate(Turn),
     History(bool, Turn),
+    Patch(bool),
     Resize(usize, usize),
     Crop(Option<bool>),
 }
@@ -237,6 +238,7 @@ pub struct Plan {
     img: Arc<Image>,
     layers: Vec<Arc<Shape>>,
     shape: Option<Shape>,
+    patch: Option<Arc<super::retouch::Edits>>,
     stroke: Option<Arc<super::retouch::Stroke>>,
     angle: i16,
     state: u64,
@@ -251,9 +253,25 @@ pub struct Product {
 enum Output {
     Image(Image),
     Stroke(super::retouch::Applied),
+    Patch(Image, super::retouch::Edits),
     Empty,
 }
 impl Picture {
+    pub(crate) fn has_patch(&self, redo: bool) -> bool {
+        self.pending_patch(redo).is_some()
+    }
+    fn pending_patch(&self, redo: bool) -> Option<&Arc<super::retouch::Edits>> {
+        let next = if redo {
+            self.future.last()
+        } else {
+            self.history.back()
+        }?;
+        if let Change::Pixels(p) = &next.change {
+            Some(p)
+        } else {
+            None
+        }
+    }
     pub fn pending_turn(&self, redo: bool) -> Option<Turn> {
         let next = if redo {
             self.future.last()
@@ -277,6 +295,11 @@ impl Picture {
             None
         };
         Plan {
+            patch: if let Work::Patch(redo) = work {
+                self.pending_patch(redo).cloned()
+            } else {
+                None
+            },
             work,
             img,
             layers: self.layers.clone(),
@@ -309,18 +332,25 @@ impl Picture {
                 if matches!(result.tool, Tool::Clone | Tool::Heal) && self.source.is_some() {
                     self.source_offset = result.offset;
                 }
-                self.record(label, Change::Pixels(result.edits));
+                self.record(label, Change::Pixels(Arc::new(result.edits)));
                 for i in result.baked.into_iter().rev() {
                     self.layers.remove(i);
                 }
                 if count == 0 {
                     format!("{label} applied — Ctrl+Z undoes")
                 } else {
-                    format!(
-                        "{label} merged {count} drawing{} — Ctrl+Z undoes",
-                        if count == 1 { "" } else { "s" }
-                    )
+                    self.history.back_mut().unwrap().watch(&self.layers);
+                    if count == 1 {
+                        format!("{label} merged 1 drawing into the picture (Ctrl+Z restores it)")
+                    } else {
+                        format!(
+                            "{label} merged {count} drawings into the picture (Ctrl+Z restores them)"
+                        )
+                    }
                 }
+            }
+            (Work::Patch(redo), Output::Patch(next, patch)) => {
+                self.apply_history(img, redo, None, Some((next, patch)))
             }
             (Work::History(redo, _), Output::Image(next)) => {
                 self.undo_prepared(img, redo, Some(next))
@@ -357,7 +387,8 @@ impl Picture {
 }
 impl Plan {
     pub(crate) fn flattens(&self) -> bool {
-        !self.layers.is_empty() && !matches!(self.work, Work::History(..) | Work::Stroke)
+        !self.layers.is_empty()
+            && !matches!(self.work, Work::History(..) | Work::Patch(_) | Work::Stroke)
     }
     pub fn run(self, stop: impl Fn() -> bool) -> Result<Product, &'static str> {
         if stop() {
@@ -389,6 +420,12 @@ impl Plan {
             &flat
         };
         let output = match self.work {
+            Work::Patch(_) => {
+                let mut edits = self.patch.as_deref().ok_or("No pixel history")?.clone();
+                let mut next = base.clone();
+                edits.swap(&mut next)?;
+                Output::Patch(next, edits)
+            }
             Work::History(_, t) | Work::Rotate(t) => Output::Image(turn(presented, t)),
             Work::Resize(w, h) => Output::Image(scale(presented, w, h, &stop)?),
             Work::Crop(_) => Output::Image(crop(

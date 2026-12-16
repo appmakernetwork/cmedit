@@ -6,7 +6,7 @@ use crate::{
     config::Config,
     input::{Mods, Nav},
 };
-use animation::Animation;
+pub(crate) use animation::Animation;
 use std::{
     collections::{BTreeSet, VecDeque},
     path::PathBuf,
@@ -182,7 +182,7 @@ pub struct Document {
     pub vector: Option<Box<crate::vector::view::View>>,
     pub image_drag: Option<(crate::vector::Point, crate::vector::Point)>,
     pub image: Option<std::sync::Arc<crate::formats::image::Image>>,
-    animation: Option<Box<Animation>>,
+    pub(crate) animation: Option<Box<Animation>>,
     pub(crate) photo: Option<Box<photo::Photo>>,
     pub pager: Option<crate::pager::Pager>,
     pub reader: Option<crate::formats::Reader>,

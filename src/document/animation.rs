@@ -5,6 +5,7 @@ use super::Document;
 use crate::formats::image::Image;
 use std::sync::Arc;
 
+#[derive(Debug)]
 pub(crate) struct Animation {
     frames: Vec<(Option<Arc<Image>>, u32)>,
     index: usize,

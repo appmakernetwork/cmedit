@@ -676,3 +676,23 @@ fn rotating_a_crop_preserves_every_toolbar_hit_box() {
         assert!(initial.iter().all(|(x, width, _)| x + width <= cols));
     }
 }
+
+#[test]
+fn preparing_a_patch_does_not_consume_it_or_mutate_the_live_frame() {
+    let mut image = pattern(1001, 1000);
+    let mut p = Picture::default();
+    let original = image.pixels.clone();
+    p.queue_stroke(shape(Tool::Pixelate, (8., 8.), (58., 80.)))
+        .unwrap();
+    apply(&mut p, &mut image, Work::Stroke);
+    assert_ne!(image.pixels, original);
+    let changed = image.pixels.clone();
+    let plan = p.plan(1, Arc::new(image.clone()), Work::Patch(false));
+    assert!(plan.run(|| true).is_err());
+    assert_eq!(p.depth(), (1, 0));
+    assert_eq!(image.pixels, changed);
+    apply(&mut p, &mut image, Work::Patch(false));
+    assert_eq!(image.pixels, original);
+    apply(&mut p, &mut image, Work::Patch(true));
+    assert_eq!(image.pixels, changed);
+}

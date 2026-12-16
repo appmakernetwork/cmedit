@@ -784,7 +784,7 @@ fn refused_undo_preserves_the_patch_and_the_saved_state() {
     };
     p.record(
         "Clone",
-        crate::picture::Change::Pixels(Edits::Rectangle(patch)),
+        crate::picture::Change::Pixels(Edits::Rectangle(patch).into()),
     );
     let old = (p.generation, p.state, p.history.len(), p.retained);
     assert!(p.undo(&mut img, false).contains("does not fit"));

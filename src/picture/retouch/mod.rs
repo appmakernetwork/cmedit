@@ -207,7 +207,7 @@ impl Stroke {
                 dest,
                 rect,
                 self.shape.tool,
-                self.tip.diameter as usize,
+                self.tip.diameter.max(1.) as usize,
                 stop,
             );
         }

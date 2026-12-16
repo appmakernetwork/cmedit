@@ -255,7 +255,7 @@ fn undo(t: &mut Checks) {
     let async_patch = patch
         .update(Key::Ctrl('z'))
         .iter()
-        .any(|f| matches!(f, Effect::Raster(Work::History(false, _))));
+        .any(|f| matches!(f, Effect::Raster(Work::Patch(false))));
     let turned = || {
         let mut e = base();
         e.picture_action(Action::Turn(Turn::Right));
