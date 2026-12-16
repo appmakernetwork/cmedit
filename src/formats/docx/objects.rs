@@ -84,7 +84,7 @@ pub fn parse<'a>(
         return obj;
     }
     if let Some(chart) = e.find("chart") {
-        if let Some(path) = pkg.link(base, &chart.attr("id")) {
+        if let Some(path) = pkg.link(base, &chart.relationship("id")) {
             let key = (path, w.to_bits(), h.to_bits());
             if let Some(c) = charts.get(&key).and_then(std::sync::Weak::upgrade) {
                 obj.graphic = Graphic::Chart(c);
@@ -106,8 +106,12 @@ pub fn parse<'a>(
     // alpha belong to the picture and still apply to the replacement.
     let blip = e.find("blip").or_else(|| e.find("imagedata"));
     let source = |n: &E<'_>| {
-        let id = n.attr("embed");
-        let id = if id.is_empty() { n.attr("id") } else { id };
+        let id = n.relationship("embed");
+        let id = if id.is_empty() {
+            n.relationship("id")
+        } else {
+            id
+        };
         let path = pkg.link(base, &id)?;
         Some((path, pkg.bytes(path)?))
     };

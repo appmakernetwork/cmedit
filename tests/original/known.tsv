@@ -366,13 +366,6 @@ id	reason	observed
 8217	Rust walks reachable relationships, reading root relationships before content types. Orphan headers and charts are not read.	expected ["[Content_Types].xml", "_rels/.rels", "word/document.xml", "word/_rels/document.xml.rels", "word/styles.xml", "word/theme/theme1.xml", "word/footnotes.xml", "word/header1.xml", "word/charts/chart1.xm…, saw ["_rels/.rels", "[Content_Types].xml", "word/document.xml", "word/_rels/document.xml.rels", "word/styles.xml", "word/theme/theme1.xml", "word/footnotes.xml", "_rels/.rels"]
 8218	With no main body the archive is rejected before selecting any of the thousand XML members.	expected 256, saw 0
 8223	The footer is painted after body text and footnotes. The other layers retain their order.	expected [1, 2, 3, 4, 5, 6, 7, 8], saw [1, 2, 4, 5, 6, 7, 3, 8]
-8337	The underlying attribute iterator also exposes xmlns declarations.	expected 4, saw 6
-8343	The unqualified id lookup also finds r:id. The element has no own-namespace-only lookup.	expected (true, true), saw (true, false)
-8366	Over-depth input rejects the whole tree rather than returning a partial tree.	expected true, saw false
-8367	Exhausting the element budget stops the part, so the following sibling cannot be read.	expected (true, true), saw (false, false)
-8369	A zero element budget rejects the root as well.	expected Ok(("r", 1, 0)), saw Err("DOCX XML nesting or node limit")
-8373	The node cap counts elements. Attributes borrow source text and consume no element slots.	expected Ok(1), saw Ok(3)
-8400	Unknown drawings and VML are represented by silent placeholders without individual warnings.	expected ((true, true), (true, true)), saw ((true, false), (true, false))
 8882	The reference DOCX fixture has zero member checksums. The same bytes with correct CRCs render page one.	expected Ok(true), saw Err("DOCX body could not be decoded")
 8883	Rust checks member CRCs before EPUB cover extraction. The checksum-corrected fixture produces the 60×90 cover.	expected Ok((true, Some((60, 90)))), saw Err("No embedded thumbnail")
 8884	Zero CRCs block EPUB chapter lookup. With valid checksums Rust finds the 30×60 chapter picture.	expected Ok((true, Some((30, 60)))), saw Err("No embedded thumbnail")
@@ -394,7 +387,6 @@ id	reason	observed
 10100	A square-wrapped floating object is emitted on the front layer, not between body runs.	expected [[92160, 92160, 128000, 64000]], saw []
 10103	Earlier lines are not reflowed when a later floating object is positioned above its anchor.	expected [232960, 232960, 232960], saw [92160, 92160, 232960]
 10113	A page with 2,000 references keeps too few pending notes and emits no warning about the 1,024 note cap.	expected (3, Some(1024), true, true), saw (3, Some(806), true, false)
-10115	The Word parser numbers footnotes globally. A continuous section's eachSect request has no effect.	expected (90, Some(["r1", "r2", "r1"]), Some("r69")), saw (90, Some(["r1", "r2", "r3"]), Some("r71"))
 10116	A newly discovered floating object does not reflow paragraphs already placed above it.	expected true, saw false
 10117	The reader always collapses paragraph spacing by maximum, even when the compatibility flag requests a sum.	expected [102400, 128000], saw [102400, 122880]
 10121	The shape text is wrapped to the box and clipped vertically. There is no per-line truncation note, and the following paragraph is lost.	expected (2, true, true, true), saw (316, false, false, false)
@@ -428,7 +420,6 @@ id	reason	observed
 10224	Date format codes fall back to General and leave the Excel serial visible.	expected ["2024-01-01", "Jan 2024", "01/01/24", "January 1, 2024"], saw ["45292", "45292", "45292", "45292"]
 10228	Only the positive point survives. Dropping the non-positive log points does not emit the expected note.	expected (1, true, true), saw (1, false, true)
 10229	The zero-valued pie has no slices and a finite dashed ring. The expected all-zero warning is missing.	expected (0, true, true), saw (0, false, true)
-10231	The wrong XML root is refused without a diagnostic in the parsed model.	expected (true, true, true, true), saw (true, true, false, true)
 10232	Long number formats are bounded at display time. The parsed label does not contain General and no parse warning is issued.	expected (true, true, true), saw (false, false, true)
 10236	Chart strings are clipped without the reference ellipsis or truncation warning.	expected [true, true, true, true, true, true, true], saw [false, false, false, false, false, false, true]
 10237	The 16,384-glyph budget stops these long labels at 80 before the separate 500-label limit. Neither truncation warning is emitted.	expected (500, true, true, true, true), saw (80, false, false, true, true)
@@ -444,8 +435,6 @@ id	reason	observed
 10277	Equation rows are centered independently and the equals signs lack a common alignment point.	expected true, saw false
 10279	Both border variants use a single rectangle. The function name is laid out as italic variables. Phantom sizes and prescript placement agree.	expected (true, 4, 3, "sin", true, true, true), saw (true, 1, 1, "𝑠𝑖𝑛", true, true, true)
 10280	A display equation is an indivisible inline object. Halving the column width neither rebreaks it nor emits an overflow warning.	expected (true, true, true, true), saw (false, false, false, true)
-10285	Direct composition of a 48-deep box is empty and terminates. XML parsing rejects that depth before it can produce a partial equation with a note.	expected (Ok(true), 0.0, 0.0, 0.0), saw (Err("DOCX XML nesting or node limit"), 0.0, 0.0, 0.0)
-10286	The depth-30 fraction tree exhausts the layout work budget and keeps finite dimensions, but the model has no truncation note.	expected (true, Ok(true)), saw (true, Ok(false))
 10287	The declared billion columns do not allocate by count. When supplied a full row Rust accepts 32 cells where the original cap is 64.	expected ("1", 64), saw ("1", 32)
 10289	The single-run limit is 8,192 and repeated text chunks consume a shared work budget. Neither form emits a run-cap note.	expected [Ok((4096, true, true)), Ok((4096, true, true))], saw [Ok((8192, false, true)), Ok((4100, false, true))]
 10290	Node visits and UTF-8 bytes of transformed glyphs share a work budget. These short italic runs yield 4,096 glyphs without a text-cap note.	expected Ok((16384, true, true)), saw Ok((4096, false, true))
@@ -460,20 +449,7 @@ id	reason	observed
 10315	The reachable-part reader reads the five core parts and revisits the root for metadata. It skips the 3,000 orphan XML members.	expected (256, true, true, true), saw (6, false, true, true)
 10317	The reader checks root relationships first, then the content types, and reopens root relationships for document properties.	expected ["[Content_Types].xml", "_rels/.rels", "word/document.xml", "word/styles.xml"], saw ["_rels/.rels", "[Content_Types].xml", "word/document.xml", "word/styles.xml", "_rels/.rels"]
 10343	Paragraph styles and formatted fonts are distinct values even when equal. The family string is shared.	expected (true, true, true), saw (false, false, true)
-10347	An uncovered cell with no paragraphs remains empty. The reference supplies a blank paragraph.	expected 1, saw 0
-10350	The table style contributes margins and borders but the conditional first-row bold and fill are missing.	expected ([true], [false], true, true, 2.5, 5.4), saw ([false], [false], false, true, 2.5, 5.4)
-10353	Nesting stops at eight tables. The text inside the discarded subtree is missing.	expected (8, true), saw (8, false)
-10373	The note reader includes the referenced separator (id 0) and omits the unreferenced note (id 2).	expected ([1, 2], [5, 6, 7]), saw ([0, 1], [5, 6, 7])
-10374	Dangling id 99 and separator id 0 are retained as body references.	expected [1], saw [1, 99, 0]
-10376	Endnote numbers are assigned per document. The custom mark consumes a number and the section restart at four is lost.	expected ([(6, 1, None), (7, 0, Some("*")), (5, 2, None), (5, 2, None), (6, 4, None)], [[(6, 1), (7, 0), (5, 2)], [(6, 4)]]), saw ([(6, 1, None), (7, 2, None), (5, 3, None), (5, 3, None), (6, 1, None)], [[(6, 1), (7, 2), (5, 3)], [(6, 1)]])
 10380	The object retains the correct anchor position, extent and distances. Tight wrapping becomes square and the model has no relative Z index.	expected (1, Some((true, "tight", true, 72.0, true, Center, 9.0, 144.0))), saw (1, Some((true, "square", true, 72.0, true, Center, 9.0, 144.0)))
-10383	The nested boxes exceed the XML reader's depth limit before the text-box depth cap can apply.	expected Ok([0]), saw Err("DOCX XML nesting or node limit")
-10384	The XML depth guard rejects the nested package before any text-box paragraphs are emitted.	expected Ok(true), saw Err("DOCX XML nesting or node limit")
 10387	The per-series point cap truncates point arrays. All 120 charts are placed, without a cumulative million-point cutoff or a note.	expected Ok(((49, 71), true)), saw Ok(((120, 0), false))
 10389	The diagram data relationship does not produce a SmartArt drawing. All 30 placements fall back to placeholders.	expected 30, saw 0
 10390	No SmartArt drawing is available to share across these placements.	expected true, saw false
-10396	The Chicago numbering format is read, but note numbering continues over a page break despite eachPage.	expected (["*", "*"], "chicago", "eachPage", "sectEnd"), saw (["*", "†"], "chicago", "eachPage", "sectEnd")
-10397	The page painter still fills the whole page white with a yellow document background enabled.	expected Some([255, 255, 0, 255]), saw Some([255, 255, 255, 255])
-10409	Four hostile packages differ from the reference invariants. The first has an invalid table grid.	expected (0, 0, None), saw (4, 2078757809, Some("h_autofit_small_many.docx {\"table\"}"))
-10411	46 of 222 file mutations differ. These include undecodable XML and dangling package relationships.	expected (0, 0, None), saw (46, 3957910637, Some("fuzz_diag_ligatures__word_document_xml__bitflip.docx DOCX body could not be decoded"))
-10412	23 of 420 part mutations leave dangling relationships in the resolved document.	expected (0, 0, None), saw (23, 3373122638, Some("t2_footnotes_endnotes.docx word/_rels/document.xml.rels truncate 156 {\"note link\"}"))

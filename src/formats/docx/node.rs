@@ -126,12 +126,32 @@ pub struct Element<'a> {
     pub children: Vec<Self>,
     tag: Tag<'a>,
     supported: bool,
+    pub cut: bool,
     /// Body paragraph ordinal at entry, or MAX for a separate story.
     pub origin: usize,
     source: bool,
 }
 impl<'a> Element<'a> {
     pub fn attr(&self, k: &str) -> Cow<'a, str> {
+        // Unqualified property names belong to the element vocabulary.
+        // A relationship id must never masquerade as a paragraph/note id.
+        let owner = self.tag.qualified.split_once(':').map(|(p, _)| p);
+        let mut inherited = None;
+        for (name, value) in self.tag.raw_attributes() {
+            if name == k {
+                return xml::entities(value);
+            }
+            if let Some((prefix, local)) = name.split_once(':')
+                && local == k
+                && (Some(prefix) == owner
+                    || self.ns != Ns::Other && resolve(&[], prefix) == self.ns)
+            {
+                inherited.get_or_insert(value);
+            }
+        }
+        inherited.map(xml::entities).unwrap_or_default()
+    }
+    pub fn relationship(&self, k: &str) -> Cow<'a, str> {
         self.tag.attr(k).unwrap_or_default()
     }
     pub fn val(&self) -> Cow<'a, str> {
@@ -222,7 +242,7 @@ impl<'a> Element<'a> {
 /// in reverse order if the tokenizer hits EOF or its depth limit. Keep
 /// the raw stream for package parts whose completeness must be checked.
 fn reading_events(s: &str) -> impl Iterator<Item = Event<'_>> {
-    let mut source = xml::parse(s).fuse();
+    let mut source = xml::namespaced(s).fuse();
     let mut names = Vec::new();
     std::iter::from_fn(move || {
         loop {
@@ -243,12 +263,20 @@ fn reading_events(s: &str) -> impl Iterator<Item = Event<'_>> {
 pub fn tree(s: &str) -> Option<Element<'_>> {
     parse_with(s, &|| false, None, 160_000, supports).ok()
 }
+#[cfg(test)]
 pub fn body<'a>(
     s: &'a str,
     stop: &dyn Fn() -> bool,
     mut block: impl FnMut(Element<'a>) -> Result<()>,
 ) -> Result<usize> {
-    scoped(s, stop, Some(&mut block), 160_000, supports, false).map(|(_, count)| count)
+    body_root(s, stop, &mut block).map(|(_, count)| count)
+}
+pub(super) fn body_root<'a>(
+    s: &'a str,
+    stop: &dyn Fn() -> bool,
+    mut block: impl FnMut(Element<'a>) -> Result<()>,
+) -> Result<(Element<'a>, usize)> {
+    scoped(s, stop, Some(&mut block), 160_000, supports, false)
 }
 type Sink<'a, 's> = &'s mut dyn FnMut(Element<'a>) -> Result<()>;
 pub(super) fn reflow_body<'a>(
@@ -278,7 +306,7 @@ fn scoped<'a>(
     if reflow {
         read_events(reading_events(s), stop, block, max_nodes, accept, true)
     } else {
-        read_events(xml::parse(s), stop, block, max_nodes, accept, false)
+        read_events(xml::namespaced(s), stop, block, max_nodes, accept, false)
     }
 }
 
@@ -295,18 +323,34 @@ fn read_events<'a>(
     let mut scopes = vec![];
     let mut has_body = false;
     let mut count = 0usize;
+    let mut skip = 0usize;
     for (event_id, event) in events.enumerate() {
         if event_id.is_multiple_of(1024) && stop() {
             return Err("Cancelled");
         }
+        if skip > 0 {
+            match event {
+                Event::Start(_) => skip += 1,
+                Event::End(_) => skip -= 1,
+                Event::Text(_) => {}
+            }
+            continue;
+        }
         match event {
             Event::Start(tag) => {
-                count += 1;
-                if count > max_nodes || stack.len() >= 96 {
+                if stack.len() >= 256 {
                     return Err("DOCX XML nesting or node limit");
                 }
+                if count >= max_nodes
+                    && let Some((parent, _, false)) = stack.last_mut()
+                {
+                    parent.cut = true;
+                    skip = 1;
+                    continue;
+                }
+                count = count.saturating_add(1);
                 let prev = scopes.len();
-                for (key, uri) in tag.attributes() {
+                for (key, raw) in tag.raw_attributes() {
                     if let Some(prefix) = key
                         .strip_prefix("xmlns:")
                         .or_else(|| (key == "xmlns").then_some(""))
@@ -314,6 +358,7 @@ fn read_events<'a>(
                         if scopes.len() >= 64 {
                             break;
                         }
+                        let uri = xml::entities(raw);
                         let mut ns = namespace(&uri);
                         // As with an undeclared w prefix, the text-only reader
                         // accepts abbreviated documents with a symbolic root
@@ -333,6 +378,11 @@ fn read_events<'a>(
                 if stack.is_empty() && implicit_word_root(tag.qualified, &scopes, block.is_some()) {
                     scopes.push(("", Ns::Word));
                 }
+                count = count.saturating_add(
+                    tag.raw_attributes()
+                        .filter(|(k, _)| *k != "xmlns" && !k.starts_with("xmlns:"))
+                        .count(),
+                );
                 let prefix = tag.qualified.split_once(':').map_or("", |(a, _)| a);
                 let ns = resolve(&scopes, prefix);
                 let name = tag.name;
@@ -396,6 +446,7 @@ fn read_events<'a>(
                         children: vec![],
                         tag,
                         supported,
+                        cut: count > max_nodes,
                     },
                     prev,
                     container,
@@ -431,8 +482,10 @@ fn read_events<'a>(
                         }
                         count = 0;
                     } else if alternate {
+                        parent.cut |= e.cut;
                         parent.children.append(&mut e.children)
                     } else if !container {
+                        parent.cut |= e.cut;
                         parent.children.push(e)
                     }
                 } else if block.is_some() && !has_body {
@@ -446,6 +499,11 @@ fn read_events<'a>(
                     && (matches!(e.name, "t" | "v" | "instrText" | "delText" | "f")
                         || !s.trim().is_empty())
                 {
+                    if count >= max_nodes {
+                        e.cut = true;
+                        continue;
+                    }
+                    count += 1;
                     if e.text.is_empty() {
                         e.text = s
                     } else {

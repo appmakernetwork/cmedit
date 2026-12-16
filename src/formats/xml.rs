@@ -58,7 +58,7 @@ fn name_char(c: char) -> bool {
 impl<'a> Tag<'a> {
     // Use one tokenizer for iteration and keyed lookup. Leave values borrowed
     // until requested: an unrelated SVG attribute can contain an entire image.
-    fn raw_attributes(self) -> impl Iterator<Item = (&'a str, &'a str)> {
+    pub(crate) fn raw_attributes(self) -> impl Iterator<Item = (&'a str, &'a str)> {
         let mut s = self.attrs;
         std::iter::from_fn(move || {
             s = s.trim_start_matches(|c| !name_char(c));
@@ -83,6 +83,7 @@ impl<'a> Tag<'a> {
     }
     pub fn attributes(self) -> impl Iterator<Item = (&'a str, Cow<'a, str>)> {
         self.raw_attributes()
+            .filter(|(key, _)| *key != "xmlns" && !key.starts_with("xmlns:"))
             .map(|(name, value)| (name, entities(value)))
     }
     pub fn attr(self, key: &str) -> Option<Cow<'a, str>> {
@@ -131,10 +132,24 @@ pub struct Events<'a> {
     rest: &'a str,
     pending: Option<&'a str>,
     depth: usize,
+    depth_cap: usize,
+    skip_deep: bool,
     left: usize,
 }
 pub fn parse(source: &str) -> Events<'_> {
     Events {
+        depth_cap: 128,
+        skip_deep: false,
+        ..namespaced(source)
+    }
+}
+/// Word's namespace reader keeps at most 256 open elements. When it
+/// reaches that limit, skip the deeper subtree, including its text, and
+/// resume at the parent's closing tag. No synthetic ends at ordinary EOF.
+pub(crate) fn namespaced(source: &str) -> Events<'_> {
+    Events {
+        depth_cap: 256,
+        skip_deep: true,
         rest: source.trim_start_matches('\u{feff}'),
         pending: None,
         depth: 0,
@@ -153,10 +168,20 @@ impl<'a> Iterator for Events<'a> {
             return Some(Event::End(name));
         }
         while !self.rest.is_empty() {
+            let hidden = self.depth > self.depth_cap;
+            if hidden {
+                if self.left == 0 {
+                    return None;
+                }
+                self.left -= 1;
+            }
             let s = self.rest;
             if !s.starts_with('<') {
                 let n = s.find('<').unwrap_or(s.len());
                 self.rest = &s[n..];
+                if hidden {
+                    continue;
+                }
                 return Some(Event::Text(entities(&s[..n])));
             }
             if let Some(inner) = s.strip_prefix("<!--") {
@@ -166,6 +191,9 @@ impl<'a> Iterator for Events<'a> {
             if let Some(inner) = s.strip_prefix("<![CDATA[") {
                 let (text, tail) = inner.split_once("]]>")?;
                 self.rest = tail;
+                if hidden {
+                    continue;
+                }
                 return Some(Event::Text(Cow::Borrowed(text)));
             }
             if let Some(decl) = s.strip_prefix("<!") {
@@ -178,6 +206,9 @@ impl<'a> Iterator for Events<'a> {
                 .is_some_and(|c| name_char(c) || matches!(c, '/' | '?'))
             {
                 self.rest = &s[1..];
+                if hidden {
+                    continue;
+                }
                 return Some(Event::Text(Cow::Borrowed("<")));
             }
             let mut quote = None;
@@ -200,6 +231,9 @@ impl<'a> Iterator for Events<'a> {
             }
             if let Some(name) = tag.strip_prefix('/') {
                 self.depth = self.depth.saturating_sub(1);
+                if hidden {
+                    continue;
+                }
                 return Some(Event::End(local(name.trim())));
             }
             let empty = tag.ends_with('/');
@@ -207,10 +241,16 @@ impl<'a> Iterator for Events<'a> {
             let space = tag.find(char::is_whitespace).unwrap_or(tag.len());
             let name = local(&tag[..space]);
             if empty {
+                if self.skip_deep && self.depth >= self.depth_cap {
+                    continue;
+                }
                 self.pending = Some(name)
             } else {
                 self.depth += 1;
-                if self.depth > 128 {
+                if self.depth > self.depth_cap {
+                    if self.skip_deep {
+                        continue;
+                    }
                     self.rest = "";
                     return None;
                 }

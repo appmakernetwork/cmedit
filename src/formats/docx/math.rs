@@ -168,10 +168,11 @@ impl Composer<'_, '_> {
         }
     }
     fn run(&mut self, e: &E<'_>, style: Style, depth: usize) -> MathBox {
-        if self.left == 0
-            || depth > MATH_DEPTH
-            || (e.ns == node::Ns::Word && matches!(e.name, "del" | "moveFrom"))
-        {
+        if depth > MATH_DEPTH {
+            self.sheet.warn("Equation nesting limit reached");
+            return MathBox::default();
+        }
+        if self.left == 0 || (e.ns == node::Ns::Word && matches!(e.name, "del" | "moveFrom")) {
             return MathBox::default();
         }
         self.left -= 1;

@@ -242,14 +242,28 @@ fn progress(t: &mut Checks) {
         ),
         (true, true, true, 32),
     );
-    let mut m = model(
+    // Supply the real note definitions at parse time. Dangling IDs
+    // are removed from the model before layout can see them.
+    let doc = document(
         "<w:p><w:r><w:t>end</w:t><w:footnoteReference w:id='10'/><w:footnoteReference w:id='11'/></w:r></w:p>",
     );
-    m.sections[0].h = 200.;
+    let mut notes = String::from("<w:footnotes>");
     for id in [11, 12] {
-        let src = format!("<w:p><w:r><w:t>note{id}</w:t></w:r></w:p>").repeat(13);
-        m.notes.insert(id, model(&src).blocks);
+        let body = format!("<w:p><w:r><w:t>note{id}</w:t></w:r></w:p>").repeat(13);
+        notes.push_str(&format!(
+            "<w:footnote w:id='{}'>{body}</w:footnote>",
+            id - 1
+        ));
     }
+    notes.push_str("</w:footnotes>");
+    let rels = "<Relationships><Relationship Id='fn' Target='footnotes.xml' Type='footnotes'/></Relationships>";
+    let bytes = archive(&[
+        ("word/document.xml", &doc),
+        ("word/_rels/document.xml.rels", rels),
+        ("word/footnotes.xml", &notes),
+    ]);
+    let mut m = resolve(&Package::read(std::io::Cursor::new(bytes), &|| false).unwrap()).0;
+    m.sections[0].h = 200.;
     let (positions, pages, done) = checkpoints(&m, 50);
     let count = pages
         .iter()
@@ -538,6 +552,7 @@ fn caps(t: &mut Checks) {
 
 fn blank_page() -> Page {
     Page {
+        paper: [255; 4],
         width: 10.,
         height: 10.,
         section: 0,

@@ -24,6 +24,7 @@ mod model;
 mod node;
 #[cfg(test)]
 pub(crate) use node::original_xml_ns;
+mod notes;
 mod number;
 mod objects;
 mod package;
@@ -196,6 +197,12 @@ impl Book {
             resume.clone()
         } else {
             let pkg = package::Package::read(input, stop)?;
+            if pkg.main.is_empty() {
+                return Err("Missing DOCX document part");
+            }
+            if pkg.xml(&pkg.main).is_none() {
+                return Err("DOCX body could not be decoded");
+            }
             // Supply the bundled faces at the reader boundary. A caller
             // measuring against an empty face table gets Word's half-em
             // placeholder metrics instead of an arbitrary installed font.

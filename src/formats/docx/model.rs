@@ -336,6 +336,8 @@ pub enum Inline {
     Field(Field, Arc<str>),
     Object(Arc<Object>),
     Note(i32),
+    /// Transient until the end of the section has supplied its settings.
+    NoteMark(i32, bool),
 }
 pub struct Paragraph {
     pub style: ParagraphStyle,
@@ -433,6 +435,7 @@ impl Default for Section {
 }
 #[derive(Default)]
 pub struct Model {
+    pub paper: Option<Pixel>,
     #[cfg(test)]
     pub trace: original_word_parse::Trace,
     pub blocks: Vec<Block>,

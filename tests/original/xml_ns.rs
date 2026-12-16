@@ -418,8 +418,7 @@ fn bounds(t: &mut Checks) {
     t.eq(8365, (ok, (101..=256).contains(&d)), (true, true));
     t.ok(8366, tree(&deep).is_some_and(|e| depth(&e) <= 256));
     let wide = format!("<r>{}</r><after/>", "<c>t</c>".repeat(1000));
-    // Rust stops with a parser error when the configured budget is
-    // exhausted. Check both recovery and the shape of any retained tree.
+    // Check both recovery and the shape of the retained tree.
     let limited = |s: &str, n| {
         parse_with(s, &|| false, None, n, supports)
             .map(|e| (e.name.to_owned(), count(&e), e.children.len()))
@@ -431,6 +430,9 @@ fn bounds(t: &mut Checks) {
         &input,
         &|| false,
         Some(&mut |e| {
+            if e.name == "r" {
+                assert!(e.cut);
+            }
             rest.push(e.name.to_owned());
             Ok(())
         }),

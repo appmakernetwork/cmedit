@@ -69,28 +69,13 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
         stop,
         field: vec![],
         note: None,
-        numbers: Default::default(),
-        note_styles: ["footnotePr", "endnotePr"].map(|name| {
-            let pr = settings.as_ref().and_then(|s| s.child(name));
-            let fmt = pr
-                .map(|p| p.get("numFmt"))
-                .filter(|s| !s.is_empty() && s.len() <= 64)
-                .unwrap_or_else(|| {
-                    if name == "footnotePr" {
-                        "decimal".into()
-                    } else {
-                        "lowerRoman".into()
-                    }
-                });
-            (
-                fmt.into_owned(),
-                pr.and_then(|p| p.num("numStart")).unwrap_or(1).max(0) as usize,
-            )
-        }),
+        note_styles: notes::Style::defaults(settings.as_ref()),
+        section_notes: vec![],
         section_start: 0,
         shapes: 0,
         charts: HashMap::new(),
         box_depth: 0,
+        table_text: vec![],
     };
     if let Some(family) = settings
         .as_ref()
@@ -103,7 +88,7 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
     }
     let default_font = cx.sheet.font(cx.sheet.base.run.clone());
     cx.model.note_separator = default_font.metrics().into_iter().sum();
-    let _body_lines = match node::body(body, stop, |e| cx.body(&e)) {
+    let (root, _body_lines) = match node::body_root(body, stop, |e| cx.body(&e)) {
         Err(msg @ ("Malformed DOCX XML" | "Incomplete DOCX XML" | "DOCX has no document body")) => {
             return Ok(Model::empty(msg));
         }
@@ -112,6 +97,15 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
     #[cfg(test)]
     {
         cx.model.trace.body_lines = _body_lines;
+    }
+    if settings
+        .as_ref()
+        .and_then(|s| s.flag("displayBackgroundShape"))
+        .unwrap_or(false)
+    {
+        cx.model.paper = root
+            .child("background")
+            .and_then(|b| cx.sheet.theme.color(b, "color"));
     }
     if cx.model.sections.is_empty() || cx.section_start < cx.model.blocks.len() {
         cx.section(None)
@@ -139,14 +133,25 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
             cx.children(&root, &mut story, 0)?;
             cx.model.stories.insert(name.into(), story);
         } else {
-            for note in &root.children {
-                let Some(id) = note.int("id").filter(|i| *i >= 0).map(|n| n + 1) else {
+            for note in root.children.iter().take(65536) {
+                if !matches!(note.attr("type").as_ref(), "" | "normal")
+                    || note.name
+                        != if kind == "endnotes" {
+                            "endnote"
+                        } else {
+                            "footnote"
+                        }
+                {
+                    continue;
+                }
+                let Some(id) = note
+                    .int("id")
+                    .filter(|i| *i >= 0)
+                    .and_then(|n| n.checked_add(1))
+                else {
                     continue;
                 };
                 let id = if kind == "endnotes" { -id } else { id };
-                if !cx.numbers[usize::from(id < 0)].contains_key(&id) {
-                    continue;
-                }
                 cx.note = Some(id);
                 let mut content = vec![];
                 cx.children(note, &mut content, 0)?;
@@ -155,14 +160,20 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
             cx.note = None;
         }
     }
-    let mut endnotes: Vec<_> = cx
-        .model
-        .notes
-        .keys()
-        .filter(|id| **id < 0)
-        .copied()
-        .collect();
-    endnotes.sort_by_key(|n| cx.numbers[1].get(n).copied());
+    for section in &mut cx.model.sections {
+        for key in section.header.iter_mut().chain(&mut section.footer) {
+            if !cx.model.stories.contains_key(key) {
+                key.clear();
+            }
+        }
+    }
+    let endnotes = notes::number_stories(
+        &mut cx.model,
+        &cx.note_styles,
+        &cx.section_notes,
+        stop,
+        &mut cx.spent,
+    )?;
     #[cfg(test)]
     {
         cx.model.trace.endnotes.clone_from(&endnotes);
@@ -179,6 +190,9 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
     }
     if let Some(last) = cx.model.sections.last_mut() {
         last.end = cx.model.blocks.len()
+    }
+    for note in cx.sheet.warnings {
+        cx.model.warn(note);
     }
     if cx.sheet.style_cycle.get() {
         cx.model
@@ -203,12 +217,13 @@ struct Parser<'a> {
     stop: &'a dyn Fn() -> bool,
     field: Vec<FieldState>,
     note: Option<i32>,
-    numbers: [HashMap<i32, usize>; 2],
-    note_styles: [(String, usize); 2],
+    note_styles: [notes::Style; 2],
+    section_notes: Vec<[notes::Style; 2]>,
     section_start: usize,
     shapes: usize,
     charts: objects::Charts<'a>,
     box_depth: usize,
+    table_text: Vec<&'a E<'a>>,
 }
 fn field(instr: &str, pkg: &Package, cached: &str, totals: &mut bool) -> Option<Inline> {
     let mut words = instr.split_whitespace();
@@ -260,6 +275,10 @@ impl Parser<'_> {
     }
     fn body(&mut self, e: &E<'_>) -> Result<()> {
         self.charge(64)?;
+        if e.cut {
+            self.model
+                .warn("A document block exceeded the XML budget and was cut short");
+        }
         if self.model.blocks.len() >= BLOCKS {
             return Err("DOCX block limit");
         }
@@ -318,7 +337,25 @@ impl Parser<'_> {
                 (Ns::Word, "tbl") if depth < TABLE_DEPTH => {
                     out.push(Block::Table(Box::new(self.table(c, depth)?)))
                 }
-                (Ns::Word, "tbl") => self.model.warn("Nested table limit"),
+                (Ns::Word, "tbl") => {
+                    // Flatten the rest without another table layout frame.
+                    self.model
+                        .warn("Nested table limit. Deep cells are shown as paragraphs");
+                    let mut pending = vec![c];
+                    while let Some(part) = pending.pop() {
+                        match (part.ns, part.name) {
+                            (Ns::Word, "p") => {
+                                out.push(Block::Para(Box::new(self.paragraph(part)?)))
+                            }
+                            (
+                                Ns::Word,
+                                "tr" | "tc" | "tbl" | "sdt" | "sdtContent" | "ins" | "customXml"
+                                | "moveTo",
+                            ) => pending.extend(part.children.iter().rev()),
+                            _ => (),
+                        }
+                    }
+                }
                 (Ns::Word, "sdt" | "sdtContent" | "customXml" | "ins" | "moveTo")
                 | (Ns::Markup, "AlternateContent") => self.children(c, out, depth)?,
                 _ => (),
@@ -390,7 +427,7 @@ impl Parser<'_> {
                     "even" => 2,
                     _ => 0,
                 };
-                if let Some(path) = self.pkg.link(self.base, &r.attr("id")) {
+                if let Some(path) = self.pkg.link(self.base, &r.relationship("id")) {
                     target[i] = path.to_owned()
                 }
             }
@@ -399,6 +436,8 @@ impl Parser<'_> {
         let equal =
             columns.is_none_or(|n| !matches!(n.attr("equalWidth").as_ref(), "0" | "false" | "off"));
         geometry(&mut s, equal, columns);
+        self.section_notes
+            .push(notes::Style::section(&self.note_styles, e));
         self.section_start = s.end;
         self.model.sections.push(s)
     }
@@ -406,6 +445,9 @@ impl Parser<'_> {
         self.charge(512)?;
         let pr = e.child("pPr");
         let mut style = self.sheet.paragraph(pr);
+        for props in &self.table_text {
+            self.sheet.theme.character(&mut style.run, props);
+        }
         self.charge(style.tabs.len() * 16)?;
         let mut runs = vec![];
         if let Some((mut label, font, suffix)) = self.list.label(&mut style, &self.sheet.theme) {
@@ -671,37 +713,19 @@ impl Parser<'_> {
                 return Ok(());
             }
             (Ns::Word, "footnoteReference" | "endnoteReference" | "footnoteRef" | "endnoteRef") => {
-                // Part IDs are arbitrary. Display numbers follow the order of
-                // first reference, independently for footnotes and endnotes.
                 let end = e.name.starts_with("end");
-                let which = usize::from(end);
                 let id = self.note.or_else(|| {
                     e.int("id")
                         .filter(|n| *n >= 0)
-                        .map(|n| if end { -(n + 1) } else { n + 1 })
+                        .and_then(|n| n.checked_add(1))
+                        .map(|id| if end { -id } else { id })
                 });
-                if let Some(n) = id {
+                if let Some(id) = id {
                     let mut f = font.fmt.clone();
                     f.script = 1;
-                    let (kind, start) = &self.note_styles[which];
-                    let map = &mut self.numbers[which];
-                    let next = *start + map.len();
-                    let display = *map.entry(n).or_insert(next);
-                    #[cfg(test)]
-                    if end && self.note.is_none() && self.base == self.pkg.main {
-                        self.model
-                            .trace
-                            .end_refs
-                            .push((self.model.sections.len(), n, display));
-                    }
-                    push(
-                        p,
-                        Inline::Text(number::format(display, kind).into()),
-                        &self.sheet.font(f),
-                    );
-                    if self.note.is_none() {
-                        push(p, Inline::Note(n), &font);
-                    }
+                    let custom =
+                        matches!(e.attr("customMarkFollows").as_ref(), "1" | "true" | "on");
+                    push(p, Inline::NoteMark(id, custom), &self.sheet.font(f));
                 }
             }
             (Ns::Word, "drawing" | "pict" | "object") | (Ns::Math, "oMath" | "oMathPara") => {
@@ -778,6 +802,10 @@ impl Parser<'_> {
                     }
                     self.box_depth -= 1;
                 }
+                if matches!(obj.graphic, Graphic::Placeholder) {
+                    self.model
+                        .warn("Unsupported drawing shown as a placeholder");
+                }
                 self.charge(
                     512 + match &obj.graphic {
                         Graphic::Chart(c) => c.cost(),
@@ -820,13 +848,29 @@ impl Parser<'_> {
         let mut borders = Borders::default();
         let mut inner = [Border::default(); 2];
         let table_style = pr.map(|v| v.get("tblStyle")).unwrap_or_default();
-        for props in self
-            .sheet
-            .chain(&table_style)
-            .into_iter()
-            .filter_map(|s| s.child("tblPr"))
-            .chain(pr)
-        {
+        let chain = self.sheet.chain(&table_style);
+        let look = pr.and_then(|p| p.child("tblLook"));
+        let flags = look
+            .and_then(|v| u16::from_str_radix(&v.val(), 16).ok())
+            .unwrap_or_default();
+        let set = |name, bit: u16| match look.map(|v| v.attr(name)).as_deref() {
+            Some("1" | "true" | "on") => true,
+            Some("0" | "false" | "off") => false,
+            _ => flags & bit != 0,
+        };
+        let first_row = set("firstRow", 32);
+        let last_row = set("lastRow", 64);
+        let first_col = set("firstColumn", 128);
+        let last_col = set("lastColumn", 256);
+        let horizontal = !set("noHBand", 512);
+        let vertical = !set("noVBand", 1024);
+        let conditions = chain
+            .iter()
+            .flat_map(|s| s.all("tblStylePr"))
+            .take(64)
+            .map(|n| (n.attr("type"), n))
+            .collect::<Vec<_>>();
+        for props in chain.iter().filter_map(|s| s.child("tblPr")).chain(pr) {
             default = margins(props.child("tblCellMar"), default);
             let Some(n) = props.child("tblBorders") else {
                 continue;
@@ -890,6 +934,38 @@ impl Parser<'_> {
                     break;
                 }
                 let pr = tc.child("tcPr");
+                let mut shaded = None;
+                let saved = std::mem::take(&mut self.table_text);
+                for (kind, n) in &conditions {
+                    let applies = match kind.as_ref() {
+                        "wholeTable" => true,
+                        "firstRow" => first_row && ri == 0,
+                        "lastRow" => last_row && ri + 1 == rows,
+                        "firstCol" => first_col && ci == 0,
+                        "lastCol" => last_col && ci + 1 == count,
+                        "band1Horz" | "band2Horz" => {
+                            horizontal
+                                && (!first_row || ri > 0)
+                                && (ri - usize::from(first_row)) % 2
+                                    == usize::from(kind.starts_with("band2"))
+                        }
+                        "band1Vert" | "band2Vert" => {
+                            vertical
+                                && (!first_col || ci > 0)
+                                && (ci - usize::from(first_col)) % 2
+                                    == usize::from(kind.starts_with("band2"))
+                        }
+                        _ => false,
+                    };
+                    if applies {
+                        if let Some(fill) = n.child("tcPr").and_then(|p| p.child("shd")) {
+                            shaded = Some(self.sheet.theme.shading(fill));
+                        }
+                        if let Some(props) = n.child("rPr") {
+                            self.table_text.push(props);
+                        }
+                    }
+                }
                 let span = pr
                     .and_then(|n| n.num("gridSpan"))
                     .unwrap_or(1)
@@ -906,7 +982,9 @@ impl Parser<'_> {
                         _ => Align::Left,
                     },
                     bg: pr
-                        .and_then(|p| self.sheet.theme.color(p.child("shd")?, "fill"))
+                        .and_then(|p| p.child("shd"))
+                        .map(|n| self.sheet.theme.shading(n))
+                        .or(shaded)
                         .unwrap_or(EMPTY),
                     borders: std::array::from_fn(|i| {
                         if [ri == 0, ci + 1 == count, ri + 1 == rows, ci == 0][i] {
@@ -948,17 +1026,44 @@ impl Parser<'_> {
                         }
                         cell.row_span = 0;
                     } else {
-                        merge[col] =
-                            Some((ri, ci, edges.is_some_and(|n| n.child("bottom").is_some())))
+                        merge[col] = Some((
+                            table.rows.len(),
+                            ci,
+                            edges.is_some_and(|n| n.child("bottom").is_some()),
+                        ))
                     }
                 }
                 if cell.row_span > 0 {
                     self.children(tc, &mut cell.content, depth + 1)?;
+                    if cell.content.is_empty() {
+                        self.charge(512)?;
+                        let style = self.sheet.paragraph(None);
+                        let mark = self.sheet.font(style.run.clone());
+                        let line = if tc.origin == usize::MAX {
+                            usize::MAX
+                        } else {
+                            tc.origin.saturating_sub(1)
+                        };
+                        cell.content.push(Block::Para(Box::new(Paragraph {
+                            style,
+                            mark,
+                            runs: vec![],
+                            line,
+                        })));
+                    }
                 }
+                self.table_text = saved;
                 row.cells.push(cell);
                 col += span;
             }
-            table.rows.push(row);
+            if !row.cells.is_empty() {
+                // Zero entries are resolved by the column fitter. Record the
+                // grid extent even where w:tblGrid was omitted.
+                if col > table.grid.len() {
+                    table.grid.resize(col, 0.);
+                }
+                table.rows.push(row);
+            }
         }
         Ok(table)
     }

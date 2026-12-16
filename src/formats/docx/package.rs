@@ -171,7 +171,15 @@ pub struct Package {
 impl Package {
     pub fn read<R: Read + Seek>(input: R, stop: &dyn Fn() -> bool) -> Result<Self> {
         let mut zip = Archive::open(input)?;
-        let main = main_part(&mut zip).ok_or("Missing DOCX document part")?;
+        let Some(main) = main_part(&mut zip) else {
+            // The archive opened, but has no document part. Report this
+            // through an empty diagnostic model. No invalid member is read.
+            return if stop() {
+                Err("Cancelled")
+            } else {
+                Ok(Self::default())
+            };
+        };
         let mut package = Self {
             main: main.clone(),
             ..Self::default()
@@ -286,8 +294,13 @@ impl Package {
             queue.extend(paths.into_iter().take(PARTS.saturating_sub(queue.len())));
             package.rels.insert(name.clone(), related);
         }
+        if stop() {
+            return Err("Cancelled");
+        }
+        // Missing, over-limit or undecodable members remain absent. A
+        // malformed body cannot become a renderable document.
         if !package.files.contains_key(&main) {
-            return Err("DOCX body could not be decoded");
+            return Ok(package);
         }
         // Optional properties come last. A large or malformed property
         // part must not displace the body, styles or page resources.

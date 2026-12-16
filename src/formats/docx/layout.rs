@@ -14,6 +14,7 @@ pub(super) const OBSTACLES: usize = 64;
 pub(super) const NEW_NOTES: usize = 64;
 
 pub struct Page {
+    pub paper: crate::vector::Pixel,
     pub width: f32,
     pub height: f32,
     pub section: usize,
@@ -270,6 +271,7 @@ impl<'a> Flow<'a> {
         let [mt, mr, mb, ml] = section.margins;
         let width = (section.w - ml - mr).max(1.);
         let mut page = Page {
+            paper: doc.paper.unwrap_or(WHITE),
             width: section.w,
             height: section.h,
             section: pos.section,

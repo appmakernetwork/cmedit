@@ -380,6 +380,7 @@ pub struct Sheet<'a> {
     pub(super) font_trace: original_word_parse::FontTrace,
     pub theme: Theme,
     pub style_cycle: std::cell::Cell<bool>,
+    pub warnings: Vec<&'static str>,
     pub base: ParagraphStyle,
     pub math_family: Arc<str>,
     default: Arc<str>,
@@ -447,7 +448,7 @@ impl<'a> Sheet<'a> {
                     ("embedBoldItalic", true, true),
                 ] {
                     if let Some(entry) = f.child(kind)
-                        && let Some(path) = pkg.link(part, &entry.attr("id"))
+                        && let Some(path) = pkg.link(part, &entry.relationship("id"))
                         && let Some(data) = pkg.bytes(path)
                         && data.len() <= left
                         && embedded.len() < EMBEDDED
@@ -477,6 +478,7 @@ impl<'a> Sheet<'a> {
         Self {
             theme,
             style_cycle: std::cell::Cell::new(false),
+            warnings: vec![],
             entries,
             default,
             default_character,
@@ -488,6 +490,11 @@ impl<'a> Sheet<'a> {
             #[cfg(test)]
             font_trace,
             book: font::Book::word(resolve),
+        }
+    }
+    pub(super) fn warn(&mut self, msg: &'static str) {
+        if self.warnings.len() < 16 && !self.warnings.contains(&msg) {
+            self.warnings.push(msg);
         }
     }
     pub fn font(&mut self, mut fmt: Format) -> Arc<Font> {

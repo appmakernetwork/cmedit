@@ -54,7 +54,7 @@ pub fn scene(
 ) -> Result<Scene> {
     let bounds = Rect::new(0., 0., page.width, page.height);
     let mut p = Painter {
-        nodes: vec![Node::fill(Path::rect(bounds), WHITE)],
+        nodes: vec![Node::fill(Path::rect(bounds), page.paper)],
         glyphs: vec![],
         paths: HashMap::new(),
         images: HashMap::new(),
