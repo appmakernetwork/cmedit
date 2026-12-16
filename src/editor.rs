@@ -958,6 +958,19 @@ pub(crate) fn view_thumb(
 
 pub use crate::menu::positions as menu_positions;
 impl Editor {
+    /// A command can temporarily displace an integrity warning. Restore
+    /// it on the next idle status bar, including queued opens and tab
+    /// switches, without copying the text every frame.
+    pub(crate) fn status_message(&self) -> &str {
+        if !self.status.is_empty() {
+            return &self.status;
+        }
+        let d = self.doc();
+        d.image_warning
+            .or_else(|| d.reader.as_ref()?.note.as_deref())
+            .unwrap_or_default()
+    }
+
     /// Keep the clickable fields in sync with the status line. Give
     /// messages room before showing optional reader diagnostics.
     pub(crate) fn status_bar(&self) -> (String, usize, String) {
@@ -987,11 +1000,12 @@ impl Editor {
         if self.strip_metrics().is_some() && self.text_zoom != 100 {
             right = format!("{}%   {right}", self.text_zoom)
         }
+        let message = self.status_message();
         if d.laid_out()
-            && !self.status.is_empty()
+            && !message.is_empty()
             && crate::width::cells(&left)
                 + crate::width::cells(&right)
-                + crate::width::cells(&self.status)
+                + crate::width::cells(message)
                 + 4
                 > self.cols
         {

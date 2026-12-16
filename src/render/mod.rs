@@ -761,7 +761,7 @@ fn chrome(e: &Editor, l: Layout, s: &mut Screen) {
         .naming()
         .map(|field| field.status())
         .or(link_hint.as_deref().or(problem.as_deref()))
-        .unwrap_or(&e.status);
+        .unwrap_or_else(|| e.status_message());
     if room > 1 && width::cells(message) > room {
         let shown = width::take_cells(message, room - 1);
         s.string(status_y, start, shown, Style::Notice);
