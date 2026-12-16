@@ -174,6 +174,7 @@ fn sections(parts: Vec<(Section, Vec<Block>)>) -> Model {
             tab: 36.,
             shrink_spaces: true,
             keep_manual_breaks: false,
+            split_page_break: false,
         },
         note_separator: 10.,
         ..Default::default()

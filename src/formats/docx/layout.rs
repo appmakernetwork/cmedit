@@ -295,8 +295,14 @@ impl<'a> Flow<'a> {
         let which = header_kind(doc, section, &pos, index);
         let head = story(doc, &section.header, which, plain, &mut self.fuel)?;
         let foot = story(doc, &section.footer, which, plain, &mut self.fuel)?;
-        let mut top = mt.max((section.head + head.height).min(section.h * 0.45));
-        let bottom = section.h - mb.max((section.foot + foot.height).min(section.h * 0.45));
+        // Header and footer stories may intrude into the margins, but
+        // must leave half an inch for the body (or all of a smaller page).
+        let min_body = (section.h - mt - mb).clamp(0., 36.);
+        let foot_top = section.h - mb.max(section.foot + foot.height);
+        let mut top = mt
+            .max(section.head + head.height)
+            .min(mt.max(foot_top - min_body));
+        let bottom = foot_top.max(top + min_body);
         page.add(&head.ops, ml, section.head)?;
         #[cfg(test)]
         {

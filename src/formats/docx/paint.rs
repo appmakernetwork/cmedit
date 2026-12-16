@@ -10,8 +10,8 @@ use crate::{
     formats::{image, svg},
     vector::{font::Resolver, *},
 };
-pub(super) const PAGE_PIXELS: usize = 32 * 1024 * 1024;
-pub(super) const IMAGE_PIXELS: usize = 8 * 1024 * 1024;
+pub(super) const PAGE_PIXELS: usize = 32_000_000;
+pub(super) const IMAGE_PIXELS: usize = 8_000_000;
 
 const COMMANDS: usize = 240_000;
 pub(super) enum RasterPlan {

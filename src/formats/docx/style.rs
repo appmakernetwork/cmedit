@@ -207,7 +207,7 @@ impl Theme {
                     }
                 }
                 "w" => r.scale = (c.n().unwrap_or(100) as f32 / 100.).clamp(0.01, 6.),
-                "spacing" => r.spacing = c.pt("val").unwrap_or(0.).clamp(-100., 100.),
+                "spacing" => r.spacing = c.pt("val").unwrap_or(0.).clamp(-1584., 1584.),
                 "kern" => r.kern = units::measure(&c.val(), 2.).unwrap_or(0.),
                 "color" => r.color = self.color(c, "val").unwrap_or(BLACK),
                 "shd" => r.bg = self.color(c, "fill").unwrap_or(EMPTY),
@@ -242,21 +242,21 @@ impl Theme {
                 "jc" => p.align = Align::parse(&c.val()),
                 "ind" => {
                     if let Some(x) = c.pt("start").or_else(|| c.pt("left")) {
-                        p.indent[0] = x
+                        p.indent[0] = x.clamp(-1584., 1584.)
                     }
                     if let Some(x) = c.pt("end").or_else(|| c.pt("right")) {
-                        p.indent[1] = x
+                        p.indent[1] = x.clamp(-1584., 1584.)
                     }
                     if let Some(x) = c.pt("hanging").map(|n| -n).or_else(|| c.pt("firstLine")) {
-                        p.indent[2] = x
+                        p.indent[2] = x.clamp(-1584., 1584.)
                     }
                 }
                 "spacing" => {
                     if let Some(x) = c.pt("before") {
-                        p.before = x.max(0.)
+                        p.before = x.clamp(0., 1584.)
                     }
                     if let Some(x) = c.pt("after") {
-                        p.after = x.max(0.)
+                        p.after = x.clamp(0., 1584.)
                     }
                     if let Some(x) = c.int("line") {
                         p.leading = match c.attr("lineRule").as_ref() {

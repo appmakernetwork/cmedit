@@ -434,6 +434,24 @@ pub struct Area<'a> {
     pub obstacles: &'a [(Rect, Wrap)],
 }
 impl Area<'_> {
+    fn clear_below(self, clear: Break, y: f32) -> f32 {
+        let mid = self.x + self.width * 0.5;
+        let mut after = y;
+        for (r, wrap) in self.obstacles {
+            if matches!(wrap, Wrap::None) || r.y > self.y + y {
+                continue;
+            }
+            if match clear {
+                Break::ClearLeft => r.x < mid,
+                Break::ClearRight => r.right() > mid,
+                Break::ClearAll => true,
+                _ => false,
+            } {
+                after = after.max(r.bottom() - self.y);
+            }
+        }
+        after
+    }
     fn bounds(self, mut y: f32, size: f32) -> (f32, f32, f32, Option<(f32, f32)>) {
         let mut next = None;
         let mut left: f32 = 0.;
@@ -519,13 +537,22 @@ pub fn continuation(
         let measure_x = LineWidth::new(st, area, first, start, right);
         let (n, end) = measure_x.fit(rest);
         let (row, tail) = rest.split_at(n);
-        let last = tail.is_empty() && !matches!(end, Some(Break::Line | Break::Column));
+        let last = tail.is_empty()
+            && match end {
+                Some(Break::Line | Break::ClearLeft | Break::ClearRight | Break::ClearAll) => false,
+                Some(Break::Column) => p.line == usize::MAX,
+                Some(Break::Page) => p.line == usize::MAX || !area.rules.split_page_break,
+                None => true,
+            };
         let row = &row[..row.len() - usize::from(end.is_some())];
         let (height, baseline, trailing) = measure(p, row, last, area.pitch);
         let border_gap = |b: Border| b.span() + b.space;
         let gap = top - y + if first { border_gap(st.borders[0]) } else { 0. };
         let mut ops = vec![];
-        let extent = height + gap + if last { border_gap(st.borders[2]) } else { 0. };
+        let mut extent = height + gap + if last { border_gap(st.borders[2]) } else { 0. };
+        if let Some(clear @ (Break::ClearLeft | Break::ClearRight | Break::ClearAll)) = end {
+            extent = area.clear_below(clear, y + extent) - y;
+        }
         let left = st.indent[0] - border_gap(st.borders[3]);
         let right = area.width - st.indent[1] + border_gap(st.borders[1]);
         let bounds = Rect::new(left, top - y, (right - left).max(0.), extent - (top - y));
@@ -652,6 +679,31 @@ pub fn continuation(
         }
     }
     Ok(lines)
+}
+
+#[test]
+fn line_clear_uses_the_requested_side_and_current_vertical_band() {
+    let area = Area {
+        width: 100.,
+        x: 20.,
+        y: 10.,
+        rules: Default::default(),
+        pitch: 0.,
+        page: PageNumber {
+            value: 1,
+            format: "decimal",
+        },
+        obstacles: &[
+            (Rect::new(20., 12., 20., 30.), Wrap::Square),
+            (Rect::new(76., 12., 40., 50.), Wrap::Square),
+            (Rect::new(22., 24., 40., 100.), Wrap::Square),
+            (Rect::new(20., 12., 100., 200.), Wrap::None),
+        ],
+    };
+    assert_eq!(area.clear_below(Break::ClearLeft, 10.), 32.);
+    assert_eq!(area.clear_below(Break::ClearRight, 10.), 52.);
+    assert_eq!(area.clear_below(Break::ClearAll, 10.), 52.);
+    assert_eq!(area.clear_below(Break::ClearAll, 120.), 120.);
 }
 
 #[cfg(test)]

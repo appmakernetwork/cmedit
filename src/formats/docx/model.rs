@@ -19,7 +19,7 @@ pub enum Underline {
     Wave,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Format {
     pub family: Arc<str>,
     pub size: f32,
@@ -116,6 +116,7 @@ pub struct LineRules {
     pub tab: f32,
     pub shrink_spaces: bool,
     pub keep_manual_breaks: bool,
+    pub split_page_break: bool,
 }
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum BorderStyle {
@@ -231,6 +232,9 @@ impl Default for ParagraphStyle {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Break {
     Line,
+    ClearLeft,
+    ClearRight,
+    ClearAll,
     Column,
     Page,
 }

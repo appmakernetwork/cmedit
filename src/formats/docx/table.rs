@@ -120,6 +120,16 @@ fn top_edge(t: &Table, row: usize, cell: &Cell) -> Border {
         _ => top,
     }
 }
+// If the padding alone would consume a narrow column, give that
+// space back to its text. Measure and place from the same insets.
+fn padding(cell: &Cell, edges: &[f32]) -> [f32; 4] {
+    let [top, right, bottom, left] = cell.padding;
+    if left + right >= edges[cell.col + cell.span] - edges[cell.col] {
+        [top, 0., bottom, 0.]
+    } else {
+        cell.padding
+    }
+}
 pub fn table(t: &Table, area: Area<'_>, fuel: &mut usize) -> Result<Vec<Line>> {
     let x = columns(t, area.width);
     let mut contents = vec![];
@@ -145,7 +155,7 @@ pub fn table(t: &Table, area: Area<'_>, fuel: &mut usize) -> Result<Vec<Line>> {
         let mut height = row.height + if row.exact { 0. } else { above };
         for cell in &row.cells {
             *fuel = fuel.checked_sub(32).ok_or("DOCX table work limit")?;
-            let [top, right, bottom, left] = cell.padding;
+            let [top, right, bottom, left] = padding(cell, &x);
             let w = (x[cell.col + cell.span] - x[cell.col] - left - right).max(1.);
             let width = if cell.rotate == 0 {
                 w
@@ -194,7 +204,7 @@ pub fn table(t: &Table, area: Area<'_>, fuel: &mut usize) -> Result<Vec<Line>> {
             if cell.row_span == 0 {
                 continue;
             }
-            let [top, right, bottom, left] = cell.padding;
+            let [top, right, bottom, left] = padding(cell, &x);
             let top = top + rules[i];
             let h = y[(i + cell.row_span).min(t.rows.len())] - y[i];
             let w = x[cell.col + cell.span] - x[cell.col];

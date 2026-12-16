@@ -42,6 +42,9 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
                     .filter(|&v| v > 0)
                     .map_or(36., |v| (v as f32 / 20.).clamp(1., 720.)),
                 shrink_spaces: mode >= 15,
+                split_page_break: compat
+                    .and_then(|s| s.flag("splitPgBreakAndParaMark"))
+                    .unwrap_or(false),
                 keep_manual_breaks: compat
                     .and_then(|s| s.flag("doNotExpandShiftReturn"))
                     .unwrap_or(false),
@@ -404,7 +407,52 @@ impl Parser<'_> {
         for c in &e.children {
             self.inline(c, &mut p, None, 0)?
         }
+        self.normalize_runs(&mut p.runs)?;
         Ok(p)
+    }
+    fn normalize_runs(&mut self, runs: &mut Vec<Run>) -> Result<()> {
+        const LIMIT: usize = 2048;
+        let compatible = |a: &Run, b: &Run| {
+            matches!(a.content, Inline::Text(_))
+                && matches!(b.content, Inline::Text(_))
+                && Arc::ptr_eq(&a.font.face, &b.font.face)
+                && a.font.fmt == b.font.fmt
+        };
+        if !runs
+            .iter()
+            .any(|r| matches!(&r.content, Inline::Text(t) if t.len()>LIMIT || t.is_empty()))
+            && !runs.windows(2).any(|pair| compatible(&pair[0], &pair[1]))
+        {
+            return Ok(());
+        }
+        let mut items = std::mem::take(runs).into_iter().peekable();
+        while let Some(run) = items.next() {
+            let Inline::Text(ref text) = run.content else {
+                runs.push(run);
+                continue;
+            };
+            // Join once per group before splitting, including combining marks
+            // which arrived in a separate XML run from their base character.
+            let mut merged = std::borrow::Cow::Borrowed(text.as_ref());
+            while let Some(next) = items.next_if(|other| compatible(&run, other)) {
+                if let Inline::Text(t) = next.content {
+                    merged.to_mut().push_str(&t);
+                }
+            }
+            let mut rest = merged.as_ref();
+            while !rest.is_empty() {
+                let end = run_end(rest, LIMIT);
+                if end < rest.len() {
+                    self.charge(64)?;
+                }
+                runs.push(Run {
+                    font: run.font.clone(),
+                    content: Inline::Text(rest[..end].into()),
+                });
+                rest = &rest[end..];
+            }
+        }
+        Ok(())
     }
     fn inline(
         &mut self,
@@ -546,7 +594,12 @@ impl Parser<'_> {
                 let kind = match e.attr("type").as_ref() {
                     "page" => Break::Page,
                     "column" => Break::Column,
-                    _ => Break::Line,
+                    _ => match e.attr("clear").as_ref() {
+                        "left" => Break::ClearLeft,
+                        "right" => Break::ClearRight,
+                        "all" => Break::ClearAll,
+                        _ => Break::Line,
+                    },
                 };
                 push(p, Inline::Break(kind), &font);
             }
@@ -872,6 +925,31 @@ impl Parser<'_> {
         }
         Ok(table)
     }
+}
+/// Split only at a UTF-8 boundary. An adversarial all-mark sequence
+/// must still make progress and respect the scalar limit.
+fn run_end(s: &str, limit: usize) -> usize {
+    if s.len() <= limit {
+        return s.len();
+    }
+    let Some((at, next)) = s.char_indices().nth(limit) else {
+        return s.len();
+    };
+    let mark = |ch: char| crate::width::char_width(ch) == 0 && !ch.is_control();
+    if mark(next)
+        && let Some((base, _)) = s[..at].char_indices().rfind(|&(_, ch)| !mark(ch))
+        && base > 0
+    {
+        return base;
+    }
+    at
+}
+
+#[test]
+fn text_runs_split_at_scalar_boundaries_and_bound_mark_only_input() {
+    assert_eq!(run_end("αβγ\u{301}x", 3), "αβ".len());
+    assert_eq!(run_end("中日a", 2), "中日".len());
+    assert_eq!(run_end(&"\u{301}".repeat(3000), 2048), 4096);
 }
 /// Apply the same dimension limits to supplied and inherited defaults,
 /// then size columns relative to the remaining body width.

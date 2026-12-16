@@ -689,7 +689,6 @@ id	reason	observed
 8185	The group is represented by its first blip. The inline and fill pictures survive, the nested and text-box pictures do not.	expected ["word/media/fill.png", "word/media/inline.png", "word/media/inner.png", "word/media/pic.png"], saw ["word/media/fill.png", "word/media/inline.png"]
 8187	The image used for the drawing drops the inner object. The resolved model contains two objects.	expected 3, saw 2
 8188	The list, body, table and header retain the assigned text and families, but the text box is missing.	expected [true, true, true, true, true], saw [true, true, false, true, true]
-8195	Word stores a 2049-character run whole, uses binary image budgets and allows different spacing and indent ranges.	expected (Some(2048), 8000000, 32000000, 1584.0, 1584.0), saw (Some(2049), 8388608, 33554432, 100.0, 32000.0)
 8202	Both anchors are committed with the paragraph. There is no checkpoint after placing just a float.	expected (true, 2, true), saw (true, 0, true)
 8206	The split-cell cursor cannot advance within this nested table. All 32 paragraphs are emitted.	expected (true, true, true, 32), saw (true, false, true, 32)
 8207	Both long footnote stories are attached to the last body page, with no continuation cursor.	expected (true, true, true, 26), saw (true, false, true, 26)
@@ -729,7 +728,6 @@ id	reason	observed
 8272	Substitute Wingdings does not search for Unicode check marks across faces.	expected [("WdSub2", 14)], saw [("WdSub1", 0)]
 8273	The second check mark candidate is not tried on the primary substitute.	expected [("WdSub1", 13)], saw [("WdSub1", 0)]
 8278	Spacing applies only to bases. The combining mark has a separate one-scalar source label rather than sharing the base cluster.	expected ([9600, 0, 9600], [(0, 2), (0, 0), (2, 1)]), saw ([9600, 0, 9600], [(0, 1), (1, 1), (2, 1)])
-8280	Word character spacing is limited to 100 pt.	expected [2034560], saw [135040]
 8283	All-caps rendering keeps only the first character of the uppercase expansion for sharp s.	expected ([65, 83, 83, 66], "aßb"), saw ([65, 83, 66], "aßb")
 8285	The script em and rise agree. Rust metrics account for size and shift while the reference keeps the enclosing run metrics.	expected [(8166, 6208, true), (8166, -3251, true)], saw [(8166, 6208, false), (8166, -3251, false)]
 8294	A directly supplied negative em produces signed metrics. The painter's minimum decoration thickness is a quarter point. Parsed run sizes are positive.	expected [[0, 0, 0, 0, 1, 0, 1], [0, 0, 0, 0, 1, 0, 1]], saw [[-85, -25, -10, -12, 320, -28, 320], [0, 0, 0, 0, 320, 0, 320]]
@@ -1046,10 +1044,6 @@ id	reason	observed
 10328	Shading replaces the highlight in the shared background slot. pct50 uses its solid fill instead of a 50 percent mix.	expected (true, true, true, true, true, 2.0, 3.0, 1.5, 14.0, 1, true), saw (true, true, false, false, true, 2.0, 3.0, 1.5, 14.0, 1, true)
 10329	Automatic paragraph spacing is ignored and the compound bottom border falls back to a single line. Tabs and width clamping agree.	expected (14.0, true, [(50.0, None), (450.0, Some('.'))], true, 1.0, true, 6.0, true, true), saw (0.0, true, [(50.0, None), (450.0, Some('.'))], true, 1.0, false, 6.0, true, true)
 10331	The Symbol bullet U+F0B7 is converted to U+2022 during numbering. Haskell keeps the original private-use character in the label.	expected [Some("1."), Some("1.a)"), Some("1.b)"), Some("2."), Some("2.a)"), Some("3"), Some("\u{f0b7}"), Some("10."), Some("11."), Some("(A)"), Some("(B)"), None, None, None], saw [Some("1."), Some("1.a)"), Some("1.b)"), Some("2."), Some("2.a)"), Some("3"), Some("•"), Some("10."), Some("11."), Some("(A)"), Some("(B)"), None, None, None]
-10338	Each text element contributes a run. Identical neighboring formats are not coalesced.	expected 1, saw 6
-10340	The model retains one 5,000-character run instead of splitting at 2,048 characters.	expected ([2048, 2048, 904], true), saw ([5000], true)
-10341	The combining sequence is intact but there is no split before its base at index 2,046.	expected (true, 2, 2046, true), saw (true, 1, 2060, true)
-10342	A clear-all break loses its clearance flag and the two hyphen elements remain separate runs.	expected ["a", "tab", "b", "Line", "Page", "Column", "Line clear all", "Line", "‑\u{ad}", "Wingdings \u{f0e8}", "Right false Some('.')"], saw ["a", "tab", "b", "Line", "Page", "Column", "Line", "Line", "‑", "\u{ad}", "Wingdings \u{f0e8}", "Right false Some('.')"]
 10343	Paragraph styles and formatted fonts are distinct values even when equal. The family string is shared.	expected (true, true, true), saw (false, false, true)
 10347	An uncovered cell with no paragraphs remains empty. The reference supplies a blank paragraph.	expected 1, saw 0
 10350	The table style contributes margins and borders but the conditional first-row bold and fill are missing.	expected ([true], [false], true, true, 2.5, 5.4), saw ([false], [false], false, true, 2.5, 5.4)
@@ -1066,7 +1060,6 @@ id	reason	observed
 10387	The per-series point cap truncates point arrays. All 120 charts are placed, without a cumulative million-point cutoff or a note.	expected Ok(((49, 71), true)), saw Ok(((120, 0), false))
 10389	The diagram data relationship does not produce a SmartArt drawing. All 30 placements fall back to placeholders.	expected 30, saw 0
 10390	No SmartArt drawing is available to share across these placements.	expected true, saw false
-10395	The tab stop and even headers agree. A final page break ends the paragraph on the same page despite splitPgBreakAndParaMark.	expected (18.0, true, true, Some(true), Some(14), true, false), saw (18.0, true, false, Some(true), Some(14), true, false)
 10396	The Chicago numbering format is read, but note numbering continues over a page break despite eachPage.	expected (["*", "*"], "chicago", "eachPage", "sectEnd"), saw (["*", "†"], "chicago", "eachPage", "sectEnd")
 10397	The page painter still fills the whole page white with a yellow document background enabled.	expected Some([255, 255, 0, 255]), saw Some([255, 255, 255, 255])
 10401	An empty package returns Invalid DOCX body instead of an empty model and a warning.	expected Ok((true, true, 1)), saw Err("Invalid DOCX body")
