@@ -141,6 +141,9 @@ pub struct Editor {
     pub root: PathBuf,
     pub home: Option<PathBuf>,
     pub sessions: Vec<(PathBuf, String)>,
+    /// Newest unique project folders, with one spare if the active
+    /// workspace is among them. No per-document session state is retained.
+    pub(crate) session_choices: Vec<(PathBuf, PathBuf, String)>,
     pub snapshots: Vec<crate::persistence::Journal>,
     pub explorer: Explorer,
     pub recents: std::collections::VecDeque<PathBuf>,
@@ -197,6 +200,7 @@ impl Editor {
             root: PathBuf::from("."),
             home: None,
             sessions: vec![],
+            session_choices: vec![],
             snapshots: vec![],
             explorer: Default::default(),
             recents: Default::default(),

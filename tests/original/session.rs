@@ -550,7 +550,9 @@ fn menus(t: &mut Checks) {
     t.eq(4085, label(&offer(&[(a.0, 1, 1)], None)), "api (1 file)");
     t.eq(
         4086,
-        label(&offer(&[(None, 1, 1)], None)),
+        // The label is tested independently: folderless sessions have
+        // no project to reopen and are omitted from the File menu.
+        super::session_label(None, 1),
         "(no folder) (1 file)",
     );
     let long = format!("/w/{}", "x".repeat(90));

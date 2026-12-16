@@ -9,10 +9,22 @@ use crate::{
 mod entries;
 
 impl Editor {
-    pub(crate) fn file_menu_open(&self) -> bool {
+    pub(crate) fn file_menu_state(&self) -> Option<bool> {
         self.menu
             .as_ref()
-            .is_some_and(|m| m.open && m.bar == Some(0))
+            .filter(|m| m.bar == Some(0))
+            .map(|m| m.open)
+    }
+
+    pub(crate) fn update_session_menu(&mut self) {
+        let current = self.explorer.panel.as_ref().map(|tree| &tree.root);
+        self.sessions = self
+            .session_choices
+            .iter()
+            .filter(|(folder, _, _)| Some(folder) != current)
+            .take(4)
+            .map(|(_, file, label)| (file.clone(), label.clone()))
+            .collect();
     }
 
     /// Refresh just before the dropdown appears. Background polling keeps

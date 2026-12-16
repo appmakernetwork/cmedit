@@ -62,6 +62,7 @@ impl Editor {
                 self.explorer.offer = Some(path.clone());
                 self.panel.root = None;
                 self.root = path;
+                self.update_session_menu();
                 self.explorer.focused = true;
                 self.explorer.collapsed = false;
                 self.ensure_visible();

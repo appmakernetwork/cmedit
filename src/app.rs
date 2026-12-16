@@ -298,6 +298,7 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
             Effect::List(target, path, reset) => list(e, target, path, reset),
             Effect::CloseFolder => {
                 e.explorer = Default::default();
+                e.update_session_menu();
                 e.panel.root = None;
                 e.root = env::current_dir().unwrap_or_else(|_| ".".into());
                 e.ensure_visible()
@@ -423,10 +424,11 @@ fn update_with_menu_stat(
     key: Key,
     stat: impl FnOnce(&Path) -> io::Result<Option<crate::document::Stamp>>,
 ) -> Vec<Effect> {
-    let file_open = e.file_menu_open();
+    let before = e.file_menu_state();
     let effects = e.update(key);
-    if !file_open
-        && e.file_menu_open()
+    let after = e.file_menu_state();
+    if before != after
+        && after.is_some()
         && let Some(path) = &e.doc().path
         && let Ok(stamp) = stat(path)
     {

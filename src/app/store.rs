@@ -107,6 +107,25 @@ pub fn sessions(config: &Path) -> Vec<(PathBuf, Session)> {
     all
 }
 
+fn session_label(folder: Option<&Path>, count: usize) -> String {
+    let name = folder.map_or_else(
+        || "(no folder)".to_owned(),
+        |dir| {
+            let clean = |s: &std::ffi::OsStr| s.to_string_lossy().replace('&', "");
+            dir.file_name()
+                .map(clean)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| clean(dir.as_os_str()))
+        },
+    );
+    let label = format!("{name} ({count} file{})", if count == 1 { "" } else { "s" });
+    if crate::width::cells(&label) <= 44 {
+        label
+    } else {
+        format!("…{}", crate::width::suffix(&label, 43))
+    }
+}
+
 #[derive(Default)]
 pub struct Store {
     last: Option<Session>,
@@ -222,19 +241,21 @@ impl Store {
                 }
             }
         }
-        e.sessions = sessions(&config)
-            .into_iter()
-            .filter_map(|(file, s)| {
-                let folder = s.folder?;
-                let name = folder.file_name()?.to_string_lossy();
-                let n = s.files.len();
-                Some((
-                    file,
-                    format!("{name} ({n} file{})", if n == 1 { "" } else { "s" }),
-                ))
-            })
-            .take(8)
-            .collect();
+        e.session_choices.clear();
+        for (file, session) in sessions(&config) {
+            let Some(folder) = session.folder else {
+                continue;
+            };
+            if e.session_choices.iter().any(|(path, _, _)| *path == folder) {
+                continue;
+            }
+            let label = session_label(Some(&folder), session.files.len());
+            e.session_choices.push((folder, file, label));
+            if e.session_choices.len() == 5 {
+                break;
+            }
+        }
+        e.update_session_menu();
         if !restore {
             return;
         }
