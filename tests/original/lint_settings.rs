@@ -7,7 +7,15 @@ use crate::{
 };
 pub(crate) fn run(t: &mut Checks) {
     let defaults = Config::default();
-    t.eq(3778, ROWS.len(), 35 + TOOLS.len());
+    // The standard specification is a contiguous prefix. The Advanced
+    // section is separate and also participates in the round-trip below.
+    t.eq(3778, super::SPEC.len(), 35 + TOOLS.len());
+    assert!(
+        ROWS.iter()
+            .take(super::SPEC.len())
+            .map(|r| r.key)
+            .eq(super::SPEC.iter().map(|r| r.key))
+    );
     let choose = |i, k| {
         let mut s = Settings::new(&defaults);
         s.selected = i;

@@ -179,7 +179,11 @@ impl Editor {
             && m.y + 2 == self.rows
             && !self.issues.badge.is_empty()
         {
-            let x = self.cols.saturating_sub(width::cells(&self.status_right()));
+            let right = self.status_bar().2;
+            let x = self.cols.saturating_sub(width::cells(&right))
+                + right
+                    .find(&self.issues.badge)
+                    .map_or(0, |i| width::cells(&right[..i]));
             if (x..x + width::cells(&self.issues.badge)).contains(&m.x) {
                 return Some(self.next_problem(m.mods.shift));
             }

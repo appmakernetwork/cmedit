@@ -8,6 +8,11 @@ use std::sync::{
 };
 use std::thread::{self, JoinHandle};
 
+static STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(crate) fn started() -> u64 {
+    STARTED.load(Ordering::Relaxed)
+}
+
 const RUNNING: u8 = 0;
 const CANCELLED: u8 = 1;
 const COMMITTING: u8 = 2;
@@ -127,6 +132,7 @@ impl<T: Send + 'static> Worker<T> {
         self.stop = Some(stop.clone());
         let notify = self.notify.clone();
         self.slot.0.lock().unwrap().task = Some(Box::new(move || {
+            STARTED.fetch_add(1, Ordering::Relaxed);
             job(stop, tx);
             if let Some(signal) = notify {
                 signal()

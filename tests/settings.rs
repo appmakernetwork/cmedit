@@ -63,6 +63,7 @@ fn settings_spec() {
         "text-font",
         "prose-mode",
         "prose-live-preview",
+        "debug-stats",
     ];
     let mut actual = String::new();
     for r in ROWS.iter().filter(|r| !extra.contains(&r.key)) {

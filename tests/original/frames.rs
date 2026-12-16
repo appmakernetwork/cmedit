@@ -891,7 +891,7 @@ fn status_prefix(t: &mut Checks) {
     let errors = on.config.apply("debug-stats = on");
     // The application's free-form driver message is a separate part
     // of the status bar. The requested stats must be on the right.
-    on.status = STATS.into();
+    on.stats_line = format!("{STATS}  ");
     t.ok(548, !off.status_right().contains("42MB"));
     t.ok(549, on.status_right().contains(STATS));
     // Test dispatch independently. Inject the same text via the actual

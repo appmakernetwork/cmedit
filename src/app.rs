@@ -513,6 +513,10 @@ pub fn run_display(
     let mut last_turn: Option<std::time::Instant> = None;
     let mut last_click: Option<(usize, usize, std::time::Instant, u8)> = None;
     let mut frames = 0u64;
+    let mut timed = 0u64;
+    let mut total_ms = 0.;
+    let mut peak_ms = 0.0_f64;
+    let mut sampled: Option<std::time::Instant> = None;
     let mut bytes = 0u64;
     let mut output: Box<dyn Write> = if native {
         Box::new(io::sink())
@@ -568,7 +572,29 @@ pub fn run_display(
             {
                 e.error(format!("Page read failed: {err}"))
             }
+            let start = if e.config.debug_stats {
+                if sampled.is_none_or(|t| t.elapsed().as_secs() >= 1) {
+                    let rss = crate::platform::procstat::resident_mb()
+                        .map_or(String::new(), |n| format!(" {n}MB"));
+                    let avg = total_ms / timed.max(1) as f64;
+                    e.stats_line = format!(
+                        "f {avg:.1}/{peak_ms:.0}ms{rss} j{}  ",
+                        crate::jobs::started()
+                    );
+                    sampled = Some(std::time::Instant::now());
+                }
+                Some(std::time::Instant::now())
+            } else {
+                sampled = None;
+                None
+            };
             bytes += display.frame(&e, &mut output, graphics.local())? as u64;
+            if let Some(t) = start {
+                let ms = t.elapsed().as_secs_f64() * 1000.;
+                total_ms += ms;
+                peak_ms = peak_ms.max(ms);
+                timed += 1;
+            }
             frames += 1;
             repaint = false;
         }

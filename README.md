@@ -550,6 +550,10 @@ terminal-integration = on
 terminal-notify-after = 10
 ```
 
+Set `debug-stats = on` or use Advanced → Live statistics for average and
+peak frame time, resident memory on Linux and the count of background
+jobs started. The counters refresh on redraw at most once per second.
+
 The available themes are `auto`, `dark-terminal`, `light-terminal`,
 `cherry-blossom`, `flashbang`, `midnight` and `graphite`. The [settings table](src/settings.rs)
 defines all exposed options. Command-line flags override startup preferences.

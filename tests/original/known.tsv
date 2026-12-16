@@ -10,8 +10,6 @@ id	reason	observed
 489	Whole-file PNG validation requires valid checksums and PLTE before image data.	expected true, saw false
 490	The PNG reader reports a missing first header directly. It does not retry with the whole file.	expected [None, None], saw [Some(Err("Missing PNG header")), Some(Err("Missing PNG header"))]
 493	Font discovery is lazy. The idle editor with its built-in font starts no delayed directory scan.	expected true, saw false
-549	The Rust driver has no live statistics segment in the right-hand status line. An ordinary driver message goes in the middle.	expected true, saw false
-552	The config parser rejects debug-stats. The exit statistics flag is separate.	expected true, saw false
 693	The original blank baseline JPEG contains no entropy data. Rust rejects it before returning a reduced image.	expected Ok((3200, 3200)), saw Err("Invalid JPEG Huffman code")
 694	The original blank baseline JPEG contains no entropy data. Rust rejects it before returning a reduced image.	expected Ok([[128, 128, 128, 255], [128, 128, 128, 255]]), saw Err("Invalid JPEG Huffman code")
 696	The original blank baseline JPEG contains no entropy data. Rust rejects it before returning a reduced image.	expected Ok((12000, 32)), saw Err("Invalid JPEG Huffman code")
@@ -62,7 +60,6 @@ id	reason	observed
 3762	Discovery excludes package-runner shims from its installed list, even without executing them.	expected [Some(true), Some(true), Some(true), Some(false)], saw [Some(true), Some(false), Some(false), Some(false)]
 3763	Settings checks metadata and file prefixes without executing ruff --version.	expected (true, true), saw (false, false)
 3765	Package-runner wrappers show as unavailable rather than installed with an unchecked version.	expected true, saw false
-3778	Rust currently exposes 47 Settings rows, six more than the reference.	expected 41, saw 47
 3815	A completed result for an inactive file is discarded when the active document changes.	expected true, saw false
 3820	While tool detection is pending the row reads Checking availability….	expected true, saw false
 3897	Rust normalizes embedded CR and CRLF when building the journal buffer.	expected Some((true, true, true, true, Pos { line: 412, col: 7 }, true)), saw Some((true, true, true, true, Pos { line: 412, col: 7 }, false))

@@ -183,6 +183,7 @@ pub struct Editor {
     pub rows: usize,
     pub cols: usize,
     pub status: String,
+    pub(crate) stats_line: String,
     pub clipboard: String,
     pub dialog: Option<Dialog>,
     pub menu: Option<crate::menu::Menu>,
@@ -242,6 +243,7 @@ impl Editor {
             raw_pixel: None,
             loading: None,
             status: "Welcome to CMeDit — press F1 for help".into(),
+            stats_line: String::new(),
             dialog: None,
             menu: None,
             completion: None,
@@ -1155,7 +1157,12 @@ impl Editor {
             _ => String::new(),
         };
         format!(
-            "{}Ln {}, Col {}{sel}   {}  {}  {} ",
+            "{}{}Ln {}, Col {}{sel}   {}  {}  {} ",
+            if self.config.debug_stats {
+                &self.stats_line
+            } else {
+                ""
+            },
             self.issues.badge,
             p.line + 1,
             p.col + 1,

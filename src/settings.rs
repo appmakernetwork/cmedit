@@ -11,6 +11,7 @@ mod layout;
 pub use layout::Geometry;
 pub(crate) use layout::Line;
 
+#[derive(Clone, Copy)]
 pub struct Row {
     pub key: &'static str,
     pub label: &'static str,
@@ -121,7 +122,8 @@ macro_rules! tool {
         }
     };
 }
-pub const ROWS: &[Row] = &[
+/// Standard settings in the same order as the reference editor.
+pub const SPEC: &[Row] = &[
     Row {
         key: "tab-width",
         label: "Tab width",
@@ -341,44 +343,6 @@ pub const ROWS: &[Row] = &[
         "Shell scripts. Install with apt install shellcheck.",
         Shellcheck
     ),
-    toggle!(
-        "paged-view",
-        "Large-file paging",
-        "Use a read-only window for files over 100 MiB.",
-        paged
-    ),
-    toggle!(
-        "lint-local",
-        "Workspace linters",
-        "Allow running node_modules/.bin tools in trusted workspaces.",
-        lint_local
-    ),
-    Row {
-        key: "text-render",
-        label: "Text rendering",
-        help: "Use graphical text on Kitty terminals with known cell size.",
-        choices: &["terminal", "kitty"],
-        index: |c| usize::from(c.graphics),
-    },
-    Row {
-        key: "text-font",
-        label: "Text font",
-        help: "Choose CMeDit Mono or the system monospace face. Set a family name in the config file.",
-        choices: &["builtin", "system"],
-        index: |c| usize::from(c.text_font == "system"),
-    },
-    toggle!(
-        "prose-mode",
-        "Prose View",
-        "Proportional text and Markdown on graphical displays.",
-        prose
-    ),
-    toggle!(
-        "prose-live-preview",
-        "Live Markdown preview",
-        "Hide Markdown syntax away from the cursor line in Prose View.",
-        prose_preview
-    ),
     Row {
         key: "terminal-shell",
         label: "Shell",
@@ -430,6 +394,68 @@ pub const ROWS: &[Row] = &[
         index: |c| nearest(&NOTIFY, c.terminal_notify_after),
     },
 ];
+
+/// Additional Rust controls share the same layout and persistence code.
+pub const ADVANCED: &[Row] = &[
+    toggle!(
+        "paged-view",
+        "Large-file paging",
+        "Use a read-only window for files over 100 MiB.",
+        paged
+    ),
+    toggle!(
+        "lint-local",
+        "Workspace linters",
+        "Allow running node_modules/.bin tools in trusted workspaces.",
+        lint_local
+    ),
+    Row {
+        key: "text-render",
+        label: "Text rendering",
+        help: "Use graphical text on Kitty terminals with known cell size.",
+        choices: &["terminal", "kitty"],
+        index: |c| usize::from(c.graphics),
+    },
+    Row {
+        key: "text-font",
+        label: "Text font",
+        help: "Choose CMeDit Mono or the system monospace face. Set a family name in the config file.",
+        choices: &["builtin", "system"],
+        index: |c| usize::from(c.text_font == "system"),
+    },
+    toggle!(
+        "prose-mode",
+        "Prose View",
+        "Proportional text and Markdown on graphical displays.",
+        prose
+    ),
+    toggle!(
+        "prose-live-preview",
+        "Live Markdown preview",
+        "Hide Markdown syntax away from the cursor line in Prose View.",
+        prose_preview
+    ),
+    toggle!(
+        "debug-stats",
+        "Live statistics",
+        "Show mean and peak frame time, resident memory and background job count.",
+        debug_stats
+    ),
+];
+
+pub const ROWS: &[Row] = &{
+    let mut all = [SPEC[0]; SPEC.len() + ADVANCED.len()];
+    let mut i = 0;
+    while i < all.len() {
+        all[i] = if i < SPEC.len() {
+            SPEC[i]
+        } else {
+            ADVANCED[i - SPEC.len()]
+        };
+        i += 1;
+    }
+    all
+};
 
 /// Preserve comment text, blank lines, spacing, unknown keys and line endings.
 /// Rewrite repeated keys consistently so that the last mention still wins.

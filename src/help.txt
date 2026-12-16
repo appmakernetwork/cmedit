@@ -23,6 +23,7 @@ Usage: cmedit-rs [OPTIONS] [+LINE] [FILE ...]
       --nested               Start a separate editor inside the panel
   -w, --wait                 In the panel, wait for the file tab to close
       --stats-on-exit        Report frames, bytes and graphics transport
+      debug-stats = on       Show live frame times, memory and jobs in the status bar
       --                     Treat remaining arguments as paths
 
 Ctrl+S Save   Ctrl+Shift+S Save As   Ctrl+O Open   Ctrl+N New

@@ -10,6 +10,12 @@ pub(crate) struct Snapshot {
 }
 
 #[cfg(not(target_os = "linux"))]
+pub(crate) fn resident_mb() -> Option<u64> {
+    None
+}
+#[cfg(target_os = "linux")]
+pub(crate) use linux::resident_mb;
+#[cfg(not(target_os = "linux"))]
 pub(crate) fn tree(_: u32, _: &dyn Fn() -> bool) -> Snapshot {
     Snapshot::default()
 }
@@ -41,6 +47,11 @@ mod linux {
         buf.clear();
         File::open(path).ok()?.take(max).read_to_end(buf).ok()?;
         Some(String::from_utf8_lossy(buf))
+    }
+    pub(crate) fn resident_mb() -> Option<u64> {
+        let mut buf = Vec::new();
+        let status = read("/proc/self/status", &mut buf, 8192)?;
+        field(&status, "VmRSS:").map(|kb| kb / 1024)
     }
     fn field(s: &str, key: &str) -> Option<u64> {
         s.lines().find_map(|line| {
