@@ -48,6 +48,9 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
                     .filter(|&v| v > 0)
                     .map_or(36., |v| (v as f32 / 20.).clamp(1., 720.)),
                 shrink_spaces: mode >= 15,
+                add_spacing: compat
+                    .and_then(|s| s.flag("doNotUseHTMLParagraphAutoSpacing"))
+                    .unwrap_or(false),
                 split_page_break: compat
                     .and_then(|s| s.flag("splitPgBreakAndParaMark"))
                     .unwrap_or(false),
@@ -983,6 +986,10 @@ impl Parser<'_> {
             })
             .unwrap_or_default();
         let mut table = Table {
+            auto: pr
+                .and_then(|p| p.child("tblLayout"))
+                .is_none_or(|n| n.attr("type") != "fixed")
+                .then(Default::default),
             grid,
             width: width(pr.and_then(|p| p.child("tblW"))),
             rows: vec![],

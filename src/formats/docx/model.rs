@@ -21,6 +21,7 @@ pub enum Underline {
 
 #[derive(Clone, PartialEq)]
 pub struct Format {
+    pub explicit_color: bool,
     pub symbols: Option<crate::vector::font::symbols::Symbols>,
     pub slots: Option<Arc<fonts::Slots>>,
     pub family: Arc<str>,
@@ -48,6 +49,7 @@ impl Default for Format {
         Self {
             family: "Times New Roman".into(),
             symbols: None,
+            explicit_color: false,
             slots: None,
             size: 10.,
             style: Default::default(),
@@ -121,6 +123,7 @@ pub struct PositionTab {
 
 #[derive(Clone, Copy, Default)]
 pub struct LineRules {
+    pub add_spacing: bool,
     pub tab: f32,
     pub shrink_spaces: bool,
     pub keep_manual_breaks: bool,
@@ -303,6 +306,7 @@ pub struct Float {
 }
 #[derive(Clone, Copy, Default)]
 pub struct Anchor {
+    pub outside: Option<bool>,
     pub absolute: bool,
     pub offset: f32,
     pub align: Align,
@@ -394,6 +398,7 @@ pub struct Row {
     pub line: usize,
 }
 pub struct Table {
+    pub auto: Option<std::sync::OnceLock<Vec<f32>>>,
     pub grid: Vec<f32>,
     pub width: f32,
     pub align: Align,

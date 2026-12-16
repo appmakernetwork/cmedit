@@ -16,6 +16,11 @@ fn position(n: Option<&E<'_>>) -> Anchor {
     let Some(e) = n else { return Anchor::default() };
     let anchor = e.attr("relativeFrom");
     Anchor {
+        outside: e.child("align").and_then(|n| match n.text.as_ref() {
+            "inside" => Some(false),
+            "outside" => Some(true),
+            _ => None,
+        }),
         absolute: anchor == "page",
         paragraph: matches!(anchor.as_ref(), "paragraph" | "line" | "character"),
         offset: e

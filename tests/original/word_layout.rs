@@ -173,6 +173,7 @@ fn sections(parts: Vec<(Section, Vec<Block>)>) -> Model {
         rules: LineRules {
             tab: 36.,
             shrink_spaces: true,
+            add_spacing: false,
             keep_manual_breaks: false,
             split_page_break: false,
         },
@@ -857,6 +858,7 @@ fn row(cells: Vec<Cell>) -> Row {
 }
 fn table(grid: &[f32], rows: Vec<Row>) -> Block {
     Block::Table(Box::new(Table {
+        auto: None,
         grid: grid.to_vec(),
         width: 0.,
         indent: 0.,
@@ -1016,13 +1018,16 @@ fn tables(t: &mut Checks) {
         p.lines().iter().find(|r| r.text == "after").map(|r| r.top),
         Some(102 * POINT),
     );
-    let auto = table(
+    let mut auto = table(
         &[50., 50.],
         vec![row(vec![
             cell(0, 1, vec![txt("abcdefghijklmnop")]),
             cell(1, 1, vec![txt("b")]),
         ])],
     );
+    if let Block::Table(t) = &mut auto {
+        t.auto = Some(Default::default());
+    }
     let m = doc(vec![auto]);
     let Block::Table(tbl) = &m.blocks[0] else {
         unreachable!()
@@ -1031,8 +1036,12 @@ fn tables(t: &mut Checks) {
     t.eq(10075, grid(edges[1] - edges[0]), 90 * POINT);
     let mut flow = Flow::new(&m, Default::default(), FUEL, &|| false);
     flow.page(0).unwrap();
-    // The retained rows, if any, are keyed by source block and width.
-    t.eq(10076, flow.cached.as_ref().map(|v| v.block), Some(0));
+    // The measurement belongs to the immutable table in the parsed
+    // environment and survives dropping the page's shaped rows.
+    t.ok(
+        10076,
+        tbl.auto.as_ref().and_then(|m| m.get()).is_some() && m.blocks.get(1).is_none(),
+    );
     let inner = table(&[50.], vec![row(vec![cell(0, 1, vec![txt("deep")])])]);
     let outer = table(
         &[200.],
@@ -1449,6 +1458,7 @@ fn wrapping(t: &mut Checks) {
         72.,
         456.,
         0.,
+        0,
     );
     let items: Vec<_> = items.into_iter().map(|x| x.0).collect();
     t.eq(10105, boxes(&items), [points([500, 0, 100, 50])]);

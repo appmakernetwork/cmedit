@@ -402,6 +402,23 @@ fn units<'a>(p: &'a Paragraph, page: PageNumber<'_>, limit: &mut usize) -> Resul
 }
 /// DocModel.line240Of rounds at 1/64 twip. The paragraph fitter
 /// follows Word in truncating both natural and scaled text to twips.
+fn contrast(font: Arc<Font>, bg: Pixel) -> Arc<Font> {
+    let [r, g, b, a] = if font.fmt.bg[3] > 0 { font.fmt.bg } else { bg };
+    if !font.fmt.explicit_color
+        && font.fmt.color == BLACK
+        && a >= 128
+        && 299 * r as u32 + 587 * g as u32 + 114 * (b as u32) < 128000
+    {
+        let mut fmt = font.fmt.clone();
+        fmt.color = WHITE;
+        Arc::new(Font {
+            face: font.face.clone(),
+            fmt,
+        })
+    } else {
+        font
+    }
+}
 pub(super) fn auto_height(text: f32, k: i32, whole_twips: bool) -> f32 {
     let ratio = i64::from(k.clamp(1, 31680));
     let n = grid(text);
@@ -656,7 +673,7 @@ pub fn continuation(
                     ops.push(Item::new(
                         begin,
                         base,
-                        Op::Text(font, glyphs.into(), TextRole::Body(band)),
+                        Op::Text(contrast(font, st.bg), glyphs.into(), TextRole::Body(band)),
                     ));
                     continue;
                 }

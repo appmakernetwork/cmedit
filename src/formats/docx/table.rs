@@ -23,10 +23,18 @@ pub fn story(blocks: &[Block], area: Area<'_>, fuel: &mut usize, cell: bool) -> 
             ),
             Block::Table(t) => (table(t, area, fuel)?, 0., 0.),
         };
-        height += after.max(before);
+        height += if area.rules.add_spacing {
+            after + before
+        } else {
+            after.max(before)
+        };
         after = later;
         for row in rows {
-            cuts.push((height, height + row.height));
+            if row.split && row.slots.len() == 1 && !row.cuts.is_empty() {
+                cuts.extend(row.cuts.iter().map(|&(a, b)| (height + a, height + b)));
+            } else {
+                cuts.push((height, height + row.height));
+            }
             if ops.len() + row.ops.len() > 100_000 {
                 return Err("DOCX story limit");
             }
@@ -58,6 +66,48 @@ pub(super) fn proportional(w: f32, total: f32, sum: f32) -> f32 {
         lines::grid(sum),
     ))
 }
+fn measure(t: &Table, n: usize) -> Vec<f32> {
+    let mut result = vec![0f32; n];
+    for cell in t
+        .rows
+        .iter()
+        .flat_map(|r| &r.cells)
+        .filter(|c| c.row_span != 0 && c.span == 1 && c.rotate == 0)
+    {
+        let mut min = 0f32;
+        for b in &cell.content {
+            let Block::Para(p) = b else {
+                continue;
+            };
+            let mut unit = 0f32;
+            for run in &p.runs {
+                match &run.content {
+                    Inline::Text(s) => {
+                        let mut chars = s.chars().peekable();
+                        while let Some(c) = chars.next() {
+                            if c.is_whitespace() && c != '\u{a0}' {
+                                unit = 0.;
+                                continue;
+                            }
+                            unit += lines::pt(run.font.advance(c, chars.peek().copied()));
+                            min = min.max(unit);
+                            if c == '-' || crate::width::char_width(c) == 2 {
+                                unit = 0.;
+                            }
+                        }
+                    }
+                    Inline::Object(o) => {
+                        min = min.max(o.w);
+                        unit = 0.;
+                    }
+                    _ => unit = 0.,
+                }
+            }
+        }
+        result[cell.col] = result[cell.col].max(min + cell.padding[1] + cell.padding[3]);
+    }
+    result
+}
 pub(super) fn columns(t: &Table, width: f32) -> Vec<f32> {
     let n = t
         .rows
@@ -84,6 +134,14 @@ pub(super) fn columns(t: &Table, width: f32) -> Vec<f32> {
             if *w == 0. {
                 *w = width / n as f32
             }
+        }
+    }
+    // Cache only scalar widths. A resumed table must not keep the
+    // shaped units of every cell alive to redo an auto-fit.
+    if let Some(cache) = &t.auto {
+        let widths = cache.get_or_init(|| measure(t, n));
+        for (col, &min) in grid.iter_mut().zip(widths) {
+            *col = col.max(min);
         }
     }
     let sum = grid.iter().sum::<f32>().max(1.);
@@ -176,7 +234,18 @@ pub fn table(t: &Table, area: Area<'_>, fuel: &mut usize) -> Result<Vec<Line>> {
                     true,
                 )?
             };
-            if cell.row_span == 1 && cell.rotate == 0 && !row.exact {
+            // A merge with no neighbouring cells must split at the
+            // origin's line boundaries. A tall empty continuation row
+            // cannot make progress through that content.
+            if (cell.row_span == 1
+                || cell.row_span > 1
+                    && row.cells.len() == 1
+                    && t.rows[i + 1..(i + cell.row_span).min(t.rows.len())]
+                        .iter()
+                        .all(|r| r.cells.iter().all(|c| c.row_span == 0)))
+                && cell.rotate == 0
+                && !row.exact
+            {
                 height = height.max(content.height + top + bottom + above)
             }
             bytes += content.cost();
@@ -188,9 +257,21 @@ pub fn table(t: &Table, area: Area<'_>, fuel: &mut usize) -> Result<Vec<Line>> {
         heights.push(height.max(1.));
         contents.push(cells);
     }
-    let mut y = vec![0.];
-    for &h in &heights {
-        y.push(y.last().copied().unwrap_or(0.) + h)
+    // Merge content imposes a minimum on the bottom edge of its final
+    // row. Forward propagation handles overlapping spans in linear time.
+    let mut y = vec![0f32; heights.len() + 1];
+    for (i, row) in t.rows.iter().enumerate() {
+        for (cell, line) in row.cells.iter().zip(&contents[i]) {
+            if cell.row_span > 1 && cell.rotate == 0 {
+                let end = (i + cell.row_span).min(heights.len());
+                if !t.rows[end - 1].exact {
+                    let [top, _, bottom, _] = padding(cell, &x);
+                    y[end] = y[end].max(y[i] + top + line.height + bottom + rules[i]);
+                }
+            }
+        }
+        y[i + 1] = y[i + 1].max(y[i] + heights[i]);
+        heights[i] = y[i + 1] - y[i];
     }
     let mut rows = vec![];
     for (i, row) in t.rows.iter().enumerate() {
@@ -287,7 +368,11 @@ pub fn table(t: &Table, area: Area<'_>, fuel: &mut usize) -> Result<Vec<Line>> {
             inset,
             header: row.header,
             split: !row.cant_split && !row.exact,
-            line: row.line,
+            line: if i > 0 && row.cells.iter().all(|c| c.row_span == 0) {
+                rows.last().map_or(row.line, |r: &Line| r.line)
+            } else {
+                row.line
+            },
             ..Line::default()
         });
     }

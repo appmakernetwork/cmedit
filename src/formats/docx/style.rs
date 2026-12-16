@@ -271,7 +271,11 @@ impl Theme {
                 "w" => r.scale = (c.n().unwrap_or(100) as f32 / 100.).clamp(0.01, 6.),
                 "spacing" => r.spacing = c.pt("val").unwrap_or(0.).clamp(-1584., 1584.),
                 "kern" => r.kern = units::measure(&c.val(), 2.).unwrap_or(0.),
-                "color" => r.color = self.color(c, "val").unwrap_or(BLACK),
+                "color" => {
+                    let color = self.color(c, "val");
+                    r.color = color.unwrap_or(BLACK);
+                    r.explicit_color = color.is_some();
+                }
                 "shd" => r.bg = self.shading(c),
                 "highlight" => {
                     let color = match c.val().as_ref() {

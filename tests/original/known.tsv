@@ -326,10 +326,7 @@ id	reason	observed
 8002	The row reuses its syntax run allocation without rescanning, but Rust owns independent cells on successive screens.	expected true, saw false
 8003	The row reuses its syntax run allocation without rescanning, but Rust owns independent cells on successive screens.	expected true, saw false
 8004	The row reuses its syntax run allocation without rescanning, but Rust owns independent cells on successive screens.	expected true, saw false
-8202	Both anchors are committed with the paragraph. There is no checkpoint after placing just a float.	expected (true, 2, true), saw (true, 0, true)
-8206	The split-cell cursor cannot advance within this nested table. All 32 paragraphs are emitted.	expected (true, true, true, 32), saw (true, false, true, 32)
 8207	Both long footnote stories are attached to the last body page, with no continuation cursor.	expected (true, true, true, 26), saw (true, false, true, 26)
-8223	The footer is painted after body text and footnotes. The other layers retain their order.	expected [1, 2, 3, 4, 5, 6, 7, 8], saw [1, 2, 4, 5, 6, 7, 3, 8]
 8882	The reference DOCX fixture has zero member checksums. The same bytes with correct CRCs render page one.	expected Ok(true), saw Err("DOCX body could not be decoded")
 8883	Rust checks member CRCs before EPUB cover extraction. The checksum-corrected fixture produces the 60×90 cover.	expected Ok((true, Some((60, 90)))), saw Err("No embedded thumbnail")
 8884	Zero CRCs block EPUB chapter lookup. With valid checksums Rust finds the 30×60 chapter picture.	expected Ok((true, Some((30, 60)))), saw Err("No embedded thumbnail")
@@ -340,18 +337,7 @@ id	reason	observed
 8971	Directory polling watches the explorer root and expanded nodes. A parked folder tab alone is not watched.	expected true, saw false
 9232	The Rust status command disables all configured filters for this invocation, including global and system filters. The reference limits overrides to repository-defined names.	expected Some({"Mixed", "a.b", "pwn"}), saw Some({"Mixed", "a.b", "lfs", "pwn", "sys"})
 9968	The loading spinner animates on the status bar, not a popup card. The filename, definitions, About and Quick Open cards are present.	expected [true, true, true, true, true, true], saw [false, false, true, true, true, true]
-10031	Run colours are already resolved to black. The layout does not select white for automatic text on a dark paragraph fill.	expected [[255, 255, 255, 255]], saw [[0, 0, 0, 255]]
-10074	The final row is not enlarged for a vertically merged cell. Its third line overlaps the following paragraph.	expected Some(130560), saw None
-10075	The grid uses its declared 50 pt column instead of measuring the longest unbreakable content.	expected 115200, saw 64000
-10076	There is no persistent auto-fit measurement for a completed table. The flow caches unfinished rows only.	expected Some(0), saw None
 10085	All 120 note lines are assigned to the referring page. No continuation is created.	expected (true, true, 120), saw (false, true, 120)
 10086	Note numbering is resolved while reading the document, before page boundaries are known.	expected ["x1", "x1"], saw ["x1", "x32"]
-10095	The continuous section fills the first column before starting the next. Short columns are not balanced.	expected [12, 10], saw [22, 0]
-10096	All twenty lines occupy the first column. The following section starts ten lines lower.	expected Some(232960), saw Some(360960)
-10100	A square-wrapped floating object is emitted on the front layer, not between body runs.	expected [[92160, 92160, 128000, 64000]], saw []
-10103	Earlier lines are not reflowed when a later floating object is positioned above its anchor.	expected [232960, 232960, 232960], saw [92160, 92160, 232960]
 10113	A page with 2,000 references keeps too few pending notes and emits no warning about the 1,024 note cap.	expected (3, Some(1024), true, true), saw (3, Some(806), true, false)
-10116	A newly discovered floating object does not reflow paragraphs already placed above it.	expected true, saw false
-10117	The reader always collapses paragraph spacing by maximum, even when the compatibility flag requests a sum.	expected [102400, 128000], saw [102400, 122880]
-10123	Inside and outside both resolve to the top of the page regardless of page parity.	expected [Some(960000), Some(0), Some(0), Some(960000)], saw [Some(0), Some(0), Some(0), Some(0)]
 10343	Paragraph styles and formatted fonts are distinct values even when equal. The family string is shared.	expected (true, true, true), saw (false, false, true)

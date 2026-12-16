@@ -124,6 +124,7 @@ fn position(s: &str) -> Option<Float> {
         return None;
     }
     let axis = |relative, align, margin, fallback| Anchor {
+        outside: None,
         absolute: css(s, relative) == "page",
         paragraph: matches!(css(s, relative), "text" | "char" | "line"),
         align: match css(s, align) {

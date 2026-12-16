@@ -37,6 +37,7 @@ pub struct Position {
     block: usize,
     row: usize,
     consumed: usize,
+    float_index: usize,
     cut: f32,
     cells: [usize; 63],
     section: usize,
@@ -50,7 +51,7 @@ pub struct Position {
 #[derive(Clone, Copy, Default)]
 pub(super) struct PageStart {
     physical: usize,
-    key: (usize, usize, usize, usize, u32),
+    key: (usize, usize, usize, usize, u32, usize),
     blank: bool,
 }
 impl PageStart {
@@ -69,6 +70,7 @@ impl Position {
                 self.row,
                 self.consumed,
                 self.cut.max(0.).to_bits(),
+                self.float_index,
             ),
             blank: self.blank,
         }
@@ -94,6 +96,7 @@ impl Default for Position {
             block: 0,
             row: 0,
             consumed: 0,
+            float_index: 0,
             cut: 0.,
             cells: [0; 63],
             section: 0,
@@ -214,15 +217,25 @@ fn anchor(a: Anchor, margin: f32, span: f32, outer: f32, para: f32, n: f32) -> f
     position.clamp(0., (outer - n).max(0.))
 }
 type Anchored = (Item, Option<(Rect, Wrap)>, bool);
-fn floats(p: &Paragraph, sec: &Section, x: f32, width: f32, y: f32) -> Vec<Anchored> {
+fn floats(p: &Paragraph, sec: &Section, x: f32, width: f32, y: f32, index: usize) -> Vec<Anchored> {
+    let side = |mut a: Anchor| {
+        if let Some(outside) = a.outside {
+            a.align = if outside == index.is_multiple_of(2) {
+                Align::Right
+            } else {
+                Align::Left
+            };
+        }
+        a
+    };
     let mut out = vec![];
     for r in &p.runs {
         if let Inline::Object(o) = &r.content
             && let Some(f) = o.float
         {
-            let left = anchor(f.horizontal, x, width, sec.w, x, o.w);
+            let left = anchor(side(f.horizontal), x, width, sec.w, x, o.w);
             let top = anchor(
-                f.vertical,
+                side(f.vertical),
                 sec.margins[0],
                 sec.h - sec.margins[0] - sec.margins[2],
                 sec.h,
@@ -240,6 +253,83 @@ fn floats(p: &Paragraph, sec: &Section, x: f32, width: f32, y: f32) -> Vec<Ancho
         }
     }
     out
+}
+// A short continuous section ending on this sheet can share its
+// lines evenly across equal columns. Leave explicit breaks, notes,
+// floats, and uneven columns to the ordinary flow.
+fn balance_columns(
+    blocks: &[Block],
+    sec: &Section,
+    mut area: Area<'_>,
+    top: f32,
+    bottom: f32,
+    fuel: &mut usize,
+) -> Result<Option<f32>> {
+    let count = sec.cols.len();
+    area.width = sec.cols[0].0;
+    area.pitch = sec.pitch;
+    if blocks.len() > LINES || sec.cols.iter().any(|&(w, _)| w != area.width) {
+        return Ok(None);
+    }
+    let mut heights = vec![];
+    let mut space = 0f32;
+    let mut total = 0.;
+    for block in blocks {
+        let Block::Para(p) = block else {
+            return Ok(None);
+        };
+        if p.style.new_page
+            || p.style.keep_next
+            || p.runs.iter().any(|r| {
+                matches!(
+                    r.content,
+                    Inline::Break(_) | Inline::Note(_) | Inline::Object(_)
+                )
+            })
+        {
+            return Ok(None);
+        }
+        let gap = if area.rules.add_spacing {
+            space + p.style.before
+        } else {
+            space.max(p.style.before)
+        };
+        let rows = lines::paragraph(p, area, fuel)?;
+        for (i, row) in rows.iter().enumerate() {
+            let h = row.height + if i == 0 { gap } else { 0. };
+            total += h;
+            if total > (bottom - top) * count as f32 || heights.len() >= LINES {
+                return Ok(None);
+            }
+            heights.push(h);
+        }
+        space = p.style.after;
+    }
+    // Find the smallest height that can accommodate every whole line.
+    let mut lo = total / count as f32;
+    let mut hi = bottom - top;
+    while hi - lo > 0.01 {
+        let mid = (hi + lo) * 0.5;
+        let mut used = 0.;
+        let mut columns = 1;
+        for &h in &heights {
+            if h > mid {
+                columns = count + 1;
+                break;
+            }
+            if used + h > mid {
+                used = 0.;
+                columns += 1;
+            }
+            used += h;
+        }
+        if columns > count {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    Ok(Some(top + (hi * 20.).floor() / 20.))
 }
 fn prefix(rows: &[Line], available: f32) -> usize {
     let mut total = 0.;
@@ -278,7 +368,26 @@ impl<'a> Flow<'a> {
         self.page_with_limit(index, LINES)
     }
     fn page_with_limit(&mut self, index: usize, line_limit: usize) -> Result<(Page, bool)> {
-        let mut pos = self.cursor;
+        let saved = self.cursor.clone();
+        let mut rewrap = vec![];
+        let result = self.attempt(index, line_limit, &[], &mut rewrap)?;
+        if rewrap.is_empty() {
+            return Ok(result);
+        }
+        // Only wrap around objects actually accepted on this page. Redo
+        // at most one page, charging both passes to the same work budget.
+        self.cursor = saved;
+        self.cached = None;
+        self.attempt(index, line_limit, &rewrap, &mut Vec::new())
+    }
+    fn attempt(
+        &mut self,
+        index: usize,
+        line_limit: usize,
+        prior: &[(Rect, Wrap)],
+        rewrap: &mut Vec<(Rect, Wrap)>,
+    ) -> Result<(Page, bool)> {
+        let mut pos = self.cursor.clone();
         let doc = self.doc;
         if doc.sections.is_empty() {
             // An absent body has one empty default sheet for measurement.
@@ -356,6 +465,7 @@ impl<'a> Flow<'a> {
             .min(mt.max(foot_top - min_body));
         let bottom = foot_top.max(top + min_body);
         page.add(&head.ops, ml, section.head)?;
+        page.add(&foot.ops, ml, section.h - section.foot - foot.height)?;
         #[cfg(test)]
         {
             self.trace.header_height = head.height;
@@ -365,13 +475,14 @@ impl<'a> Flow<'a> {
 
         let mut y = top;
         let mut col = 0;
+        let mut balance = None;
         let mut after_prev = 0f32;
         let mut notes: Vec<Line> = vec![];
         let mut note_ids = HashSet::new();
         let mut reserved = 0.;
         let mut behind = vec![];
         let mut front = vec![];
-        let mut obstacles = vec![];
+        let mut obstacles = prior.to_vec();
         let mut first = true;
         let mut lines_done = 0;
         let mut placed = false;
@@ -406,10 +517,30 @@ impl<'a> Flow<'a> {
                 pos.section += 1;
                 let next = &doc.sections[pos.section];
                 if next.start == Start::Continuous && next.w == sec.w && next.h == sec.h {
+                    if let Some(cap) = balance.take() {
+                        y = y.max(cap);
+                    }
                     page.columns(sec, top, y + after_prev)?;
                     section_start = pos.section;
                     col = 0;
                     top = y + after_prev;
+                    balance = if next.cols.len() > 1
+                        && doc
+                            .sections
+                            .get(pos.section + 1)
+                            .is_some_and(|s| s.start == Start::Continuous)
+                    {
+                        balance_columns(
+                            &doc.blocks[pos.block..next.end],
+                            next,
+                            plain,
+                            top,
+                            bottom,
+                            &mut self.fuel,
+                        )?
+                    } else {
+                        None
+                    };
                     y = top;
                     first = true;
                     after_prev = 0.;
@@ -477,16 +608,41 @@ impl<'a> Flow<'a> {
                     after_prev = 0.
                 }
             }
-            gap = gap.max(after_prev);
+            gap = if doc.rules.add_spacing {
+                gap + after_prev
+            } else {
+                gap.max(after_prev)
+            };
             let endnote_start = initial && doc.endnotes == Some(pos.block);
             if endnote_start {
                 gap = doc.note_separator;
             }
             let mut floats = if initial {
-                para.map_or_else(Vec::new, |p| floats(p, sec, x, width, y + gap))
+                para.map_or_else(Vec::new, |p| floats(p, sec, x, width, y + gap, index))
             } else {
                 vec![]
             };
+            if initial && pos.float_index > 0 {
+                floats.drain(..pos.float_index.min(floats.len()));
+            }
+            if let Some((obj, Some((r, Wrap::TopBottom)), _)) = floats.first() {
+                // An object taller than the space on a fresh page needs
+                // its own page. Resume the paragraph at the next anchor.
+                if first
+                    && r.y <= y + gap
+                    && r.bottom() + para.map_or(36., |p| p.mark.fmt.size.max(36.))
+                        > bottom - reserved
+                {
+                    page.items.push(obj.clone());
+                    pos.float_index += 1;
+                    break;
+                }
+                if !first && r.y < y && r.h > bottom - y - reserved {
+                    switch = Some(Break::Column);
+                    pos.natural = true;
+                    continue;
+                }
+            }
             obstacles.retain(|(r, _): &(Rect, Wrap)| r.bottom() > y);
             let prev_obstacles = obstacles.len();
             obstacles.extend(floats.iter().filter_map(|t| t.1).take(OBSTACLES));
@@ -516,6 +672,7 @@ impl<'a> Flow<'a> {
             };
             if pos.row >= rows.len() {
                 pos.block += 1;
+                pos.float_index = 0;
                 pos.consumed = 0;
                 pos.row = 0;
                 pos.cut = 0.;
@@ -525,7 +682,7 @@ impl<'a> Flow<'a> {
                 page.line = rows[pos.row].line;
                 first_body = false
             }
-            let mut room = bottom - y - gap - reserved;
+            let mut room = balance.unwrap_or(bottom) - y - gap - reserved;
             if pos.row > 0 && first && para.is_none() {
                 let headers = rows.iter().take_while(|r| r.header).count();
                 let h = rows[..headers].iter().map(|r| r.height).sum::<f32>();
@@ -612,9 +769,20 @@ impl<'a> Flow<'a> {
                 switch = Some(Break::Column);
                 continue;
             }
-            for (item, _, back) in floats.drain(..) {
+            for (item, obstacle, back) in floats.drain(..) {
                 if back {
                     behind.push(item)
+                } else if let Some((r, wrap)) = obstacle {
+                    if prior.is_empty()
+                        && !first
+                        && col == 0
+                        && r.y + 0.01 < y
+                        && rewrap.len() < OBSTACLES
+                        && matches!(&item.op,Op::Object(o) if o.float.is_some_and(|f|!f.vertical.paragraph))
+                    {
+                        rewrap.push((r, wrap));
+                    }
+                    page.items.push(item);
                 } else {
                     front.push(item)
                 }
@@ -760,6 +928,7 @@ impl<'a> Flow<'a> {
             if pos.row >= rows.len() {
                 after_prev = after(b);
                 pos.block += 1;
+                pos.float_index = 0;
                 pos.consumed = 0;
                 pos.row = 0;
                 pos.cut = 0.;
@@ -787,7 +956,8 @@ impl<'a> Flow<'a> {
         {
             let n = behind.len();
             self.trace.header = n..n + head.ops.len();
-            self.trace.body = n + head.ops.len()..n + page.items.len();
+            self.trace.footer = n + head.ops.len()..n + head.ops.len() + foot.ops.len();
+            self.trace.body = self.trace.footer.end..n + page.items.len();
             self.trace.bottom = bottom - reserved;
         }
         if !notes.is_empty() {
@@ -801,11 +971,8 @@ impl<'a> Flow<'a> {
         }
         #[cfg(test)]
         {
-            let footer = behind.len() + page.items.len();
-            self.trace.notes = self.trace.body.end..footer;
-            self.trace.footer = footer..footer + foot.ops.len();
+            self.trace.notes = self.trace.body.end..behind.len() + page.items.len();
         }
-        page.add(&foot.ops, ml, section.h - section.foot - foot.height)?;
         // Stable document order breaks ties within each z-order plane.
         for plane in [&mut behind, &mut front] {
             plane.sort_by_key(|item| match &item.op {
