@@ -241,9 +241,7 @@ fn epub(t: &mut Checks) {
             .collect::<Vec<_>>(),
         [(0, 1, true, false), (1, 2, true, true), (2, 3, true, false)],
     );
-    // The cell renderer exposes no point-size field. Measure the actual
-    // vertical space for the run relative to a 12pt (24 half-point) body
-    // line. Bold alone must not count as a larger type size.
+    // Check the original size and its effect on cell layout.
     let height = |body| {
         let mut s = html(body);
         let fmt = s.formatted.as_mut().unwrap();
@@ -252,7 +250,11 @@ fn epub(t: &mut Checks) {
     };
     let title = height("<h1>Title</h1>");
     let body = height("<p>Title</p>");
-    t.ok(1117, body > 0 && title * 24 >= body * 28);
+    let title_size = html("<h1>Title</h1>").formatted.unwrap().paragraphs()[0].half_points;
+    t.ok(
+        1117,
+        title_size >= 28 && body > 0 && title * 24 >= body * 28,
+    );
     let s = html("<p>p</p><ul><li>a</li><li>b</li></ul>");
     t.eq(
         1119,

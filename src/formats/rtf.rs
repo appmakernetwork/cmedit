@@ -34,6 +34,8 @@ pub(super) struct Paragraph {
     pub rule: bool,
     pub page_after: bool,
     pub space_after: bool,
+    /// Explicit heading size in half-points (zero inherits the body size).
+    pub half_points: u8,
 }
 impl Paragraph {
     pub(super) fn indent(&mut self, left: i32, first: i32) {

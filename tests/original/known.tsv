@@ -26,14 +26,8 @@ id	reason	observed
 1032	Rust rejects the reference's zero ZIP checksum for stored content.	expected Ok([102, 105, 114, 115, 116, 32, 109, 101, 109, 98, 101, 114]), saw Err("ZIP member checksum mismatch")
 1033	Rust rejects the reference's zero ZIP checksum after DEFLATE.	expected Ok([104, 101, 108, 108, 111, 32, 100, 101, 102, 108, 97, 116, 101, 32, 119, 111, 114, 108, 100, 44, 32, 104, 101, 108, 108, 111, 32, 100, 101, 102, 108, 97, 116, 101, 32, 119, 111, 114, 108, 100, 44, …, saw Err("ZIP member checksum mismatch")
 1038	After stub adjustment Rust still rejects the zero checksum.	expected Ok([102, 105, 114, 115, 116, 32, 109, 101, 109, 98, 101, 114]), saw Err("ZIP member checksum mismatch")
-1117	EPUB h1 is bold but occupies a normal body line in Rust. The reader has no independent half-point size on this run.	expected true, saw false
 1129	The Rust reader stores a read-only projection in the editor buffer. The separate Haskell buffer remains empty.	expected true, saw false
 1145	Synchronization leaves the workbook alone, but Rust stores a nonempty read-only sheet projection in the text buffer.	expected (true, true), saw (true, false)
-1352	Synthetic pending entry for a populated cell. Rust inserts the answer after 999. The production reader excludes cached cells, as checked by 1348.	expected "10,20,30,30", saw "10,20,99930,30"
-1356	A worksheet over its cell budget is rejected. The reference returns the usable prefix and marks it truncated.	expected true, saw false
-1357	A zero cell budget yields a worksheet limit error instead of an empty partial grid.	expected Ok((0, true)), saw Err("Sheet exceeds cell or text limit")
-1363	The cost of long shared strings is charged correctly. Exhaustion aborts the worksheet instead of returning the first nine rows.	expected true, saw false
-1401	Rust recognizes a readable OpenDocument body in content.xml even when META-INF/manifest.xml is absent.	expected Zip, saw Odt
 1447	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [true, true], saw [false, true]
 1448	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [true, true], saw [false, true]
 1449	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [true, true], saw [false, true]

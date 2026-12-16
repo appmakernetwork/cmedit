@@ -211,7 +211,13 @@ impl Formatting {
                 });
             });
             let mut after = 0;
-            for (enabled, rule) in [(p.page_after, true), (p.space_after, false)] {
+            // Reserve extra leading for large chapter headings on cell
+            // displays. The underlying source and export stay unchanged.
+            for (enabled, rule) in [
+                (p.page_after, true),
+                (p.space_after, false),
+                (p.half_points >= 28 && p.space_after && !p.page_after, false),
+            ] {
                 if enabled && rows.len() <= MAX_ROWS {
                     after += 1;
                     let at = bytes + hard.len();

@@ -47,7 +47,14 @@ pub(crate) fn read<R: Read + Seek>(
         xlsx(&mut zip, stop)
     } else if zip.has("META-INF/container.xml") {
         epub(&mut zip, stop)
-    } else if zip.has("content.xml") {
+    } else if zip.has("content.xml")
+        && (zip.has("META-INF/manifest.xml")
+            || zip.has("mimetype")
+            || usage == Usage::SingleView
+                && path.extension().is_some_and(|ext| {
+                    ext.eq_ignore_ascii_case("odt") || ext.eq_ignore_ascii_case("ods")
+                }))
+    {
         odf(&mut zip, stop)
     } else {
         return if usage == Usage::Search {
@@ -202,6 +209,7 @@ struct Grid {
     rows: usize,
     col: usize,
     cost: usize,
+    truncated: bool,
 }
 
 impl Grid {
@@ -227,12 +235,15 @@ impl Grid {
         }
         Ok(())
     }
+    fn cell_cost(&self, index: usize, value: &str) -> usize {
+        (index + 1).saturating_sub(self.col) + value.len() / 128
+    }
     fn cell(&mut self, index: usize, value: &str) -> Result<()> {
         if index >= crate::csv::MAX_FIELDS || index < self.col || value.len() > 1_000_000 {
             return Err("Invalid sheet cell or column");
         }
         self.fields += index + 1 - self.col;
-        self.cost += index + 1 - self.col + value.len() / 128;
+        self.cost += self.cell_cost(index, value);
         if self.cost > SHEET_CELLS || self.text.len() + value.len() > 32 * 1024 * 1024 {
             return Err("Sheet exceeds cell or text limit");
         }
@@ -372,6 +383,7 @@ fn worksheet_within(
     let mut field = "";
     let mut inside = false;
     let mut has_formula = false;
+    let mut row_start = (0, 0, used);
     for (i, ev) in xml::parse(s).enumerate() {
         if i.is_multiple_of(4096) && stop() {
             return Err("Reading cancelled");
@@ -383,6 +395,14 @@ fn worksheet_within(
                     .and_then(|x| x.parse::<usize>().ok())
                     .map(|n| n.saturating_sub(1))
                     .unwrap_or(grid.rows);
+                if row >= 1_000_000 {
+                    return Err("Sheet row limit");
+                }
+                if grid.cost.saturating_add(row.saturating_sub(grid.rows)) >= SHEET_CELLS {
+                    grid.truncated = true;
+                    break;
+                }
+                row_start = (grid.text.len(), grid.rows, grid.cost);
                 grid.new_row(row)?
             }
             Start(t) if t.name == "c" => {
@@ -409,11 +429,9 @@ fn worksheet_within(
             Text(s) if field == "t" || field == "v" => val.push_str(&s),
             End("c") if inside => {
                 inside = false;
-                if val.is_empty() && has_formula {
-                    grid.missing(col, &formula)?;
-                    continue;
-                }
+                let pending = val.is_empty() && has_formula;
                 let value = match kind.as_ref() {
+                    _ if pending => "",
                     "s" => val
                         .trim()
                         .parse::<usize>()
@@ -429,7 +447,22 @@ fn worksheet_within(
                     }
                     _ => val.as_str(),
                 };
-                grid.cell(col, value)?;
+                if grid.cost + grid.cell_cost(col, value) > SHEET_CELLS {
+                    // Avoid a trailing phantom row where its first cell
+                    // (possibly a very large shared string) did not fit.
+                    if grid.col == 0 {
+                        grid.text.truncate(row_start.0);
+                        grid.rows = row_start.1;
+                        grid.cost = row_start.2;
+                    }
+                    grid.truncated = true;
+                    break;
+                }
+                if pending {
+                    grid.missing(col, &formula)?;
+                } else {
+                    grid.cell(col, value)?;
+                }
             }
             _ => {}
         }
@@ -495,7 +528,13 @@ fn finish_book(
     mut sheets: Vec<(String, Grid)>,
     stop: &dyn Fn() -> bool,
 ) -> Result<Reader> {
-    let counts = formula::resolve(&mut sheets, stop)?;
+    let truncated = sheets.iter().any(|(_, g)| g.truncated);
+    let counts = if truncated {
+        // A missing row may be a formula dependency.
+        (0, sheets.iter().map(|(_, g)| g.unanswered).sum())
+    } else {
+        formula::resolve(&mut sheets, stop)?
+    };
     let mut parts = Vec::with_capacity(sheets.len());
     let mut remaining = WORKBOOK_CELLS.saturating_sub(sheets.iter().map(|(_, g)| g.cost).sum());
     for (name, mut grid) in sheets {
@@ -507,6 +546,9 @@ fn finish_book(
     }
     let mut reader = Reader::new(kind, parts);
     reader.formula_counts = counts;
+    if truncated {
+        reader.note = Some("Worksheet truncated at the cell limit".into());
+    }
     Ok(reader)
 }
 

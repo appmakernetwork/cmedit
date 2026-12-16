@@ -435,7 +435,13 @@ fn resolve_within(
                 };
                 cells.insert(k, State::Unseen(root));
                 sheets[sheet].formulas[k.row] = true;
-                keys.push((k, f.at));
+                // A pending value replaces its complete encoded field.
+                // Normal cached answers are never added to this list.
+                let width = sheets[sheet].raw(k).len();
+                let Some(start) = f.at.checked_sub(width) else {
+                    continue;
+                };
+                keys.push((k, start..f.at));
             }
         }
     }
@@ -479,9 +485,16 @@ fn resolve_within(
         let mut out = String::with_capacity(size);
         let mut prev = 0;
         for (at, text) in changes {
-            out.push_str(&grid.text[prev..at]);
+            if at.start < prev || !grid.text.is_char_boundary(at.end) {
+                return Err("Invalid formula cell range");
+            }
+            out.push_str(
+                grid.text
+                    .get(prev..at.start)
+                    .ok_or("Invalid formula cell range")?,
+            );
             out.push_str(&text);
-            prev = at;
+            prev = at.end;
         }
         out.push_str(&grid.text[prev..]);
         grid.text = out;

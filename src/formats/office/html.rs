@@ -93,7 +93,16 @@ impl Html {
             }
         }
         match name {
-            "b" | "strong" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => run.style.bold = true,
+            "b" | "strong" => run.style.bold = true,
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                run.style.bold = true;
+                self.doc.par.half_points = match name {
+                    "h1" => 36,
+                    "h2" => 32,
+                    "h3" => 30,
+                    _ => 28,
+                };
+            }
             "i" | "em" | "cite" | "dfn" | "var" => run.style.italic = true,
             "u" | "ins" => run.style.underline = true,
             "s" | "del" | "strike" => run.style.strike = true,
