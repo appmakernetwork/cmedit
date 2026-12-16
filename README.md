@@ -148,9 +148,10 @@ The Sixel encoder uses the original editor's 252-colour palette.
 
 When the terminal identifies as a supported Kitty version, the context menu
 also offers **Download to This Computer** and **Upload Here**. These transfer
-files through the terminal, including when the editor runs over SSH. Review
-the paths and the terminal's permission prompt. This is a separate operation
-from copying within the editor's filesystem.
+files through the terminal, including when the editor runs over SSH.
+A drop can supply up to 100 paths. An explicit upload accepts up to
+256 paths. Review the paths and the terminal's permission prompt. This
+is a separate operation from copying within the editor's filesystem.
 
 **Word completion.** Ctrl+Space completes from nearby words and other
 open text files. Repeat Ctrl+Space to cycle, type to narrow, scroll or
@@ -630,7 +631,7 @@ and exclude the terminal emulator's display time.
 ### Original Haskell assertions
 
 Rust runs **all 10,412 assertions** from the pinned Linux reference suite,
-including the generated Word corpus. **9,652 pass (92.7%)** and **760 differ**.
+including the generated Word corpus. **9,656 pass (92.7%)** and **756 differ**.
 The [module report](docs/parity/results.md) links each of the 45
 Haskell modules to its original IDs. A generated loop can contribute many
 IDs, including 884 literal-search cases. A single assertion may also check

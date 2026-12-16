@@ -10,8 +10,8 @@ only when deliberately updating the baseline.
 ## Original test results
 
 The [module report](results.md) covers all 10,412 checks executed in a
-Linux reference run with the Word corpus. Rust passes 9,652 and records
-760 differences. [assertions.tsv](assertions.tsv) preserves the original
+Linux reference run with the Word corpus. Rust passes 9,656 and records
+756 differences. [assertions.tsv](assertions.tsv) preserves the original
 order, including repeated labels and generated cases.
 Use these IDs when comparing tests. The older static index is useful for
 looking up source lines but misses generated cases.
@@ -38,7 +38,7 @@ in the [test notes](../../tests/original/README.md#conditional-cases-outside-the
 
 ### Recent changes and remaining differences
 
-Against Rust revision `c3941ce`, 443 more checks pass and the previous
+Against Rust revision `c3941ce`, 447 more checks pass and the previous
 9,209 still pass. The ID order and original labels are unchanged. Of these
 fixes, 148 are in `ImageEditSpec`. The picture tests cover fractional
 crop geometry, untouched crop frames, resize limits, palette gestures,
@@ -69,9 +69,9 @@ test entry point. See the [adapter notes](../../tests/original/README.md#adaptat
   both to the same destination (9336–9337). Directory deletion remains
   restricted to empty directories (9133).
 - **Preview and input.** IDs 8922–8925 cover retaining Quick Look during
-  sorts and refreshes. ID 9783 exercises an interrupted transfer reply
-  followed by an arrow key. ID 9796 checks the order of cancellation
-  when files are marked.
+  sorts and refreshes. The transfer decoder preserves an arrow key after
+  an interrupted reply (9783). ID 9796 still differs over which operation
+  Escape cancels when files are marked.
 - **Reader fixtures.** IDs 329–333 use a PNG with placeholder checksums.
   The corresponding ZIP checks include 1032, 1033 and 1038. Keep strict
   validation of stored files when evaluating recovery behaviour.
@@ -488,7 +488,7 @@ for memory, undo depth and elapsed time with and without drawings.
 | Host graphics objects | 256 pending local objects, 64 MiB total |
 | Control socket | Up to 16 MiB piped text, 4 KiB name |
 | Lint | 16 MiB input, 500 ms debounce, two-second rate floor, ten-second tool and twenty-second pass deadlines |
-| Terminal file transfers | 10,000 entries, 8 MiB of names, 256 dropped paths, 64 KiB protocol payloads |
+| Terminal file transfers | 10,000 entries, 8 MiB of names, 100 dropped paths, 256 explicit upload paths, 64 KiB protocol payloads |
 | ZIP | 64 MiB central directory, 16 MiB per decoded member, 128 MiB cumulative decoded data |
 | OpenDocument and Word reading views | 400,000 paragraphs, 8 Mi characters, a million hard lines. OpenDocument styles have a 16-level parent lookup. |
 | EPUB | 5,000 spine entries, 64 MiB chapter markup and 16 Mi characters checked between chapters, one million source lines and 400,000 styled spans |
@@ -514,7 +514,7 @@ the reference-dependent commands. Linux is the tested host.
 | Command | Evidence |
 | --- | --- |
 | `make lint windows-check test-full` | Formatting, Clippy with warnings denied, Windows cross-target type check, then 590 standalone Rust tests in both debug and release. All 13 reference-dependent tests run separately under the parity and artwork targets. |
-| `make pty` | 66 editor tests using a real pseudo-terminal. Includes signals, terminal restoration, screen reconstruction, mouse, clipboard stubs, config, recovery, concurrent instances, undo, workspace changes, mixed text/CSV session restart and a giant wrapped line. |
+| `make pty` | 67 editor tests using a real pseudo-terminal. Includes signals, terminal restoration, screen reconstruction, mouse, clipboard stubs, config, recovery, concurrent instances, undo, workspace changes, mixed text/CSV session restart and a giant wrapped line. |
 | `make formats images` | 22 file and conversion workflows, plus 86 lossless raster, 88 JPEG and 330 WebP comparisons with Pillow and 28 rejected truncated inputs. |
 | `make png-parity` | 356 synthetic PNGs from the original stress generator, compared with Haskell and on a single core. |
 | `make pty-jpeg jpeg-parity` | Six original large-photo scenarios, three additional PTY tests, 705 pixel checks from the upstream generator and 68 additional checks covering independent strips and turns. Run these targets serially as they share a photo fixture. |

@@ -1,7 +1,7 @@
 # Haskell assertions run in Rust
 
 Rust ran all **10,412 assertions** from the Linux suite at CMeDit [`378ba67`](reference.txt).
-**9,652 passed (92.7%)** and **760 differed (7.3%)**.
+**9,656 passed (92.7%)** and **756 differed (7.3%)**.
 
 Each row counts calls to the original check function, including generated cases.
 One assertion can cover a sequence of events or a whole corpus. The pass rate
@@ -37,10 +37,10 @@ assertions in Haskell execution order and the Rust files that run them.
 | `DocxDrawSpec.hs` | [10129–10191](assertions.tsv#L10130-L10192) | 63 | 43 | 20 | 68.3% |
 | `PdfViewSpec.hs` | [4891–5005](assertions.tsv#L4892-L5006) | 115 | 96 | 19 | 83.5% |
 | `DocLayoutSpec.hs` | [9998–10128](assertions.tsv#L9999-L10129) | 131 | 113 | 18 | 86.3% |
-| `FileXferSpec.hs` | [9731–9844](assertions.tsv#L9732-L9845) | 114 | 96 | 18 | 84.2% |
 | `RasterSpec.hs` | [4136–4270](assertions.tsv#L4137-L4271) | 135 | 118 | 17 | 87.4% |
 | `SvgSpec.hs` | [4549–4773](assertions.tsv#L4550-L4774) | 225 | 208 | 17 | 92.4% |
 | `PdfImageSpec.hs` | [4409–4548](assertions.tsv#L4410-L4549) | 140 | 124 | 16 | 88.6% |
+| `FileXferSpec.hs` | [9731–9844](assertions.tsv#L9732-L9845) | 114 | 100 | 14 | 87.7% |
 | `PdfRenderSpec.hs` | [5301–5397](assertions.tsv#L5302-L5398) | 97 | 83 | 14 | 85.6% |
 | `DocxChartSpec.hs` | [10192–10246](assertions.tsv#L10193-L10247) | 55 | 42 | 13 | 76.4% |
 | `PageStripSpec.hs` | [5206–5300](assertions.tsv#L5207-L5301) | 95 | 82 | 13 | 86.3% |
@@ -66,7 +66,7 @@ assertions in Haskell execution order and the Rust files that run them.
 | `SixelSpec.hs` | [7059–7125](assertions.tsv#L7060-L7126) | 67 | 67 | 0 | 100.0% |
 | `VtGfxSpec.hs` | [7386–7543](assertions.tsv#L7387-L7544) | 158 | 158 | 0 | 100.0% |
 | `VtKeysSpec.hs` | [6831–7058](assertions.tsv#L6832-L7059) | 228 | 228 | 0 | 100.0% |
-| **All 45 modules** | 1–10412 | **10,412** | **9,652** | **760** | **92.7%** |
+| **All 45 modules** | 1–10412 | **10,412** | **9,656** | **756** | **92.7%** |
 
 Regenerate this page from a fresh Linux report in the Rust repository root.
 
