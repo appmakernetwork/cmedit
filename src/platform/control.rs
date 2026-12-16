@@ -368,15 +368,12 @@ impl Server {
     pub fn receive(&mut self) -> Option<(usize, Request)> {
         let waiters = self.queue.iter().filter(|(_, p)| p.is_some()).count();
         for _ in 0..128 {
-            let Ok((mut stream, _)) = self.listener.accept() else {
+            let Ok((stream, _)) = self.listener.accept() else {
                 break;
             };
-            if stream.set_nonblocking(true).is_err() {
-                continue;
-            }
-            if self.peers.len() + waiters >= MAX_CLIENTS {
-                let _ = stream.write_all(&control::response(ERROR, "Too many control clients"));
-            } else {
+            // No protocol has been established for excess connections.
+            // Close immediately. A *decoded* queue refusal gets ERROR.
+            if self.peers.len() + waiters < MAX_CLIENTS && stream.set_nonblocking(true).is_ok() {
                 self.peers.push(Peer {
                     stream,
                     since: Instant::now(),
@@ -588,9 +585,11 @@ mod tests {
         let mut extra = connect(&server);
         extra.write_all(&body).unwrap();
         assert!(!server.dispatch(true, |_| unreachable!()));
-        assert!(
-            super::response(&mut extra, OK).is_err_and(|s| s.contains("Too many control clients"))
-        );
+        match extra.read(&mut [0]) {
+            Ok(0) => (),
+            Err(e) if e.kind() == io::ErrorKind::ConnectionReset => (),
+            other => panic!("connection should have been closed: {other:?}"),
+        }
         assert_eq!(server.peers.len(), MAX_CLIENTS);
         assert_eq!(server.queued(), 0);
     }
