@@ -260,16 +260,7 @@ fn lead(glyph: &str, id: u64, width: usize) -> String {
     format!("{} {}", col(glyph, 2), col(&format!("#{id}"), width))
 }
 fn iso(unix: u64) -> String {
-    // Count March-based Gregorian years in a 400-year era.
-    let z = unix / 86400 + 719468;
-    let era = z / 146097;
-    let day = z % 146097;
-    let year = (day - day / 1460 + day / 36524 - day / 146096) / 365;
-    let doy = day - (year * 365 + year / 4 - year / 100);
-    let m = (5 * doy + 2) / 153;
-    let d = doy - (153 * m + 2) / 5 + 1;
-    let m = if m < 10 { m + 3 } else { m - 9 };
-    let year = year + era * 400 + u64::from(m <= 2);
+    let (year, m, d) = crate::calendar::civil_day((unix / 86400) as i64);
     format!("{year:04}-{m:02}-{d:02}T{}Z", clock(unix, 0))
 }
 impl Report {

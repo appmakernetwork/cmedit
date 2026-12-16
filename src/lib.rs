@@ -2,6 +2,7 @@
 pub mod app;
 pub mod browser;
 pub mod buffer;
+mod calendar;
 pub mod caps;
 mod characters;
 pub mod config;

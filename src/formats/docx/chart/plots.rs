@@ -7,6 +7,7 @@ pub(super) fn pie(c: &mut Chart, g: &Plot, plot: &E<'_>, r: Rect) {
     let sum = s.values.iter().flatten().map(|v| v.abs()).sum::<f64>();
     let origin = Point::new(r.x + r.w * 0.5, r.y + r.h * 0.5);
     if sum == 0. {
+        c.warn("pie chart has all-zero values");
         let radius = r.w.min(r.h) * 0.35;
         let mut ring = Line::new([179, 179, 179, 255], 1.);
         Arc::make_mut(&mut ring.pen).dash = Arc::new([4., 3.]);

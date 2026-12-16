@@ -5,6 +5,7 @@ use crate::vector::{Group, Kind, Matrix, Node, Path, Pixel, Point, Rect};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 mod axes;
+mod date;
 #[cfg(test)]
 pub(super) use axes::TICKS;
 mod labels;
@@ -39,6 +40,8 @@ pub struct Chart {
     pub nodes: Vec<Node>,
     pub labels: Vec<Label>,
     glyph_count: usize,
+    data_labels: usize,
+    pub(super) warnings: Vec<&'static str>,
     plot_commands: usize,
 }
 
@@ -81,20 +84,39 @@ impl Chart {
             + self.glyph_count * size_of::<lines::Glyph>()
     }
 
+    fn warn(&mut self, note: &'static str) {
+        if self.warnings.len() < 24 && !self.warnings.contains(&note) {
+            self.warnings.push(note);
+        }
+    }
     fn put(&mut self, text: Text, at: Matrix) {
-        if text.glyphs.is_empty()
-            || self.labels.len() >= 512
-            || self.glyph_count + text.glyphs.len() > 16384
-        {
+        self.label(text, at, false)
+    }
+    fn label(&mut self, text: Text, at: Matrix, data: bool) {
+        if text.glyphs.is_empty() {
             return;
         }
-        self.glyph_count += text.glyphs.len();
-        self.labels.push(Label {
+        if data {
+            self.data_labels += 1;
+        }
+        let label = Label {
             after: usize::MAX,
             font: text.font,
             glyphs: text.glyphs,
             origin: at,
-        });
+        };
+        // Layout has a 500 data-label cap independent of the renderer's
+        // glyph ceiling. Keep only labels that actually fit the ink budget.
+        #[cfg(test)]
+        if data {
+            self.trace.label(&label);
+        }
+        if self.labels.len() >= 512 || self.glyph_count + label.glyphs.len() > 16384 {
+            self.warn("chart text budget exceeded");
+            return;
+        }
+        self.glyph_count += label.glyphs.len();
+        self.labels.push(label);
     }
 
     // Reserve the text budget in reading order but preserve the paint
@@ -119,6 +141,26 @@ impl Chart {
     }
 }
 
+fn bounded(text: &str, limit: usize) -> String {
+    let mut chars = text.chars();
+    let mut result: String = chars.by_ref().take(limit).collect();
+    if chars.next().is_some() && limit > 0 {
+        result.pop();
+        result.push('…');
+    }
+    result
+}
+fn accent(palette: &[Pixel; 6], index: usize) -> Pixel {
+    let color = palette[index % 6];
+    match (index / 6) % 6 {
+        0 => color,
+        1 => style::lightness(color, 0.6, 0.),
+        2 => style::lightness(color, 0.6, 0.4),
+        3 => style::lightness(color, 0.75, 0.),
+        4 => style::lightness(color, 0.4, 0.6),
+        _ => style::lightness(color, 0.5, 0.),
+    }
+}
 fn fill(props: &E<'_>, theme: &style::Theme) -> Option<Pixel> {
     if props.child("noFill").is_some() {
         Some(EMPTY)
@@ -183,7 +225,7 @@ fn cache_points(src: &E<'_>) -> Vec<String> {
             let idx = pt.int("idx").unwrap_or(i as i32);
             let value = pt
                 .child("v")
-                .map_or_else(String::new, |v| v.text.chars().take(256).collect());
+                .map_or_else(String::new, |v| bounded(&v.text, 256));
             (idx, value)
         })
         .collect();
@@ -252,7 +294,7 @@ impl Series {
         self.special
             .get(&i)
             .and_then(|p| p.fill)
-            .unwrap_or(if vary { palette[i % 6] } else { self.fill })
+            .unwrap_or(if vary { accent(palette, i) } else { self.fill })
     }
     fn outline(&self, i: usize) -> Option<&Line> {
         self.special
@@ -277,7 +319,7 @@ fn series(
     palette: &[Pixel; 6],
 ) -> Series {
     let idx = n.num("idx").unwrap_or(k as i32).unsigned_abs() as usize;
-    let auto = palette[idx % 6];
+    let auto = accent(palette, idx);
     let theme = &sheet.theme;
     let mut special = HashMap::new();
     let explosion = |e: &E<'_>| e.num("explosion").map(|v| v.clamp(0, 400) as f32 * 0.01);
@@ -299,7 +341,7 @@ fn series(
     let name = n
         .child("tx")
         .and_then(|t| t.find("v"))
-        .map_or_else(String::new, |t| t.text.chars().take(256).collect());
+        .map_or_else(String::new, |t| bounded(&t.text, 256));
     let props = n.child("spPr");
     let line = Line::read(props, theme, auto);
     let pigment = props.and_then(|p| fill(p, theme));
@@ -474,6 +516,33 @@ pub fn render(obj: &mut Object, root: &E<'_>, sheet: &mut Sheet<'_>) -> bool {
             .get(&format!("accent{}", k + 1))
             .unwrap_or(PALETTE[k])
     });
+    let mut output = Chart::default();
+    root.visit(&mut |n| {
+        let note = match n.name {
+            "trendline" => Some("chart trendlines not shown"),
+            "errBars" => Some("chart error bars not shown"),
+            "dTable" => Some("chart data table not shown"),
+            "upDownBars" => Some("chart up/down bars not shown"),
+            "hiLowLines" => Some("chart high-low lines not shown"),
+            "dropLines" => Some("chart drop lines not shown"),
+            "serLines" => Some("chart series lines not shown"),
+            "blipFill" => Some("chart picture fill not shown"),
+            "separator" if n.text.chars().nth(32).is_some() => Some("chart text truncated"),
+            "t" | "v" if n.text.chars().nth(256).is_some() => Some("chart text truncated"),
+            "formatCode" if n.text.chars().nth(255).is_some() => {
+                Some("chart number format too long; using General")
+            }
+            "numFmt" if n.attr("formatCode").chars().nth(255).is_some() => {
+                Some("chart number format too long; using General")
+            }
+            name if name.ends_with("3DChart") => Some("3D chart shown flat"),
+            _ => None,
+        };
+        if let Some(note) = note {
+            output.warn(note);
+        }
+        true
+    });
     let mut graphs = vec![];
     let (mut series_left, mut points_left) = (MAX_SERIES, MAX_TOTAL);
     for element in area
@@ -486,7 +555,19 @@ pub fn render(obj: &mut Object, root: &E<'_>, sheet: &mut Sheet<'_>) -> bool {
             return false;
         }
         let Some(g) = Plot::read(element, sheet, &font, palette, series_left, points_left) else {
-            return false;
+            let message = match element.name {
+                "surfaceChart" | "surface3DChart" => "Unsupported surface chart",
+                "stockChart" => "Unsupported stock chart",
+                _ => return false,
+            };
+            let r = Rect::new(0., 0., obj.w, obj.h);
+            output.background(root, &sheet.theme, r, [238, 241, 244, 255]);
+            Text::new(&font, message).centered(&mut output, Point::new(r.w / 2., r.h / 2.), r);
+            output.layer(0);
+            sheet.warn(message);
+            output.warn(message);
+            obj.graphic = Graphic::Chart(Arc::new(output));
+            return true;
         };
         series_left -= g.data.len();
         points_left -= g.n * g.data.len();
@@ -502,7 +583,14 @@ pub fn render(obj: &mut Object, root: &E<'_>, sheet: &mut Sheet<'_>) -> bool {
     {
         return false;
     }
-    let mut output = Chart::default();
+    if area.find("logBase").is_some()
+        && graphs
+            .iter()
+            .flat_map(|g| &g.data)
+            .any(|s| s.values.iter().chain(&s.xs).flatten().any(|&v| v <= 0.))
+    {
+        output.warn("non-positive values omitted on logarithmic axis");
+    }
     #[cfg(test)]
     output.trace.read(&graphs);
     let frame = Rect::new(0., 0., obj.w, obj.h);
@@ -576,6 +664,9 @@ pub fn render(obj: &mut Object, root: &E<'_>, sheet: &mut Sheet<'_>) -> bool {
     output.nodes.extend(legend);
     output.layer(text_end);
     output.labels.sort_by_key(|l| l.after);
+    for &note in &output.warnings {
+        sheet.warn(note);
+    }
     obj.graphic = Graphic::Chart(Arc::new(output));
     true
 }

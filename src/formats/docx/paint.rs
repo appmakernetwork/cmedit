@@ -41,6 +41,7 @@ struct Painter<'a, 'b> {
     limited: bool,
     missing_image: bool,
     missing_glyph: bool,
+    chart_notes: Vec<&'static str>,
     resolve: &'a Resolver<'a>,
     stop: &'a dyn Fn() -> bool,
     record: Option<&'b mut dyn FnMut(Placement)>,
@@ -64,6 +65,7 @@ pub fn scene(
         limited: false,
         missing_image: false,
         missing_glyph: false,
+        chart_notes: vec![],
         resolve,
         stop,
         record,
@@ -109,7 +111,7 @@ pub fn scene(
     }));
     let mut s = Scene::new(page.width, page.height, vec![contents]);
     s.glyphs = p.glyphs.into();
-    for &note in &page.warnings {
+    for &note in page.warnings.iter().chain(&p.chart_notes) {
         s.warnings.push(note.into());
     }
     if p.missing_glyph {
@@ -436,6 +438,11 @@ impl Painter<'_, '_> {
         match &o.graphic {
             Graphic::Equation(_) => (), // Composed runs and paths live in boxes.
             Graphic::Chart(chart) => {
+                for &note in &chart.warnings {
+                    if self.chart_notes.len() < 24 && !self.chart_notes.contains(&note) {
+                        self.chart_notes.push(note);
+                    }
+                }
                 // Keep chart labels out of prose selections and clip both
                 // their ink and the plot to the drawing's allocated box.
                 let start = self.nodes.len();
@@ -450,9 +457,9 @@ impl Painter<'_, '_> {
                         self.limited = true;
                         return;
                     }
-                    self.nodes
-                        .extend_from_slice(&chart.nodes[from..label.after]);
-                    from = label.after;
+                    let end = label.after.clamp(from, chart.nodes.len());
+                    self.nodes.extend_from_slice(&chart.nodes[from..end]);
+                    from = end;
                     self.text(label.origin, &label.font, &label.glyphs, TextRole::Drawing);
                 }
                 self.nodes.extend_from_slice(&chart.nodes[from..]);

@@ -12,7 +12,7 @@ pub(super) struct Text {
 }
 impl Text {
     pub fn new(font: &Arc<Font>, text: &str) -> Self {
-        let s: String = text.chars().take(256).collect();
+        let s = bounded(text, 256);
         let glyphs = font.shape(&s);
         let width = lines::pt(glyphs.iter().map(lines::Glyph::units).sum());
         let [ascent, descent, _] = font.metrics();
@@ -29,11 +29,15 @@ impl Text {
         c.put(self, Matrix::translate(lines::quant(x), y))
     }
     pub fn centered(self, c: &mut Chart, at: Point, r: Rect) {
+        let pos = self.center(at, r);
+        c.put(self, pos);
+    }
+    fn center(&self, at: Point, r: Rect) -> Matrix {
         let w = self.width.min(r.w);
         let h = self.height.min(r.h);
         let x = (at.x - w * 0.5).clamp(r.x, (r.right() - w).max(r.x));
         let top = (at.y - h * 0.5).clamp(r.y, (r.bottom() - h).max(r.y));
-        self.place(c, x, top)
+        Matrix::translate(lines::quant(x), top + self.ascent)
     }
 }
 
@@ -321,7 +325,7 @@ pub(super) fn format_number(code: &str, v: f64) -> String {
         return String::new();
     }
     let code = code.trim();
-    if code.is_empty() || code.len() > 255 || code.eq_ignore_ascii_case("general") {
+    if code.is_empty() || code.chars().nth(255).is_some() || code.eq_ignore_ascii_case("general") {
         return general(v);
     }
     let mut sections = vec![Vec::new()];
@@ -367,6 +371,9 @@ pub(super) fn format_number(code: &str, v: f64) -> String {
     let tokens = &sections[index];
     let digit = |t: &(char, bool)| t.1 && matches!(t.0, '#' | '0' | '?');
     let Some(start) = tokens.iter().position(digit) else {
+        if let Some(date) = date::serial(tokens, v) {
+            return date;
+        }
         if index > 0 && !tokens.is_empty() && tokens.iter().all(|t| !t.1) {
             return tokens.iter().map(|t| t.0).collect();
         }
@@ -491,8 +498,12 @@ impl DataLabels {
             percent,
             deleted,
             font: font(&fmt, e.child("txPr"), sheet),
-            code: code.chars().take(256).collect(),
-            separator: separator.chars().take(32).collect(),
+            code: if code.chars().nth(255).is_some() {
+                "General".into()
+            } else {
+                code.into_owned()
+            },
+            separator: bounded(separator, 32),
             pos: e.get("dLblPos").chars().take(12).collect(),
         })
     }
@@ -509,7 +520,11 @@ impl DataLabels {
             index: i,
             fraction,
         } = datum;
-        if c.labels.len() >= 500 || c.glyph_count >= 16384 || self.deleted.contains(&(i as i32)) {
+        if c.data_labels >= 500 {
+            c.warn("chart data labels truncated");
+            return;
+        }
+        if self.deleted.contains(&(i as i32)) {
             return;
         }
         let Some(v) = series.values.get(i).copied().flatten() else {
@@ -588,19 +603,26 @@ impl DataLabels {
                 middle + dir * if v < 0. { -dist } else { dist }
             }
         };
-        #[cfg(test)]
-        let before = c.labels.len();
-        label.centered(c, at, plot);
-        #[cfg(test)]
-        if let Some(label) = c.labels.get(before) {
-            c.trace.label(label);
-        }
+        let matrix = label.center(at, plot);
+        c.label(label, matrix, true);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn chart_dates_handle_the_1900_boundary_and_time_tokens() {
+        assert_eq!(format_number("yyyy-mm-dd", 1.), "1900-01-01");
+        assert_eq!(format_number("yyyy-mm-dd", 59.), "1900-02-28");
+        for n in [60., 61.] {
+            assert_eq!(format_number("yyyy-mm-dd", n), "1900-03-01");
+        }
+        assert_eq!(
+            format_number("mmm d, yyyy hh:mm:ss", 45292.5),
+            "Jan 1, 2024 12:00:00"
+        );
+    }
     #[test]
     fn chart_numbers_preserve_units_and_bound_precision() {
         assert_eq!(format_number("General", 0.1500000000004), "0.15");

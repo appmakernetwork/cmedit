@@ -410,18 +410,6 @@ id	reason	observed
 10188	The VML reader does not construct quadratic curves, implied midpoints or automatic closure from qb.	expected [true, true, true], saw [false, false, false]
 10189	Multiple diagramDrawing targets produce a generic placeholder without the ambiguity warning.	expected (true, true), saw (false, false)
 10191	DrawingML stroke widths and expanded arcs stay bounded. The VML rectangle does not yield a stroke.	expected (true, true, true), saw (false, true, true)
-10200	All four 3D charts render as 2D projections. The parser and page scene omit the projection warnings.	expected [(true, true, true), (true, true, true), (true, true, true), (true, true, true)], saw [(true, false, false), (true, false, false), (true, false, false), (true, false, false)]
-10201	Surface and stock charts draw a crossed placeholder without the type-specific label or notes.	expected [(true, true, true), (true, true, true)], saw [(false, true, false), (false, true, false)]
-10202	The chart stays finite and ignores the picture fill, but emits no picture-fill warning.	expected true, saw false
-10203	Automatic series colors repeat the six base accents instead of producing dark and light tiers.	expected 18, saw 6
-10208	All negative logarithmic values are omitted. The reference also emits a logarithmic-axis warning.	expected (0, true, true), saw (0, false, true)
-10224	Date format codes fall back to General and leave the Excel serial visible.	expected ["2024-01-01", "Jan 2024", "01/01/24", "January 1, 2024"], saw ["45292", "45292", "45292", "45292"]
-10228	Only the positive point survives. Dropping the non-positive log points does not emit the expected note.	expected (1, true, true), saw (1, false, true)
-10229	The zero-valued pie has no slices and a finite dashed ring. The expected all-zero warning is missing.	expected (0, true, true), saw (0, false, true)
-10232	Long number formats are bounded at display time. The parsed label does not contain General and no parse warning is issued.	expected (true, true, true), saw (false, false, true)
-10236	Chart strings are clipped without the reference ellipsis or truncation warning.	expected [true, true, true, true, true, true, true], saw [false, false, false, false, false, false, true]
-10237	The 16,384-glyph budget stops these long labels at 80 before the separate 500-label limit. Neither truncation warning is emitted.	expected (500, true, true, true, true), saw (80, false, false, true, true)
-10238	The model silently drops the seven unsupported chart features, without the reference notes.	expected (true, 7, true, true), saw (true, 0, true, true)
 10343	Paragraph styles and formatted fonts are distinct values even when equal. The family string is shared.	expected (true, true, true), saw (false, false, true)
 10380	The object retains the correct anchor position, extent and distances. Tight wrapping becomes square and the model has no relative Z index.	expected (1, Some((true, "tight", true, 72.0, true, Center, 9.0, 144.0))), saw (1, Some((true, "square", true, 72.0, true, Center, 9.0, 144.0)))
 10387	The per-series point cap truncates point arrays. All 120 charts are placed, without a cumulative million-point cutoff or a note.	expected Ok(((49, 71), true)), saw Ok(((120, 0), false))
