@@ -391,7 +391,7 @@ fn branches(t: &mut Checks) {
 
 fn nesting(s: &str) -> (bool, usize) {
     let (mut d, mut max, mut valid) = (0usize, 0, true);
-    for e in xml::parse(s) {
+    for e in super::reading_events(s) {
         match e {
             Event::Start(_) => {
                 d += 1;
@@ -488,7 +488,7 @@ fn bounds(t: &mut Checks) {
         ["</x></y><a><b></a></zz></q>text<c>", "<a><b><c>"].map(|s| nesting(s).0),
         [true, true],
     );
-    let events = xml::parse("lead<a>in</a>trail").collect::<Vec<_>>();
+    let events = super::reading_events("lead<a>in</a>trail").collect::<Vec<_>>();
     t.ok(8375,matches!(&events[..],[Event::Start(a),Event::Text(v),Event::End("a")] if a.name=="a"&&v=="in"));
     let sample = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="{W}" xmlns:mc="{MC}" xmlns:wps="{WPS}"><w:body><w:p w:rsidR="00AB"><w:r><w:t xml:space="preserve">café &amp; 中</w:t><mc:AlternateContent><mc:Choice Requires="wps"><wps:wsp/></mc:Choice><mc:Fallback><w:pict/></mc:Fallback></mc:AlternateContent></w:r></w:p><!-- c --><![CDATA[x]]></w:body></w:document>"#

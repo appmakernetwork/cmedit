@@ -218,6 +218,28 @@ impl<'a> Element<'a> {
     }
 }
 
+/// The reading view can recover a partial document. Close open scopes
+/// in reverse order if the tokenizer hits EOF or its depth limit. Keep
+/// the raw stream for package parts whose completeness must be checked.
+fn reading_events(s: &str) -> impl Iterator<Item = Event<'_>> {
+    let mut source = xml::parse(s).fuse();
+    let mut names = Vec::new();
+    std::iter::from_fn(move || {
+        loop {
+            match source.next() {
+                Some(Event::Start(t)) => {
+                    names.push(t.name);
+                    return Some(Event::Start(t));
+                }
+                Some(Event::End(_)) if names.is_empty() => continue,
+                Some(Event::End(_)) | None => return names.pop().map(Event::End),
+                Some(Event::Text(_)) if names.is_empty() => continue,
+                other => return other,
+            }
+        }
+    })
+}
+
 pub fn tree(s: &str) -> Option<Element<'_>> {
     parse_with(s, &|| false, None, 160_000, supports).ok()
 }
@@ -248,6 +270,21 @@ fn parse_with<'a>(
 fn scoped<'a>(
     s: &'a str,
     stop: &dyn Fn() -> bool,
+    block: Option<Sink<'a, '_>>,
+    max_nodes: usize,
+    accept: impl Fn(Ns) -> bool,
+    reflow: bool,
+) -> Result<(Element<'a>, usize)> {
+    if reflow {
+        read_events(reading_events(s), stop, block, max_nodes, accept, true)
+    } else {
+        read_events(xml::parse(s), stop, block, max_nodes, accept, false)
+    }
+}
+
+fn read_events<'a>(
+    events: impl Iterator<Item = Event<'a>>,
+    stop: &dyn Fn() -> bool,
     mut block: Option<Sink<'a, '_>>,
     max_nodes: usize,
     accept: impl Fn(Ns) -> bool,
@@ -258,7 +295,7 @@ fn scoped<'a>(
     let mut scopes = vec![];
     let mut has_body = false;
     let mut count = 0usize;
-    for (event_id, event) in xml::parse(s).enumerate() {
+    for (event_id, event) in events.enumerate() {
         if event_id.is_multiple_of(1024) && stop() {
             return Err("Cancelled");
         }
@@ -269,13 +306,13 @@ fn scoped<'a>(
                     return Err("DOCX XML nesting or node limit");
                 }
                 let prev = scopes.len();
-                for (key, uri) in tag.attributes().take(128) {
+                for (key, uri) in tag.attributes() {
                     if let Some(prefix) = key
                         .strip_prefix("xmlns:")
                         .or_else(|| (key == "xmlns").then_some(""))
                     {
-                        if scopes.len() >= 1024 {
-                            return Err("DOCX namespace limit");
+                        if scopes.len() >= 64 {
+                            break;
                         }
                         let mut ns = namespace(&uri);
                         // As with an undeclared w prefix, the text-only reader
@@ -424,6 +461,19 @@ fn scoped<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_text_reflow_synthesizes_trailing_end_tags() {
+        let truncated = "<w:document><w:body><w:p><w:r><w:t>hello";
+        let mut text = String::new();
+        reflow_body(truncated, &|| false, |e| {
+            text.push_str(&e.words());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(text, "hello");
+        assert!(body(truncated, &|| false, |_| Ok(())).is_err());
+        assert!(tree(truncated).is_none());
+    }
     #[test]
     fn abbreviated_body_allows_plain_children_without_overriding_explicit_scopes() {
         let children = |s| {

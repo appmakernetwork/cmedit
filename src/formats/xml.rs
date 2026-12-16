@@ -51,40 +51,73 @@ pub struct Tag<'a> {
     pub qualified: &'a str,
     attrs: &'a str,
 }
+fn name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '-' | '.') || !c.is_ascii()
+}
+
 impl<'a> Tag<'a> {
-    pub fn attributes(self) -> impl Iterator<Item = (&'a str, Cow<'a, str>)> {
+    // Use one tokenizer for iteration and keyed lookup. Leave values borrowed
+    // until requested: an unrelated SVG attribute can contain an entire image.
+    fn raw_attributes(self) -> impl Iterator<Item = (&'a str, &'a str)> {
         let mut s = self.attrs;
         std::iter::from_fn(move || {
-            let (name, rest) = s.trim_start().split_once('=')?;
-            let rest = rest.trim_start();
-            let quote = rest.chars().next()?;
-            if !matches!(quote, '\'' | '"') {
+            s = s.trim_start_matches(|c| !name_char(c));
+            if s.is_empty() {
                 return None;
             }
-            let (value, tail) = rest[1..].split_once(quote)?;
+            let (name, tail) = s.split_at(s.find(|c| !name_char(c)).unwrap_or(s.len()));
+            s = tail.trim_start();
+            let Some(rest) = s.strip_prefix('=') else {
+                return Some((name, ""));
+            };
+            let rest = rest.trim_start();
+            let (value, tail) = if let Some(&q @ (b'\'' | b'"')) = rest.as_bytes().first() {
+                rest[1..].split_once(q as char)?
+            } else {
+                rest.split_at(rest.find(char::is_whitespace).unwrap_or(rest.len()))
+            };
             s = tail;
-            Some((name.trim_end(), entities(value)))
+            Some((name, value))
         })
+        .take(256)
+    }
+    pub fn attributes(self) -> impl Iterator<Item = (&'a str, Cow<'a, str>)> {
+        self.raw_attributes()
+            .map(|(name, value)| (name, entities(value)))
     }
     pub fn attr(self, key: &str) -> Option<Cow<'a, str>> {
-        // Skip decoding values of other keys. Some office and SVG attributes
-        // contain an entire embedded picture or path.
-        let mut s = self.attrs;
-        while !s.is_empty() {
-            let (name, rest) = s.trim_start().split_once('=')?;
-            let rest = rest.trim_start();
-            let quote = rest.chars().next()?;
-            if !matches!(quote, '\'' | '"') {
-                return None;
-            }
-            let (value, tail) = rest[1..].split_once(quote)?;
-            if name.trim_end() == key || local(name.trim_end()) == key {
+        let mut fallback = None;
+        for (name, value) in self.raw_attributes() {
+            if name == key {
                 return Some(entities(value));
             }
-            s = tail;
+            if fallback.is_none() && local(name) == key {
+                fallback = Some(value);
+            }
         }
-        None
+        fallback.map(entities)
     }
+}
+
+// Skip a declaration as one unit. Its internal subset can contain comments,
+// quoted ']' and '>' characters and other declarations, none of them text.
+// Do not resolve external or user-declared entities.
+fn after_declaration(mut s: &str) -> Option<&str> {
+    let mut depth = 0usize;
+    while let Some(i) = s.find(['<', '>', '[', ']', '\'', '"']) {
+        s = &s[i..];
+        let c = s.as_bytes()[0];
+        s = &s[1..];
+        match c {
+            b'<' if s.starts_with("!--") => s = s[3..].split_once("-->")?.1,
+            b'[' => depth += 1,
+            b']' => depth = depth.saturating_sub(1),
+            b'>' if depth == 0 => return Some(s),
+            b'\'' | b'"' => s = s.split_once(c as char)?.1,
+            _ => (),
+        }
+    }
+    None
 }
 
 #[derive(Debug)]
@@ -135,6 +168,18 @@ impl<'a> Iterator for Events<'a> {
                 self.rest = tail;
                 return Some(Event::Text(Cow::Borrowed(text)));
             }
+            if let Some(decl) = s.strip_prefix("<!") {
+                self.rest = after_declaration(decl)?;
+                continue;
+            }
+            if !s[1..]
+                .chars()
+                .next()
+                .is_some_and(|c| name_char(c) || matches!(c, '/' | '?'))
+            {
+                self.rest = &s[1..];
+                return Some(Event::Text(Cow::Borrowed("<")));
+            }
             let mut quote = None;
             let end = s.char_indices().find_map(|(i, c)| {
                 if let Some(q) = quote {
@@ -150,7 +195,7 @@ impl<'a> Iterator for Events<'a> {
             })?;
             let tag = s[1..end].trim();
             self.rest = &s[end + 1..];
-            if tag.starts_with(['?', '!']) {
+            if tag.starts_with('?') {
                 continue;
             }
             if let Some(name) = tag.strip_prefix('/') {
@@ -183,6 +228,32 @@ impl<'a> Iterator for Events<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn html_style_attributes_preserve_following_keys_and_exact_names() {
+        let mut events = parse("<a hidden n=2 w:v='one' v='two' path=foo/bar/>");
+        let Some(Event::Start(t)) = events.next() else {
+            panic!()
+        };
+        assert_eq!(t.attr("hidden").as_deref(), Some(""));
+        assert_eq!(t.attr("v").as_deref(), Some("two"));
+        assert_eq!(t.attr("w:v").as_deref(), Some("one"));
+        assert_eq!(t.attr("path").as_deref(), Some("foo/bar"));
+        assert_eq!(t.attributes().count(), 5);
+        assert!(matches!(events.next(), Some(Event::End("a"))));
+    }
+
+    #[test]
+    fn declarations_stay_inert_and_less_than_can_be_plain_text() {
+        let xml = "<!DOCTYPE a [<!-- ]> --> <!ENTITY x ']>secret'>]><a>3 < 4 &x;</a>";
+        let mut text = String::new();
+        for event in parse(xml) {
+            if let Event::Text(s) = event {
+                text.push_str(&s);
+            }
+        }
+        assert_eq!(text, "3 < 4 &x;");
+    }
+
     #[test]
     fn attributes_entities_cdata_and_depth() {
         let mut p = parse(

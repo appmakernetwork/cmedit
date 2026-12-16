@@ -57,10 +57,6 @@ id	reason	observed
 969	Rust retains the source selection across PDF text rewraps.	expected None, saw Some((Pos { line: 0, col: 0 }, Pos { line: 0, col: 1529 }))
 970	The PDF text scrollbar uses the current page's unwrapped line count, missing the multi-page track.	expected Some(60), saw None
 971	No PDF text scrollbar is available for the bottom click on this wrapped fixture.	expected true, saw false
-1006	The XML parser requires quoted attribute values.	expected ["+a b=x", "-a"], saw ["+a", "-a"]
-1007	The XML parser ignores attributes with no value.	expected ["+a hidden=", "-a"], saw ["+a", "-a"]
-1016	Closing characters of the internal DOCTYPE subset leak into the text.	expected "hi", saw "]>hi"
-1019	The malformed '< 4' sequence is consumed as a tag.	expected "3 < 4", saw "3 "
 1032	Rust rejects the reference's zero ZIP checksum for stored content.	expected Ok([102, 105, 114, 115, 116, 32, 109, 101, 109, 98, 101, 114]), saw Err("ZIP member checksum mismatch")
 1033	Rust rejects the reference's zero ZIP checksum after DEFLATE.	expected Ok([104, 101, 108, 108, 111, 32, 100, 101, 102, 108, 97, 116, 101, 32, 119, 111, 114, 108, 100, 44, 32, 104, 101, 108, 108, 111, 32, 100, 101, 102, 108, 97, 116, 101, 32, 119, 111, 114, 108, 100, 44, …, saw Err("ZIP member checksum mismatch")
 1038	After stub adjustment Rust still rejects the zero checksum.	expected Ok([102, 105, 114, 115, 116, 32, 109, 101, 109, 98, 101, 114]), saw Err("ZIP member checksum mismatch")
@@ -736,21 +732,12 @@ id	reason	observed
 8311	The Word settings do not disable or replace the built-in Japanese break rules.	expected [[1], [1], [2]], saw [[], [], [1, 2]]
 8319	The Word run stays on Liberation Serif when DejaVu Sans has the missing star.	expected true, saw false
 8320	A substitute Wingdings request does not map its private code through Noto Sans Symbols 2.	expected true, saw false
-8335	The OOXML reader matches by local name. A preceding w:val shadows the unprefixed val.	expected ("2", "1"), saw ("1", "1")
 8337	The underlying attribute iterator also exposes xmlns declarations.	expected 4, saw 6
 8343	The unqualified id lookup also finds r:id. The element has no own-namespace-only lookup.	expected (true, true), saw (true, false)
-8365	The pull stream stops at its depth cap without emitting synthetic close events.	expected (true, true), saw (false, true)
 8366	Over-depth input rejects the whole tree rather than returning a partial tree.	expected true, saw false
 8367	Exhausting the element budget stops the part, so the following sibling cannot be read.	expected (true, true), saw (false, false)
 8369	A zero element budget rejects the root as well.	expected Ok(("r", 1, 0)), saw Err("DOCX XML nesting or node limit")
-8370	The parser examines 128 attributes per tag for declarations and accepts p65. The overall binding ceiling is 1024.	expected [Some([Word, Other]), Some([Word, Other])], saw [Some([Word, Other]), Some([Word, Word])]
-8371	The outer declarations fit the larger binding budget. The inner redeclaration is effective.	expected Some(Word), saw Some(Drawing)
-8372	Tag attributes are a lazy, uncapped iterator over the original tag, including in the tree.	expected (256, Some(256)), saw (5000, Some(5000))
 8373	The node cap counts elements. Attributes borrow source text and consume no element slots.	expected Ok(1), saw Ok(3)
-8374	The raw event stream exposes stray ends and leaves unfinished elements open.	expected [true, true], saw [false, false]
-8375	The raw event stream also yields text before and after the document element.	expected true, saw false
-8376	Truncated character prefixes are safe to parse but the raw stream does not balance unfinished elements.	expected 0, saw 261
-8377	No byte prefix throws. Partial UTF-8 is rejected by the member decoder and incomplete elements remain open in the event stream.	expected 0, saw 261
 8400	Unknown drawings and VML are represented by silent placeholders without individual warnings.	expected ((true, true), (true, true)), saw ((true, false), (true, false))
 8651	The JPEG reader extracts EXIF orientation only. The decoder receives the entire file.	expected true, saw false
 8652	At the embedded size Rust decodes the main image instead of the camera preview.	expected ((40, 30), (160, 120), true), saw ((40, 30), (160, 120), false)
