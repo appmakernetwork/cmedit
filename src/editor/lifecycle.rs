@@ -31,7 +31,11 @@ impl Editor {
     }
     pub(super) fn remember_file(&mut self, path: &std::path::Path) {
         self.recents.retain(|p| p != path);
-        self.recents.truncate(49);
+        while self.recents.len() >= 50 {
+            if let Some(old) = self.recents.pop_back() {
+                self.recent_positions.remove(&old);
+            }
+        }
         self.recents.push_front(path.into());
     }
     fn append(&mut self, mut doc: Document) {
@@ -127,6 +131,23 @@ impl Editor {
         {
             self.status = format!("{msg} — opened as text");
         }
+        // Explicit jumps and session restore apply their own positions
+        // after opening. Formatted views have separate reading positions.
+        if doc.cursor == crate::buffer::Pos::default()
+            && doc.image.is_none()
+            && doc.reader.is_none()
+            && doc.pager.is_none()
+            && doc.folder.is_none()
+            && doc.vector.is_none()
+            && let Some(&pos) = doc
+                .path
+                .as_ref()
+                .and_then(|path| self.recent_positions.get(path))
+            && pos != crate::buffer::Pos::default()
+        {
+            doc.goto_text(pos);
+            doc.update_desired(self.layout().view);
+        }
         if self.docs.len() == 1
             && self.doc().folder.is_none()
             && self.doc().label.is_none()
@@ -149,7 +170,14 @@ impl Editor {
     }
     fn close_active(&mut self) {
         self.navigation.removed(self.active);
-        self.docs.remove(self.active);
+        let closed = self.docs.remove(self.active);
+        if let Some(path) = closed.path.as_ref()
+            && self.recents.contains(path)
+        {
+            self.remember_file(path);
+            self.recent_positions
+                .insert(path.clone(), closed.source_document().cursor);
+        }
         if self.docs.is_empty() {
             self.append(Document::default())
         }
@@ -266,6 +294,8 @@ impl Editor {
             return vec![];
         }
         self.remember_file(&path);
+        self.recent_positions
+            .insert(path.clone(), self.doc().source_document().cursor);
         self.status = format!("Saved {} bytes", stamp.len);
         self.doc_mut().change_source(|doc| {
             if doc.path.as_ref() != Some(&path)

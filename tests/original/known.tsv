@@ -84,17 +84,6 @@ id	reason	observed
 3176	Rust keeps the dirty document open and shows Save All errors on the status line without the expected dialog.	expected true, saw false
 3290	A second identical cell frame redraws the image at viewport size. The terminal diff cache does not cache the cell raster.	expected ((1, 79, 21), 0), saw ((1, 79, 21), 1)
 3316	Rust ignores the second unsolicited refinement while 1/2 already covers this view.	expected 2, saw 1
-3388	The Rust recent-file list expects absolute paths alone and ignores the original line:column:path records.	expected 3, saw 0
-3389	The original recent cursor and path are not parsed.	expected true, saw false
-3390	The original recent-file format with a colon in the path is ignored.	expected Some("/tmp/with:colon.txt"), saw None
-3391	Rust round-trips recent filenames but drops their cursor coordinates.	expected true, saw false
-3392	Rust reads absolute paths with positions stored separately. The old Haskell list expects line:column:path records.	expected (7400, 0), saw (7400, 834)
-3393	Trailing whitespace survives in paths, but remembered positions do not round-trip.	expected true, saw false
-3394	The 200 original-format entries are ignored before the 50-entry cap is tested.	expected 50, saw 0
-3397	Opening a text file does not restore its recent cursor.	expected true, saw false
-3399	The recent cursor is never loaded, so the shortened file opens at the origin.	expected true, saw false
-3400	The Rust recent list records only paths on close.	expected Pos { line: 9, col: 1 }, saw Pos { line: 0, col: 0 }
-3404	The session records text cursors but recents do not.	expected 9, saw 0
 3513	Go To records a two-line move as a navigation stop.	expected 1, saw 2
 3534	Typing replaces the selected filename. Haskell starts with the caret at the end.	expected true, saw false
 3625	Horizontal wheel scrolling keeps the caret at its original document position.	expected true, saw false

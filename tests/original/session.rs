@@ -973,13 +973,10 @@ fn legacy_recents(t: &mut Checks) {
         };
         e.recents.clear();
         super::load_recent(&mut e, s);
-        // Rust stores cursor positions separately. Use the initial
-        // position when no path-specific position is available.
-        let actual = e
-            .recents
-            .front()
-            .and_then(|p| p.to_str())
-            .map(|path| (path, e.doc().cursor.line as u64, e.doc().cursor.col));
+        let actual = e.recents.front().and_then(|p| {
+            let pos = e.recent_positions.get(p)?;
+            Some((p.to_str()?, pos.line as u64, pos.col))
+        });
         bad += usize::from(actual != want);
     }
     t.eq(3392, (corpus.len(), bad), (7400, 0));

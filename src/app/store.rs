@@ -113,20 +113,101 @@ pub struct Store {
     active_id: Option<u64>,
 }
 
+// The original format uses Read Int and one-based positions. Split
+// only the two leading fields; spaces, colons and tabs can be path data.
+fn recent_line(raw: &str) -> Option<(&str, crate::buffer::Pos)> {
+    fn index(s: &str) -> Option<usize> {
+        let mut s = s.trim();
+        while let Some(inner) = s.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
+            s = inner.trim();
+        }
+        let negative = s.starts_with('-');
+        let s = s.strip_prefix('-').unwrap_or(s).trim_start();
+        let (digits, radix) =
+            if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+                (hex, 16)
+            } else if let Some(oct) = s.strip_prefix("0o").or_else(|| s.strip_prefix("0O")) {
+                (oct, 8)
+            } else {
+                (s, 10)
+            };
+        if digits.starts_with('+') {
+            return None;
+        }
+        let n = u64::from_str_radix(digits, radix).ok()?;
+        Some(if negative {
+            0
+        } else {
+            n.saturating_sub(1).min(isize::MAX as u64) as usize
+        })
+    }
+    let (line, tail) = raw.trim_start().trim_end_matches('\r').split_once(':')?;
+    let (col, path) = tail.split_once(':')?;
+    if path.is_empty() || path.contains('\0') {
+        return None;
+    }
+    Some((path, crate::buffer::Pos::new(index(line)?, index(col)?)))
+}
 fn load_recent(e: &mut Editor, recent: &str) {
-    for line in recent.lines().take(50) {
-        let p = PathBuf::from(line);
-        if p.is_absolute() && !e.recents.contains(&p) {
-            e.recents.push_back(p)
+    for (name, pos) in recent.lines().filter_map(recent_line) {
+        if e.recents.len() >= 50 {
+            break;
+        }
+        let path = PathBuf::from(name);
+        if !e.recents.contains(&path) {
+            e.recent_positions.insert(path.clone(), pos);
+            e.recents.push_back(path);
         }
     }
+}
+
+fn read_recent(e: &mut Editor, recent: &str) {
+    load_recent(e, recent);
+    // Early Rust versions stored one absolute path per line. Import
+    // these only for a paths-only file, never as malformed positions.
+    if e.recents.is_empty() {
+        for path in recent
+            .lines()
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .take(50)
+        {
+            if !e.recents.contains(&path) {
+                e.recents.push_back(path);
+            }
+        }
+    }
+}
+
+fn render_recent(e: &Editor) -> String {
+    use std::fmt::Write;
+    let mut text = String::new();
+    for path in e.recents.iter().take(50) {
+        let Some(name) = path.to_str().filter(|s| !s.contains(['\n', '\r', '\0'])) else {
+            continue;
+        };
+        let pos = e
+            .docs
+            .iter()
+            .find(|d| d.path.as_ref() == Some(path))
+            .map(|d| d.source_document().cursor)
+            .or_else(|| e.recent_positions.get(path).copied())
+            .unwrap_or_default();
+        let _ = writeln!(
+            text,
+            "{}:{}:{name}",
+            pos.line.saturating_add(1),
+            pos.col.saturating_add(1)
+        );
+    }
+    text
 }
 
 impl Store {
     pub fn start(&mut self, e: &mut Editor, restore: bool) {
         let Some(config) = config_dir() else { return };
         if let Ok(recent) = read_limited(&config.join("recent"), 1024 * 1024) {
-            load_recent(e, &recent);
+            read_recent(e, &recent);
         }
         if let Ok(history) = read_limited(&config.join("history"), 1024 * 1024) {
             for line in history.lines().take(100) {
@@ -293,14 +374,7 @@ impl Store {
         self.active_id = Some(e.doc().id);
         self.last = Some(session);
         if exit {
-            let recent = e
-                .recents
-                .iter()
-                .filter_map(|p| p.to_str())
-                .filter(|s| !s.contains(['\n', '\r']))
-                .take(50)
-                .collect::<Vec<_>>()
-                .join("\n");
+            let recent = render_recent(e);
             if !recent.is_empty() {
                 atomic(&config.join("recent"), recent.as_bytes())?
             }
@@ -512,3 +586,27 @@ fn save_positions(e: &Editor, config: &Path) -> io::Result<()> {
 #[cfg(test)]
 #[path = "../../tests/original/session.rs"]
 pub(crate) mod original_session;
+
+#[cfg(test)]
+mod recent_tests {
+    use super::*;
+    use crate::{buffer::Pos, config::Config};
+    #[test]
+    fn paths_only_history_upgrades_without_losing_filename_bytes() {
+        let mut e = Editor::new(24, 80, Config::default());
+        let path = std::env::current_dir().unwrap().join("old: notes ");
+        read_recent(&mut e, &format!("{}\n", path.display()));
+        assert_eq!(e.recents.front(), Some(&path));
+        e.recent_positions.insert(path.clone(), Pos::new(2, 4));
+        let text = render_recent(&e);
+        let (name, pos) = recent_line(text.lines().next().unwrap()).unwrap();
+        assert_eq!(Path::new(name), path);
+        assert_eq!(pos, Pos::new(2, 4));
+    }
+    #[test]
+    fn malformed_recent_lines_do_not_use_the_file_quota() {
+        let mut e = Editor::new(24, 80, Config::default());
+        read_recent(&mut e, &("junk\n".repeat(100) + "(2):0x10:/dir/a:b\t\n"));
+        assert_eq!(e.recent_positions[Path::new("/dir/a:b\t")], Pos::new(1, 15));
+    }
+}

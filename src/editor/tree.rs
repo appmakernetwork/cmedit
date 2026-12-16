@@ -552,9 +552,17 @@ impl Editor {
                 for p in &mut self.recents {
                     update(p)
                 }
+                self.recent_positions = std::mem::take(&mut self.recent_positions)
+                    .into_iter()
+                    .map(|(mut p, pos)| {
+                        update(&mut p);
+                        (p, pos)
+                    })
+                    .collect();
             }
             Operation::Delete(_) => {
                 self.recents.retain(|p| p != &path);
+                self.recent_positions.remove(&path);
                 for d in &mut self.docs {
                     if d.path.as_ref() == Some(&path) {
                         d.stamp = None;

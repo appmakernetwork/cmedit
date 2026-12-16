@@ -144,6 +144,9 @@ pub struct Editor {
     pub snapshots: Vec<crate::persistence::Journal>,
     pub explorer: Explorer,
     pub recents: std::collections::VecDeque<PathBuf>,
+    /// Last known text positions for paths in the bounded recent menu.
+    /// Live document cursors take precedence at persistence time.
+    pub(crate) recent_positions: std::collections::BTreeMap<PathBuf, crate::buffer::Pos>,
     pub picker: Option<crate::picker::Picker>,
     pub active: usize,
     pub config: Config,
@@ -197,6 +200,7 @@ impl Editor {
             snapshots: vec![],
             explorer: Default::default(),
             recents: Default::default(),
+            recent_positions: Default::default(),
             picker: None,
             active: 0,
             rows,
