@@ -275,7 +275,7 @@ impl Document {
         })
     }
     pub fn is_activity(&self) -> bool {
-        matches!(self.generated, Generated::Activity(_))
+        self.pager.is_none() && matches!(self.generated, Generated::Activity(_))
     }
     /// The live terminal report and its unsaved CSV projection may
     /// include private command lines. Only a user-named file belongs in

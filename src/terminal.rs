@@ -249,9 +249,15 @@ impl Panel {
         self.tabs.iter_mut().find(|t| t.id == id)
     }
     pub fn add(&mut self, cwd: PathBuf, vt: Vt) -> u64 {
-        self.next_id += 1;
+        let tab = self.fresh_tab(cwd, vt);
         self.active = self.tabs.len();
-        self.tabs.push(Tab {
+        self.tabs.push(tab);
+        self.next_id
+    }
+
+    fn fresh_tab(&mut self, cwd: PathBuf, vt: Vt) -> Tab {
+        self.next_id += 1;
+        Tab {
             id: self.next_id,
             vt,
             blocks: Default::default(),
@@ -265,7 +271,23 @@ impl Panel {
             selection: None,
             attention: false,
             search: String::new(),
-        });
+        }
+    }
+
+    /// Keep the tab's position and history, but give the replacement PTY
+    /// its own ID so queued effects and observations cannot target it.
+    pub(crate) fn restart(&mut self, scrollback: usize) -> u64 {
+        let old = &self.tabs[self.active];
+        let id = old.id;
+        let vt = Vt::new(old.vt.rows(), old.vt.cols(), scrollback);
+        let mut tab = self.fresh_tab(old.cwd.clone(), vt);
+        let old = &mut self.tabs[self.active];
+        old.stats.end(old.exit);
+        tab.stats = old.stats.restart();
+        *old = tab;
+        if self.rerun.as_ref().is_some_and(|(tid, _)| *tid == id) {
+            self.rerun = None;
+        }
         self.next_id
     }
     pub fn remove(&mut self, id: u64) {
@@ -344,6 +366,7 @@ impl Panel {
             (" – ", Action::Hide),
             (if self.maximized { " ▾ " } else { " ▴ " }, Action::Maximize),
             (" + ", Action::New),
+            (" ≡ ", Action::Activity),
             (toggle.as_str(), Action::Toggle),
         ] {
             let len = width::cells(label);

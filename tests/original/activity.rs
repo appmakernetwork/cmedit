@@ -339,7 +339,9 @@ fn menus(t: &mut Checks) {
     let e = base();
     t.eq(
         6680,
-        (0..e.menu_count())
+        // TermActivitySpec inspects all menu definitions, even the
+        // Terminal menu hidden until a tab has been opened.
+        (0..menu::TITLES.len())
             .flat_map(|n| e.menu_items(n))
             .filter(|m| m.action == menu::Action::Terminal(Action::Activity))
             .count(),

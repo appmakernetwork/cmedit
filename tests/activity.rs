@@ -299,6 +299,32 @@ fn reruns_require_a_verified_line_and_empty_prompt_and_jump_to_the_right_tab() {
 }
 
 #[test]
+fn restart_keeps_the_same_tab_and_no_stale_scrollback_targets() {
+    let mut e = Editor::new(20, 115, Config::default());
+    e.terminal = scenarios(2);
+    tab(&mut e.terminal);
+    e.terminal.active = 0;
+    e.terminal.visible = true;
+    e.terminal.focused = true;
+    let old = e.terminal.tab_mut().unwrap();
+    assert_eq!(old.stats.finished, 2);
+    assert!(old.runs().any(|r| r.line.is_some()));
+    old.exit = Some(0);
+    let effects = e.update(Key::Enter);
+    assert!(effects.contains(&Effect::Terminal(Request::Close(1))));
+    assert!(effects.contains(&Effect::Terminal(Request::Spawn(3))));
+    assert_eq!(e.terminal.active, 0);
+    assert_eq!(e.terminal.tabs[1].id, 2);
+    assert_eq!(e.terminal.activity_csv().1, 2);
+    let restarted = e.terminal.tab_mut().unwrap();
+    assert_eq!(restarted.id, 3);
+    assert_eq!(restarted.stats.finished, 2);
+    assert!(restarted.runs().all(|r| r.line.is_none()));
+    execute(restarted, 35000, "next", false);
+    assert_eq!(restarted.stats.job.as_ref().unwrap().id, 3);
+}
+
+#[test]
 fn kill_defaults_to_cancel_and_never_targets_the_next_job() {
     let mut e = editor(3);
     go(&mut e, "## Terminal 1");
@@ -324,7 +350,7 @@ fn kill_defaults_to_cancel_and_never_targets_the_next_job() {
     done(t, 34000, 0);
     execute(t, 35000, "new job", true);
     assert!(e.submit(0).is_empty());
-    assert!(e.status.contains("finished"));
+    assert_eq!(e.status, "That command has already ended");
     go(&mut e, "make all");
     assert!(e.update(Key::Char('r')).is_empty());
     assert!(e.status.contains("running"));

@@ -409,7 +409,7 @@ impl Shells {
                 };
                 let expected = if let Request::SignalRun(_, run, _) = r {
                     let Some(job) = t.stats.job.as_ref().filter(|j| j.id == run) else {
-                        e.status = "That command has finished".into();
+                        e.status = "That command has already ended".into();
                         return;
                     };
                     Some(if job.group == 0 {

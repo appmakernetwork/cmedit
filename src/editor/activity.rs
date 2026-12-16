@@ -277,7 +277,7 @@ impl Editor {
         {
             vec![Effect::Terminal(Request::SignalRun(id, run, Signal::Kill))]
         } else {
-            self.status = "That command has finished".into();
+            self.status = "That command has already ended".into();
             vec![]
         }
     }

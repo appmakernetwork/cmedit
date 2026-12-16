@@ -151,6 +151,22 @@ impl Run {
 }
 
 impl Stats {
+    /// Scrollback lines, foreground processes and authenticated shell
+    /// boundaries belong exclusively to the previous PTY.
+    pub(super) fn restart(&mut self) -> Self {
+        let mut history = std::mem::take(&mut self.history);
+        for run in &mut history {
+            run.line = None;
+        }
+        Self {
+            history,
+            programs: std::mem::take(&mut self.programs),
+            finished: self.finished,
+            serial: self.serial,
+            ..Self::default()
+        }
+    }
+
     pub fn runs(&self) -> impl Iterator<Item = &Run> {
         self.job.iter().chain(&self.history)
     }

@@ -111,7 +111,13 @@ impl Editor {
         let mut add = |label: &str, hint: &str, a| {
             items.push(Item::new(label, hint, MenuAction::Terminal(a)))
         };
+        let activity_key = if self.terminal.focused {
+            "Shift+F9"
+        } else {
+            "F9"
+        };
         let Some(t) = self.terminal.tab() else {
+            add("Terminal &Activity", activity_key, Activity);
             return items;
         };
         if !header {
@@ -167,18 +173,10 @@ impl Editor {
             if t.paused {
                 add("&Resume (SIGCONT)", "", Signal(Resume))
             }
-        } else {
+        } else if !header {
             add("&Restart Terminal", "Enter", Restart)
         }
-        add(
-            "Terminal &Activity",
-            if self.terminal.focused {
-                "Shift+F9"
-            } else {
-                "F9"
-            },
-            Activity,
-        );
+        add("Terminal &Activity", activity_key, Activity);
         if self.terminal.tabs.len() < MAX_TABS {
             add(
                 "&New Terminal",
@@ -189,6 +187,10 @@ impl Editor {
                 },
                 New,
             )
+        }
+        if header {
+            add("Clo&se Terminal", "", Close);
+            return items;
         }
         if self.terminal.visible {
             add(
@@ -299,15 +301,25 @@ impl Editor {
                     }
                     Close => return self.close_terminal(id),
                     Restart if t.exit.is_some() => {
-                        let cwd = t.cwd.clone();
-                        let mut effects = self.close_terminal(id);
-                        effects.extend(self.terminal_action(New));
-                        if let Some(t) = self.terminal.tab_mut() {
-                            t.cwd = cwd
-                        }
-                        return effects;
+                        let next = p.restart(self.config.terminal_scrollback);
+                        self.focus_terminal();
+                        self.layout_terminal();
+                        self.status.clear();
+                        return vec![
+                            Effect::Terminal(Request::Close(id)),
+                            Effect::Terminal(Request::Spawn(next)),
+                        ];
                     }
-                    Signal(sig) if t.exit.is_none() => return request(Request::Signal(id, sig)),
+                    Signal(sig) if t.exit.is_none() => {
+                        use crate::terminal::Signal::*;
+                        match sig {
+                            Resume if !t.paused => self.status = "Nothing is paused".into(),
+                            Terminate | Kill | Pause if t.stats.job.is_none() || t.paused => {
+                                self.status = "Nothing is running".into()
+                            }
+                            _ => return request(Request::Signal(id, sig)),
+                        }
+                    }
                     Copy => {
                         if let Some(s) = t.selected() {
                             t.selection = None;

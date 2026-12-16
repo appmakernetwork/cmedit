@@ -303,6 +303,7 @@ fn mouse(t: &mut Checks) {
                     Maximize => s.terminal.maximized,
                     New => s.terminal.tabs.len() == 2,
                     Toggle => !s.terminal.focused,
+                    Activity => s.doc().is_activity() && !s.terminal.focused,
                     Select(n) => s.terminal.active == n && matches!(s.terminal.drag, Drag::None),
                     _ => false,
                 }
