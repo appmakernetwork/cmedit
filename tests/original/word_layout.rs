@@ -129,7 +129,7 @@ fn para(style: ParagraphStyle, content: Vec<Inline>) -> Block {
         })
         .collect();
     Block::Para(Box::new(Paragraph {
-        style,
+        style: Arc::new(style),
         mark,
         runs,
         line: 0,
@@ -1805,7 +1805,7 @@ fn missing(t: &mut Checks) {
             fmt: format(),
         });
         let p = Block::Para(Box::new(Paragraph {
-            style: style(),
+            style: Arc::new(style()),
             mark: f.clone(),
             line: 0,
             runs: vec![Run {

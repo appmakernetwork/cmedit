@@ -336,4 +336,3 @@ id	reason	observed
 8971	Directory polling watches the explorer root and expanded nodes. A parked folder tab alone is not watched.	expected true, saw false
 9232	The Rust status command disables all configured filters for this invocation, including global and system filters. The reference limits overrides to repository-defined names.	expected Some({"Mixed", "a.b", "pwn"}), saw Some({"Mixed", "a.b", "lfs", "pwn", "sys"})
 9968	The loading spinner animates on the status bar, not a popup card. The filename, definitions, About and Quick Open cards are present.	expected [true, true, true, true, true, true], saw [false, false, true, true, true, true]
-10343	Paragraph styles and formatted fonts are distinct values even when equal. The family string is shared.	expected (true, true, true), saw (false, false, true)

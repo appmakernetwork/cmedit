@@ -434,7 +434,7 @@ fn runs(t: &mut Checks) {
     t.eq(
         10343,
         (
-            std::ptr::eq(&a.style, &b.style),
+            Arc::ptr_eq(&a.style, &b.style),
             Arc::ptr_eq(ra, rb),
             Arc::ptr_eq(&ra.fmt.family, &a.mark.fmt.family),
         ),

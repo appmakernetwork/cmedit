@@ -96,7 +96,7 @@ impl Align {
         }
     }
 }
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct Tab {
     pub x: f32,
     pub align: Align,
@@ -188,7 +188,7 @@ impl Border {
     }
 }
 pub type Borders = [Border; 4];
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct ParagraphStyle {
     pub no_wrap: bool,
     pub breaks: Option<Arc<lines::breaks::Rules>>,
@@ -211,7 +211,7 @@ pub struct ParagraphStyle {
     pub level: Option<usize>,
     pub key: Arc<str>,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum Leading {
     Auto(i32),
     Exact(f32),
@@ -371,7 +371,7 @@ pub enum Inline {
     NoteMark(i32, bool),
 }
 pub struct Paragraph {
-    pub style: ParagraphStyle,
+    pub style: Arc<ParagraphStyle>,
     pub mark: Arc<Font>,
     pub runs: Vec<Run>,
     pub line: usize,

@@ -391,6 +391,8 @@ pub struct Sheet<'a> {
     default_character: Option<Arc<str>>,
     entries: HashMap<Arc<str>, &'a E<'a>>,
     paragraphs: HashMap<Arc<str>, ParagraphStyle>,
+    recent_styles: std::collections::VecDeque<Arc<ParagraphStyle>>,
+    recent_fonts: std::collections::VecDeque<std::sync::Weak<Font>>,
     embedded: HashMap<(String, bool, bool), Arc<Face>>,
     alternatives: HashMap<String, Vec<Arc<str>>>,
     pub book: font::Book<'a>,
@@ -489,6 +491,8 @@ impl<'a> Sheet<'a> {
             math_family: "Cambria Math".into(),
             base,
             paragraphs: HashMap::new(),
+            recent_styles: Default::default(),
+            recent_fonts: Default::default(),
             embedded,
             alternatives,
             #[cfg(test)]
@@ -503,6 +507,14 @@ impl<'a> Sheet<'a> {
     }
     pub fn font(&mut self, mut fmt: Format) -> Arc<Font> {
         fmt.symbols = font::symbols::Symbols::family(&fmt.family);
+        if let Some(prev) = self
+            .recent_fonts
+            .iter()
+            .filter_map(std::sync::Weak::upgrade)
+            .find(|f| f.fmt == fmt)
+        {
+            return prev;
+        }
         let k = (
             fmt.family.to_ascii_lowercase(),
             fmt.style.bold,
@@ -532,7 +544,21 @@ impl<'a> Sheet<'a> {
             }
             face
         };
-        Arc::new(Font { face, fmt })
+        let font = Arc::new(Font { face, fmt });
+        self.recent_fonts.truncate(31);
+        self.recent_fonts.push_front(Arc::downgrade(&font));
+        font
+    }
+    // Compare final values, including direct formatting and inherited
+    // properties. The bounded hot set dies together with the style sheet.
+    pub fn shared_style(&mut self, style: ParagraphStyle) -> Arc<ParagraphStyle> {
+        if let Some(prev) = self.recent_styles.iter().find(|s| ***s == style) {
+            return prev.clone();
+        }
+        let shared = Arc::new(style);
+        self.recent_styles.truncate(15);
+        self.recent_styles.push_front(shared.clone());
+        shared
     }
     pub fn chain(&self, name: &str) -> Vec<&'a E<'a>> {
         let mut out: Vec<&'a E<'a>> = vec![];

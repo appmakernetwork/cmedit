@@ -6,7 +6,7 @@ use std::{collections::HashSet, sync::Arc};
 
 const NO_START: &str = "!%),.:;?]}¢°’”‰′″℃、。々〉》」』】〕ぁぃぅぇぉっゃゅょゎ゛゜ゝゞァィゥェォッャュョヮヵヶ・ーヽヾ！％），．：；？］｝";
 const NO_END: &str = "$([{£¥‘“〈《「『【〔＄（［｛￡￥";
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Rules {
     before: Option<HashSet<char>>,
     after: Option<HashSet<char>>,

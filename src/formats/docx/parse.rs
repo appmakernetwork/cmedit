@@ -338,7 +338,7 @@ impl Parser<'_> {
                     self.charge(512)?;
                     self.model.blocks.push(Block::Para(Box::new(Paragraph {
                         line,
-                        style,
+                        style: self.sheet.shared_style(style),
                         mark,
                         runs: vec![],
                     })));
@@ -509,7 +509,7 @@ impl Parser<'_> {
             .sheet
             .font(self.sheet.run(&style.run, pr.and_then(|p| p.child("rPr"))));
         let mut p = Paragraph {
-            style,
+            style: self.sheet.shared_style(style),
             mark,
             runs,
             line: e.origin,
@@ -877,7 +877,7 @@ impl Parser<'_> {
             }
             let mark = chart::text_font(&style.run, pr, &mut self.sheet);
             let mut p = Paragraph {
-                style,
+                style: self.sheet.shared_style(style),
                 mark,
                 runs: vec![],
                 line: usize::MAX,
@@ -1197,7 +1197,7 @@ impl Parser<'_> {
                             tc.origin.saturating_sub(1)
                         };
                         cell.content.push(Block::Para(Box::new(Paragraph {
-                            style,
+                            style: self.sheet.shared_style(style),
                             mark,
                             runs: vec![],
                             line,
