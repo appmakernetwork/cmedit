@@ -22,10 +22,6 @@ id	reason	observed
 705	The synthetic scan has no entropy data. Rust rejects it before the scan count or work limit is reached.	expected Some("work limit"), saw Some("Invalid JPEG Huffman code")
 709	The Rust loader runs every recognized JPEG on a worker, even below 64 KiB.	expected true, saw false
 856	The reference Flate stream ends with a dummy Adler checksum. The corrected copy decodes.	expected ["Compressed", "Compressed"], saw ["[No extractable text on this page]", "Compressed"]
-871	The text reader retains all PDF page slots after its decoded-byte budget runs out.	expected true, saw false
-872	The reader uses per-page placeholders and provides no document-level decoding warning.	expected true, saw false
-874	No document-level decoding warning on a repeated Contents array.	expected true, saw false
-876	The text reader retains page slots past the token limit instead of truncating the page list.	expected true, saw false
 887	Rust requires a correct Adler checksum inside ASCII85. The corrected copy decodes.	expected ["Filtered text, and par(en)s AB\\ <ok>", "Filtered text, and par(en)s AB\\ <ok>"], saw ["[No extractable text on this page]", "Filtered text, and par(en)s AB\\ <ok>"]
 889	The checksum-corrected PNG predictor fixture still ends in a short row that Rust rejects.	expected ["Filtered text, and par(en)s AB\\ <ok>", "Filtered text, and par(en)s AB\\ <ok>"], saw ["[No extractable text on this page]", "[No extractable text on this page]"]
 890	The predictor requests 100000 columns. Rust caps this field at 65536 even after correcting the checksum.	expected ["Filtered text, and par(en)s AB\\ <ok>", "Filtered text, and par(en)s AB\\ <ok>"], saw ["[No extractable text on this page]", "[No extractable text on this page]"]
@@ -147,7 +143,6 @@ id	reason	observed
 5113	Word resolves the Latin run family and makes no separate class-based CJK request.	expected true, saw false
 5114	The CJK run requests Liberation Sans. Rust does not prefer Noto Sans CJK over the run's literal family.	expected Some("NotoSansCJK-Regular.ttc"), saw Some("LiberationSans-Regular.ttf")
 5115	The run's weight reaches the resolver but there is no bold per-character CJK fallback.	expected true, saw false
-5149	The reflow export has the expected words but omits the two trailing newlines after the final paragraph.	expected "Hello world Second line\n\n", saw "Hello world Second line"
 5218	Rust uses the top anchor page for navigation even when more of the next page is visible.	expected [2, 1], saw [1, 1]
 5224	The strip enforces at least 100% zoom and does not centre a half-width column.	expected 200.0, saw -0.0
 5225	The strip rounds the device page to 1,035 rows before conversion to half-block samples, losing one sample.	expected 2071, saw 2070
@@ -161,15 +156,6 @@ id	reason	observed
 5260	Only pages visible in the last strip were cached, so switching to fit-page on the next page needs another render.	expected true, saw false
 5265	The no-pixel composite draws the page gap with an opaque background, leaving no row of default blank cells.	expected true, saw false
 5269	The selection box is visible during dragging. Its text is resolved on release only.	expected true, saw false
-5304	The CID width decisions match. Export omits the two trailing newlines.	expected Ok("ABC Da\nbcE\n\n"), saw Ok("ABC Da\nbcE")
-5311	The upper CID 4000000000 exceeds Value::int's signed limit. Rust advances by the default width to x=200, expected 100.	expected true, saw false
-5312	Clip depth is bounded at 32 but Rust silently skips additional clipping paths.	expected Some((true, true)), saw Some((false, true))
-5351	When the resolver has no match Rust draws the bundled fallback without a note.	expected (0, true), saw (2, false)
-5384	Each /F Do consumes three fuel units including the value parser's name charge. The cached subscene is shared.	expected 4, saw 6
-5388	The OFF list is respected, but the AllOn membership dictionary still paints its blue square.	expected [[255, 255, 255, 255], [0, 255, 0, 255]], saw [[255, 255, 255, 255], [0, 255, 0, 255], [0, 0, 255, 255]]
-5391	The Rust renderer always processes visible annotations, with no switch for omitting them.	expected 0, saw 1
-5394	Rust deduplicates the JPEG 2000 warning without including the number of skipped images.	expected true, saw false
-5396	The 129th nested q exhausts the command budget. The path after the flood is never painted.	expected true, saw false
 6445	The bookmark is added. Rust appends its line number to the status text.	expected "Bookmark added", saw "Bookmark added at line 1"
 6494	The panel checks the current job state and closes idle tabs directly. There is no separate PTY busy query on Close.	expected true, saw false
 6523	Tab numbers use spaces where Haskell places colons.	expected true, saw false

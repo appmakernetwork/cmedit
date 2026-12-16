@@ -3,11 +3,11 @@
 //! font program, bitmap or pattern. Repetitions consume the same budgets
 //! as unique content, even when the form body came from the cache.
 use super::*;
-use crate::formats::{Emphasis, Section, TextBuilder};
+use crate::formats::{Emphasis, Kind, Reader, Section, TextBuilder};
 use std::collections::BTreeMap;
 
 impl Pdf {
-    pub(in crate::formats::pdf) fn reading(&self, stop: &dyn Fn() -> bool) -> Result<Vec<Section>> {
+    pub(in crate::formats::pdf) fn reading(&self, stop: &dyn Fn() -> bool) -> Result<Reader> {
         self.reading_within(stop, 128 * 1024 * 1024, usize::MAX)
     }
     pub(in crate::formats::pdf) fn reading_within(
@@ -15,7 +15,7 @@ impl Pdf {
         stop: &dyn Fn() -> bool,
         bytes: usize,
         tokens: usize,
-    ) -> Result<Vec<Section>> {
+    ) -> Result<Reader> {
         let mut e = Engine::new(self, &|_, _, _| None, stop);
         e.extracting = true;
         e.streams = bytes.min(128 * 1024 * 1024);
@@ -23,6 +23,7 @@ impl Pdf {
         let mut left = 16 * 1024 * 1024usize;
         let mut work = 8_000_000usize;
         let mut parts = Vec::with_capacity(self.len());
+        let mut limited = false;
         for (n, page) in self.pages.iter().enumerate() {
             if stop() {
                 return Err("Cancelled");
@@ -42,8 +43,13 @@ impl Pdf {
                 if stop() {
                     return Err("Cancelled");
                 }
-                if let Ok(data) = self.stream(id, &mut e.streams) {
-                    e.interpret(&mut frame, &data, &mut args)
+                match self.stream(id, &mut e.streams) {
+                    Ok(data) => e.interpret(&mut frame, &data, &mut args),
+                    Err("PDF stream limit") => {
+                        limited = true;
+                        break;
+                    }
+                    Err(_) => (),
                 }
             }
             work = work.saturating_sub(before - e.letters);
@@ -80,8 +86,20 @@ impl Pdf {
                     .ok_or("PDF text exceeds 16 MiB")?;
                 parts.push(builder.finish(&title));
             }
+            if limited || e.tokens == 0 || e.commands == 0 || (e.streams == 0 && n + 1 < self.len())
+            {
+                limited = true;
+                break;
+            }
         }
-        Ok(parts)
+        let mut reader = Reader::new(Kind::Pdf, parts);
+        if limited {
+            reader.note = Some(
+                "PDF text decoding limit reached. Only the first pages are available in reflow"
+                    .into(),
+            );
+        }
+        Ok(reader)
     }
 }
 fn paragraphs(b: &mut TextBuilder, lines: &[selection::Line<'_>], left: usize) -> Result<()> {

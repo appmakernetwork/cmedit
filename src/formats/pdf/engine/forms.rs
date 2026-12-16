@@ -34,7 +34,30 @@ pub(super) struct Cached {
 }
 impl Engine<'_> {
     pub(super) fn is_hidden(&self, ref_: &Value) -> bool {
-        ref_.id().is_some_and(|n| self.file.hidden.contains(&n))
+        let off = |v: &Value| v.id().is_some_and(|n| self.file.hidden.contains(&n));
+        if off(ref_) {
+            return true;
+        }
+        let d = self.file.resolve(ref_);
+        if d.get("Type").name() != "OCMD" {
+            return false;
+        }
+        let group = d.get("OCGs");
+        let entries = if self.file.resolve(group).array().is_empty() {
+            std::slice::from_ref(group)
+        } else {
+            self.file.resolve(group).array()
+        };
+        // OCMD membership policies inspect one bounded level of OCGs.
+        if entries.len() > 1024 {
+            return true;
+        }
+        match d.get("P").name() {
+            "AllOn" => entries.iter().any(off),
+            "AllOff" => !entries.iter().all(off),
+            "AnyOff" => !entries.iter().any(off),
+            _ => entries.iter().all(off),
+        }
     }
     pub(super) fn subscene(
         &mut self,

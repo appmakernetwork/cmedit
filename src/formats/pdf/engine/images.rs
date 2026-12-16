@@ -505,7 +505,11 @@ impl Engine<'_> {
                 }
             }
             Err(reason) => {
-                self.warn(reason);
+                if reason == "JPEG 2000 image" {
+                    self.jpx_skipped += 1;
+                } else {
+                    self.warn(reason);
+                }
                 if !matches!(reason, "JPEG 2000 image" | "JBIG2 image") {
                     return;
                 }

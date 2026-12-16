@@ -49,20 +49,29 @@ pub(super) fn widths(values: &[Value], vertical: bool) -> Intervals<[f32; 3]> {
     let mut budget = 65536;
     let read =
         |v: &[Value]| std::array::from_fn(|i| v.get(i).and_then(Value::num).unwrap_or(0.) * 0.001);
-    while let (Some(lo), Some(next)) = (items.next().and_then(Value::int), items.next()) {
+    // Width intervals can cover the full unsigned CID space. Never
+    // materialize a collection indexed by the upper endpoint.
+    let cid = |v: &Value| {
+        v.num()
+            .filter(|x| *x >= 0. && *x <= u32::MAX as f32 && x.fract() == 0.)
+            .map(|x| x as u32)
+    };
+    while let (Some(lo), Some(next)) = (items.next().and_then(cid), items.next()) {
         if budget == 0 {
             break;
         }
-        if let Some(end) = next.int() {
+        if let Some(end) = cid(next) {
             let mut val = [0.; 3];
             for x in &mut val[..n] {
                 *x = items.next().and_then(Value::num).unwrap_or(0.) * 0.001
             }
-            table.insert(lo as u32, end as u32, val);
+            table.insert(lo, end, val);
             budget -= 1
         } else {
             for (i, v) in next.array().chunks(n).take(budget).enumerate() {
-                let key = lo.saturating_add(i) as u32;
+                let Some(key) = lo.checked_add(i as u32) else {
+                    break;
+                };
                 table.insert(key, key, read(v));
                 budget -= 1
             }

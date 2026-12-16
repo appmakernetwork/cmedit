@@ -17,8 +17,22 @@ mod function;
 pub(crate) use function::original_pdf_functions;
 mod object;
 mod stream;
-use super::{Kind, Reader};
+use super::Reader;
 pub use object::Pdf;
+
+#[derive(Clone, Copy)]
+pub struct RenderOptions {
+    pub annotations: bool,
+    pub bundled_fonts: bool,
+}
+impl Default for RenderOptions {
+    fn default() -> Self {
+        Self {
+            annotations: true,
+            bundled_fonts: true,
+        }
+    }
+}
 use std::{collections::BTreeMap, sync::Arc};
 
 pub const MAX_FILE: usize = 128 * 1024 * 1024;
@@ -261,8 +275,7 @@ pub fn read(bytes: &[u8]) -> Result<Reader> {
 }
 pub fn read_owned(bytes: Vec<u8>, stop: &dyn Fn() -> bool) -> Result<Reader> {
     let file = Arc::new(Pdf::open_checked(bytes, stop)?);
-    let parts = file.reading(stop)?;
-    let mut reader = Reader::new(Kind::Pdf, parts);
+    let mut reader = file.reading(stop)?;
     reader.pages = Some(file);
     Ok(reader)
 }

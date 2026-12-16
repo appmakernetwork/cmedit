@@ -254,6 +254,14 @@ impl Reader {
         self.kind.sheet() && !self.show_listing
     }
     pub fn export(&self) -> Buffer {
+        if self.kind == Kind::Pdf && !self.show_listing {
+            let mut out = String::new();
+            for part in &self.parts {
+                out.extend(part.body.chunks());
+                out.push_str("\n\n");
+            }
+            return Buffer::new(&out);
+        }
         if self.show_listing
             || self.sheet()
             || (self.parts.len() == 1 || self.continuous())

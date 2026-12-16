@@ -44,6 +44,8 @@ pub(super) struct Engine<'a> {
     forms: HashMap<CacheKey, Cached>,
     images: HashMap<usize, images::SavedImage>,
     image_uses: usize,
+    jpx_skipped: usize,
+    annotations: bool,
     retained_pixels: usize,
 }
 impl Pdf {
@@ -53,7 +55,20 @@ impl Pdf {
         fonts: &font::Resolver<'_>,
         stop: &dyn Fn() -> bool,
     ) -> Result<Scene> {
+        self.render_with(page, fonts, stop, super::RenderOptions::default())
+    }
+    pub fn render_with(
+        &self,
+        page: usize,
+        fonts: &font::Resolver<'_>,
+        stop: &dyn Fn() -> bool,
+        options: super::RenderOptions,
+    ) -> Result<Scene> {
         let mut e = Engine::new(self, fonts, stop);
+        if !options.bundled_fonts {
+            e.fonts = font::Book::provided(fonts);
+        }
+        e.annotations = options.annotations;
         self.paint_page(page, &mut e, stop, false)
     }
     pub(crate) fn preview(
@@ -116,7 +131,7 @@ impl Pdf {
             }
         }
         frame.unclip(0);
-        if !e.exhausted() {
+        if e.annotations && !e.exhausted() {
             e.annotations(&mut frame, self.lookup(page_data.id))
         }
         if stop() {
@@ -137,6 +152,13 @@ impl Pdf {
             .into_iter()
             .filter_map(|g| g.finish(page_data.to_scene))
             .collect();
+        if e.jpx_skipped > 0 {
+            e.warn(&format!(
+                "{} JPEG 2000 image{} not shown",
+                e.jpx_skipped,
+                if e.jpx_skipped == 1 { "" } else { "s" }
+            ));
+        }
         sc.missing_fonts = e.fonts.missing;
         sc.warnings = std::mem::take(&mut e.notes);
         Ok(sc)
@@ -180,6 +202,8 @@ impl<'a> Engine<'a> {
             forms: HashMap::new(),
             images: HashMap::new(),
             image_uses: 0,
+            jpx_skipped: 0,
+            annotations: true,
             retained_pixels: 0,
         }
     }
@@ -200,7 +224,6 @@ impl<'a> Engine<'a> {
             if self.exhausted() || (self.stop)() {
                 break;
             }
-            self.tokens -= 1;
             if matches!(
                 token.first(),
                 Some(b'/' | b'(' | b'<' | b'[' | b'+' | b'-' | b'.' | b'0'..=b'9')
@@ -214,6 +237,9 @@ impl<'a> Engine<'a> {
                 }
                 continue;
             }
+            // Lexer::value charges operands and nested values. Only
+            // operators need a separate charge here.
+            self.tokens -= 1;
             if token == b"BI" {
                 self.inline_image(f, &mut lex)
             } else {
@@ -244,11 +270,13 @@ impl<'a> Engine<'a> {
             }
             b"q" => {
                 if f.saved.len() >= 128 {
-                    self.commands = 0
+                    f.overflow += 1;
+                    self.warn("PDF graphics state nesting limit");
                 } else {
                     f.saved.push((f.gs.clone(), f.clips.len()))
                 }
             }
+            b"Q" if f.overflow != 0 => f.overflow -= 1,
             b"Q" => {
                 if let Some((gs, n)) = f.saved.pop() {
                     f.unclip(n);
@@ -294,6 +322,9 @@ impl<'a> Engine<'a> {
                 })
             }
             b"S" | b"s" | b"F" | b"f" | b"f*" | b"B" | b"B*" | b"b" | b"b*" | b"n" => {
+                if f.pending.is_some() && f.clips.len() >= 32 {
+                    self.warn("Excess PDF clipping ignored");
+                }
                 f.draw_path(op);
                 self.commands -= 1;
             }

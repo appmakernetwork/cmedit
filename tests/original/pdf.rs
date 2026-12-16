@@ -287,8 +287,7 @@ fn shared(count: usize, contents: &str, res: &str, extra: Vec<(usize, Vec<u8>)>)
 fn budgets(t: &mut Checks) {
     let within = |bytes: &[u8], decoded, tokens| {
         let file = Pdf::open(bytes.to_vec()).unwrap();
-        let parts = file.reading_within(&|| false, decoded, tokens).unwrap();
-        crate::formats::Reader::new(crate::formats::Kind::Pdf, parts)
+        file.reading_within(&|| false, decoded, tokens).unwrap()
     };
     let doc = |n, contents: &str, body: &str| {
         shared(

@@ -309,7 +309,20 @@ fn programs(t: &mut Checks) {
     t.eq(5348, gs.len(), 2);
     t.ok(5349,matches!(gs.as_slice(),[(a,_),(b,_)] if near(a.0,0.01*1000./600.)&&near(b.0,0.01*600./700.)&&origin(*b)==Point::new(30.,50.)));
     t.eq(5350, requests(fixture!("embedded")).1.len(), 0);
-    let missing = render(fixture!("subst"));
+    // renderD supplies no substitute face. The ordinary viewer also
+    // has a built-in provider, so disable it for this environment.
+    let missing = Pdf::open(fixture!("subst").to_vec())
+        .unwrap()
+        .render_with(
+            0,
+            &|_, _, _| None,
+            &|| false,
+            crate::formats::pdf::RenderOptions {
+                bundled_fonts: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
     t.eq(
         5351,
         (glyphs(&missing).len(), note(&missing, "Arial,Bold")),
@@ -447,8 +460,19 @@ fn structure(t: &mut Checks) {
     let boxes = groups(&annot);
     t.ok(5389,matches!(boxes.as_slice(),[(m,_)]if close(origin(*m),140.,80.)&&close(m.map(Point::new(10.,20.)),100.,60.)));
     t.eq(5390, boxes.len(), 1);
-    // No separate annotations switch in the Rust renderer yet.
-    t.eq(5391, groups(&render(fixture!("annot"))).len(), 0);
+    let base = Pdf::open(fixture!("annot").to_vec())
+        .unwrap()
+        .render_with(
+            0,
+            &|_, _, _| None,
+            &|| false,
+            crate::formats::pdf::RenderOptions {
+                annotations: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    t.eq(5391, groups(&base).len(), 0);
     let links = render(page(
         "/Annots [10 0 R 11 0 R]",
         "",

@@ -176,8 +176,17 @@ impl Engine<'_> {
                         .int()
                         .is_some_and(|a| a >= 600);
                 let key = self.fonts.select(family, bold, italic);
-                face = Some(self.fonts.shared(key));
-                substitute = true;
+                if self.fonts.get(key).count == 0 {
+                    let label: String = family
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .take(128)
+                        .collect();
+                    self.warn(&format!("No substitute for {label}. Text omitted"));
+                } else {
+                    face = Some(self.fonts.shared(key));
+                    substitute = true;
+                }
             }
         }
         let enc_obj = file.field(main, "Encoding");
