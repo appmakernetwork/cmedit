@@ -2,7 +2,7 @@ use super::{Editor, Effect};
 use crate::{
     dialog::{Dialog, Field, Kind},
     input::{Button, Key, Nav},
-    search_panel::{Row, Version, documents::Destination, skip_note},
+    search_panel::{Panel, Row, Version, documents::Destination, skip_note},
 };
 
 impl Editor {
@@ -167,6 +167,10 @@ impl Editor {
         let left = self.sidebar();
         let h = self.panel.height(self.layout().terminal_top + 2);
         let p = &mut self.panel;
+        let width = self.cols.saturating_sub(left);
+        if p.focus == Panel::REPLACE_ALL && p.replace_button(width).is_none() {
+            p.focus = usize::from(p.replace);
+        }
         let fields = if p.replace {
             &[0, 1, 2, 3][..]
         } else {
@@ -200,6 +204,11 @@ impl Editor {
                     Row::Line(f, _) | Row::File(f) => *f,
                 });
                 return Some(file.map_or_else(Vec::new, |index| self.stage(Some(index), false)));
+            }
+            Key::Enter | Key::Char(' ')
+                if p.selected.is_none() && p.focus == Panel::REPLACE_ALL =>
+            {
+                return Some(self.stage(None, false));
             }
             Key::Enter => {
                 if let Some(i) = p.selected {
@@ -238,6 +247,7 @@ impl Editor {
                 }
             }
             Key::Tab | Key::BackTab => {
+                let fields = p.tab_order(width);
                 let i = fields.iter().position(|&i| i == p.focus).unwrap_or(0);
                 p.selected = None;
                 p.focus = fields[(i + if *key == Key::Tab {
@@ -270,7 +280,8 @@ impl Editor {
                 if m.y >= 2 && m.y < 2 + fields.len() {
                     p.selected = None;
                     p.focus = fields[m.y - 2];
-                    if p.focus == 1 && w > 25 && (w - 15..w - 2).contains(&x) {
+                    if p.focus == 1 && p.replace_button(w).is_some_and(|range| range.contains(&x)) {
+                        p.focus = Panel::REPLACE_ALL;
                         return Some(self.stage(None, false));
                     }
                     let pos = p.field_position(w, p.focus, x.saturating_sub(9));
@@ -304,6 +315,7 @@ impl Editor {
                     _ => {}
                 }
             }
+            _ if p.focus == Panel::REPLACE_ALL && p.selected.is_none() => (),
             Key::Ctrl('v') => return Some(vec![Effect::Paste]),
             _ if p.selected.is_none() => {
                 let field = &mut p.fields[p.focus];

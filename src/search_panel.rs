@@ -219,13 +219,26 @@ impl Panel {
             })
         })
     }
+    pub(crate) const REPLACE_ALL: usize = 4;
+    pub(crate) fn replace_button(&self, width: usize) -> Option<std::ops::Range<usize>> {
+        (self.replace && width > 25).then(|| width - 15..width - 2)
+    }
+    pub(crate) fn tab_order(&self, width: usize) -> &'static [usize] {
+        if self.replace_button(width).is_some() {
+            &[0, 1, Self::REPLACE_ALL, 2, 3]
+        } else if self.replace {
+            &[0, 1, 2, 3]
+        } else {
+            &[0, 2, 3]
+        }
+    }
     pub fn field_width(&self, width: usize, index: usize) -> usize {
         match index {
             0 => self
                 .controls(width)
                 .last()
                 .map_or(width.saturating_sub(11), |ctrl| ctrl.left - 10),
-            1 if width > 25 => width - 25,
+            1 if self.replace_button(width).is_some() => width - 25,
             _ => width.saturating_sub(11),
         }
     }

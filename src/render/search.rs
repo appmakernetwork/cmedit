@@ -68,8 +68,16 @@ pub fn draw(e: &Editor, l: Layout, s: &mut Screen) {
                 )
             }
         }
-        if i == 1 && w > 25 {
-            s.string(y, l.cols - 15, "[Replace All]", Style::Key)
+        if i == 1
+            && let Some(range) = p.replace_button(w)
+        {
+            let active = p.focus == crate::search_panel::Panel::REPLACE_ALL && p.selected.is_none();
+            s.string(
+                y,
+                x + range.start,
+                "[Replace All]",
+                if active { Style::Button } else { Style::Key },
+            )
         }
     }
     let header = p.header();
