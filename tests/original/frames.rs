@@ -574,9 +574,7 @@ fn probes(t: &mut Checks) {
 }
 
 fn kinds(t: &mut Checks) {
-    use crate::folder::Kind;
-    // Kind::Other and Kind::Text share the plain-file fallback. Preserve
-    // the distinct Haskell expectations for data, markup and binary files.
+    use crate::browser::{FileKind, file_kind};
     for (i, (name, want)) in [
         ("a/b/logo.png", "image"),
         ("Photo.JPG", "image"),
@@ -594,11 +592,13 @@ fn kinds(t: &mut Checks) {
     .into_iter()
     .enumerate()
     {
-        let actual = match Kind::of(Path::new(name), false) {
-            Kind::Image => "image",
-            Kind::Code => "code",
-            Kind::Text | Kind::Other => "plain",
-            _ => "specialized",
+        let actual = match file_kind(Path::new(name)) {
+            FileKind::Image => "image",
+            FileKind::Code => "code",
+            FileKind::Plain => "plain",
+            FileKind::Markup => "markup",
+            FileKind::Data => "data",
+            FileKind::Binary => "binary",
         };
         t.eq(2759 + i, actual, want);
     }

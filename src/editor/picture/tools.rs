@@ -21,7 +21,14 @@ impl Editor {
         let mut add = |s: &str, a| {
             let n = width::cells(s);
             if x + n <= left + width {
-                items.push((x, s.to_owned(), a));
+                // The single spaces separating ordinary labels are gaps.
+                // Padded crop controls deliberately include both edges.
+                let label = if !p.cropping && a != Pick(Tool::Crop) {
+                    s.trim_end()
+                } else {
+                    s
+                };
+                items.push((x, label.to_owned(), a));
                 x += n;
             }
         };

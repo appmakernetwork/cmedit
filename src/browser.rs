@@ -14,6 +14,33 @@ pub enum Target {
     Folder,
 }
 
+/// Explorer tint follows the language of the file. This is separate
+/// from the folder view's thumbnail and sort classifications.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FileKind {
+    Plain,
+    Image,
+    Code,
+    Markup,
+    Data,
+    Binary,
+}
+pub(crate) fn file_kind(path: &Path) -> FileKind {
+    use crate::syntax::Lang;
+    if crate::folder::Kind::of(path, false) == crate::folder::Kind::Image {
+        return FileKind::Image;
+    }
+    match Lang::path(Some(path)) {
+        Lang::Markdown | Lang::Html => FileKind::Markup,
+        Lang::Json | Lang::Yaml | Lang::Toml | Lang::Ini | Lang::Csv | Lang::Archive => {
+            FileKind::Data
+        }
+        Lang::Plain if crate::workspace::binary_extension(path) => FileKind::Binary,
+        Lang::Plain => FileKind::Plain,
+        _ => FileKind::Code,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub path: PathBuf,

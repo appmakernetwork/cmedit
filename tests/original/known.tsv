@@ -66,17 +66,6 @@ id	reason	observed
 1451	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [true, true], saw [false, true]
 1453	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [12, 12], saw [0, 12]
 2633	The versioned highlighter validates just the requested 11 visible lines and drops the old tail.	expected 2500, saw 11
-2763	The folder Kind classifier has no distinct markup, data or binary category. The file artwork is tested separately.	expected "markup", saw "plain"
-2764	The folder Kind classifier has no distinct markup, data or binary category. The file artwork is tested separately.	expected "markup", saw "code"
-2765	The folder Kind classifier has no distinct markup, data or binary category. The file artwork is tested separately.	expected "data", saw "code"
-2766	The folder Kind classifier has no distinct markup, data or binary category. The file artwork is tested separately.	expected "data", saw "plain"
-2767	The folder Kind classifier has no distinct markup, data or binary category. The file artwork is tested separately.	expected "binary", saw "plain"
-2771	The cell renderer leaves the terminal pointer at its default shape in this region.	expected "text", saw "default"
-2772	The cell renderer leaves the terminal pointer at its default shape in this region.	expected "pointer", saw "default"
-2774	The cell renderer leaves the terminal pointer at its default shape in this region.	expected "col-resize", saw "default"
-2775	The cell renderer leaves the terminal pointer at its default shape in this region.	expected "pointer", saw "default"
-2776	The cell renderer leaves the terminal pointer at its default shape in this region.	expected "col-resize", saw "default"
-2777	The cell renderer leaves the terminal pointer at its default shape in this region.	expected "pointer", saw "default"
 2784	The delete-all command includes q=2 to suppress terminal replies. Display and final chunk are present.	expected [true, true, true], saw [false, true, true]
 2787	Table::build supplies one editable empty cell. The Haskell parser returns zero records before making a view.	expected [], saw [[""]]
 2816	Rust preserves the original record spelling on save, including unnecessary or missing quotes.	expected "abc,\"a\"\"b\",", saw "\"abc\",a\"b,\"\""
@@ -394,7 +383,6 @@ id	reason	observed
 5793	The text toolbar background does not extend above the explorer.	expected true, saw false
 5795	The edit refusal only mentions pixel support, without naming missing cell size.	expected true, saw false
 5797	Invalid colour is reported in the dialog note with different wording.	expected true, saw false
-5798	Text toolbar buttons do not request the hand pointer.	expected "pointer", saw "default"
 5802	Save All counts text files but omits the explanation about excluded pictures.	expected true, saw false
 5803	Save All with only dirty images does not suggest Ctrl+S.	expected true, saw false
 5977	After three crop undos Rust says Nothing to undo and does not distinguish trimmed history.	expected true, saw false

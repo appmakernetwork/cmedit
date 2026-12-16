@@ -121,9 +121,57 @@ impl Editor {
             let i = m.y - y;
             d.checks[i].1 = !d.checks[i].1;
             d.focus = i + d.fields.len();
+            if d.kind == crate::dialog::Kind::PictureResize && d.checks[i].1 {
+                self.sync_picture_size(0);
+            }
             self.refresh_count();
         }
         vec![]
+    }
+
+    /// Fallback for the ordinary editor surface. Active tools, links,
+    /// tables and embedded terminal programs own their own pointer.
+    pub(crate) fn surface_pointer(&self) -> Option<&'static str> {
+        if self.explorer.dragging {
+            return Some("col-resize");
+        }
+        if self.menu.is_some() || self.has_modal() {
+            return None;
+        }
+        let (x, y) = self.terminal.pointer?;
+        let l = self.layout();
+        if x >= l.cols || y >= l.rows {
+            return None;
+        }
+        if y == 0 {
+            return Some("pointer");
+        }
+        if y < l.top {
+            return (self.editing_picture() && self.picture_bar_hit(x).is_some())
+                .then_some("pointer");
+        }
+        if y >= l.top + l.body_height() {
+            return None;
+        }
+        if x < l.sidebar {
+            return Some(if !self.explorer.collapsed && x + 1 == l.sidebar {
+                "col-resize"
+            } else {
+                "pointer"
+            });
+        }
+        if x < l.left || x >= l.left + l.body_width() {
+            return None;
+        }
+        let d = self.doc();
+        if d.table.is_some() || d.folder.is_some() || d.showing_vector() || d.image.is_some() {
+            return None;
+        }
+        if self.panel.visible {
+            Some("pointer")
+        } else {
+            Some("text")
+        }
     }
 
     pub(super) fn mouse(&mut self, m: Mouse) -> Vec<Effect> {

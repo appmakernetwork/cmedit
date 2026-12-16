@@ -1,23 +1,44 @@
 use super::{Screen, Style};
 use crate::{
-    browser::{Target, Tree},
+    browser::{FileKind, Target, Tree, file_kind},
     editor::{Editor, Layout},
     icons::Icon,
     width,
 };
 
-fn rows(s: &mut Screen, tree: &Tree, region: crate::dialog::Rect, focused: bool, graphics: bool) {
+fn rows(
+    s: &mut Screen,
+    tree: &Tree,
+    region: crate::dialog::Rect,
+    focused: bool,
+    graphics: bool,
+    panel: Option<&Editor>,
+) {
     let crate::dialog::Rect { x, y, w, h } = region;
     for (j, row) in tree.rows.iter().skip(tree.top).take(h).enumerate() {
         let selected = tree.top + j == tree.selected;
+        let open = panel.and_then(|e| {
+            e.docs
+                .iter()
+                .find(|d| d.path.as_ref() == Some(&row.entry.path))
+        });
         let style = if focused && selected {
             Style::Focus
         } else if tree.target != Target::Explorer {
             Style::Panel
         } else if row.entry.dir {
             Style::Type
-        } else {
+        } else if open.is_some() {
             Style::Text
+        } else {
+            match file_kind(&row.entry.path) {
+                FileKind::Plain => Style::Text,
+                FileKind::Code => Style::String,
+                FileKind::Markup => Style::Type,
+                FileKind::Data => Style::Number,
+                FileKind::Binary => Style::Dim,
+                FileKind::Image => Style::Keyword,
+            }
         };
         s.fill(y + j, x, w, ' ', style);
         let indent = 2 * row.depth;
@@ -66,6 +87,19 @@ fn rows(s: &mut Screen, tree: &Tree, region: crate::dialog::Rect, focused: bool,
             }
             s.file_icon(y + j, at, kind);
         }
+        if let Some(doc) = open {
+            if doc.from_snapshot {
+                s.put(y + j, 1, '◆', Style::Key);
+            }
+            if doc.disk_changed {
+                let mark = if focused && selected {
+                    Style::Focus
+                } else {
+                    Style::Key
+                };
+                s.put(y + j, x + w - 1, '◆', mark);
+            }
+        }
         if let Some(uri) = crate::link::file_uri(&row.entry.path) {
             let id = s.register(uri);
             s.link_cells(y + j, x + indent, width::cells(&line).min(available), id)
@@ -112,32 +146,8 @@ pub(super) fn panel(s: &mut Screen, e: &Editor, l: Layout) {
         },
         e.explorer.focused,
         graphics,
+        Some(e),
     );
-    for (j, row) in tree
-        .rows
-        .iter()
-        .skip(tree.top)
-        .take(l.body_height() - 1)
-        .enumerate()
-    {
-        if let Some(doc) = e
-            .docs
-            .iter()
-            .find(|d| d.path.as_ref() == Some(&row.entry.path))
-        {
-            if doc.from_snapshot {
-                s.put(l.top + j + 1, 1, '◆', Style::Key)
-            }
-            if doc.disk_changed {
-                let style = if e.explorer.focused && tree.top + j == tree.selected {
-                    Style::Focus
-                } else {
-                    Style::Key
-                };
-                s.put(l.top + j + 1, right - 1, '◆', style)
-            }
-        }
-    }
     if e.explorer.focused {
         s.cursor = None;
     }
@@ -176,6 +186,7 @@ pub(super) fn modal(s: &mut Screen, t: &Tree, graphics: bool) {
         },
         true,
         graphics,
+        None,
     );
     s.clip(
         r.y + r.h - 2,

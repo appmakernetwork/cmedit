@@ -964,8 +964,11 @@ impl Renderer {
                 p.pointer(can_pan)
             }
         });
-        let pointer = editor.table_pointer().or(pointer);
-        let pointer = if editor.picture_busy {
+        let pointer = editor
+            .table_pointer()
+            .or(pointer)
+            .or_else(|| editor.surface_pointer());
+        let pointer = if editor.loading.is_some() || editor.picture_busy {
             Some("wait")
         } else if editor.hint_hover || editor.hover_url.is_some() {
             Some("pointer")
