@@ -212,7 +212,7 @@ impl Job {
         #[cfg(test)]
         let mut rendered = vec![];
         let mut partial = false;
-        let mut retained = 0;
+        let mut retained = 0usize;
         let screen = Rect::new(0., 0., width as f32, height as f32);
         let mut samples = 0;
         for (page, r) in plan.visible(&*self.source) {
@@ -227,7 +227,7 @@ impl Job {
                     (Arc::new(s), cost)
                 }
             };
-            retained += bytes;
+            retained = retained.saturating_add(bytes);
             if page != plan.page && retained > 96 * 1024 * 1024 {
                 partial = true;
                 break;

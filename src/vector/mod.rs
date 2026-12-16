@@ -252,89 +252,114 @@ impl Scene {
 pub mod strip;
 
 impl Scene {
-    /// Conservative estimate for admission to the neighbouring-page cache.
-    /// Count shared data again on each visit, stopping at the admission
-    /// limit. Walk on the producer thread, never on the input/render loop.
+    /// Count each shared allocation once for cache admission. Painting
+    /// still meters each use of an object, regardless of ownership.
     pub fn retained_bytes(&self) -> usize {
         self.measure_with(|group| &group.children)
     }
 
-    // The same traversal can exercise a back-edge under test without
-    // constructing a strong Arc cycle or using unsafe code.
+    // Inject a back-edge in the test without constructing an Arc cycle.
     fn measure_with<'a>(&'a self, children: impl Fn(&'a Group) -> &'a [Node] + Copy) -> usize {
-        const LIMIT: usize = 128 * 1024 * 1024;
-        fn nodes<'a>(
-            items: &'a [Node],
-            children: impl Fn(&'a Group) -> &'a [Node] + Copy,
-            depth: u8,
-            total: &mut usize,
-            fonts: &mut std::collections::HashSet<usize>,
-        ) {
-            if depth > 48 {
-                *total = LIMIT;
-                return;
+        const LIMIT: usize = 128 << 20;
+        #[derive(Default)]
+        struct Storage {
+            total: usize,
+            seen: std::collections::HashSet<*const ()>,
+        }
+        impl Storage {
+            fn charge<T: ?Sized>(&mut self, allocation: &T, size: usize) -> bool {
+                if size == 0 || !self.seen.insert(std::ptr::from_ref(allocation).cast()) {
+                    return false;
+                }
+                self.total = self.total.saturating_add(size);
+                if self.seen.len() > 256_000 {
+                    self.total = self.total.max(LIMIT);
+                }
+                self.total < LIMIT
             }
-            *total += std::mem::size_of_val(items);
-            for item in items {
-                if *total >= LIMIT {
-                    break;
+            fn bitmap(&mut self, img: &Image) {
+                let size = img
+                    .width
+                    .saturating_mul(img.height)
+                    .max(img.pixels.capacity());
+                self.charge(
+                    img,
+                    size_of::<Image>().saturating_add(size.saturating_mul(4)),
+                );
+            }
+            fn nodes<'a>(
+                &mut self,
+                items: &'a [Node],
+                children: impl Fn(&'a Group) -> &'a [Node] + Copy,
+                depth: u8,
+            ) {
+                if !self.charge(items, std::mem::size_of_val(items)) {
+                    return;
                 }
-                if let Some(h) = &item.glyph
-                    && fonts.insert(Arc::as_ptr(&h.face) as usize)
-                {
-                    *total += h.face.bytes()
+                if depth > 48 {
+                    self.total = LIMIT;
+                    return;
                 }
-                match &item.op {
-                    Kind::Mesh(m) => *total += std::mem::size_of_val(m.as_ref()),
-                    Kind::RampMesh(m, ramp) => {
-                        *total +=
-                            std::mem::size_of_val(m.as_ref()) + std::mem::size_of_val(ramp.as_ref())
+                for item in items {
+                    if self.total >= LIMIT {
+                        break;
                     }
-                    Kind::Image(i, _) => *total += i.pixels.capacity() * 4,
-                    Kind::Stroke(path, brush, _) | Kind::Fill(path, brush, _) => {
-                        *total += path.0.capacity() * size_of::<Verb>() + 32;
-                        if let Kind::Stroke(_, _, p) = &item.op {
-                            *total += size_of::<Pen>() + p.dash.len() * 4
-                        }
-                        match brush {
-                            Brush::Solid(_) => (),
-                            Brush::Sampled(i, _) => *total += i.pixels.capacity() * 4,
-                            Brush::Gradient(g) => {
-                                *total += size_of::<Gradient>() + g.stops.len() * 8
-                            }
-                            Brush::Pattern { items, .. } => {
-                                nodes(items, children, depth + 1, total, fonts)
-                            }
-                        }
+                    if let Some(h) = &item.glyph {
+                        self.charge(&*h.face, h.face.bytes());
                     }
-                    Kind::Group(g) => {
-                        *total += g.filters.len() * 1152;
-                        nodes(children(g), children, depth + 1, total, fonts);
-                        if let Some(clip) = &g.clip {
-                            nodes(clip, children, depth + 1, total, fonts)
+                    match &item.op {
+                        Kind::Mesh(m) => {
+                            self.charge(&**m, std::mem::size_of_val(&**m));
                         }
-                        if let Some((mask, _)) = &g.mask {
-                            nodes(mask, children, depth + 1, total, fonts)
+                        Kind::RampMesh(m, ramp) => {
+                            self.charge(&**m, std::mem::size_of_val(&**m));
+                            self.charge(&**ramp, std::mem::size_of_val(&**ramp));
+                        }
+                        Kind::Image(i, _) => self.bitmap(i),
+                        Kind::Stroke(path, brush, _) | Kind::Fill(path, brush, _) => {
+                            self.charge(&**path, path.0.capacity() * size_of::<Verb>() + 32);
+                            if let Kind::Stroke(_, _, p) = &item.op {
+                                self.charge(&**p, size_of::<Pen>());
+                                self.charge(&*p.dash, p.dash.len() * 4);
+                            }
+                            match brush {
+                                Brush::Solid(_) => (),
+                                Brush::Sampled(i, _) => self.bitmap(i),
+                                Brush::Gradient(g) => {
+                                    self.charge(&**g, size_of::<Gradient>());
+                                    self.charge(&*g.stops, std::mem::size_of_val(&*g.stops));
+                                }
+                                Brush::Pattern { items, .. } => {
+                                    self.nodes(items, children, depth + 1)
+                                }
+                            }
+                        }
+                        Kind::Group(g) => {
+                            self.charge(&*g.filters, g.filters.len() * 1152);
+                            self.nodes(children(g), children, depth + 1);
+                            if let Some(clip) = &g.clip {
+                                self.nodes(clip, children, depth + 1);
+                            }
+                            if let Some((mask, _)) = &g.mask {
+                                self.nodes(mask, children, depth + 1);
+                            }
                         }
                     }
                 }
             }
         }
-        let mut total = std::mem::size_of_val(&*self.glyphs);
+        let mut usage = Storage {
+            total: std::mem::size_of_val(&*self.glyphs),
+            ..Default::default()
+        };
         for g in self.glyphs.iter() {
-            total += g.text.len() + 24;
-            if total >= LIMIT {
-                return LIMIT;
+            usage.charge(&*g.text, g.text.len() + 24);
+            if usage.total >= LIMIT {
+                return usage.total;
             }
         }
-        nodes(
-            &self.nodes,
-            children,
-            0,
-            &mut total,
-            &mut Default::default(),
-        );
-        total.min(LIMIT)
+        usage.nodes(&self.nodes, children, 0);
+        usage.total
     }
 }
 
