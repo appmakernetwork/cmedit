@@ -45,7 +45,7 @@ impl Picture {
     /// Capture the brush and alignment at release. Pending strokes sample the
     /// new image after each previous stroke lands, using their own settings.
     pub fn queue_stroke(&mut self, shape: Shape) -> Result<(), &'static str> {
-        if self.strokes.len() >= 64 {
+        if self.strokes.len() >= 8 {
             return Err("Brush queue full — wait for strokes to finish");
         }
         if !shape.tool.retouch() || shape.points.is_empty() || shape.points.len() > MAX_POINTS {

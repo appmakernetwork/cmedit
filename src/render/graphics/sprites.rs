@@ -205,10 +205,8 @@ impl Sprites {
             edit.hover
         } else {
             None
-        } && matches!(
-            edit.tool,
-            Tool::Heal | Tool::Clone | Tool::Pen | Tool::Marker
-        ) {
+        } && edit.tool.has_brush()
+        {
             let (x, y) = screen(q);
             let size = if edit.tool == Tool::Marker {
                 edit.brush * 4

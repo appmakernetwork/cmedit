@@ -67,7 +67,7 @@ impl Editor {
             self.status = "Cannot use the full picture — Revert to reload the file".into();
         } else {
             p.pending = Some(action);
-            self.status = "Loading picture detail — Esc cancels".into();
+            self.status = "Picture detail is still being read — Esc cancels".into();
         }
         true
     }

@@ -20,6 +20,7 @@ impl Editor {
             return;
         }
         self.panel.visible = false;
+        self.clear_brush_hover();
         self.doc_mut().commit_table_edit();
         self.doc_mut().park_photo();
         self.dismiss_folder_panels();

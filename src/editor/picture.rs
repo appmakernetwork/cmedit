@@ -5,7 +5,7 @@ use crate::picture::{CropDrag, Frame, Plan, Product, Work};
 pub(super) use crate::picture::{CropHit, crop_hit};
 use crate::{
     dialog::Rect,
-    picture::palette::{Card, hsv},
+    picture::palette::{Card, Drag as PaletteDrag, SWATCHES, hsv},
 };
 use crate::{
     dialog::{Dialog, Field, Kind},
@@ -42,9 +42,34 @@ impl Editor {
     pub fn editing_picture(&self) -> bool {
         self.doc().image.is_some() && self.doc().picture.as_ref().is_some_and(|p| p.editing)
     }
+    pub(super) fn clear_brush_hover(&mut self) {
+        if let Some(p) = self.doc_mut().picture.as_mut() {
+            p.hover = None;
+        }
+    }
+    pub(super) fn check_brush_hover(&mut self) {
+        let Some(p) = self.doc().picture.as_ref().filter(|p| p.hover.is_some()) else {
+            return;
+        };
+        if !p.tool.has_brush()
+            || p.cropping
+            || p.source_pick
+            || p.dragging
+            || self.explorer.dragging
+            || self.panel.visible
+            || self.picture_busy && !matches!(self.raster, Some(Work::Stroke))
+            || !self.picture_mouse_active()
+        {
+            self.clear_brush_hover();
+        }
+    }
+
     pub(super) fn picture_key(&mut self, key: &Key) -> Option<Vec<Effect>> {
         use Action::*;
         let edit = self.editing_picture();
+        if edit && *key == Key::Esc && self.doc_mut().picture.as_mut()?.cancel_panel_drag() {
+            return Some(vec![]);
+        }
         if edit
             && let Some(p) = self.doc_mut().picture.as_mut()
             && let Some(field) = p.text.as_mut()
@@ -118,13 +143,26 @@ impl Editor {
             Key::Char('{') => Size(-2),
             Key::Char('}') => Size(2),
             Key::Char('f' | 'F') => Fill,
-            Key::Char('c' | 'C' | '#') => Color,
+            Key::Char('#') => Color,
+            Key::Char(c @ '1'..='8') => Swatch(SWATCHES[*c as usize - '1' as usize]),
+            Key::Char(c @ ('c' | 'C')) => {
+                let p = self.doc().picture.as_ref()?;
+                let custom = p.panel.recent.iter().find(|c| !SWATCHES.contains(c));
+                let n = SWATCHES.len() + usize::from(custom.is_some());
+                let i = SWATCHES
+                    .iter()
+                    .position(|&c| c == p.slot())
+                    .unwrap_or(n - 1);
+                let next = crate::dialog::cycle_index(i, n, *c == 'c');
+                Swatch(*SWATCHES.get(next).or(custom)?)
+            }
+            Key::Char('j' | 'J') => Duplicate,
             Key::Char('e' | 'E') => Done,
             Key::Char('g' | 'G') => {
                 let p = self.doc_mut().picture.as_mut()?;
                 p.source_pick = true;
                 p.hover = None;
-                self.status = "Click a source point — Esc cancels".into();
+                self.status = "Pick source — click a point or press Esc to cancel".into();
                 return Some(vec![]);
             }
             Key::Backspace
@@ -222,6 +260,10 @@ impl Editor {
         let img = Arc::make_mut(d.image.as_mut().unwrap());
         let p = d.picture.get_or_insert_with(Default::default);
         p.panel.revision += 1;
+        if matches!(action, Palette | Done | Pick(_) | Fill) {
+            p.cancel_panel_drag();
+            p.panel.card = Card::Closed;
+        }
         if action == Palette {
             p.palette = !p.palette;
             p.generation += 1;
@@ -269,6 +311,7 @@ impl Editor {
                 return self.begin_raster(Work::Rotate(t));
             }
             Resize => {
+                p.hover = None;
                 p.place_text();
                 let (w, h) = d.photo.as_ref().map_or((img.width, img.height), |p| p.full);
                 self.dialog = Some(
@@ -323,12 +366,20 @@ impl Editor {
             }
             Sample => {
                 if let Some(q) = p.pointer {
-                    p.style.color = p.presented_pixel(img, q);
-                    p.style.color[3] = 255;
+                    let mut colour = p.presented_pixel(img, q);
+                    colour[3] = 255;
+                    p.put_colour(colour, true);
                 }
-                format!("Picked {}", p.style.hex())
+                let [r, g, b, _] = p.slot();
+                format!("Picked #{r:02x}{g:02x}{b:02x}")
+            }
+            Swatch(c) => {
+                p.put_colour(c, true);
+                let [r, g, b, _] = c;
+                format!("Colour #{r:02x}{g:02x}{b:02x}")
             }
             Color => {
+                let [r, g, b, _] = p.slot();
                 self.dialog = Some(
                     Dialog::new(
                         Kind::PictureColor,
@@ -336,7 +387,7 @@ impl Editor {
                         "",
                         &["Apply", "Cancel"],
                     )
-                    .field("Hex:", &p.style.hex()),
+                    .field("Hex:", &format!("#{r:02x}{g:02x}{b:02x}")),
                 );
                 return vec![];
             }
@@ -402,7 +453,6 @@ impl Editor {
                         }
                     }
                     Kern => p.style.kern = !p.style.kern,
-                    Swatch(c) => p.style.color = c,
                     _ => {}
                 }
                 if let Some(s) = &mut p.draft {
@@ -477,12 +527,35 @@ impl Editor {
     pub(super) fn picture_mouse(&mut self, m: Mouse) -> Option<Vec<Effect>> {
         let l = self.layout();
         let (dragging, tool) = self.doc().picture.as_ref().map(|p| (p.dragging, p.tool))?;
+        // A fresh press after a lost release first finishes the old
+        // gesture at its last sample. The new press may target chrome.
+        if dragging
+            && tool != Tool::Crop
+            && m.button == Button::Left
+            && m.pressed
+            && !m.drag
+            && let Some(last) = self.doc().picture.as_ref()?.pointer
+        {
+            let release = Mouse {
+                pressed: false,
+                ..m
+            };
+            let mut fx = self.canvas_pointer(release, last, true, tool)?;
+            if m.y == 0 && !self.picture_busy {
+                fx.extend(self.mouse(m));
+            } else if let Some(q) = self.image_point(m, false, true) {
+                fx.extend(self.canvas_pointer(m, q, false, tool).unwrap_or_default());
+            }
+            return Some(fx);
+        }
         if !dragging && let Some(effects) = self.palette_mouse(m) {
             return Some(effects);
         }
         if !dragging && m.button == Button::None && tool != Tool::Crop {
-            let hover = self.image_point(m, false, true);
-            self.doc_mut().picture.as_mut()?.hover = hover;
+            if tool.has_brush() && !self.doc().picture.as_ref()?.source_pick {
+                let hover = self.image_point(m, false, true);
+                self.doc_mut().picture.as_mut()?.hover = hover;
+            }
             return Some(vec![]);
         }
         if !dragging {
@@ -500,6 +573,14 @@ impl Editor {
                     && m.button == Button::Left
                     && let Some(a) = self.picture_bar_hit(m.x)
                 {
+                    if a == Action::Color {
+                        let p = self.doc().picture.as_ref()?;
+                        if let Some(&custom) = p.panel.recent.iter().find(|c| !SWATCHES.contains(c))
+                            && custom != p.slot()
+                        {
+                            return Some(self.picture_action(Action::Swatch(custom)));
+                        }
+                    }
                     return Some(self.picture_action(a));
                 }
                 return Some(vec![]);
@@ -518,7 +599,22 @@ impl Editor {
             }
             return Some(vec![]);
         };
-        self.canvas_pointer(m, q, dragging, tool)
+        // A brush stroke and a sample click consume the previous hover.
+        // Restore the ring only on terminals that actually send motion.
+        let restore = self.motion_seen
+            && tool.has_brush()
+            && m.button == Button::Left
+            && (dragging && !m.pressed
+                || !dragging
+                    && m.pressed
+                    && !m.drag
+                    && (m.mods.alt || self.doc().picture.as_ref()?.source_pick));
+        let effects = self.canvas_pointer(m, q, dragging, tool);
+        if restore {
+            let hover = self.image_point(m, false, true);
+            self.doc_mut().picture.as_mut()?.hover = hover;
+        }
+        effects
     }
     // The picture tool sees coordinates in source pixels. Only the
     // caller deals with mouse protocols, viewport clipping and panning.
@@ -545,6 +641,20 @@ impl Editor {
             self.picture_zoom(m, q);
             return Some(vec![]);
         }
+        let motion_seen = self.motion_seen;
+        // Keep thresholds in screen pixels for the entire gesture.
+        let scale = if !dragging && m.pressed && m.button == Button::Left {
+            self.image_protocol()
+                .map(|(_, cw, ch)| {
+                    let view = self.layout().view;
+                    let img = self.doc().image.as_ref().unwrap();
+                    let g = img.pixel_geometry(view.width, view.height, cw, ch);
+                    (g.width * cw) as f32 / img.width.max(1) as f32
+                })
+                .unwrap_or(1.)
+        } else {
+            1.
+        };
         let doc = self.doc_mut();
         let img = doc.image.as_ref()?;
         let dims = (img.width, img.height);
@@ -557,7 +667,9 @@ impl Editor {
                     Tool::Pen | Tool::Marker | Tool::Line | Tool::Arrow | Tool::Rect | Tool::Oval
                 ) || tool.retouch()
                 {
-                    p.hover = Some(q);
+                    if tool.has_brush() && motion_seen {
+                        p.hover = Some(q);
+                    }
                     return Some(self.picture_action(Action::Size(
                         if m.button == Button::WheelUp { 1 } else { -1 },
                     )));
@@ -576,13 +688,14 @@ impl Editor {
             }
             if m.mods.alt || p.source_pick {
                 p.source_pick = false;
-                return Some(
-                    self.picture_action(if matches!(tool, Tool::Clone | Tool::Heal) {
-                        Action::Source
-                    } else {
-                        Action::Sample
-                    }),
-                );
+                let action = if !matches!(p.panel.card, Card::Color(_))
+                    && matches!(tool, Tool::Clone | Tool::Heal)
+                {
+                    Action::Source
+                } else {
+                    Action::Sample
+                };
+                return Some(self.picture_action(action));
             }
             p.hover = None;
             p.place_text();
@@ -608,7 +721,6 @@ impl Editor {
             match tool {
                 Tool::Number => {
                     s.text = p.number.to_string();
-                    p.number = p.number.saturating_add(1);
                     p.place(s);
                     return Some(vec![]);
                 }
@@ -639,7 +751,7 @@ impl Editor {
                     p.style = s.style;
                 }
                 Tool::Clone if p.source.is_none() => {
-                    self.status = "Alt+click sets the source".into();
+                    self.status = "Clone needs a source — Alt+click to set it".into();
                     return Some(vec![]);
                 }
                 _ => {}
@@ -647,6 +759,7 @@ impl Editor {
             p.stroke_id = p.stroke_id.wrapping_add(1);
             p.stroke_bounds = matches!(tool, Tool::Clone | Tool::Heal).then_some((q, q));
             p.draft = Some(s);
+            p.drag_scale = scale;
             p.dragging = true;
             p.overlay += 1;
             return Some(vec![]);
@@ -674,7 +787,7 @@ impl Editor {
                     Err(_) => {}
                 }
             } else {
-                s.extend(q)
+                s.drag_to(q, m.mods.shift || m.mods.ctrl, p.drag_scale)
             }
             p.overlay += 1
         }
@@ -687,6 +800,10 @@ impl Editor {
             return Some(vec![]);
         }
         let s = p.draft.take()?;
+        if p.replacing.is_none() && !s.visible_drag(p.drag_scale) {
+            p.cancel();
+            return Some(vec![]);
+        }
         if tool.retouch() {
             if matches!(tool, Tool::Blur | Tool::Pixelate)
                 && ((s.a().x - s.b().x).abs() < 1. || (s.a().y - s.b().y).abs() < 1.)
@@ -936,16 +1053,11 @@ impl Editor {
                             (rgb >> (8 * n)) as u8
                         }
                     };
-                    p.style.color = [channel(2), channel(1), channel(0), 255];
-                    p.panel.remember(p.style.color);
-                    if let Some(s) = p.draft.as_mut() {
-                        s.style = p.style;
-                        p.overlay += 1
-                    } else {
-                        p.change_selected(Action::Color)
-                    }
-                    self.status = p.style.hex()
+                    let (r, g, b) = (channel(2), channel(1), channel(0));
+                    p.put_colour([r, g, b, 255], true);
+                    self.status = format!("#{r:02x}{g:02x}{b:02x}");
                 } else {
+                    self.status = "Invalid colour — type three or six hex digits".into();
                     self.dialog = Some(Dialog {
                         note: "Enter three or six hex digits".into(),
                         ..d
@@ -1270,31 +1382,44 @@ impl Editor {
 }
 
 impl Editor {
-    pub fn floating_tools(&self) -> bool {
-        self.doc()
-            .picture
-            .as_ref()
-            .is_some_and(|p| p.editing && p.palette && !p.cropping)
-            && self.cols.saturating_sub(self.sidebar()) >= 14
-            && self
-                .rows
-                .saturating_sub(self.terminal.rows(self.rows, self.config.terminal_height))
-                >= 16
-    }
-    pub fn tools_rect(&self) -> Option<Rect> {
-        if !self.floating_tools() {
+    // Size against the full canvas. Hiding the panel to sample a pixel
+    // must not move the image under the cursor.
+    fn palette_size(&self) -> Option<(usize, usize)> {
+        let p = self.doc().picture.as_ref()?;
+        if !p.editing || !p.palette || p.cropping {
             return None;
         }
+        let (_, cw, ch) = self.caps.pixels()?;
+        let cols = self
+            .cols
+            .saturating_sub(self.sidebar() + usize::from(self.config.vertical_bar));
+        let rows = self
+            .rows
+            .saturating_sub(3 + self.terminal.rows(self.rows, self.config.terminal_height));
+        if cols < 10 || rows < 12 || !(1..=64).contains(&cw) || !(1..=80).contains(&ch) {
+            return None;
+        }
+        let w = if p.panel.card != Card::Closed && cols >= 30 {
+            38.min(cols)
+        } else {
+            10
+        };
+        let h = if rows >= 22 { 22 } else { 12 };
+        (cw * ch * w * h <= 1_048_576).then_some((w, h))
+    }
+    pub fn floating_tools(&self) -> bool {
+        self.palette_size().is_some()
+    }
+    pub fn tools_rect(&self) -> Option<Rect> {
+        let (w, h) = self.palette_size()?;
         let p = self.doc().picture.as_ref()?;
+        if p.source_pick && matches!(p.panel.card, Card::Color(_)) {
+            return None;
+        }
         let l = self.layout();
-        let (w, h) = (
-            if p.panel.card != Card::Closed && l.view.width >= 30 {
-                38.min(l.view.width)
-            } else {
-                10
-            },
-            if l.view.height >= 22 { 22 } else { 12 },
-        );
+        if w > l.view.width || h > l.view.height {
+            return None;
+        }
         let (x, y) = p.panel.position.unwrap_or((l.left + 1, l.top + 1));
         Some(Rect {
             x: x.clamp(l.left, l.left + l.view.width - w),
@@ -1315,7 +1440,7 @@ impl Editor {
         if m.button != Button::Left && drag.is_none() {
             return Some(vec![]);
         }
-        if let Some((Handle, dx, dy)) = drag {
+        if let Some(PaletteDrag::Move { dx, dy, .. }) = drag {
             p.panel.position = Some((m.x.saturating_sub(dx), m.y.saturating_sub(dy)));
             if !m.pressed {
                 p.panel.drag = None
@@ -1326,7 +1451,8 @@ impl Editor {
             return Some(vec![]);
         }
         let Some(cell) = p.controls(r).into_iter().find(|c| match drag {
-            Some((a, _, _)) => a == c.action,
+            Some(PaletteDrag::Colour { action, .. }) => action == c.action,
+            Some(PaletteDrag::Move { .. }) => false,
             None => c.rect.contains(m.x, m.y),
         }) else {
             return Some(vec![]);
@@ -1336,7 +1462,17 @@ impl Editor {
             p.panel.revision += 1;
         }
         match action {
-            Handle => p.panel.drag = Some((Handle, m.x - r.x, m.y - r.y)),
+            Handle => {
+                p.panel.drag = Some(PaletteDrag::Move {
+                    dx: m.x - r.x,
+                    dy: m.y - r.y,
+                    old: p.panel.position,
+                })
+            }
+            Sample => {
+                p.source_pick = true;
+                self.status = "Pick colour — click a pixel or press Esc to cancel".into();
+            }
             Fold => p.panel.card = Card::Closed,
             Slot(second) => {
                 p.panel.card = if p.panel.card == Card::Color(second) {
@@ -1363,6 +1499,13 @@ impl Editor {
                 };
                 let x = pos(m.x, cell.rect.x, cell.rect.w);
                 let y = pos(m.y, cell.rect.y, cell.rect.h);
+                if drag.is_none() && !matches!(action, Swatch(_)) {
+                    p.panel.drag = Some(PaletteDrag::Colour {
+                        action,
+                        old: p.slot(),
+                        hue: p.panel.hue,
+                    });
+                }
                 let color = match action {
                     Hue => {
                         p.panel.hue = x;
@@ -1371,23 +1514,10 @@ impl Editor {
                     Swatch(c) => c,
                     _ => hsv(p.panel.hue, x, 1. - y),
                 };
-                if m.pressed && !matches!(action, Swatch(_)) {
-                    p.panel.drag = Some((action, 0, 0))
-                } else {
+                if !m.pressed {
                     p.panel.drag = None;
-                    p.panel.remember(color);
                 }
-                if p.panel.card == Card::Color(true) {
-                    p.secondary = color
-                } else {
-                    p.style.color = color;
-                    if let Some(draft) = p.draft.as_mut() {
-                        draft.style.color = color;
-                        p.overlay += 1
-                    } else if p.panel.drag.is_none() {
-                        p.change_selected(action)
-                    }
-                }
+                p.put_colour(color, p.panel.drag.is_none());
             }
             Caption => {}
             _ => return Some(self.picture_action(action)),

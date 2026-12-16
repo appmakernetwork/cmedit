@@ -17,10 +17,16 @@ impl Editor {
         let left = layout.left;
         let width = layout.view.width;
         let mut items = Vec::new();
+        let end = left + width;
+        let room = if p.cropping {
+            end
+        } else {
+            end.saturating_sub(5)
+        };
         let mut x = left;
         let mut add = |s: &str, a| {
             let n = width::cells(s);
-            if x + n <= left + width {
+            if x + n <= room {
                 // The single spaces separating ordinary labels are gaps.
                 // Padded crop controls deliberately include both edges.
                 let label = if !p.cropping && a != Pick(Tool::Crop) {
@@ -67,7 +73,6 @@ impl Editor {
             }
             return items;
         }
-        add("Done ", Done);
         add("Save ", Save);
         if p.text.is_some() {
             add("Place ", Apply);
@@ -94,10 +99,18 @@ impl Editor {
                 }
             }
         }
+        if (75..116).contains(&width) || width >= 135 {
+            for (i, colour) in crate::picture::palette::SWATCHES.into_iter().enumerate() {
+                add(&(i + 1).to_string(), Swatch(colour));
+            }
+        }
         add("‹", Size(-1));
         // Prefer all five actions to a seven-cell colour value when
         // the full tool names only just fit.
-        if (116..126).contains(&width) && p.selected.is_none() && p.text.is_none() {
+        if ((75..84).contains(&width) || (116..126).contains(&width))
+            && p.selected.is_none()
+            && p.text.is_none()
+        {
             add(" # ", Color);
         } else {
             add(&p.style.hex(), Color);
@@ -114,6 +127,9 @@ impl Editor {
         add("Undo ", Undo);
         add("Redo ", Redo);
         add("Copy", Copy);
+        if width >= 4 {
+            items.push((end - 4, "Done".into(), Done));
+        }
         items
     }
 
@@ -124,54 +140,62 @@ impl Editor {
     }
 
     pub(in crate::editor) fn picture_popup(&mut self, x: usize, y: usize, at_pixel: bool) {
-        let mut items = vec![];
-        let mut add =
-            |name: &str, hint: &str, a| items.push(Item::new(name, hint, Command::Picture(a)));
         let Some(p) = self.doc().picture.as_ref() else {
             return;
         };
+        let mut items = Vec::new();
+        let item = |name: &str, key: &str, action| Item::new(name, key, Command::Picture(action));
         if p.cropping {
             if p.crop_pending() {
-                add("Apply Crop", "Enter", Action::Apply);
-                add("Reset Crop", "Bksp", Action::ResetCrop);
+                items.push(item("Apply Crop", "Enter", Action::Apply));
+                items.push(item("Reset Crop", "Bksp", Action::ResetCrop));
             }
-            add("Cancel Crop", "Esc", Action::Cancel);
-            self.menu = Some(Menu::popup(items, x, y));
-            return;
+            items.push(item("Cancel Crop", "Esc", Action::Cancel));
+        } else {
+            let (undo, redo) = p.history_labels();
+            if let Some(name) = undo {
+                items.push(item(&format!("Undo {name}"), "Ctrl+Z", Action::Undo));
+            }
+            if let Some(name) = redo {
+                items.push(item(&format!("Redo {name}"), "Ctrl+Y", Action::Redo));
+            }
+            if !items.is_empty() {
+                items.push(Item::separator());
+            }
+
+            if at_pixel {
+                items.push(item("Set Source Here", "Alt+click", Action::Source));
+            }
+            if p.source.is_some() {
+                items.push(item("Clear Source", "K", Action::ClearSource));
+            }
+            if at_pixel {
+                items.push(item("Pick Colour Here", "", Action::Sample));
+            }
+            items.push(item("Drawing Colour…", "#", Action::Color));
+            if p.selected.is_some() {
+                items.push(item("Duplicate Drawing", "J", Action::Duplicate));
+                items.push(item("Delete Drawing", "Del", Action::Delete));
+            }
+            items.push(Item::separator());
+            items.push(item("Crop / Straighten…", "X", Action::Pick(Tool::Crop)));
+            for op in [
+                Turn::Left,
+                Turn::Right,
+                Turn::Half,
+                Turn::Horizontal,
+                Turn::Vertical,
+            ] {
+                items.push(item(op.label(), "", Action::Turn(op)));
+            }
+            items.push(item("Resize…", "", Action::Resize));
+            items.push(Item::separator());
+            items.push(item("Copy Image", "Ctrl+C", Action::Copy));
+            items.push(item("Save", "Ctrl+S", Action::Save));
+            items.push(item("Save Picture As…", "Ctrl+Shift+S", Action::SaveAs));
         }
-        if at_pixel {
-            add("Pick Colour Here", "", Action::Sample);
-            add("Set Source Here", "Alt+click", Action::Source);
-        }
-        if p.source.is_some() {
-            add("Clear Source", "K", Action::ClearSource);
-        }
-        add("Crop", "X", Action::Pick(Tool::Crop));
-        for op in [
-            Turn::Right,
-            Turn::Left,
-            Turn::Half,
-            Turn::Horizontal,
-            Turn::Vertical,
-        ] {
-            add(op.label(), "", Action::Turn(op))
-        }
-        add("Resize…", "", Action::Resize);
-        let (undo, redo) = p.history_labels();
-        if let Some(name) = undo {
-            add(&format!("Undo {name}"), "Ctrl+Z", Action::Undo);
-        }
-        if let Some(name) = redo {
-            add(&format!("Redo {name}"), "Ctrl+Y", Action::Redo);
-        }
-        add("Copy Image", "Ctrl+C", Action::Copy);
-        add("Save Picture As…", "Ctrl+Shift+S", Action::SaveAs);
-        add("Drawing Colour…", "C", Action::Color);
-        if p.selected.is_some() {
-            add("Duplicate Drawing", "Ctrl+D", Action::Duplicate);
-            add("Delete Drawing", "Del", Action::Delete);
-        }
-        add("Done Editing", "Esc", Action::Done);
-        self.menu = Some(Menu::popup(items, x, y))
+        items.push(Item::separator());
+        items.push(item("Done Editing", "E", Action::Done));
+        self.menu = Some(Menu::popup(items, x, y));
     }
 }

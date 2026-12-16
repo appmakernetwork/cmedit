@@ -294,6 +294,16 @@ impl Document {
         Ok(())
     }
     pub(crate) fn park_photo(&mut self) {
+        // Text is already user input. A partial pointer gesture has no
+        // release once the document no longer owns the canvas.
+        if let Some(edit) = self.picture.as_mut() {
+            edit.cancel_panel_drag();
+            edit.hover = None;
+            edit.place_text();
+            if edit.dragging && !edit.cropping {
+                edit.cancel();
+            }
+        }
         let Some(p) = self.photo.as_mut() else {
             return;
         };

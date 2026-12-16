@@ -130,6 +130,9 @@ impl Tool {
             .find(|t| t.1 == c.to_ascii_lowercase())
             .map(|t| t.0)
     }
+    pub(crate) fn has_brush(self) -> bool {
+        matches!(self, Self::Clone | Self::Heal | Self::Pen | Self::Marker)
+    }
     pub fn retouch(self) -> bool {
         matches!(self, Self::Clone | Self::Heal | Self::Blur | Self::Pixelate)
     }
@@ -153,7 +156,7 @@ pub struct Style {
 impl Default for Style {
     fn default() -> Self {
         Self {
-            color: [230, 40, 47, 255],
+            color: palette::SWATCHES[0],
             width: 3.,
             size: 22.,
             fill: false,
@@ -231,8 +234,44 @@ impl Shape {
     pub fn b(&self) -> Point {
         *self.points.last().unwrap()
     }
+    /// Constrain the draft and its final endpoint in source coordinates.
+    /// Snap a line without changing its length. A box takes the larger side.
+    fn constrained(&self, p: Point) -> Point {
+        let a = self.a();
+        let (dx, dy) = (p.x - a.x, p.y - a.y);
+        match self.tool {
+            Tool::Line | Tool::Arrow => {
+                let step = std::f64::consts::FRAC_PI_4;
+                let angle = ((dy as f64).atan2(dx as f64) / step).round_ties_even() * step;
+                let len = (dx as f64).hypot(dy as f64);
+                Point::new(
+                    a.x + (len * angle.cos()) as f32,
+                    a.y + (len * angle.sin()) as f32,
+                )
+            }
+            Tool::Rect | Tool::Oval => {
+                let side = dx.abs().max(dy.abs());
+                Point::new(a.x + side.copysign(dx), a.y + side.copysign(dy))
+            }
+            _ => p,
+        }
+    }
+    pub(crate) fn visible_drag(&self, scale: f32) -> bool {
+        let (a, b) = (self.a(), self.b());
+        match self.tool {
+            Tool::Line | Tool::Arrow => a.distance(b) * scale >= 3.,
+            Tool::Rect | Tool::Oval => (a.x - b.x).abs().min((a.y - b.y).abs()) * scale >= 2.,
+            _ => true,
+        }
+    }
     pub fn extend(&mut self, p: Point) {
-        if self.b() == p {
+        self.drag_to(p, false, 1.);
+    }
+    pub(crate) fn drag_to(&mut self, p: Point, snap: bool, scale: f32) {
+        let p = if snap { self.constrained(p) } else { p };
+        if self.b() == p
+            || matches!(self.tool, Tool::Pen | Tool::Marker) && self.b().distance(p) * scale < 0.5
+        {
             return;
         }
         if self.points.len() > 1
@@ -378,6 +417,7 @@ pub struct Picture {
     pub source_pick: bool,
     pub cropping: bool,
     pub dragging: bool,
+    pub(crate) drag_scale: f32,
     pub(crate) stroke_bounds: Option<(Point, Point)>,
     pub palette: bool,
     pub panel: palette::Panel,
@@ -386,6 +426,7 @@ pub struct Picture {
     future: Vec<Step>,
     retained: usize,
     snapshots: usize,
+    history_trimmed: bool,
 }
 impl Default for Picture {
     fn default() -> Self {
@@ -423,6 +464,7 @@ impl Default for Picture {
             source_pick: false,
             cropping: false,
             dragging: false,
+            drag_scale: 1.,
             stroke_bounds: None,
             palette: true,
             panel: Default::default(),
@@ -431,6 +473,7 @@ impl Default for Picture {
             future: vec![],
             retained: 0,
             snapshots: 0,
+            history_trimmed: false,
         }
     }
 }
@@ -493,6 +536,7 @@ impl Picture {
         while self.history.len() > 1
             && (self.retained > budget || self.snapshots > 3 || self.history.len() > 2500)
         {
+            self.history_trimmed = true;
             let step = self.history.pop_front().unwrap();
             self.retained -= step.bytes();
             self.snapshots -= usize::from(matches!(step.change, Change::Snapshot(_)))
@@ -515,6 +559,8 @@ impl Picture {
         }) else {
             return if redo {
                 "Nothing to redo"
+            } else if self.history_trimmed {
+                "Earlier edits trimmed — history limits: 2500 steps, 64 MiB, 3 snapshots"
             } else {
                 "Nothing to undo"
             }
@@ -556,6 +602,7 @@ impl Picture {
         format!("{name} {}", if redo { "redone" } else { "undone" })
     }
     pub fn cancel(&mut self) {
+        self.hover = None;
         self.text = None;
         self.draft = None;
         self.cropping = false;
@@ -574,10 +621,13 @@ impl Picture {
         self.overlay += 1;
     }
     pub fn pick(&mut self, t: Tool) -> String {
+        let hover = self.hover;
         self.place_text();
         self.cancel();
         self.selected = None;
-        self.hover = None;
+        if t.has_brush() {
+            self.hover = hover;
+        }
         if t == Tool::Crop {
             self.previous_tool = self.tool
         }
@@ -611,7 +661,17 @@ impl Picture {
             self.record("Change drawing", Change::Draw);
             self.layers[i] = Arc::new(shape);
         } else if self.layers.len() < 1024 {
-            self.record(shape.tool.name(), Change::Draw);
+            if shape.tool == Tool::Number
+                && let Ok(n) = shape.text.parse::<u32>()
+            {
+                self.number = self.number.max(n.saturating_add(1));
+            }
+            let name = if shape.tool == Tool::Number {
+                "Number"
+            } else {
+                shape.tool.name()
+            };
+            self.record(name, Change::Draw);
             self.layers.push(Arc::new(shape))
         }
         self.cancel()

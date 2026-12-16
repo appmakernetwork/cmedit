@@ -296,81 +296,39 @@ id	reason	observed
 5460	Both client animation frames use shared memory. Geometry is fitted to cells and the t=s field comes last.	expected (true, true, 2), saw (false, false, 2)
 5461	The client animation sends these small frames uncompressed. The Rust transport chooses compression by payload size.	expected true, saw false
 5546	Rust caps the drawing at 1,024 layers; the reference accepts 2,000.	expected 2000, saw 1024
-5548	Placing a numbered layer directly does not advance the automatic badge counter.	expected 5, saw 1
-5549	A Shift-drag on the arrow keeps the original y delta instead of snapping horizontally.	expected true, saw false
-5550	The Shift modifier does not snap a line to a diagonal.	expected true, saw false
-5551	The rectangle tool keeps both unconstrained side lengths when Shift is held.	expected Point { x: 10.0, y: 10.0 }, saw Point { x: 10.0, y: 4.0 }
-5552	A negative horizontal drag keeps its original width instead of making a circle.	expected Point { x: -8.0, y: 8.0 }, saw Point { x: -3.0, y: 8.0 }
-5553	Rust commits the one-pixel line instead of dropping it as a click.	expected true, saw false
-5556	Freehand paths keep distinct points even under half a display pixel apart.	expected 1, saw 2
-5557	The subpixel sample remains in the path after the next move.	expected 2, saw 3
 5558	Rust keeps a separate 22-pixel text size and derives number bounds from it. The reference scales both from the three-pixel drawing size.	expected [3.0, 3.0, 18.0, 12.0], saw [3.0, 3.0, 22.0, 13.639999]
-5565	C opens the colour dialog instead of cycling swatches.	expected [251, 140, 0, 255], saw [230, 40, 47, 255]
-5566	Uppercase C opens a colour field in Rust instead of cycling backwards to white.	expected [255, 255, 255, 255], saw [230, 40, 47, 255]
-5579	Done is first in Rust's text toolbar.	expected true, saw false
 5588	The captured style survives reset and history. Rust starts with bold off and a 5% stroke, yielding bold on and 7% here.	expected ((true, false, true, 2, 3, 12, false, 2), true, true, true), saw ((true, true, true, 2, 3, 7, false, 2), true, true, true)
-5589	Switching to Pen leaves the text properties card open.	expected true, saw false
 5595	Image labels offer left, centre and right alignment. The fourth control does not justify word spaces.	expected true, saw false
 5596	Rust clamps tracking at 200% and stroke at 1%, versus 50% and 2% respectively.	expected (50, 2), saw (200, 1)
 5598	The blink leaves the draft intact but Rust treats non-empty uncommitted text as a modified picture.	expected (true, true, true, true), saw (true, true, false, true)
 5603	Vertical label movement uses the last line's clamped column, losing the preferred horizontal position.	expected (Some(("AAA\nA\nAAA", 5)), Some(("AAA\nA\nAAA", 2)), Some(("AAA\nA\nAAA", 8))), saw (Some(("AAA\nA\nAAA", 5)), Some(("AAA\nA\nAAA", 1)), Some(("AAA\nA\nAAA", 7)))
 5606	A second Ctrl-click places the changed text before hit testing. Confirming an unchanged label also records a history entry.	expected (true, true, true, true), saw (false, true, false, false)
 5607	Replacing a label and travelling through undo and redo works. Committing a blank replacement cancels it rather than deleting the original.	expected (true, true, true, true, true), saw (true, true, true, false, false)
-5609	The floating palette requires 16 rows in Rust and stays enabled even with very large terminal cells.	expected (true, true, true, true, true), saw (false, true, true, false, true)
-5610	Swapping works, but the default red and orange swatches have different RGB values.	expected ([251, 140, 0, 255], [251, 140, 0, 255], [229, 57, 53, 255], true), saw ([241, 138, 50, 255], [241, 138, 50, 255], [230, 40, 47, 255], true)
-5611	Escape leaves colour scrubbing without restoring the prior colour. Release commits the preview to recent colours.	expected (true, true, true, 1, true), saw (false, true, true, 1, true)
-5614	Numeric slot shortcuts are absent. Pressing 5 leaves the secondary colour at the selected orange.	expected ([229, 57, 53, 255], [30, 136, 229, 255], true, false), saw ([230, 40, 47, 255], [241, 138, 50, 255], true, false)
-5615	The picker has no eyedropper at the reference position, so the panel does not move aside for sampling.	expected (true, [255, 255, 255, 255], true, false), saw (false, [255, 255, 255, 255], true, false)
-5616	The tool and fill switches work but the orange preset is #f18a32 instead of #fb8c00.	expected (Pen, [251, 140, 0, 255], true, true), saw (Pen, [241, 138, 50, 255], true, true)
-5617	The picker stays open at 38 cells after choosing a swatch. Drag preserves the grab offset, but Esc exits editing instead of restoring the palette.	expected (Some(Rect { y: 5, x: 6, h: 12, w: 10 }), Some(Rect { y: 2, x: 1, h: 12, w: 10 })), saw (Some(Rect { y: 5, x: 6, h: 12, w: 38 }), None)
-5618	Release clamps the still-expanded 38-cell picker to the canvas instead of the collapsed 10-cell palette.	expected true, saw false
-5619	Close, crop and a small terminal hide the panel. Reopening brings back the expanded colour picker.	expected (true, true, true, true), saw (true, false, true, true)
-5622	Undo, redo, size and delete work. Duplication uses Ctrl+D, and 2 does not recolour a selected annotation.	expected (true, true, true, 3, [251, 140, 0, 255], true), saw (true, true, true, 2, [230, 40, 47, 255], true)
 5653	Entering image mode does not request an annotation face. Rust uses built-in faces on demand.	expected (false, true), saw (false, false)
-5656	Digit keys do not select annotation colours.	expected [253, 216, 53, 255], saw [230, 40, 47, 255]
 5677	Rust can start text without any discovered face because the annotation font is bundled.	expected true, saw false
-5684	The reduced text toolbar has no direct blue swatch.	expected [30, 136, 229, 255], saw [230, 40, 47, 255]
-5687	The colour well opens the dialog instead of recalling a custom swatch.	expected true, saw false
 5692	Middle press does not start a pan while editing a zoomed picture.	expected true, saw false
 5734	A prepared output remains cancellable until publication. Rust never reports a too-late stage between those two steps.	expected true, saw false
-5763	A fresh press after a lost release continues the old drag.	expected true, saw false
-5764	The stale drag consumes the next menu-bar press.	expected true, saw false
 5766	Rust waits for the full JPEG before accepting the first annotation.	expected true, saw false
 5767	No unsaved annotation exists while Rust waits for a full-size image.	expected true, saw false
 5768	Rust defers entering edit mode, so quit has no pending save to refuse.	expected true, saw false
 5769	The unedited half-size JPEG can quit immediately.	expected true, saw false
 5770	Closing the half-size JPEG has no unsaved annotation to prompt for.	expected true, saw false
-5784	Inactive pictures retain a text draft rather than committing the message.	expected true, saw false
-5785	An in-progress drag remains in the inactive picture.	expected true, saw false
 5786	The bundled font lets Rust place a number even with no external font available.	expected true, saw false
 5787	There is no pending-font state for the badge tool. Its built-in face is immediately available.	expected true, saw false
-5793	The text toolbar background does not extend above the explorer.	expected true, saw false
 5795	The edit refusal only mentions pixel support, without naming missing cell size.	expected true, saw false
-5797	Invalid colour is reported in the dialog note with different wording.	expected true, saw false
 5802	Save All counts text files but omits the explanation about excluded pictures.	expected true, saw false
 5803	Save All with only dirty images does not suggest Ctrl+S.	expected true, saw false
 5977	After three crop undos Rust says Nothing to undo and does not distinguish trimmed history.	expected true, saw false
-5978	The full decode blocks entering edit mode. The message says Loading picture detail, without the reference still-being-read explanation.	expected (false, true), saw (false, false)
 5979	Rust refuses editing after a failed JPEG refinement. There is no fallback for cropping a stuck reduced preview.	expected true, saw false
 5995	Rust freezes playback but retains the second frame in the animation timeline while the crop is active.	expected (1, true), saw (2, true)
 6027	A reversible Rust patch retains only one side of each 10×10 edit, 400 bytes instead of 800.	expected ([false, false], 2, 1600), saw ([false, false], 2, 800)
 6028	All four single-sided patches fit in 2,000 bytes. The reference evicts two.	expected ([true, true], 2, true, [4, 3]), saw ([false, false], 4, true, [4, 3, 2, 1])
 6029	Undo stops at the oldest retained step but says Nothing to undo without the trim notice or MiB limit.	expected true, saw false
-6035	Clone refuses the stroke with Alt+click sets the source.	expected true, saw false
-6036	Clone leaves the default pointer on a missing source and Alt hover.	expected ["not-allowed", "cell"], saw ["default", "default"]
-6037	Alt+click sets the source, but Clone hover does not request the crosshair pointer.	expected true, saw false
-6038	G arms source picking without the cell pointer and Pick source status.	expected true, saw false
-6051	The pending JPEG blocks editing with Loading picture detail instead of the still being read message.	expected true, saw false
 6084	Rust refuses to enter Edit on this half-sized JPEG after refinement fails.	expected true, saw false
 6085	If a half-size JPEG is already being edited the worker resizes the pixels but retains the earlier photo dimensions and scale.	expected ((60, 45), ((60, 45), (1, 1))), saw ((60, 45), ((80, 60), (2, 2)))
-6099	The Rust stroke queue accepts more than the original eight waiting strokes.	expected (8, true), saw (9, false)
-6101	A fresh press during a drag extends the old draft without dispatching its missed release.	expected true, saw false
 6102	Patch swaps run inline regardless of image dimensions. Rust offloads only large inverse turns.	expected [true, true, true], saw [true, false, true]
 6105	Editing suspends playback and keeps the GIF timeline attached to the document.	expected [2, 1, 2], saw [2, 2, 2]
 6106	A turn changes the current frame, retaining the other GIF frames.	expected true, saw false
-6111	The default pointer over the canvas is not a crosshair.	expected true, saw false
-6112	The picture popup says Undo without the Number label.	expected true, saw false
-6114	After 2,501 steps the history trims to 2,500 but Undo omits the step and byte limits.	expected true, saw false
 6121	Rust identifies the merge count and Ctrl+Z with shorter wording.	expected true, saw false
 6124	The singular merge status omits into the picture (Ctrl+Z restores it).	expected true, saw false
 6125	Redo swaps the saved layer vector without checking the identities of removed items.	expected true, saw false
@@ -385,17 +343,8 @@ id	reason	observed
 6149	The GIF timeline and current index remain attached during pixel edits. Undo restores pixels and vector identities.	expected ([(3, 1), (1, 0), (3, 1), (1, 0)], true, true), saw ([(3, 1), (3, 1), (3, 1), (3, 1)], true, true)
 6154	Marker previews use four times the pen diameter. Rust sizes reduced-image retouch brushes in decoded pixels.	expected ([Some(6), Some(6), Some(6), Some(6), None, None, None, None, None, None], Some(8)), saw ([Some(6), Some(24), Some(6), Some(6), None, None, None, None, None, None], Some(12))
 6156	The Marker ring follows the wider Rust marker stroke.	expected [[(Ring(6), 80, 60)], [(Ring(6), 80, 60)]], saw [[(Ring(6), 80, 60)], [(Ring(24), 80, 60)]]
-6162	Moving to the hint bar leaves the old hover point set.	expected [true, true, true, true, true], saw [true, true, false, true, true]
-6163	Picking another brush tool clears the current hover.	expected [true, true, true, true], saw [true, false, false, false]
-6164	Motion updates the hover point for non-brush tools even though no ring is painted.	expected true, saw false
-6165	Opening menus, opening Resize and leaving edit mode retain the old hover point.	expected [true, true, true, true, true, true], saw [false, false, false, true, true, false]
-6166	Idle picture hover requests the default pointer instead of the crosshair.	expected true, saw false
 6167	Sixel redraws the old and new marker rectangles independently even when the rectangles touch.	expected (2, true, true, 2, true), saw (2, false, false, 2, true)
-6169	Esc and Ctrl+Z clear normal drags but cancelling a draft with a stale hover retains that point.	expected [true, true, true, true], saw [true, true, true, false]
 6171	The diameter is in decoded pixels. A 3px brush on a 1/4 preview has a full-resolution radius of 6 instead of 4.	expected ([Some(40), Some(40)], true, Some(4.0)), saw ([Some(60), Some(60)], true, Some(6.0))
-6173	Releasing a stroke or sampling a source leaves hover empty even after motion reports.	expected ([true, true, true, true], true, true), saw ([true, false, false, false], true, true)
-6174	Clicking the toolbar size control changes the size without clearing hover.	expected true, saw false
-6175	Dispatching a large inverse turn leaves hover active for both undo and redo.	expected [true, true], saw [false, false]
 6178	Marker ink and preview are four times the stroke width. The reference uses the shared diameter.	expected [true, true, true, true, true, true], saw [false, false, false, false, false, false]
 6179	The Rust text tool and number badge keep independent sizing when the brush width changes.	expected [[Some(6.0), Some(4.0)], [Some(18.0), Some(12.0)], [Some(60.0), Some(40.0)], [Some(300.0), Some(200.0)], [Some(600.0), Some(400.0)]], saw [[Some(22.0), Some(13.200001)], [Some(22.0), Some(13.200001)], [Some(22.0), Some(13.200001)], [Some(22.0), Some(13.200001)], [Some(22.0), Some(13.200001)]]
 6180	Zoom preserves source sizes but the marker, text and badge use different factors.	expected [true, true, true, true, true, true, true, true], saw [true, false, true, true, true, true, false, false]

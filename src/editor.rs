@@ -163,6 +163,9 @@ pub struct Editor {
     pub picture_busy: bool,
     pub focused: bool,
     pub hint_hover: bool,
+    // A click alone does not tell us that the host reports pointer motion.
+    motion_seen: bool,
+    pointer_alt: bool,
     pub(crate) folder_hover: Option<FolderHover>,
     pub(crate) folder_tip_visible: bool,
     pub text_zoom: usize,
@@ -220,6 +223,8 @@ impl Editor {
             picture_busy: false,
             focused: true,
             hint_hover: false,
+            motion_seen: false,
+            pointer_alt: false,
             folder_hover: None,
             folder_tip_visible: false,
             text_zoom: 100,
@@ -346,6 +351,7 @@ impl Editor {
     }
     pub fn resize(&mut self, rows: usize, cols: usize) {
         self.folder_hover = None;
+        self.clear_brush_hover();
         if matches!(
             self.drag,
             mouse::Drag::Folder { .. } | mouse::Drag::Scroll(_)
@@ -359,6 +365,7 @@ impl Editor {
 
     pub fn update(&mut self, key: Key) -> Vec<Effect> {
         let mut effects = self.dispatch(key, true);
+        self.check_brush_hover();
         self.sync_terminal_focus(&mut effects);
         effects
     }
@@ -399,6 +406,13 @@ impl Editor {
         }
         if let Key::Mouse(m) = key {
             self.terminal.pointer = Some((m.x, m.y));
+            self.pointer_alt = m.mods.alt;
+            self.motion_seen |= m.drag && m.button == crate::input::Button::None;
+            // Hits on chrome and side panels can consume the event
+            // before it reaches the canvas.
+            if m.button == crate::input::Button::None || m.pressed && !m.drag {
+                self.clear_brush_hover();
+            }
             self.hint_hover =
                 m.y + 1 == self.rows && self.hints_active() && self.hint_at(m.x).is_some();
         } else if !matches!(key, Key::Reply(_)) {

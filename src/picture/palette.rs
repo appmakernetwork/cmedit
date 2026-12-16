@@ -10,11 +10,37 @@ pub enum Card {
     Color(bool),
     Text,
 }
+/// Shared by the picker, number keys and colour cycling.
+pub const SWATCHES: [Pixel; 8] = [
+    [0xe5, 0x39, 0x35, 255],
+    [0xfb, 0x8c, 0, 255],
+    [0xfd, 0xd8, 0x35, 255],
+    [0x43, 0xa0, 0x47, 255],
+    [0x1e, 0x88, 0xe5, 255],
+    [0x8e, 0x24, 0xaa, 255],
+    [0, 0, 0, 255],
+    [255; 4],
+];
+
+#[derive(Clone, Copy, Debug)]
+pub enum Drag {
+    Move {
+        dx: usize,
+        dy: usize,
+        old: Option<(usize, usize)>,
+    },
+    Colour {
+        action: Action,
+        hue: f32,
+        old: Pixel,
+    },
+}
+
 #[derive(Default, Debug)]
 pub struct Panel {
     pub card: Card,
     pub position: Option<(usize, usize)>,
-    pub drag: Option<(Action, usize, usize)>,
+    pub drag: Option<Drag>,
     pub hue: f32,
     pub recent: Vec<Pixel>,
     pub revision: u64,
@@ -41,6 +67,41 @@ impl Panel {
     }
 }
 impl Picture {
+    pub(crate) fn slot(&self) -> Pixel {
+        if self.panel.card == Card::Color(true) {
+            self.secondary
+        } else {
+            self.style.color
+        }
+    }
+    pub(crate) fn put_colour(&mut self, colour: Pixel, commit: bool) {
+        if self.panel.card == Card::Color(true) {
+            self.secondary = colour;
+        } else {
+            self.style.color = colour;
+            if let Some(draft) = self.draft.as_mut() {
+                draft.style.color = colour;
+                self.overlay += 1;
+            } else if commit {
+                self.change_selected(Action::Swatch(colour));
+            }
+        }
+        if commit {
+            self.panel.remember(colour);
+        }
+        self.panel.revision += 1;
+    }
+    pub(crate) fn cancel_panel_drag(&mut self) -> bool {
+        match self.panel.drag.take() {
+            None => return false,
+            Some(Drag::Move { old, .. }) => self.panel.position = old,
+            Some(Drag::Colour { hue, old, .. }) => {
+                self.panel.hue = hue;
+                self.put_colour(old, false);
+            }
+        }
+        true
+    }
     pub fn controls(&self, r: Rect) -> Vec<Control> {
         use Action::*;
         let mut cells = vec![];
@@ -188,30 +249,24 @@ impl Picture {
         } else {
             group(dy, dy * 3, &[(Shade, "")]);
             group(dy * 4, dy, &[(Hue, "")]);
-            let [r, g, b, _] = if self.panel.card == Card::Color(true) {
-                self.secondary
-            } else {
-                self.style.color
-            };
-            group(dy * 5, dy, &[(Color, &format!("#{r:02x}{g:02x}{b:02x}"))]);
-            let preset = [
-                [230, 40, 47, 255],
-                [241, 138, 50, 255],
-                [244, 205, 68, 255],
-                [31, 172, 92, 255],
-                [38, 118, 216, 255],
-                [25, 30, 38, 255],
-                [255; 4],
-            ];
+            let [r, g, b, _] = self.slot();
+            group(
+                dy * 5,
+                dy,
+                &[
+                    (Color, &format!("#{r:02x}{g:02x}{b:02x}")),
+                    (Sample, "Pick"),
+                ],
+            );
             for (i, title) in ["Shades", "Colours", "Recent"].into_iter().enumerate() {
                 let y = dy * 6 + i * (dy + 1);
                 group(y, 1, &[(Caption, title)]);
-                let v: Vec<_> = (0..7)
+                let v: Vec<_> = (0..if i == 1 { SWATCHES.len() } else { 7 })
                     .map(|k| {
                         let c = match i {
                             0 => hsv(self.panel.hue, 1. - k as f32 / 7., 0.5 + k as f32 / 12.),
-                            1 => preset[k],
-                            _ => self.panel.recent.get(k).copied().unwrap_or(preset[k]),
+                            1 => SWATCHES[k],
+                            _ => self.panel.recent.get(k).copied().unwrap_or(SWATCHES[k]),
                         };
                         (Swatch(c), "")
                     })

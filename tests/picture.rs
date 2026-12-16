@@ -36,6 +36,25 @@ fn shape(tool: Tool, a: (f32, f32), b: (f32, f32)) -> Shape {
     s
 }
 #[test]
+fn freehand_threshold_and_badge_sequence_survive_duplicate_input() {
+    let mut pen = Shape::new(Tool::Pen, Style::default(), Point::default());
+    for x in [0.1, 0.49, 0.5, 0.5, 0.8, 1.] {
+        pen.extend(Point::new(x, 0.));
+    }
+    assert_eq!(
+        pen.points,
+        [Point::default(), Point::new(0.5, 0.), Point::new(1., 0.)]
+    );
+    let mut p = Picture::default();
+    let mut number = Shape::new(Tool::Number, Style::default(), Point::default());
+    for (value, next) in [(4, 5), (4, 5), (2, 5), (u32::MAX, u32::MAX)] {
+        number.text = value.to_string();
+        p.place(number.clone());
+        assert_eq!(p.number, next);
+    }
+}
+
+#[test]
 fn lossless_turns_roundtrip_through_saved_marker_and_redo() {
     for turn in [
         Turn::Right,
@@ -184,6 +203,80 @@ fn picture_menu_offers_transforms_only_on_an_editable_canvas() {
     assert!(!e.doc().picture.as_ref().unwrap().cropping);
     assert_eq!(e.doc().image.as_ref().unwrap().pixels, original);
     assert!(!e.doc().modified());
+}
+
+#[test]
+fn swatch_hotkeys_do_not_recolour_the_other_slot_or_type_into_a_label() {
+    use cmedit_rs::input::{Button, Mouse};
+    use cmedit_rs::picture::Action;
+    let mut e = editor();
+    e.caps.receive("_Gi=31;OK");
+    e.caps.receive("[6;16;8t");
+    e.update(Key::Char('e'));
+    let area = e.tools_rect().unwrap();
+    let secondary = e
+        .doc()
+        .picture
+        .as_ref()
+        .unwrap()
+        .controls(area)
+        .into_iter()
+        .find(|c| c.action == Action::Slot(true))
+        .unwrap()
+        .rect;
+    let click = |x, y| {
+        Key::CellMouse(Mouse {
+            x,
+            y,
+            button: Button::Left,
+            pressed: true,
+            drag: false,
+            clicks: 1,
+            mods: Default::default(),
+        })
+    };
+    e.update(click(secondary.x, secondary.y));
+    e.update(Key::Char('5'));
+    e.update(Key::Char('#'));
+    assert_eq!(e.dialog.as_ref().unwrap().value(0), "#1e88e5");
+    e.update(Key::Paste("abc".into()));
+    e.update(Key::Enter);
+    let p = e.doc().picture.as_ref().unwrap();
+    assert_eq!(p.secondary, [0xaa, 0xbb, 0xcc, 0xff]);
+    assert_eq!(p.style.color, Style::default().color);
+    assert_eq!(p.depth(), (0, 0));
+    e.update(Key::Tab);
+    e.update(Key::Char('t'));
+    e.update(click(e.cols / 2, e.rows / 2));
+    for c in "cC1#j".chars() {
+        e.update(Key::Char(c));
+    }
+    let p = e.doc().picture.as_ref().unwrap();
+    assert_eq!(p.text.as_ref().unwrap().text, "cC1#j");
+    assert_eq!(p.style.color, Style::default().color);
+    assert!(e.dialog.is_none());
+}
+
+#[test]
+fn picture_toolbar_stays_inside_the_view_at_every_width() {
+    use cmedit_rs::picture::Action;
+    use cmedit_rs::width;
+    let mut e = editor();
+    e.caps.receive("_Gi=31;OK");
+    e.caps.receive("[6;16;8t");
+    e.update(Key::Char('e'));
+    e.update(Key::Tab);
+    for columns in 9..=188 {
+        e.resize(24, columns);
+        let bar = e.picture_bar();
+        let (x, label, action) = bar.last().unwrap();
+        assert_eq!(*action, Action::Done);
+        assert_eq!(x + width::cells(label), e.layout().view.width);
+        assert!(
+            bar.windows(2)
+                .all(|w| w[0].0 + width::cells(&w[0].1) <= w[1].0)
+        );
+    }
 }
 
 #[test]

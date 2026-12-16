@@ -148,15 +148,25 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) -> Vec<tiles::Ti
         && !e.panel.visible
         && let Some(p) = e.doc().picture.as_deref()
     {
-        s.fill(1, l.left, l.cols.saturating_sub(l.left), ' ', Style::Menu);
+        s.fill(1, 0, l.cols, ' ', Style::Menu);
         for (x, name, action) in e.picture_bar() {
-            let active = matches!(action,crate::picture::Action::Pick(t) if t==p.tool);
-            s.string(
-                1,
-                x,
-                &name,
-                if active { Style::Selected } else { Style::Menu },
-            )
+            let style = match action {
+                crate::picture::Action::Pick(t) if t == p.tool => Style::Selected,
+                crate::picture::Action::Swatch([r, g, b, _]) => {
+                    let ink = if 299 * r as u32 + 587 * g as u32 + 114 * b as u32 > 128000 {
+                        0
+                    } else {
+                        255
+                    };
+                    Style::Terminal(crate::vt::Paint {
+                        fg: u32::from_be_bytes([1, ink, ink, ink]),
+                        bg: u32::from_be_bytes([1, r, g, b]),
+                        flags: 0,
+                    })
+                }
+                _ => Style::Menu,
+            };
+            s.string(1, x, &name, style)
         }
     }
     terminal::draw(e, l, s);

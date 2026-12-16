@@ -174,6 +174,20 @@ impl Editor {
             return None;
         }
         let d = self.doc();
+        if let Some(p) = &d.picture
+            && self.picture_mouse_active()
+            && !p.cropping
+        {
+            return Some(if self.tools_rect().is_some_and(|r| r.contains(x, y)) {
+                "pointer"
+            } else if p.source_pick || self.pointer_alt {
+                "cell"
+            } else if p.tool == crate::picture::Tool::Clone && p.source.is_none() {
+                "not-allowed"
+            } else {
+                "crosshair"
+            });
+        }
         if d.table.is_some() || d.folder.is_some() || d.showing_vector() || d.image.is_some() {
             return None;
         }
