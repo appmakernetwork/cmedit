@@ -119,12 +119,11 @@ pub(crate) fn environment(b: &Book) -> Option<*const ()> {
     b.resume.as_ref().map(|r| Arc::as_ptr(&r.model).cast())
 }
 
-// Probe the page painter's actual preflight. Other codecs currently
-// go directly to the native decoder. A decode failure on a truncated
+// Probe the page painter's actual preflight. A decode failure on a truncated
 // fixture is not a preflight refusal.
 pub(crate) fn pictures(t: &mut Checks) {
+    use super::super::paint::header;
     use super::super::paint::{RasterPlan, raster_plan};
-    use crate::formats::image::jpeg_dimensions as header;
     let png = |w: u32, h: u32| {
         [
             b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".as_slice(),
@@ -153,12 +152,12 @@ pub(crate) fn pictures(t: &mut Checks) {
         [Some((640, 480)); 2],
     );
     t.eq(5109, header(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]), None);
-    let plan = |b: &[u8]| raster_plan(header(b), 8 * 1024 * 1024);
+    let plan = |b: &[u8]| raster_plan(b, 8 * 1024 * 1024);
     let pixels = |b: &[u8]| {
         let how = plan(b)?;
         let (w, h) = header(b)?;
         let scale = match how {
-            RasterPlan::Jpeg(n) => n,
+            RasterPlan::Jpeg(n) | RasterPlan::Reduce(n) => n,
             RasterPlan::Native => 1,
         };
         Some(w.div_ceil(scale) * h.div_ceil(scale))

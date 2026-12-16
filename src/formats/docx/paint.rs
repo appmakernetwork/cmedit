@@ -17,15 +17,52 @@ const COMMANDS: usize = 240_000;
 pub(super) enum RasterPlan {
     Native,
     Jpeg(usize),
+    Reduce(usize),
 }
-pub(super) fn raster_plan(full: Option<(usize, usize)>, budget: usize) -> Option<RasterPlan> {
-    let Some(full) = full else {
+pub(super) fn header(b: &[u8]) -> Option<(usize, usize)> {
+    if let Some(data) = b.strip_prefix(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") {
+        let dims = data.get(..8)?;
+        return Some((
+            u32::from_be_bytes(dims[..4].try_into().ok()?) as usize,
+            u32::from_be_bytes(dims[4..].try_into().ok()?) as usize,
+        ));
+    }
+    if b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a") {
+        return Some((
+            u16::from_le_bytes(b.get(6..8)?.try_into().ok()?) as usize,
+            u16::from_le_bytes(b.get(8..10)?.try_into().ok()?) as usize,
+        ));
+    }
+    if b.starts_with(b"BM") {
+        return Some((
+            u32::from_le_bytes(b.get(18..22)?.try_into().ok()?) as usize,
+            i32::from_le_bytes(b.get(22..26)?.try_into().ok()?).unsigned_abs() as usize,
+        ));
+    }
+    image::jpeg_dimensions(b)
+}
+// Use ceil dimensions for the actual storage, including partial edge boxes.
+fn reduction((w, h): (usize, usize), budget: usize) -> Option<usize> {
+    if !image::fits_pixels(PAGE_PIXELS, w, h) {
+        return None;
+    }
+    (1..=16).find(|&k| image::fits_pixels(budget, w.div_ceil(k), h.div_ceil(k)))
+}
+pub(super) fn raster_plan(bytes: &[u8], budget: usize) -> Option<RasterPlan> {
+    let Some(full) = header(bytes) else {
         return Some(RasterPlan::Native);
     };
+    if !bytes.starts_with(b"\xff\xd8") {
+        return match reduction(full, budget)? {
+            1 => Some(RasterPlan::Native),
+            k => Some(RasterPlan::Reduce(k)),
+        };
+    }
     [1, 2, 4, 8]
         .into_iter()
         .find(|&d| {
-            d >= image::jpeg_fit_scale(full) && full.0.div_ceil(d) * full.1.div_ceil(d) <= budget
+            d >= image::jpeg_fit_scale(full)
+                && image::fits_pixels(budget, full.0.div_ceil(d), full.1.div_ceil(d))
         })
         .map(RasterPlan::Jpeg)
 }
@@ -414,9 +451,16 @@ impl Painter<'_, '_> {
                 Some(Node::group(s.nodes).at(t))
             } else {
                 let budget = self.left.min(IMAGE_PIXELS);
-                let img = match raster_plan(image::jpeg_dimensions(bytes), budget)? {
+                let img = match raster_plan(bytes, budget)? {
                     RasterPlan::Jpeg(den) => image::jpeg_stored(bytes, den, self.stop).ok()?,
-                    RasterPlan::Native => image::read(bytes).ok()?,
+                    RasterPlan::Reduce(k) => image::read(bytes).ok()?.reduced(k, self.stop)?,
+                    RasterPlan::Native => {
+                        let img = image::read(bytes).ok()?;
+                        match reduction((img.width, img.height), budget)? {
+                            1 => img,
+                            k => img.reduced(k, self.stop)?,
+                        }
+                    }
                 };
                 if img.pixels.len() > budget {
                     return None;

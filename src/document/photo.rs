@@ -1,11 +1,7 @@
 //! Large JPEG view. Zoom and crop live in the original file's upright
 //! coordinates, independently of which decode currently supplies the pixels.
 use super::{Document, Place};
-use crate::{
-    dialog::Rect,
-    formats::image::{Image, jpeg_fit_scale},
-    picture::Action,
-};
+use crate::{dialog::Rect, formats::image::jpeg_fit_scale, picture::Action};
 
 pub(crate) type Size = (usize, usize);
 const PAYLOAD: usize = 1_200_000;
@@ -328,24 +324,10 @@ impl Document {
             return;
         };
         let k = p.first / p.den;
-        let (width, height) = (img.width.div_ceil(k), img.height.div_ceil(k));
-        let mut pixels = Vec::with_capacity(width * height);
-        for y in (0..img.height).step_by(k) {
-            for x in (0..img.width).step_by(k) {
-                pixels.push(img.box_mean(x, (x + k).min(img.width), y, (y + k).min(img.height)));
-            }
-        }
-        *img = Image {
-            width,
-            height,
-            pixels,
-            mode: img.mode,
-            zoom: img.zoom,
-            x: img.x,
-            y: img.y,
-            kind: img.kind,
-        }
-        .into();
+        *img = img
+            .reduced(k, &|| false)
+            .expect("uncancelled reduction")
+            .into();
         p.den = p.first;
     }
 }
@@ -470,7 +452,7 @@ mod tests {
         });
         d.photo = Some(Box::new(p));
         d.image = Some(
-            Image {
+            crate::formats::image::Image {
                 kind: "JPEG",
                 width: 5,
                 height: 3,

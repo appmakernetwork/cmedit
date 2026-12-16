@@ -230,16 +230,9 @@ id	reason	observed
 5087	All five inactive documents retain their layout models. Rust trims scene caches but has no three-model parking limit.	expected true, saw false
 5091	Switching tabs does not evict inactive Word models based on their retained bytes, even at 200 MiB each.	expected true, saw false
 5099	The Revert action refuses all read-only document readers, including DOCX.	expected true, saw false
-5106	The Word painter probes JPEG dimensions only. A PNG header supplies no size to its image planner.	expected Some((5600, 5600)), saw None
-5107	The Word image planner passes GIF directly to the decoder without reading its logical screen size.	expected Some((320, 200)), saw None
-5108	The Word image planner has no BMP header probe for either orientation.	expected [Some((640, 480)), Some((640, 480))], saw [None, None]
-5110	Rust cannot predict a reduced PNG pixel count before decoding it.	expected Some(7840000), saw None
-5111	An oversized PNG is sent to the native decoder. It is not refused during the page's image planning step.	expected true, saw false
-5112	A zero-width PNG reaches the native decoder before being rejected.	expected true, saw false
 5113	Word resolves the Latin run family and makes no separate class-based CJK request.	expected true, saw false
 5114	The CJK run requests Liberation Sans. Rust does not prefer Noto Sans CJK over the run's literal family.	expected Some("NotoSansCJK-Regular.ttc"), saw Some("LiberationSans-Regular.ttf")
 5115	The run's weight reaches the resolver but there is no bold per-character CJK fallback.	expected true, saw false
-5120	The script detector names Arabic but groups Devanagari, Thai, Khmer, Myanmar and Tibetan together as complex-script.	expected [Some("Arabic"), Some("Devanagari"), Some("Thai"), Some("Khmer"), Some("Myanmar"), Some("Tibetan")], saw [Some("Arabic"), Some("complex-script"), Some("complex-script"), Some("complex-script"), Some("complex-script"), Some("complex-script")]
 5129	A failed pagination always falls back to reading view, including when page mode was explicitly selected.	expected true, saw false
 5130	An empty pending model with text in the reflow leaves the page view open.	expected true, saw false
 5131	Reading positions preserve text coordinates, not the manually selected page view or its pending page number.	expected true, saw false

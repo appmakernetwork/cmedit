@@ -126,6 +126,28 @@ impl Image {
             y: 0,
         })
     }
+    pub(crate) fn reduced(&self, k: usize, stop: &dyn Fn() -> bool) -> Option<Self> {
+        let (width, height) = (self.width.div_ceil(k), self.height.div_ceil(k));
+        let mut pixels = Vec::with_capacity(width * height);
+        for y in (0..self.height).step_by(k) {
+            if stop() {
+                return None;
+            }
+            for x in (0..self.width).step_by(k) {
+                pixels.push(self.box_mean(x, (x + k).min(self.width), y, (y + k).min(self.height)));
+            }
+        }
+        Some(Self {
+            width,
+            height,
+            pixels,
+            mode: self.mode,
+            zoom: self.zoom,
+            x: self.x,
+            y: self.y,
+            kind: self.kind,
+        })
+    }
     /// Floor-rounded integer box sampling for a valid source rectangle.
     pub(crate) fn sample_box(
         &self,
