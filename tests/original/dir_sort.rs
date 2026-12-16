@@ -446,7 +446,7 @@ fn geometry(t: &mut Checks) {
     );
     let cs = columns(0, 120);
     let x = |o| cs.iter().find(|(k, _)| *k == o).unwrap().1.x;
-    let hit = |x| cs.iter().find(|(_, r)| r.contains(x, 3)).map(|(k, _)| *k);
+    let hit = |x| super::details::header_at(&cs, x);
     t.eq(
         9660,
         [hit(x(Size)), hit(x(Date) - 1), hit(4), hit(0)],

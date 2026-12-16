@@ -543,3 +543,27 @@ fn clipped_and_uncovered_folder_labels_keep_the_cell_fallback() {
     assert!(!frame.contains("Ga=p,"));
     assert!(frame.contains('▲') && frame.contains("👑.txt"));
 }
+
+#[test]
+fn shift_selection_reverses_then_collapses_on_the_survivor() {
+    let mut f = Folder::new("/home/editor/proj".into());
+    f.install(f.dir.clone(), entries(), Visit::Open);
+    f.select(2, false, false);
+    for i in [3, 4, 5, 4, 3] {
+        f.select(i, true, false);
+        assert_eq!(
+            f.marks.iter().copied().collect::<Vec<_>>(),
+            (2..=i).collect::<Vec<_>>()
+        );
+    }
+    f.select(0, false, true);
+    assert_eq!(f.selected, 3);
+    f.select(2, false, true);
+    assert!(f.marks.is_empty());
+    assert_eq!(f.selected, 3);
+    f.select(2, true, false);
+    assert_eq!(f.marks.len(), 2);
+    f.select(3, true, false);
+    assert!(f.marks.is_empty());
+    assert_eq!(f.selected, 3);
+}

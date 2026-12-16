@@ -3,7 +3,7 @@ use crate::{
     editor::{Editor, Layout},
     folder::{
         Folder, Kind, Order,
-        details::{columns, size},
+        details::{columns, search_columns, size},
     },
     width,
 };
@@ -148,6 +148,9 @@ pub(super) fn draw(
             "↑"
         }
     );
+    if f.truncated {
+        counts.insert_str(0, " Showing first 20,000 ·");
+    }
     if let Some(search) = &f.search {
         let picker = &search.picker;
         let scan = if picker.walking {
@@ -178,35 +181,32 @@ pub(super) fn draw(
         counts = format!(" {}   {}", badge.summary(), badge.explanation());
     }
     s.clip(2, x, w, &counts, Style::ActiveNumber);
-    let cols = if f.details { columns(x, w) } else { vec![] };
-    let folder_column = x + (w / 2).max(16).min(w);
-    if f.details {
+    let (cols, folder_column) = if !g.details {
+        (vec![], None)
+    } else if f.searching() {
+        search_columns(g.x, g.w)
+    } else {
+        (columns(g.x, g.w), None)
+    };
+    if g.details {
         s.fill(3, x, w, ' ', Style::Menu);
-        if f.searching() {
-            s.clip(3, x + 4, w.saturating_sub(4), "Name", Style::Hot);
-            s.clip(
-                3,
-                folder_column,
-                x + w - folder_column,
-                "Folder",
-                Style::Hot,
-            );
+        if let Some(r) = folder_column {
+            s.clip(3, r.x, r.w - 1, "Folder", Style::Hot);
         }
-        for (order, r) in cols.iter().filter(|_| !f.searching()) {
-            let arrow = if *order != f.order {
+        for (order, r) in &cols {
+            let arrow = if f.searching() || *order != f.order {
                 ""
             } else if f.order.descending(f.reverse) {
                 " ↓"
             } else {
                 " ↑"
             };
-            s.clip(
-                3,
-                r.x,
-                r.w,
-                &format!("{}{arrow}", order.label()),
-                Style::Hot,
-            )
+            let name = if *order == Order::Date {
+                "Modified"
+            } else {
+                order.label()
+            };
+            s.clip(3, r.x, r.w - 1, &format!("{name}{arrow}"), Style::Hot);
         }
     }
     for i in f.top * g.cols..((f.top + g.rows) * g.cols).min(f.entries.len()) {
@@ -305,40 +305,33 @@ pub(super) fn draw(
                 s.put(y, x, badge.letter(), super::tiles::badge_style(badge))
             }
         }
-        if g.details && file.search_hit {
-            let parent = file
-                .path
-                .parent()
-                .and_then(|dir| dir.strip_prefix(&f.dir).ok())
-                .map(|p| p.to_string_lossy())
-                .unwrap_or_default();
-            let name = if parent.is_empty() {
-                "."
-            } else {
-                parent.as_ref()
-            };
-            s.clip(
-                r.y,
-                x + 4,
-                folder_column.saturating_sub(x + 5),
-                &file.name,
-                style,
-            );
-            let room = x + w - folder_column;
-            s.clip(r.y, folder_column, room, width::suffix(name, room), style);
-        } else if g.details {
+        if g.details {
+            if let Some(col) = folder_column {
+                let parent = file
+                    .path
+                    .parent()
+                    .and_then(|dir| dir.strip_prefix(&f.dir).ok())
+                    .map(|p| p.to_string_lossy())
+                    .unwrap_or_default();
+                s.clip(
+                    r.y,
+                    col.x,
+                    col.w - 1,
+                    width::suffix(&parent, col.w - 1),
+                    style,
+                );
+            }
             for (field, col) in &cols {
+                let room = col.w - 1;
                 let value = match field {
-                    Order::Name => {
-                        crate::folder::details::ellipsize(&file.name, col.w.saturating_sub(1))
-                    }
-                    Order::Date if file.kind == Kind::Parent => String::new(),
+                    Order::Name => crate::folder::details::ellipsize(&file.name, room),
+                    _ if file.kind == Kind::Parent => continue,
                     Order::Date => file.date(Some(f.today)),
-                    Order::Size if file.dir() => String::new(),
-                    Order::Size => size(file.bytes),
+                    Order::Size if file.dir() => continue,
+                    Order::Size => format!("{:>room$}", size(file.bytes)),
                     Order::Type => file.label().into(),
                 };
-                s.clip(r.y, col.x, col.w.saturating_sub(1), &value, style)
+                s.clip(r.y, col.x, room, &value, style);
             }
         } else if !label && (f.naming.is_none() || i != f.selected) {
             let room = r.w.saturating_sub(1);

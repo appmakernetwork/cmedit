@@ -960,25 +960,33 @@ impl Editor {
     pub fn status_right(&self) -> String {
         let d = self.doc();
         if let Some(f) = &d.folder {
-            if let Some(n) = &f.naming {
-                return if n.creating() {
-                    format!("{}   Folder ", crate::folder::details::counts(f.counts))
-                } else {
-                    format!(
-                        "{}   {}/{}   Folder ",
-                        f.facts(false),
-                        f.selected + 1,
-                        f.entries.len()
-                    )
-                };
+            let placeholder = f.naming.as_ref().and_then(|n| n.index);
+            if placeholder == Some(f.selected) {
+                return format!("{}   FOLDER ", crate::folder::details::counts(f.counts));
             }
-            let pos = (f.selected + 1).min(f.entries.len());
-            let tail = format!(
-                "   {pos}/{}   {} ",
-                f.entries.len(),
-                if f.look.is_some() { "FOLDER" } else { "Folder" }
-            );
-            let mut info = f.facts(self.status.is_empty() && self.cols >= 76);
+            let total = f
+                .entries
+                .len()
+                .saturating_sub(usize::from(placeholder.is_some()));
+            let pos = (f.selected + 1 - usize::from(placeholder.is_some_and(|i| i < f.selected)))
+                .min(total);
+            let tail = format!("   {pos}/{total}   FOLDER ");
+            let mut info = f.facts(true);
+            // Repeating the breadcrumb may be clipped. Real messages,
+            // including copy progress and its cancel key, take priority.
+            let repeated = self
+                .status
+                .strip_prefix("Folder ")
+                .is_some_and(|path| std::path::Path::new(path) == f.dir);
+            let note = if repeated {
+                0
+            } else {
+                crate::width::cells(&self.status)
+            };
+            let left = crate::width::cells(&d.name()) + if self.docs.len() > 1 { 18 } else { 12 };
+            if note > 0 && note + left + tail.len() + crate::width::cells(&info) > self.cols {
+                info = f.facts(false);
+            }
             if self.config.folder_git
                 && f.marks.len() < 2
                 && let Some(badge) = f.active().and_then(|file| f.git.badge(file))

@@ -68,44 +68,95 @@ impl Order {
         format!("Sorted by {name}, {}", dir[usize::from(reverse)])
     }
 }
-/// Column coordinates are used by both drawing and mouse sorting.
-pub fn columns(x: usize, w: usize) -> Vec<(Order, Rect)> {
-    let mut extra = 0;
-    let mut cols = vec![];
-    for (order, width) in [(Order::Type, 16), (Order::Date, 16), (Order::Size, 12)] {
-        let min_name = match order {
-            Order::Type => 48,
-            Order::Date => 29,
-            _ => 12,
-        };
-        if w >= extra + width + min_name {
-            extra += width;
-            cols.push((
-                order,
-                Rect {
-                    x: x + w - extra,
-                    y: 3,
-                    w: width,
-                    h: 1,
-                },
-            ));
-        }
+/// Each text rectangle includes one trailing padding cell. Leave
+/// another cell between rectangles for the following header's click area.
+fn column(x: usize, w: usize) -> Rect {
+    Rect {
+        x,
+        y: 3,
+        w: w + 1,
+        h: 1,
     }
-    cols.push((
-        Order::Name,
-        Rect {
-            x: x + 4,
-            y: 3,
-            w: w.saturating_sub(extra + 4),
-            h: 1,
-        },
-    ));
-    cols.reverse();
+}
+
+pub fn columns(x: usize, w: usize) -> Vec<(Order, Rect)> {
+    if w < 6 {
+        return Vec::new();
+    }
+    let mut room = w - 5;
+    let mut cols = Vec::with_capacity(4);
+    let extra = [(Order::Size, 9), (Order::Date, 10), (Order::Type, 17)];
+    let mut count = 0;
+    for (_, width) in extra {
+        if room < 14 + width + 2 {
+            break;
+        }
+        room -= width + 2;
+        count += 1;
+    }
+    let mut left = x + 4;
+    cols.push((Order::Name, column(left, room)));
+    left += room + 2;
+    for (order, width) in extra.into_iter().take(count) {
+        cols.push((order, column(left, width)));
+        left += width + 2;
+    }
     cols
+}
+
+pub(crate) fn header_at(cols: &[(Order, Rect)], x: usize) -> Option<Order> {
+    cols.iter()
+        .find(|(_, r)| (r.x.saturating_sub(1)..r.x + r.w).contains(&x))
+        .map(|(order, _)| *order)
+}
+
+/// Recursive hits have no stat data. Split the flexible space between
+/// the basename and its relative parent before showing a Type column.
+pub(crate) fn search_columns(x: usize, w: usize) -> (Vec<(Order, Rect)>, Option<Rect>) {
+    if w < 6 {
+        return (Vec::new(), None);
+    }
+    let mut room = w - 5;
+    let kind = if room >= 24 + 19 {
+        room -= 19;
+        Some(column(x + w - 18, 17))
+    } else {
+        None
+    };
+    let name = if room >= 24 { room * 3 / 5 } else { room };
+    let mut cols = vec![(Order::Name, column(x + 4, name))];
+    if let Some(kind) = kind {
+        cols.push((Order::Type, kind));
+    }
+    let folder = (name < room).then(|| column(x + 6 + name, room - name - 2));
+    (cols, folder)
+}
+
+#[test]
+fn header_targets_share_padding_and_do_not_overlap() {
+    for width in 0..256 {
+        let cols = columns(3, width);
+        for (order, r) in &cols {
+            assert_eq!(header_at(&cols, r.x - 1), Some(*order));
+            assert_eq!(header_at(&cols, r.x + r.w - 1), Some(*order));
+            assert!(r.x + r.w <= 3 + width);
+        }
+        let (cols, folder) = search_columns(3, width);
+        let mut boxes = cols
+            .into_iter()
+            .map(|(_, r)| r)
+            .chain(folder)
+            .collect::<Vec<_>>();
+        boxes.sort_by_key(|r| r.x);
+        assert!(boxes.windows(2).all(|v| v[0].x + v[0].w < v[1].x));
+        assert!(boxes.iter().all(|r| r.x + r.w <= 3 + width));
+    }
 }
 impl Folder {
     pub fn clear_marks(&mut self) {
         self.marks.clear();
+        self.mark_anchor = None;
+        self.range_end = None;
         self.marked_bytes = 0;
         self.marked_dirs = 0;
     }
@@ -113,6 +164,15 @@ impl Folder {
         self.clear_marks();
         for i in 0..self.entries.len() {
             self.mark(i, true)
+        }
+        self.collapse_single();
+    }
+    pub(super) fn collapse_single(&mut self) {
+        if self.marks.len() < 2 {
+            if let Some(&i) = self.marks.first() {
+                self.selected = i;
+            }
+            self.clear_marks();
         }
     }
     pub(super) fn mark(&mut self, i: usize, add: bool) {
@@ -126,6 +186,13 @@ impl Folder {
             self.marked_bytes = self.marked_bytes.saturating_sub(e.bytes as u128);
             self.marked_dirs = self.marked_dirs.saturating_sub(usize::from(e.dir()));
         }
+    }
+    pub(crate) fn sort_message(&self) -> String {
+        let mut msg = self.order.description(self.reverse);
+        if self.dirs_first {
+            msg.push_str(" (folders first)");
+        }
+        msg
     }
     pub fn facts(&self, show_date: bool) -> String {
         let n = self.marks.len();

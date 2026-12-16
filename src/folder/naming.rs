@@ -15,6 +15,8 @@ use std::{
 #[derive(Debug)]
 pub struct Naming {
     pub path: PathBuf,
+    /// Position of a synthetic new entry, refreshed on sort.
+    pub(crate) index: Option<usize>,
     pub folder: bool,
     pub restore: Option<PathBuf>,
     pub text: String,
@@ -107,6 +109,7 @@ impl Naming {
             .into_owned();
         let mut field = Self {
             path,
+            index: None,
             folder,
             restore,
             text: String::new(),

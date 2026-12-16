@@ -165,6 +165,7 @@ impl Folder {
 
     fn sync_results(&mut self) -> bool {
         let marked = self.marked_paths();
+        let anchor = self.anchor_path();
         let Some(s) = &mut self.search else {
             return false;
         };
@@ -225,7 +226,7 @@ impl Folder {
         self.search.as_mut().unwrap().restore = restore;
         self.clear_marks();
         self.entries = entries;
-        self.restore_marks(&marked);
+        self.restore_marks(&marked, anchor.as_deref());
         self.revision += 1;
         true
     }

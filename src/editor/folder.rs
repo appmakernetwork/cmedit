@@ -334,6 +334,26 @@ impl Editor {
         let parent = entry.is_none_or(|e| e.kind == FileKind::Parent);
         let dir = f.dir.clone();
         // Zoom and layout controls must not clone a whole marked listing.
+        if action == Open && !f.marks.is_empty() {
+            let files = || {
+                f.marks
+                    .iter()
+                    .filter_map(|&i| f.entries.get(i))
+                    .filter(|file| !file.dir())
+            };
+            let n = files().count();
+            if n > 20 {
+                self.status = format!("Selected {n} files — open up to 20 at once");
+                return vec![];
+            }
+            if n == 0 {
+                self.status = "Select files to open".into();
+                return vec![];
+            }
+            return files()
+                .map(|file| Effect::Open(file.path.clone()))
+                .collect();
+        }
         let clip = if matches!(action, Open | Copy(_) | Delete | Path(_)) {
             f.paths()
         } else {
@@ -448,7 +468,7 @@ impl Editor {
                     .iter()
                     .map(|s| {
                         if relative {
-                            s.strip_prefix(&self.root).unwrap_or(s)
+                            s.strip_prefix(&dir).unwrap_or(s)
                         } else {
                             s
                         }
@@ -501,12 +521,12 @@ impl Editor {
                 f.reverse = f.order == order && !f.reverse;
                 f.order = order;
                 f.sort();
-                self.status = f.order.description(f.reverse);
+                self.status = f.sort_message();
             }
             Reverse => {
                 f.reverse = !f.reverse;
                 f.sort();
-                self.status = f.order.description(f.reverse);
+                self.status = f.sort_message();
             }
             Zoom(delta) => f.zoom = f.zoom.saturating_add_signed(delta as isize).min(4),
             Look => f.open_look(),
@@ -738,21 +758,48 @@ impl Editor {
                 "",
                 Follow,
             );
-            add("Sort by Name", "", Sort(Order::Name));
-            add("Sort by Size", "", Sort(Order::Size));
-            add("Sort by Date Modified", "", Sort(Order::Date));
-            add("Sort by Type", "", Sort(Order::Type));
-            add("Reverse Order", "Alt+Shift+S", Reverse);
-            add("Folders First", "", DirsFirst);
-            add(
-                if f.details {
-                    "Icon View"
+            for (label, order) in [
+                ("Sort by Name", Order::Name),
+                ("Sort by Size", Order::Size),
+                ("Sort by Date Modified", Order::Date),
+                ("Sort by Type", Order::Type),
+            ] {
+                let hint = if f.order != order {
+                    ""
+                } else if order.descending(f.reverse) {
+                    "↓"
                 } else {
-                    "Details View"
-                },
-                "",
-                Details,
+                    "↑"
+                };
+                add(label, hint, Sort(order));
+            }
+            add("Reverse Order", "Alt+Shift+S", Reverse);
+            add(
+                "Folders First",
+                if f.dirs_first { "on" } else { "off" },
+                DirsFirst,
             );
+            if f.details {
+                add(
+                    "Grid View",
+                    if self.caps.extended_keys {
+                        "Ctrl+1"
+                    } else {
+                        ""
+                    },
+                    Details,
+                );
+            } else {
+                add(
+                    "Details View",
+                    if self.caps.extended_keys {
+                        "Ctrl+2"
+                    } else {
+                        ""
+                    },
+                    Details,
+                );
+            }
             add("Refresh", "F5", Refresh)
         }
         let onto = !empty && f.active().is_some_and(Entry::dir);
@@ -855,10 +902,8 @@ impl Editor {
                     self.status = "Search results are ranked by relevance".into();
                     return vec![];
                 }
-                if let Some((order, _)) = crate::folder::details::columns(l.left, l.view.width)
-                    .into_iter()
-                    .find(|(_, r)| r.contains(m.x, m.y))
-                {
+                let columns = crate::folder::details::columns(g.x, g.w);
+                if let Some(order) = crate::folder::details::header_at(&columns, m.x) {
                     return self.folder_action(Sort(order));
                 }
             }

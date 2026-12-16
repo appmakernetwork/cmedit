@@ -246,8 +246,10 @@ impl Grid {
         count.div_ceil(self.cols).saturating_sub(self.rows)
     }
 }
+pub(crate) const MAX_ENTRIES: usize = 20_000;
 #[derive(Debug)]
 pub struct Folder {
+    pub truncated: bool,
     pub dir: PathBuf,
     pub entries: Vec<Entry>,
     pub order: Order,
@@ -260,6 +262,10 @@ pub struct Folder {
     pub selected: usize,
     pub top: usize,
     pub marks: BTreeSet<usize>,
+    mark_anchor: Option<usize>,
+    /// The current contiguous selection, if any. After a reorder, marks
+    /// still follow their paths but need no longer be contiguous.
+    range_end: Option<usize>,
     pub hidden: bool,
     pub zoom: usize,
     pub details: bool,
@@ -302,6 +308,7 @@ impl Folder {
         Self {
             dir,
             entries: vec![],
+            truncated: false,
             order: Order::Name,
             home: None,
             dirs_first: true,
@@ -312,6 +319,8 @@ impl Folder {
             selected: 0,
             top: 0,
             marks: BTreeSet::new(),
+            mark_anchor: None,
+            range_end: None,
             hidden: false,
             zoom: 2,
             details: false,
@@ -439,6 +448,11 @@ impl Folder {
             self.top = 0
         }
         self.dir = dir;
+        self.truncated = entries.len() > MAX_ENTRIES;
+        if self.truncated {
+            entries.sort_unstable_by(|a, b| natural(&a.name, &b.name));
+            entries.truncate(MAX_ENTRIES);
+        }
         if !self.hidden {
             entries.retain(|e| !e.name.starts_with('.'))
         }
@@ -452,6 +466,7 @@ impl Folder {
             entry.name = "..".into();
             entries.push(entry)
         }
+        let anchor = self.anchor_path();
         let marks = if visit == Visit::Refresh {
             self.marked_paths()
         } else {
@@ -468,11 +483,11 @@ impl Folder {
         self.entries = entries;
         self.selected = 0;
         self.sort();
-        self.restore_marks(&marks);
         self.selected = 0;
         if let Some(p) = selected {
             self.reveal(&p)
         }
+        self.restore_marks(&marks, anchor.as_deref());
         self.location = None;
         self.drop_pending = false;
         self.typeahead.clear();
@@ -488,13 +503,22 @@ impl Folder {
             .filter_map(|&i| self.entries.get(i).map(|e| e.path.clone()))
             .collect()
     }
-    fn restore_marks(&mut self, marks: &BTreeSet<PathBuf>) {
+    fn anchor_path(&self) -> Option<PathBuf> {
+        self.mark_anchor
+            .and_then(|i| self.entries.get(i))
+            .map(|e| e.path.clone())
+    }
+    fn restore_marks(&mut self, marks: &BTreeSet<PathBuf>, anchor: Option<&Path>) {
         if !marks.is_empty() {
             for i in 0..self.entries.len() {
                 if marks.contains(&self.entries[i].path) {
                     self.mark(i, true);
                 }
+                if Some(self.entries[i].path.as_path()) == anchor {
+                    self.mark_anchor = Some(i);
+                }
             }
+            self.collapse_single();
         }
     }
     pub fn sort(&mut self) {
@@ -504,6 +528,7 @@ impl Folder {
         self.look = None;
         let path = self.active_path();
         let marks = self.marked_paths();
+        let anchor = self.anchor_path();
         self.clear_marks();
         self.entries.sort_by(|a, b| {
             let group = |e: &Entry| match e.kind {
@@ -537,8 +562,11 @@ impl Folder {
                     order
                 })
         });
+        if let Some(field) = self.naming.as_mut().filter(|f| f.creating()) {
+            field.index = self.entries.iter().position(|e| e.path == field.path);
+        }
         self.reveal(&path);
-        self.restore_marks(&marks);
+        self.restore_marks(&marks, anchor.as_deref());
         self.revision += 1;
     }
     pub fn ensure(&mut self, g: Grid) {
@@ -621,18 +649,39 @@ impl Folder {
         }
         self.cancel_reveal();
         if shift {
-            for j in self.selected.min(i)..=self.selected.max(i) {
-                self.mark(j, true);
+            let anchor = self
+                .mark_anchor
+                .unwrap_or(self.selected)
+                .min(self.entries.len() - 1);
+            let (lo, hi) = (anchor.min(i), anchor.max(i));
+            if let Some(end) = self.range_end {
+                // Moving one key in a large range updates just the edge.
+                for j in end.min(i)..=end.max(i) {
+                    self.mark(j, (lo..=hi).contains(&j));
+                }
+            } else {
+                self.clear_marks();
+                for j in lo..=hi {
+                    self.mark(j, true);
+                }
             }
+            self.mark_anchor = Some(anchor);
+            self.range_end = Some(i);
         } else if ctrl {
+            if self.entries[i].kind == Kind::Parent && !self.marks.is_empty() {
+                return;
+            }
             if self.marks.is_empty() && self.selected != i {
                 self.mark(self.selected, true);
             }
             self.mark(i, !self.marks.contains(&i));
+            self.mark_anchor = Some(i);
+            self.range_end = None;
         } else {
             self.clear_marks();
         }
-        self.selected = i
+        self.selected = i;
+        self.collapse_single();
     }
 }
 

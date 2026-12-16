@@ -15,7 +15,10 @@ use std::{
 
 pub(super) fn listing(dir: &Path, stop: &dyn Fn() -> bool) -> io::Result<Vec<Entry>> {
     let mut list = vec![];
-    for item in fs::read_dir(dir)?.take(20_000).flatten() {
+    for item in fs::read_dir(dir)?
+        .take(crate::folder::MAX_ENTRIES + 1)
+        .flatten()
+    {
         if stop() {
             return Err(io::ErrorKind::Interrupted.into());
         }
@@ -70,6 +73,7 @@ pub(super) fn install(e: &mut Editor, dir: PathBuf, entries: Vec<Entry>, visit: 
             dir.clone(),
             entries
                 .iter()
+                .take(crate::folder::MAX_ENTRIES)
                 .map(|t| crate::browser::Entry {
                     path: t.path.clone(),
                     dir: t.dir(),
