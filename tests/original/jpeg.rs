@@ -208,7 +208,8 @@ fn upright(o: u8, src: &Image, got: &Image) -> bool {
 }
 fn orientations(t: &mut Checks) {
     let img = read(BASE).unwrap();
-    let orient = |b: &[u8]| image::metadata(b).map(|f| f.2);
+    // jpegOrientation is a header hint with identity as its fallback.
+    let orient = |b: &[u8]| Ok::<_, &'static str>(image::jpeg_orientation(b));
     let tagged = |s: &[u8]| insert(BASE, 2, s);
     for o in 1..=8u8 {
         for big in [false, true] {

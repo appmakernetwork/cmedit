@@ -5,15 +5,16 @@ mod gif;
 #[cfg(test)]
 pub(crate) use gif::frames as gif_frames;
 mod jpeg;
-pub(crate) use jpeg::document_samples as jpeg_document_samples;
 #[cfg(test)]
 pub(crate) use jpeg::original_pdf_jpeg;
 #[cfg(test)]
 pub(crate) use jpeg::{DEFAULT_QUALITY, metadata, write_quality};
+pub(crate) use jpeg::{camera_preview, document_samples as jpeg_document_samples};
 mod jxl;
 pub use jpeg::{
-    dimensions as jpeg_dimensions, fit_scale as jpeg_fit_scale, samples as jpeg_samples,
-    scaled as jpeg_scaled, stored as jpeg_stored,
+    dimensions as jpeg_dimensions, fit_scale as jpeg_fit_scale,
+    orientation_hint as jpeg_orientation, samples as jpeg_samples, scaled as jpeg_scaled,
+    stored as jpeg_stored,
 };
 mod parallel;
 

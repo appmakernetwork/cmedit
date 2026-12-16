@@ -168,6 +168,22 @@ pub(crate) fn chunk(i: usize, kind: &[u8; 4], len: usize, started: bool) -> Resu
     }
 }
 pub fn read(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync)) -> Result<Image> {
+    read_passes(bytes, stop, false)
+}
+pub(crate) fn interlaced_size(bytes: &[u8]) -> Option<(usize, usize)> {
+    let head = bytes
+        .strip_prefix(MAGIC)?
+        .strip_prefix(b"\0\0\0\rIHDR")?
+        .get(..13)?;
+    (head[12] == 1).then(|| (u32be(head) as usize, u32be(&head[4..]) as usize))
+}
+/// Materialize just the coarsest Adam7 lattice. Continue checking chunk
+/// checksums, row lengths and the complete compressed stream.
+pub(crate) fn first_pass(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync)) -> Result<Image> {
+    interlaced_size(bytes).ok_or("Expected an interlaced PNG")?;
+    read_passes(bytes, stop, true)
+}
+fn read_passes(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync), coarse: bool) -> Result<Image> {
     let mut chunks = &bytes[8..];
     let mut header = None;
     let mut palette = &[][..];
@@ -217,12 +233,13 @@ pub fn read(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync)) -> Result<Image> {
     }
     let header = header.ok_or("Missing PNG header")?;
     let render = |cancel: &(dyn Fn() -> bool + Sync)| {
-        decode(
+        decode_passes(
             header,
             palette,
             alpha,
             Segments::Slices(&compressed),
             cancel,
+            coarse,
         )
     };
     if deferred.is_empty() {
@@ -262,6 +279,16 @@ pub(crate) fn decode(
     alpha: &[u8],
     compressed: Segments<'_>,
     stop: &(dyn Fn() -> bool + Sync),
+) -> Result<Image> {
+    decode_passes(header, palette, alpha, compressed, stop, false)
+}
+fn decode_passes(
+    header: &[u8],
+    palette: &[u8],
+    alpha: &[u8],
+    compressed: Segments<'_>,
+    stop: &(dyn Fn() -> bool + Sync),
+    coarse: bool,
 ) -> Result<Image> {
     if header.len() != 13 || palette.len() > 768 || alpha.len() > 256 {
         return Err("Invalid PNG header");
@@ -311,7 +338,12 @@ pub(crate) fn decode(
     }
     // One row being assembled, one reconstructed predecessor and the
     // inflater's sliding history. No concatenated IDAT or decoded file.
-    let mut img = Image::new(w, h, "PNG")?;
+    let coarse = coarse && header[12] == 1;
+    let mut img = if coarse {
+        Image::new(w.div_ceil(8), h.div_ceil(8), "PNG")?
+    } else {
+        Image::new(w, h, "PNG")?
+    };
     let mut rows = passes
         .iter()
         .filter(|&&(x, y, _, _)| x < w && y < h)
@@ -333,6 +365,11 @@ pub(crate) fn decode(
             block = &block[take..];
             if current.len() < len {
                 break;
+            }
+            if coarse && (dx != 8 || x0 != 0 || y % 8 != 0) {
+                current.clear();
+                rows.next();
+                continue;
             }
             if first {
                 previous.clear();
@@ -362,7 +399,8 @@ pub(crate) fn decode(
                     _ => (v * 255 / ((1 << depth) - 1)) as u8,
                 }
             };
-            let pixels = &mut img.pixels[y * w + x0..(y + 1) * w];
+            let (y, dx) = if coarse { (y / 8, 1) } else { (y, dx) };
+            let pixels = &mut img.pixels[y * img.width + x0..(y + 1) * img.width];
             if mode == 6 && depth == 8 && dx == 1 {
                 pixels.as_flattened_mut().copy_from_slice(row);
             } else if dx == 1 && mode == 0 && depth == 8 && alpha.is_empty() {

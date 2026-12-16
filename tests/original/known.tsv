@@ -12,7 +12,6 @@ id	reason	observed
 493	Font discovery is lazy. The idle editor with its built-in font starts no delayed directory scan.	expected true, saw false
 549	The Rust driver has no live statistics segment in the right-hand status line. An ordinary driver message goes in the middle.	expected true, saw false
 552	The config parser rejects debug-stats. The exit statistics flag is separate.	expected true, saw false
-692	Rust reads EXIF through the JPEG parser, which reports the short input instead of returning a default orientation.	expected Ok(1), saw Err("Truncated JPEG")
 693	The original blank baseline JPEG contains no entropy data. Rust rejects it before returning a reduced image.	expected Ok((3200, 3200)), saw Err("Invalid JPEG Huffman code")
 694	The original blank baseline JPEG contains no entropy data. Rust rejects it before returning a reduced image.	expected Ok([[128, 128, 128, 255], [128, 128, 128, 255]]), saw Err("Invalid JPEG Huffman code")
 696	The original blank baseline JPEG contains no entropy data. Rust rejects it before returning a reduced image.	expected Ok((12000, 32)), saw Err("Invalid JPEG Huffman code")
@@ -451,17 +450,6 @@ id	reason	observed
 8369	A zero element budget rejects the root as well.	expected Ok(("r", 1, 0)), saw Err("DOCX XML nesting or node limit")
 8373	The node cap counts elements. Attributes borrow source text and consume no element slots.	expected Ok(1), saw Ok(3)
 8400	Unknown drawings and VML are represented by silent placeholders without individual warnings.	expected ((true, true), (true, true)), saw ((true, false), (true, false))
-8651	The JPEG reader extracts EXIF orientation only. The decoder receives the entire file.	expected true, saw false
-8652	At the embedded size Rust decodes the main image instead of the camera preview.	expected ((40, 30), (160, 120), true), saw ((40, 30), (160, 120), false)
-8653	A slightly enlarged camera preview is not used. The main JPEG is decoded.	expected ((50, 38), true), saw ((50, 38), false)
-8656	No EXIF thumbnail is selected, so the letterboxed camera preview is not cropped.	expected ((40, 27), true), saw ((40, 27), false)
-8658	Rust rotates the main image correctly but does not show the rotated camera thumbnail.	expected ((30, 40), (120, 160), true), saw ((30, 40), (120, 160), false)
-8705	The PNG decoder scales a full Adam7 decode instead of returning the first pass for an eighth-size box.	expected true, saw false
-8728	The Lanczos GIF thumbnail differs by at least one channel level on average from the box-filtered full decode.	expected Ok((true, true, true, true)), saw Ok((true, true, true, false))
-8729	The Lanczos WebP thumbnail differs by at least one channel level on average from the box-filtered full decode.	expected Ok((true, true, true, true)), saw Ok((true, true, true, false))
-8779	Rust attempts the damaged camera image even though its embedded EXIF JPEG is intact.	expected Ok(((40, 30), 160, true)), saw Err("JPEG AC run exceeds block")
-8780	The loader also reads the damaged scan after long comment segments. It cannot use the EXIF JPEG alone.	expected Ok(((40, 30), 160, true)), saw Err("JPEG AC run exceeds block")
-8785	The Rust preview opener requires a regular file and deliberately refuses symbolic links.	expected true, saw false
 8882	The reference DOCX fixture has zero member checksums. The same bytes with correct CRCs render page one.	expected Ok(true), saw Err("DOCX body could not be decoded")
 8883	Rust checks member CRCs before EPUB cover extraction. The checksum-corrected fixture produces the 60×90 cover.	expected Ok((true, Some((60, 90)))), saw Err("No embedded thumbnail")
 8884	Zero CRCs block EPUB chapter lookup. With valid checksums Rust finds the 30×60 chapter picture.	expected Ok((true, Some((30, 60)))), saw Err("No embedded thumbnail")

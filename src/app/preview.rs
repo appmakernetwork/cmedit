@@ -311,17 +311,49 @@ impl Options<'_> {
         let stop = || self.stop.stopped();
         let (img, full) = if let Some((w, h)) = image::jpeg_dimensions(data) {
             let target = self.raster_fit((w, h));
+            if self.thumb
+                && let Some(img) = image::camera_preview(data, target, &stop)
+            {
+                return self.raster_preview(img, (w, h));
+            }
             let den = image::jpeg_preview_scale((w, h), target);
             (image::jpeg_scaled(data, den, &stop)?, (w, h))
+        } else if self.thumb
+            && let Some(full) = image::png::interlaced_size(data)
+            && self.raster_fit(full) == (full.0.div_ceil(8), full.1.div_ceil(8))
+        {
+            (image::png::first_pass(data, &stop)?, full)
         } else {
             let img = image::read_with(data, &stop)?;
             let full = (img.width, img.height);
             (img, full)
         };
+        self.raster_preview(img, full)
+    }
+    fn raster_preview(&self, img: Image, full: (usize, usize)) -> Result<Preview> {
         let facts = format!("{} · {} × {}", img.kind, full.0, full.1);
         let (w, h) = self.raster_fit(full);
         let out = if img.width == w && img.height == h {
             img
+        } else if self.thumb && img.kind != "JPEG" {
+            // Match the integer box averages in the raster viewer, including
+            // straight-alpha samples in tiny transparent thumbnails.
+            let mut out = blank(w, h);
+            let source = crate::dialog::Rect {
+                x: 0,
+                y: 0,
+                w: img.width,
+                h: img.height,
+            };
+            for y in 0..h {
+                if self.stop.stopped() {
+                    return Err("Cancelled");
+                }
+                for x in 0..w {
+                    out.pixels[y * w + x] = img.sample_box(source, x, y, w, h);
+                }
+            }
+            out
         } else {
             picture::scale(&img, w, h, &|| self.stop.stopped())?
         };
@@ -425,7 +457,18 @@ impl Options<'_> {
             return self.directory(path, icon);
         }
         let ext = extension(path);
-        let mut input = open_regular(path).map_err(|e| match e.kind() {
+        // Resolve explicitly for folder tiles. The opened target must still
+        // pass the nonblocking regular-file check, even on a concurrent swap.
+        let resolved;
+        let source = if self.thumb && path.is_symlink() {
+            resolved = path
+                .canonicalize()
+                .map_err(|_| "Cannot resolve thumbnail link")?;
+            &resolved
+        } else {
+            path
+        };
+        let mut input = open_regular(source).map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => "the file is no longer there",
             std::io::ErrorKind::PermissionDenied => "permission denied",
             _ => "Not a readable regular file",
@@ -452,6 +495,27 @@ impl Options<'_> {
         let doc = word(&ext);
         let pkg = package(&ext);
         let rtf = crate::formats::rtf::looks_like(&data);
+        if self.thumb && data.starts_with(&[255, 216]) {
+            // Large photos can supply an independent EXIF image before the
+            // first scan. Never read a full-size photo just to inspect APP1.
+            let prefix = max_bytes.min(256 * 1024);
+            if image::jpeg_dimensions(&data).is_none() {
+                input
+                    .by_ref()
+                    .take(prefix.saturating_sub(data.len()) as u64)
+                    .read_to_end(&mut data)
+                    .map_err(|_| "Read failed")?;
+            }
+            if self.stop.stopped() {
+                return Err("Cancelled");
+            }
+            if let Some(full) = image::jpeg_dimensions(&data)
+                && let Some(img) =
+                    image::camera_preview(&data, self.raster_fit(full), &|| self.stop.stopped())
+            {
+                return self.raster_preview(img, full);
+            }
+        }
         if pdf || image || doc || pkg || rtf {
             let limit = if rtf || self.thumb && image {
                 8 * MIB

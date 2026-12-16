@@ -397,45 +397,9 @@ fn fits(w: usize, h: usize, den: usize) -> bool {
     w != 0 && h != 0 && w <= 20000 && h <= 20000 && w <= 40_000_000 / h
 }
 
-/// Inspect only marker headers, without allocating for compressed samples.
-pub fn dimensions(bytes: &[u8]) -> Option<(usize, usize)> {
-    let mut data = bytes.strip_prefix(&[255, 216])?;
-    let mut rotated = None;
-    let mut dims = None;
-    for _ in 0..512 {
-        if data.is_empty() {
-            break;
-        }
-        if take(&mut data, 1).ok()?[0] != 255 {
-            return None;
-        }
-        while data.first() == Some(&255) {
-            data = &data[1..];
-        }
-        let marker = take(&mut data, 1).ok()?[0];
-        if matches!(marker, 0xda | 0xd9) {
-            break;
-        }
-        let n = word(take(&mut data, 2).ok()?).checked_sub(2)?;
-        let body = take(&mut data, n).ok()?;
-        match marker {
-            0xc0..=0xc2 if n >= 6 => dims = Some((word(&body[3..]), word(&body[1..]))),
-            0xe1 if rotated.is_none() && body.starts_with(b"Exif\0\0") => {
-                rotated = Some(orientation(body).is_some_and(|o| o >= 5));
-            }
-            _ => {}
-        }
-    }
-    let (w, h) = dims?;
-    if w == 0 || h == 0 {
-        return None;
-    }
-    Some(if rotated.unwrap_or(false) {
-        (h, w)
-    } else {
-        (w, h)
-    })
-}
+mod exif;
+pub(crate) use exif::preview as camera_preview;
+pub use exif::{dimensions, orientation_hint};
 
 pub fn fit_scale((w, h): (usize, usize)) -> usize {
     [1, 2, 4, 8]
