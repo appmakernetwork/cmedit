@@ -36,7 +36,7 @@ impl Offset {
     }
     pub fn shift(mut self, grid: Grid, origin: Point, new: Point, by: f32) -> Self {
         let prev = self.width(grid);
-        self.zoom = (self.zoom * by).clamp(1., 64.);
+        self.zoom = (self.zoom * by).clamp(0.25, 64.);
         let width = self.width(grid);
         self.x = (self.x + origin.x / prev - new.x / width)
             .clamp(0., (1. - (grid.w * grid.cw) as f32 / width).max(0.));
@@ -127,10 +127,26 @@ impl Plan {
     pub fn visible(self, source: &dyn Source) -> Vec<(usize, Rect)> {
         self.visible_in(source, (self.grid.h * self.grid.ch) as f32)
     }
+    /// Keep the scroll anchor independent of the page used by the
+    /// status line and page commands. Prefer the first page on ties.
+    pub(crate) fn current(self, source: &dyn Source, limit: f32) -> usize {
+        let mut best = (self.page, 0.);
+        for (page, r) in self.visible_in(source, limit) {
+            let shown = r.bottom().min(limit) - r.y.max(0.);
+            if shown > best.1 {
+                best = (page, shown);
+            }
+        }
+        best.0
+    }
     fn visible_in(self, source: &dyn Source, limit: f32) -> Vec<(usize, Rect)> {
         let mut pages = vec![];
         let width = self.offset.width(self.grid);
-        let x = -(self.offset.x * width).round();
+        let x = if width < (self.grid.w * self.grid.cw) as f32 {
+            ((self.grid.w * self.grid.cw) as f32 - width) * 0.5
+        } else {
+            -(self.offset.x * width).round()
+        };
         let mut y = -(self.offset.y * width).round();
         for page in (self.page..source.count()).take(MAX_PAGES) {
             let h = height(source, page, width);
@@ -183,9 +199,17 @@ pub struct ResultSheet {
 }
 impl Job {
     pub fn paint(
+        self,
+        fonts: &super::font::Resolver<'_>,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<ResultSheet, &'static str> {
+        self.paint_with_desk(fonts, stop, Some([47, 49, 54, 255]))
+    }
+    pub(crate) fn paint_with_desk(
         mut self,
         fonts: &super::font::Resolver<'_>,
         stop: &dyn Fn() -> bool,
+        desk: Option<super::Pixel>,
     ) -> Result<ResultSheet, &'static str> {
         let plan = self.plan;
         let Grid { w, h, cw, ch } = plan.grid;
@@ -207,7 +231,7 @@ impl Job {
         if !crate::formats::image::fits_pixels(MAX_SAMPLES, width, height) {
             return Err("Page view too large");
         }
-        let mut surface = super::raster::blank(width, height, [47, 49, 54, 255]);
+        let mut surface = super::raster::blank(width, height, desk.unwrap_or([0; 4]));
         let mut bands = vec![];
         #[cfg(test)]
         let mut rendered = vec![];
@@ -228,19 +252,29 @@ impl Job {
                 }
             };
             retained = retained.saturating_add(bytes);
-            if page != plan.page && retained > 96 * 1024 * 1024 {
-                partial = true;
-                break;
-            }
-            self.scenes.insert(page, (scene.clone(), bytes));
-            let r = r.map(Matrix::scale(
+            let mut r = r.map(Matrix::scale(
                 width as f32 / device.0 as f32,
                 height as f32 / device.1 as f32,
             ));
+            if plan.protocol.is_none() {
+                // Round at half-block resolution instead of doubling an
+                // already rounded device-pixel dimension.
+                r.h = super::strip::height(&*self.source, page, r.w * cw as f32 * 2. / ch as f32);
+            }
             let clip = r.intersection(screen);
             if clip.h <= 0. || clip.w <= 0. {
                 continue;
             }
+            if page != plan.page && retained > 96 * 1024 * 1024 {
+                partial = true;
+                let left = clip.x.round() as usize;
+                let right = (clip.right().round() as usize).min(width);
+                for y in clip.y.round() as usize..(clip.bottom().round() as usize).min(height) {
+                    surface.pixels[y * width + left..y * width + right].fill([238, 238, 236, 255]);
+                }
+                continue;
+            }
+            self.scenes.insert(page, (scene.clone(), bytes));
             let offset_x = r.x.round() as i32;
             let offset_y = r.y.round() as i32;
             let x0 = (-offset_x).max(0) as usize;
@@ -250,13 +284,21 @@ impl Job {
             let m = scene
                 .view_box()
                 .fit(Rect::new(0., 0., rw as f32, rh as f32), "none");
-            let (bw, bh) = if tiled { (COL, ROW) } else { (width, height) };
-            let (start_x, start_y) = if tiled {
+            let whole =
+                plan.protocol.is_none() && rw <= width && rh <= 65536 && rw <= 1_200_000 / rh;
+            let (bw, bh) = if tiled {
+                (COL, ROW)
+            } else if whole {
+                (rw, rh)
+            } else {
+                (width, height)
+            };
+            let (start_x, start_y) = if tiled || whole {
                 (x0 / bw * bw, y0 / bh * bh)
             } else {
                 (x0, y0)
             };
-            let last_x = rw.min(x0 + width);
+            let last_x = rw.min(x0 + width.saturating_sub(offset_x.max(0) as usize));
             let last_y = rh.min(y0 + (height.saturating_sub(offset_y.max(0) as usize)));
             for ty in (start_y..last_y).step_by(bh) {
                 for tx in (start_x..last_x).step_by(bw) {
@@ -290,6 +332,9 @@ impl Job {
                     let sy = y0.saturating_sub(ty);
                     let x = (tx as i32 + offset_x).max(0) as usize;
                     let y = (ty as i32 + offset_y).max(0) as usize;
+                    if x >= width || y >= height || sx >= tw || sy >= th {
+                        continue;
+                    }
                     let sw = (tw - sx).min(width - x);
                     let sh = (th - sy).min(height - y);
                     for row in 0..sh {

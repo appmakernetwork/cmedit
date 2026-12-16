@@ -69,6 +69,7 @@ pub fn draw(s: &mut Screen, l: Layout, img: &Image, photo: Option<&crate::docume
             },
             Some(p.source()),
             img.mode,
+            false,
         )
     } else {
         draw_placed(
@@ -78,10 +79,17 @@ pub fn draw(s: &mut Screen, l: Layout, img: &Image, photo: Option<&crate::docume
             img.geometry(l.view.width, l.view.height),
             None,
             img.mode,
+            false,
         )
     }
 }
-pub fn draw_vector(s: &mut Screen, l: Layout, img: &Image, mode: crate::formats::image::Mode) {
+pub fn draw_vector(
+    s: &mut Screen,
+    l: Layout,
+    img: &Image,
+    mode: crate::formats::image::Mode,
+    strip: bool,
+) {
     // Already rasterised to its final pixel dimensions.
     draw_placed(
         s,
@@ -95,6 +103,7 @@ pub fn draw_vector(s: &mut Screen, l: Layout, img: &Image, mode: crate::formats:
         },
         None,
         mode,
+        strip,
     )
 }
 fn draw_placed(
@@ -104,6 +113,7 @@ fn draw_placed(
     g: crate::formats::image::Geometry,
     source: Option<crate::dialog::Rect>,
     mode: crate::formats::image::Mode,
+    strip: bool,
 ) {
     let source = source.unwrap_or(crate::dialog::Rect {
         x: 0,
@@ -130,7 +140,18 @@ fn draw_placed(
                     g.height * 2,
                 )
             };
-            let (a, b) = (pixel(0), pixel(1));
+            // Snap the strip's paper edge to a whole terminal row. A gap
+            // starting on the lower half still needs one full blank row.
+            // Ordinary transparent artwork keeps its checkerboard.
+            if strip && img.pixels[2 * y * img.width + x][3] == 0 {
+                continue;
+            }
+            let a = pixel(0);
+            let b = if strip && img.pixels[(2 * y + 1) * img.width + x][3] == 0 {
+                a
+            } else {
+                pixel(1)
+            };
             if mode == crate::formats::image::Mode::Ascii {
                 let luma = |p: [u32; 3]| p[0] * 3 + p[1] * 6 + p[2];
                 let ramp = b" .:-=+*#%@";

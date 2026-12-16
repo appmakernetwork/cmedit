@@ -130,6 +130,14 @@ impl Pages {
             version: 0,
         }
     }
+    pub(crate) fn reading_page(&self, grid: Grid) -> usize {
+        if self.width {
+            self.plan(grid, None)
+                .current(&*self.source, (grid.h * grid.ch) as f32)
+        } else {
+            self.index
+        }
+    }
     pub fn last(&self) -> usize {
         self.source.count().saturating_sub(1)
     }
@@ -231,7 +239,7 @@ impl View {
         let zoom = if p.width { Zoom::Width } else { Zoom::Fit };
         self.reset(zoom)
     }
-    pub fn label_page(&self, pixels: bool) -> String {
+    pub fn label_page(&self, pixels: bool, grid: Grid) -> String {
         let Some(p) = self.pages.as_ref() else {
             return self.label();
         };
@@ -253,7 +261,7 @@ impl View {
         let extra = if !pixels { " thumbnail" } else { "" };
         format!(
             "Page {}/{}{suffix} · {fit}{percent:.0}%   {drag}   {}{extra} {}",
-            p.index + 1,
+            p.reading_page(grid) + 1,
             p.source.count(),
             p.source.name(),
             self.drawing_warning.unwrap_or_default()

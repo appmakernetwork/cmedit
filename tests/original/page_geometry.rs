@@ -90,10 +90,20 @@ fn geometry(t: &mut Checks) {
         t.eq(id, shift(&p, page, from, by, 600.), want);
     }
     t.eq(5217, shift(&p, 5, 1035., 0., 99999.), (1, 0));
-    // Status and navigation use the normalised anchor as the current page.
+    // The normalized top edge can still belong to the previous page.
+    // Use the current-page query used by status and navigation.
     t.eq(
         5218,
-        [800., 700.].map(|y| shift(&p, 1, 0., y, 600.).0),
+        [800., 700.].map(|y| {
+            Plan {
+                grid: GRID,
+                offset: offset(y),
+                protocol: None,
+                page: 0,
+            }
+            .current(&*p.source, 600.)
+                + 1
+        }),
         [2, 1],
     );
     p.index = 2;
@@ -230,7 +240,7 @@ fn tiles(t: &mut Checks) {
         wide[..1].to_vec(),
     );
 }
-fn tiny() -> (Vec<i32>, Image) {
+fn tiny(desk: Option<crate::vector::Pixel>) -> (Vec<i32>, Image) {
     let plan = Plan {
         grid: Grid {
             w: 8,
@@ -257,7 +267,7 @@ fn tiny() -> (Vec<i32>, Image) {
         scenes,
         reuse: vec![],
     }
-    .paint(&|_, _, _| None, &|| false)
+    .paint_with_desk(&|_, _, _| None, &|| false, desk)
     .unwrap();
     assert!(result.partial);
     (tops, result.sheet.composite.unwrap())
@@ -265,8 +275,10 @@ fn tiny() -> (Vec<i32>, Image) {
 pub(crate) fn run(t: &mut Checks) {
     geometry(t);
     tiles(t);
-    let (tops, img) = tiny();
-    t.eq(5232, img.pixels[16], [1, 2, 3, 255]);
+    // PageStripSpec uses distinct desk and transparent composites.
+    let (_, desk) = tiny(Some([1, 2, 3, 255]));
+    t.eq(5232, desk.pixels[16], [1, 2, 3, 255]);
+    let (tops, img) = tiny(None);
     t.eq(5233, tops, [0, 3]);
     t.eq(5234, img.pixels[9], [255, 0, 0, 255]);
     t.eq(5235, img.pixels[17], [0; 4]);

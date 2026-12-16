@@ -98,12 +98,23 @@ fn request(e: &Editor) -> Option<Request> {
     }
     if let Some(p) = d.pages().filter(|p| p.width) {
         let plan = p.plan(e.vector_grid(), e.image_protocol().map(|(kind, _, _)| kind));
-        req.strip = Some(plan);
-        return p
-            .sheet
-            .as_ref()
-            .is_none_or(|s| s.plan != plan)
-            .then_some(req);
+        if p.sheet.as_ref().is_none_or(|s| s.plan != plan) {
+            req.strip = Some(plan);
+            return Some(req);
+        }
+        // Once the visible strip is complete, warm the next page at
+        // fit-page scale. It also supplies the next strip with a scene.
+        let next = p.index + 1;
+        if next <= p.last()
+            && p.current_bytes < 64 << 20
+            && !p.cache.contains_key(&next)
+            && p.prefetched != Some(next)
+            && !p.failures.contains_key(&next)
+        {
+            req.ahead = Some(next);
+            return Some(req);
+        }
+        return None;
     }
     if v.scene.is_none() {
         return v.error.is_none().then_some(req);
@@ -185,7 +196,11 @@ impl Driver {
                 reuse: p.sheet.as_ref().map_or_else(Vec::new, |s| s.bands.clone()),
             };
             self.jobs.start(move |stop, tx| {
-                let mut result = job.paint(&crate::platform::fonts::resolve, &|| stop.stopped());
+                let mut result = if plan.protocol.is_none() {
+                    job.paint_with_desk(&crate::platform::fonts::resolve, &|| stop.stopped(), None)
+                } else {
+                    job.paint(&crate::platform::fonts::resolve, &|| stop.stopped())
+                };
                 if pack && let Ok(sheet) = &mut result {
                     // Reused bands carry their previous decision. Bound the
                     // extra bytes independently of the raw tile budget.

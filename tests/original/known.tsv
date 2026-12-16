@@ -134,19 +134,6 @@ id	reason	observed
 5113	Word resolves the Latin run family and makes no separate class-based CJK request.	expected true, saw false
 5114	The CJK run requests Liberation Sans. Rust does not prefer Noto Sans CJK over the run's literal family.	expected Some("NotoSansCJK-Regular.ttc"), saw Some("LiberationSans-Regular.ttf")
 5115	The run's weight reaches the resolver but there is no bold per-character CJK fallback.	expected true, saw false
-5218	Rust uses the top anchor page for navigation even when more of the next page is visible.	expected [2, 1], saw [1, 1]
-5224	The strip enforces at least 100% zoom and does not centre a half-width column.	expected 200.0, saw -0.0
-5225	The strip rounds the device page to 1,035 rows before conversion to half-block samples, losing one sample.	expected 2071, saw 2070
-5229	Without a pixel protocol the job rasterises only the 600-sample viewport instead of a full-page cell band.	expected [1035], saw [600]
-5232	The compositor has a fixed opaque desk colour (47,49,54). It cannot take the reference colour (1,2,3).	expected [1, 2, 3, 255], saw [47, 49, 54, 255]
-5235	Uncovered pixels between pages retain the opaque desk background.	expected [0, 0, 0, 0], saw [47, 49, 54, 255]
-5236	An unavailable band exposes the background colour instead of the light paper placeholder.	expected [238, 238, 236, 255], saw [47, 49, 54, 255]
-5240	The page tint operation changes the underlying RGB channels only. On a transparent highlight surface the painted pixels remain transparent.	expected [[0, 0, 0, 0], [1, 2, 3, 255]], saw [[0, 0, 0, 0], [1, 2, 3, 0]]
-5248	Down scrolls the fit-width column by one cell row (16 px), half the reference step.	expected (1, 32), saw (1, 16)
-5256	The previous sheet is retained while the worker renders at the new zoom. Its bands are still in the cache.	expected true, saw false
-5260	Only pages visible in the last strip were cached, so switching to fit-page on the next page needs another render.	expected true, saw false
-5265	The no-pixel composite draws the page gap with an opaque background, leaving no row of default blank cells.	expected true, saw false
-5269	The selection box is visible during dragging. Its text is resolved on release only.	expected true, saw false
 6445	The bookmark is added. Rust appends its line number to the status text.	expected "Bookmark added", saw "Bookmark added at line 1"
 6494	The panel checks the current job state and closes idle tabs directly. There is no separate PTY busy query on Close.	expected true, saw false
 6523	Tab numbers use spaces where Haskell places colons.	expected true, saw false

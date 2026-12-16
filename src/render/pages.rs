@@ -148,6 +148,10 @@ fn tint(
         budget -= cost;
         for y in dy..y1 {
             for px in &mut img.pixels[y * img.width + dx..y * img.width + x1] {
+                if px[3] == 0 {
+                    *px = c;
+                    continue;
+                }
                 for i in 0..3 {
                     px[i] = ((px[i] as u32 * (255 - c[3] as u32) + c[i] as u32 * c[3] as u32) / 255)
                         as u8

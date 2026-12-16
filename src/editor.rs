@@ -1051,7 +1051,7 @@ impl Editor {
             return format!("{info}{tail}");
         }
         if let Some(view) = d.vector.as_ref().filter(|v| v.visible) {
-            return view.label_page(self.image_protocol().is_some());
+            return view.label_page(self.image_protocol().is_some(), self.vector_grid());
         }
         if let Some(img) = &d.image {
             let mode = match img.zoom {

@@ -105,10 +105,10 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) -> Vec<tiles::Ti
                 .filter(|p| p.width)
                 .and_then(|p| p.sheet.as_ref())
             {
-                image::draw_vector(s, l, &sheet.cells, view.mode);
+                image::draw_vector(s, l, &sheet.cells, view.mode, true);
                 pages::cells(e, s)
             } else if let Some(cell) = view.cells.as_ref() {
-                image::draw_vector(s, l, &cell.image, view.mode);
+                image::draw_vector(s, l, &cell.image, view.mode, false);
                 pages::cells(e, s)
             } else {
                 s.clip(

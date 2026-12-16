@@ -312,7 +312,11 @@ impl Editor {
             p.gesture = gesture;
             p.selection = selection
         }
-        d.vector.as_mut().unwrap().pages.as_mut().unwrap().offset = offset;
+        let p = d.vector.as_mut().unwrap().pages.as_mut().unwrap();
+        if p.offset.zoom != offset.zoom {
+            p.sheet = None;
+        }
+        p.offset = offset;
         self.status.clear();
     }
     pub(super) fn page_key(&mut self, key: &Key) -> Option<Vec<Effect>> {
@@ -374,7 +378,7 @@ impl Editor {
         if !v.visible {
             return None;
         }
-        let (index, last, width) = (p.index, p.last(), p.width);
+        let (index, last, width) = (p.reading_page(self.vector_grid()), p.last(), p.width);
         let at_fit = !width && v.zoom == Zoom::Fit;
         let grid = self.vector_grid();
         let next = match key {
@@ -521,18 +525,21 @@ impl Editor {
             }
             Key::Mouse(m) => self.page_mouse(*m, grid),
             Key::Nav(Nav::Left | Nav::Right, m) if m.alt => return None,
-            Key::Char(' ') if width => self.adjust_strip(
-                grid,
-                Point::new(0., (grid.h.saturating_sub(1) * grid.ch) as f32),
-                Point::default(),
-                1.,
-            ),
+            Key::Char(' ') | Key::Nav(Nav::PageUp | Nav::PageDown, _) if width => {
+                let step = (grid.h.saturating_sub(2).max(1) * grid.ch) as f32;
+                let dy = if matches!(key, Key::Nav(Nav::PageUp, _)) {
+                    -step
+                } else {
+                    step
+                };
+                self.adjust_strip(grid, Point::new(0., dy), Point::default(), 1.)
+            }
             Key::Nav(k, _) => {
                 let (dx, dy) = match k {
                     Nav::Left => (-1., 0.),
                     Nav::Right => (1., 0.),
-                    Nav::Up => (0., -1.),
-                    Nav::Down => (0., 1.),
+                    Nav::Up => (0., if width { -2. } else { -1. }),
+                    Nav::Down => (0., if width { 2. } else { 1. }),
                     Nav::PageUp => (0., -9.),
                     Nav::PageDown => (0., 9.),
                     _ => (0., 0.),
@@ -540,15 +547,7 @@ impl Editor {
                 if width {
                     self.adjust_strip(
                         grid,
-                        Point::new(
-                            dx * grid.cw as f32 * 3.,
-                            dy * grid.ch as f32
-                                * if dy.abs() > 2. {
-                                    grid.h as f32 / 10.
-                                } else {
-                                    1.
-                                },
-                        ),
+                        Point::new(dx * grid.cw as f32 * 3., dy * grid.ch as f32),
                         Point::default(),
                         1.,
                     )
@@ -643,6 +642,7 @@ impl Editor {
                         region.h = grid.ch as f32
                     }
                     region.w = region.w.max(1.);
+                    p.pending.clear();
                     p.queue_regions(pages, region);
                     self.finish_box(false)
                 } else {
@@ -670,7 +670,21 @@ impl Editor {
             }
         } else {
             match p.gesture {
-                Gesture::Box(a, _) => p.gesture = Gesture::Box(a, point),
+                Gesture::Box(a, _) => {
+                    p.gesture = Gesture::Box(a, point);
+                    if p.select
+                        && let Some(area) = Rect::points([a, point])
+                        && area.w >= 1.
+                        && area.h >= 1.
+                        && v.scene.as_ref().is_some_and(|s| s.glyphs.len() <= 8192)
+                    {
+                        let pages = v.page_rects(grid);
+                        let p = v.pages.as_mut().unwrap();
+                        p.pending.clear();
+                        p.queue_regions(pages, area);
+                        v.finish_selection();
+                    }
+                }
                 Gesture::Pan(a) => {
                     p.gesture = Gesture::Pan(point);
                     if p.width {
