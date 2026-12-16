@@ -48,6 +48,7 @@ fn captured_program_screens() {
                 assert_eq!(
                     v.view(0, 0)[0].paint,
                     Paint {
+                        underline: 0,
                         fg: 5,
                         bg: 0,
                         flags: 1
@@ -97,7 +98,8 @@ fn chunk_boundaries_and_untrusted_control_strings() {
             [
                 Event::Reply(b"\x1b[1;17R".to_vec()),
                 Event::Reply(b"\x1b[?2004;1$y".to_vec()),
-                Event::Notify("notice".into())
+                Event::Clipboard("abc".into()),
+                Event::Notify(String::new(), "notice".into())
             ]
         );
         assert_eq!(rows(&v)[0], "hello   中e\u{301}💡red");
@@ -106,9 +108,14 @@ fn chunk_boundaries_and_untrusted_control_strings() {
         assert_eq!(rows(&v)[2], "end");
     }
     let mut v = run(2, 20, "\x1b]2;");
+    v.feed(&[b'x'; 8000]);
+    v.feed(b"\x07");
+    assert_eq!(v.title.len(), 4096);
+    // Excessive packets are dropped whole, including their prefix.
+    v.feed(b"\x1b]2;prior\x07\x1b]2;");
     v.feed(&[b'x'; 150000]);
     v.feed(b"\x07Z");
-    assert_eq!(v.title.len(), 4096);
+    assert_eq!(v.title, "prior");
     assert_eq!(v.all_text(), "Z");
 }
 #[test]

@@ -159,6 +159,7 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) -> Vec<tiles::Ti
                         255
                     };
                     Style::Terminal(crate::vt::Paint {
+                        underline: 0,
                         fg: u32::from_be_bytes([1, ink, ink, ink]),
                         bg: u32::from_be_bytes([1, r, g, b]),
                         flags: 0,

@@ -59,9 +59,44 @@ fn command_notice(t: &mut Tab, finished: u64, notify: usize, message: &mut Strin
         t.attention = true;
     }
 }
-fn notification(t: &mut Tab, focused: bool, status: &mut String, message: String) {
-    *status = message;
+fn notification(
+    t: &mut Tab,
+    focused: bool,
+    status: &mut String,
+    ms: u64,
+    title: &str,
+    body: &str,
+) -> Option<String> {
+    if t.last_notice
+        .is_some_and(|prev| ms.saturating_sub(prev) < 1000)
+    {
+        return None;
+    }
+    let safe = |s: &str| {
+        let s: String = s
+            .chars()
+            .filter(|&c| {
+                !c.is_control()
+                    && !crate::width::invisible(c)
+                    && !matches!(c, '\u{2066}'..='\u{2069}')
+            })
+            .collect();
+        s.trim().to_owned()
+    };
+    let (title, body) = (safe(title), safe(body));
+    let text = match (title.is_empty(), body.is_empty()) {
+        (true, true) => return None,
+        (true, false) => body,
+        (false, true) => title,
+        _ => format!("{title}: {body}"),
+    };
+    let message: String = text.chars().take(200).collect();
+    t.last_notice = Some(ms);
     t.attention = !focused;
+    if !focused {
+        status.clone_from(&message);
+    }
+    Some(message)
 }
 
 fn redraw(
@@ -253,14 +288,17 @@ impl Live {
             };
             read += n;
             let finished = t.blocks.finished;
-            let events = t.feed_at(&data[..n], self.clock());
+            let now = self.clock();
+            let events = t.feed_at(&data[..n], now);
             rerun_result(t, finished, status);
             for event in events {
                 match event {
                     Event::Reply(bytes) => {
                         self.enqueue(&bytes);
                     }
-                    Event::Notify(s) => notification(t, visible, status, s),
+                    Event::Notify(title, body) => {
+                        notification(t, visible, status, now.ms, &title, &body);
+                    }
                     Event::Bell if !visible => {
                         t.attention = true;
                         *status = format!("Terminal {} rang the bell", t.id)

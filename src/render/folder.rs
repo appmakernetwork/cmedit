@@ -279,6 +279,7 @@ pub(super) fn draw(
                 let left = r.x + (r.w - w) / 2;
                 let top = icon_row + (g.ih.min(room) - h) / 2;
                 let paint = Style::Terminal(crate::vt::Paint {
+                    underline: 0,
                     fg: 16,
                     bg: color,
                     flags: crate::vt::BOLD,

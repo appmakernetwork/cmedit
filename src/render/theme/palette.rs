@@ -35,7 +35,12 @@ pub(super) struct Palette {
 }
 
 const fn p(fg: u32, bg: u32, flags: u16) -> Paint {
-    Paint { fg, bg, flags }
+    Paint {
+        underline: 0,
+        fg,
+        bg,
+        flags,
+    }
 }
 
 pub(super) static DARK: Palette = Palette {

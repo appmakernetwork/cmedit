@@ -200,6 +200,7 @@ fn opaque(img: &Image) -> bool {
 }
 fn rows(t: &mut Checks) {
     let paint = Paint {
+        underline: 0,
         fg: 16,
         bg: vt::TRUE | 0x141820,
         flags: 0,

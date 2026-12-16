@@ -237,6 +237,7 @@ impl Theme {
             }
             Terminal(p) => p,
             Pixels(top, bottom) => Paint {
+                underline: 0,
                 fg: u32::from(top) + 1,
                 bg: u32::from(bottom) + 1,
                 flags: 0,

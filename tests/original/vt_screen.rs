@@ -337,6 +337,7 @@ fn region(t: &mut Checks) {
         (
             'X',
             Paint {
+                underline: 0,
                 fg: 2,
                 bg: 0,
                 flags: vt::BOLD,
@@ -514,8 +515,14 @@ fn modes(t: &mut Checks) {
 fn sgr(t: &mut Checks) {
     use vt::{BOLD, DIM, ITALIC, REVERSE, STRIKE, TRUE, UNDERLINE};
     let st = |s: &str| term(3, 10, &format!("\x1b[{s}mX")).view(0, 0)[0].paint;
-    let color = |fg, bg| Paint { fg, bg, flags: 0 };
+    let color = |fg, bg| Paint {
+        underline: 0,
+        fg,
+        bg,
+        flags: 0,
+    };
     let attr = |flags| Paint {
+        underline: 0,
         fg: 0,
         bg: 0,
         flags,
@@ -795,9 +802,9 @@ fn events(t: &mut Checks) {
         7287,
         ["9;Build done", "9;4;1;50", "777;notify;T;B;c"].map(|s| ev(&format!("\x1b]{s}\x07"))),
         [
-            vec![Notify("Build done".into())],
+            vec![Notify(String::new(), "Build done".into())],
             vec![],
-            vec![Notify("T;B;c".into())],
+            vec![Notify("T".into(), "B;c".into())],
         ],
     );
     // The panel discards OSC 52 in both editors. This is the lower-level
@@ -1211,6 +1218,7 @@ fn recordings(t: &mut Checks) {
         7331,
         row[0].paint
             == Paint {
+                underline: 0,
                 fg: 5,
                 bg: 0,
                 flags: vt::BOLD,

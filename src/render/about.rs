@@ -78,6 +78,7 @@ impl Canvas<'_> {
             fg = lighten(fg, 0.5);
         }
         let paint = vt::Paint {
+            underline: 0,
             fg: color(fg),
             bg: self.bg,
             flags: vt::BOLD,

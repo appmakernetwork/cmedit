@@ -53,18 +53,19 @@ impl Glyph {
 
 pub(super) struct Row {
     pub cells: Vec<Glyph>,
-    pub wrapped: bool,
+    /// Column where text continues on the next line, before any resize padding.
+    pub wrapped: Option<u16>,
 }
 impl Row {
     pub fn new(w: usize, paint: Paint) -> Self {
         Self {
             cells: vec![Glyph::blank(paint); w],
-            wrapped: false,
+            wrapped: None,
         }
     }
     pub fn clear(&mut self, paint: Paint) {
         self.cells.fill(Glyph::blank(paint));
-        self.wrapped = false;
+        self.wrapped = None;
     }
     pub fn erase(&mut self, mut a: usize, mut b: usize, paint: Paint) {
         if a >= b {
@@ -78,7 +79,7 @@ impl Row {
         }
         self.cells[a..b].fill(Glyph::blank(paint));
         if b == self.cells.len() {
-            self.wrapped = false
+            self.wrapped = None
         }
     }
     pub fn repair(&mut self, paint: Paint) {
@@ -124,21 +125,39 @@ impl Row {
         if !right {
             self.repair(paint);
         }
-        self.wrapped &= right && self.cells.last().is_some_and(|g| g.ch != ' ');
+        if !right || self.cells.last().is_none_or(|g| g.ch == ' ') {
+            self.wrapped = None;
+        }
     }
 }
 
+// Store the column alongside the flags. Nesting a Paint here leaves
+// padding on every change of style, including the common linkless runs.
 struct Run {
     start: u16,
-    paint: Paint,
+    flags: u16,
+    fg: u32,
+    bg: u32,
+    underline: u32,
     link: Option<Arc<str>>,
+}
+impl Run {
+    fn paint(&self) -> Paint {
+        Paint {
+            flags: self.flags,
+            fg: self.fg,
+            bg: self.bg,
+            underline: self.underline,
+        }
+    }
 }
 /// Most scrollback lines are plain text, with no auxiliary allocations.
 /// Both the row count and the encoded byte footprint are bounded.
 pub(super) struct HistoryLine {
     text: Box<str>,
     runs: Box<[Run]>,
-    pub wrapped: bool,
+    /// Column where text continues on the next line, before any resize padding.
+    pub wrapped: Option<u16>,
     pub bytes: usize,
 }
 impl HistoryLine {
@@ -161,7 +180,10 @@ impl HistoryLine {
                 }
                 runs.push(Run {
                     start: i as u16,
-                    paint: g.paint,
+                    flags: g.paint.flags,
+                    fg: g.paint.fg,
+                    bg: g.paint.bg,
+                    underline: g.paint.underline,
                     link,
                 });
             }
@@ -194,7 +216,7 @@ impl HistoryLine {
                 break;
             }
             if let Some(run) = runs.next_if(|r| r.start as usize == col) {
-                paint = run.paint;
+                paint = run.paint();
                 link = run.link.clone()
             }
             row.cells[col] = Glyph::new(c, paint, &link);
@@ -213,14 +235,21 @@ impl HistoryLine {
 
 pub fn text(cells: &[Glyph]) -> String {
     let mut s = String::new();
+    append(&mut s, cells, true);
+    s
+}
+
+pub(super) fn append(s: &mut String, cells: &[Glyph], trim: bool) {
+    let start = s.len();
     for g in cells {
         if g.ch != '\0' {
             s.push(g.ch);
             s.push_str(g.marks())
         }
     }
-    s.truncate(s.trim_end_matches(' ').len());
-    s
+    if trim {
+        s.truncate(start + s[start..].trim_end_matches(' ').len());
+    }
 }
 
 #[cfg(test)]
@@ -255,19 +284,22 @@ mod tests {
                     for n in 1..=width + 2 {
                         let mut shifted = Row {
                             cells: row.cells.clone(),
-                            wrapped: true,
+                            wrapped: Some(width as u16),
                         };
                         shifted.shift(x, n, true, paint);
                         let mut reference = Row {
                             cells: row.cells.clone(),
-                            wrapped: true,
+                            wrapped: Some(width as u16),
                         };
                         let n = n.min(width - x);
                         reference.cells[x..].rotate_right(n);
                         reference.cells[x..x + n].fill(Glyph::blank(paint));
                         reference.repair(paint);
                         assert_eq!(shifted.cells, reference.cells);
-                        assert_eq!(shifted.wrapped, reference.cells[width - 1].ch != ' ');
+                        assert_eq!(
+                            shifted.wrapped.is_some(),
+                            reference.cells[width - 1].ch != ' '
+                        );
                     }
                 }
             }

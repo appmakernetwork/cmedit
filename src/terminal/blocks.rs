@@ -111,6 +111,7 @@ impl Blocks {
             }
             'E' => {
                 let (raw, token) = value.split_once(';').unwrap_or((value, ""));
+                let token = token.split(';').next().unwrap_or_default();
                 let cmd = unescape(raw);
                 let trusted = self.nonce.as_deref() == Some(token)
                     && !token.is_empty()

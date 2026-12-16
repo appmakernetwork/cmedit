@@ -17,6 +17,7 @@ pub(crate) const CURL: u16 = 256;
 pub struct Paint {
     pub fg: u32,
     pub bg: u32,
+    pub underline: u32,
     pub flags: u16,
 }
 fn rgb(a: usize, b: usize, c: usize) -> u32 {
@@ -75,6 +76,7 @@ impl Paint {
         }
         emit(out, true, self.fg);
         emit(out, false, self.bg);
+        let color = if color == 0 { self.underline } else { color };
         if undercurl && color != 0 {
             if color >= TRUE {
                 let [_, r, g, b] = color.to_be_bytes();
@@ -125,6 +127,7 @@ impl Paint {
                 100..=107 => self.bg = n as u32 - 91,
                 39 => self.fg = 0,
                 49 => self.bg = 0,
+                59 => self.underline = 0,
                 38 | 48 | 58 => {
                     let mut color = || -> Option<u32> {
                         let colon = field.contains(':');
@@ -151,6 +154,8 @@ impl Paint {
                             self.fg = v
                         } else if n == 48 {
                             self.bg = v
+                        } else {
+                            self.underline = v
                         }
                     }
                 }

@@ -16,7 +16,8 @@ pub use style::{Paint, REVERSE, UNDERLINE};
 pub enum Event {
     Reply(Vec<u8>),
     Bell,
-    Notify(String),
+    Notify(String, String),
+    Clipboard(String),
     Cwd(String, String),
     Mark {
         line: usize,
@@ -307,10 +308,17 @@ impl Vt {
                 .history
                 .lines
                 .get(absolute.checked_sub(self.first())?)?;
-            return Some((r.text(), r.wrapped));
+            return Some((r.text(), r.wrapped.is_some()));
         }
-        let r = self.grid.rows.get(absolute - self.live_top())?;
-        Some((text(&r.cells), r.wrapped))
+        // Command marks address primary lines even during a full-screen
+        // child application. view() and range() use the active screen.
+        let primary = if self.alternate {
+            self.other.as_ref()?
+        } else {
+            &self.grid
+        };
+        let r = primary.rows.get(absolute - self.live_top())?;
+        Some((text(&r.cells), r.wrapped.is_some()))
     }
     pub fn cells(&self, absolute: usize) -> Option<Cow<'_, [Glyph]>> {
         if absolute < self.live_top() {
@@ -339,8 +347,14 @@ impl Vt {
             } else {
                 cells.len()
             };
-            out.push_str(&text(&cells[start.min(end)..end]));
-            if i < b && !self.wrapped(i) {
+            let wrap = self.wrapped(i);
+            let limit = wrap.map_or(end, |n| end.min(n as usize));
+            line::append(
+                &mut out,
+                &cells[start.min(limit)..limit],
+                wrap.is_none() || i == b,
+            );
+            if i < b && wrap.is_none() {
                 out.push('\n')
             }
             if out.len() >= MAX_HISTORY_BYTES {
@@ -349,7 +363,7 @@ impl Vt {
         }
         out
     }
-    fn wrapped(&self, i: usize) -> bool {
+    fn wrapped(&self, i: usize) -> Option<u16> {
         if i < self.live_top() {
             self.history.lines[i - self.first()].wrapped
         } else {
@@ -454,7 +468,7 @@ impl Vt {
         }
     }
     fn linefeed(&mut self) {
-        self.grid.rows[self.grid.cursor.y].wrapped = false;
+        self.grid.rows[self.grid.cursor.y].wrapped = None;
         if self.modes.newline {
             self.grid.cursor.x = 0
         }
@@ -463,12 +477,13 @@ impl Vt {
     fn print(&mut self, mut ch: char) {
         let c = self.grid.cursor;
         let w = self.cols();
+        let hidden = c.paint.flags & HIDDEN != 0;
         if ch >= '\u{300}' {
             if width_invisible(ch) {
                 return;
             }
             if crate::width::combining(ch) {
-                if c.x == 0 && !self.grid.pending {
+                if hidden || c.x == 0 && !self.grid.pending {
                     return;
                 }
                 let mut x = if self.grid.pending { c.x } else { c.x - 1 };
@@ -492,7 +507,7 @@ impl Vt {
             wide = false
         }
         if !c.no_wrap && (self.grid.pending || wide && c.x == w - 1) {
-            self.grid.rows[c.y].wrapped = true;
+            self.grid.rows[c.y].wrapped = Some(if self.grid.pending { w } else { c.x } as u16);
             self.index(true);
             self.grid.cursor.x = 0;
         }
@@ -509,9 +524,15 @@ impl Vt {
         if row.cells[x].ch == '\0' || row.cells[x].wide() || wide {
             row.erase(x, x + n, paint.blank())
         }
-        row.cells[x] = Glyph::new(ch, paint, &self.link);
-        if wide {
-            row.cells[x + 1] = Glyph::new('\0', paint, &self.link)
+        if hidden {
+            // Concealed output must never surface in copy, find or a
+            // history line. Preserve cursor advance for double-width input.
+            row.cells[x..x + n].fill(Glyph::blank(paint));
+        } else {
+            row.cells[x] = Glyph::new(ch, paint, &self.link);
+            if wide {
+                row.cells[x + 1] = Glyph::new('\0', paint, &self.link)
+            }
         }
         self.grid.cursor.x = (x + n).min(w - 1);
         self.grid.pending = x + n >= w;

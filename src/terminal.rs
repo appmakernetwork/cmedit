@@ -142,6 +142,7 @@ pub struct Tab {
     pub offset: usize,
     pub selection: Option<(Point, Point)>, // absolute, inclusive, normalized
     pub attention: bool,
+    pub(crate) last_notice: Option<u64>,
     pub search: String,
 }
 
@@ -194,6 +195,9 @@ impl Tab {
         // separately checks the host before following it on disk.
         let mut directory = None;
         events.retain(|ev| {
+            if matches!(ev, Event::Clipboard(_)) {
+                return false;
+            }
             if let Event::Mark {
                 line,
                 col,
@@ -270,6 +274,7 @@ impl Panel {
             offset: 0,
             selection: None,
             attention: false,
+            last_notice: None,
             search: String::new(),
         }
     }

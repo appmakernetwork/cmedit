@@ -46,6 +46,7 @@ impl Theme {
             _ => 0,
         };
         Paint {
+            underline: 0,
             fg: if ix >= 2 && fg != 0 { TRUE | fg } else { fg },
             bg: 0,
             flags,

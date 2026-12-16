@@ -63,9 +63,10 @@ fn notices(e: &mut Editor, ms: u64, input: &str) -> Vec<(String, bool)> {
     let mut status = std::mem::take(&mut e.status);
     let tab = active(e);
     for ev in tab.feed_at(input.as_bytes(), Clock { ms, unix: 0 }) {
-        if let Event::Notify(s) = ev {
-            notification(tab, focused, &mut status, s);
-            results.push((status.clone(), tab.attention));
+        if let Event::Notify(title, body) = ev
+            && let Some(accepted) = notification(tab, focused, &mut status, ms, &title, &body)
+        {
+            results.push((accepted, tab.attention));
         }
     }
     e.status = status;

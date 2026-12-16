@@ -48,7 +48,12 @@ fn themes(t: &mut Checks) {
                         // Rust resolves semantic paints at draw time. Exact
                         // colours are represented by an explicit terminal style
                         // and the underline colour is passed to SGR separately.
-                        let p = Paint { fg, bg, flags };
+                        let p = Paint {
+                            underline: 0,
+                            fg,
+                            bg,
+                            flags,
+                        };
                         let f = |p| th.paint(Style::Terminal(p));
                         let emit = |p: Paint| {
                             let mut out = String::new();
@@ -126,6 +131,7 @@ impl Cell {
         Self {
             glyph: char::from_u32(v[0] as u32).unwrap(),
             style: Paint {
+                underline: 0,
                 fg: v[1] as u32,
                 bg: v[2] as u32,
                 flags: v[3] as u16,

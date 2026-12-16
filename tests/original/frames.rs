@@ -852,6 +852,7 @@ fn csv_reopen(t: &mut Checks) {
 fn styles(t: &mut Checks) {
     use crate::{lint::Severity, vt::BOLD};
     let base = Paint {
+        underline: 0,
         fg: 2,
         bg: 5,
         flags: BOLD,

@@ -117,11 +117,6 @@ id	reason	observed
 6445	The bookmark is added. Rust appends its line number to the status text.	expected "Bookmark added", saw "Bookmark added at line 1"
 6494	The panel checks the current job state and closes idle tabs directly. There is no separate PTY busy query on Close.	expected true, saw false
 6523	Tab numbers use spaces where Haskell places colons.	expected true, saw false
-6551	OSC 9 updates the status even when the receiving terminal has keyboard focus.	expected true, saw false
-6552	The notification retains the OSC 777 semicolon between the title and body.	expected [("Tests: All passed", true)], saw [("Tests;All passed", true)]
-6553	The driver passes through the emulator's longer notification without the 200-character trim and empty-message checks.	expected true, saw false
-6554	There is no per-terminal one-second notification cooldown in the driver.	expected true, saw false
-6555	The child emulator discards OSC 52 at the parser. The clipboard and screen stay untouched.	expected (1, 0, "keep-me", false), saw (0, 0, "keep-me", false)
 6593	Completion is clipped to the document area. The last row of the shorter popup remains clickable.	expected true, saw false
 6609	Rust lists individual tabs without a next-tab accelerator and hides command actions until authenticated integration.	expected [[Some("Ctrl+PgDn"), Some("")], [Some("Ctrl+Shift+↑"), Some("")]], saw [[Some(""), Some("")], [None, None]]
 6621	The panel command is hidden when PTYs are unavailable, but Rust has no host-split menu.	expected true, saw false
@@ -134,17 +129,6 @@ id	reason	observed
 6793	Only one result per tab awaits delivery. There is no additional final result for tab 1.	expected [2, 1], saw [1, 1]
 6828	The bounded /proc walker reads argv for process group leaders only. A sleep child in the shell’s group has RSS and a name but no command line.	expected true, saw false
 6829	Without per-task children files, Rust only sees the shell. There is no fallback scan of all processes.	expected true, saw false
-7233	Vt::line reads the active alternate grid instead of the retained primary grid.	expected Some("prompt$"), saw Some("line")
-7254	SGR 58 is consumed without retaining the child terminal's underline colour.	expected ["\u{1b}[0;4:3;58:2::9:8:7m", "\u{1b}[0;58:5:4m", "\u{1b}[0;4m", "\u{1b}[0m", "\u{1b}[0;4m", "\u{1b}[0;4m"], saw ["\u{1b}[0;4:3m", "\u{1b}[0m", "\u{1b}[0;4m", "\u{1b}[0m", "\u{1b}[0;4m", "\u{1b}[0;4m"]
-7257	The emulator retains hidden glyphs in cell and line text with SGR 8.	expected true, saw false
-7283	The terminal panel compares the entire nonce suffix. Haskell checks just its first field.	expected [[(Some(1), "make test", false)], [(Some(1), "make test", false)], [(Some(1), "make test", true)], [(Some(1), "make test;s3cr3t", false)]], saw [[(Some(1), "make test", false)], [(Some(1), "make test", false)], [(Some(1), "make test", false)], [(Some(1), "make test;s3cr3t", false)]]
-7288	Rust discards child OSC 52 during parsing. Haskell emits a clipboard event that the editor then discards.	expected ["[Clipboard(\"hello\")]", "[Clipboard(\"é\")]", "[]", "[]"], saw ["[]", "[]", "[]", "[]"]
-7289	Rust ignores child OSC 52 clipboard writes and truncates oversized titles.	expected true, saw false
-7302	Scrollback retains the undercurl but lacks the child terminal’s SGR 58 colour.	expected ["\u{1b}[0;31m", "\u{1b}[0;4:3;58:5:2m", "\u{1b}[0m"], saw ["\u{1b}[0;31m", "\u{1b}[0;4:3m", "\u{1b}[0m"]
-7359	Range extraction trims a real space at a soft wrap in the visible grid.	expected true, saw false
-7362	Scrollback discards real trailing spaces at soft wraps.	expected true, saw false
-7384	Feeding the base64 one byte at a time still produces no clipboard event.	expected true, saw false
-7385	The emulator skips child clipboard payloads, so the required decoded million-byte OSC event is absent.	expected true, saw false
 7556	Timing uses unsigned milliseconds. Converting NaN at the adapter boundary produces zero milliseconds instead of a question mark.	expected ["3d 04h", "0 ms", "0 ms", "?"], saw ["3d 04h", "0 ms", "0 ms", "0 ms"]
 7602	The Linux walker only sees descendants of the selected shell. It drops a disconnected parent cycle.	expected [50, 51], saw []
 7609	The inferred monotonic start is backdated, but wall time is recorded in whole seconds at the first sample.	expected 1796461201600, saw 1796461202000

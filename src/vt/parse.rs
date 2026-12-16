@@ -139,7 +139,8 @@ impl Vt {
             // finishes the string and starts the next command.
             let st = p.c2 && b == 0x9c;
             p.c2 = b == 0xc2;
-            if (kind == b']' && b == 7) || b == 27 || st {
+            // A skipped OSC still ends at BEL, unlike an ignored APC/DCS.
+            if (matches!(kind, b']' | 7) && b == 7) || b == 27 || st {
                 p.state = if b == 27 { Escape } else { Ground };
                 let mut s = std::mem::take(&mut p.params);
                 if st && s.last() == Some(&0xc2) {
@@ -162,8 +163,16 @@ impl Vt {
                     self.parser.params = s;
                 }
             } else if kind == b']' {
-                if p.params.len() < 16384 {
+                let cap = if p.params.starts_with(b"52;") {
+                    1 << 20
+                } else {
+                    64 << 10
+                };
+                if p.params.len() < cap {
                     p.params.push(b);
+                } else {
+                    p.params = Vec::new();
+                    p.state = String(7);
                 }
             } else if matches!(kind, b'P' | b'_') {
                 let limit = if self.graphics && self.cell_size.is_some() {
@@ -276,7 +285,7 @@ impl Vt {
                 if b == b'8' {
                     self.grid.pending = false;
                     for row in &mut self.grid.rows {
-                        row.wrapped = false;
+                        row.wrapped = None;
                         row.cells
                             .fill(super::Glyph::new('E', Paint::default(), &None))
                     }
@@ -375,9 +384,24 @@ impl Vt {
                 .bytes()
                 .take_while(|&b| b != b';')
                 .all(|b| b.is_ascii_digit()) => {}
-            "9" | "777" => {
-                let body = body.strip_prefix("notify;").unwrap_or(body);
-                self.event(Event::Notify(clean(body)))
+            "9" => self.event(Event::Notify(String::new(), clean(body))),
+            "777" => {
+                if let Some((title, message)) =
+                    body.strip_prefix("notify;").and_then(|s| s.split_once(';'))
+                {
+                    self.event(Event::Notify(clean(title), clean(message)))
+                }
+            }
+            "52" => {
+                // The standalone emulator exposes a typed event. The editor
+                // discards it and never grants a child host clipboard access.
+                if let Some((_, data)) = body.split_once(';')
+                    && !data.is_empty()
+                    && let Some(bytes) = crate::encoding::decode64(data)
+                    && let Ok(text) = String::from_utf8(bytes)
+                {
+                    self.event(Event::Clipboard(text))
+                }
             }
             "112" => self.cursor_color = None,
             "22" if body != "?__current__" => {

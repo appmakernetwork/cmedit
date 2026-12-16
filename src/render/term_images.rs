@@ -255,6 +255,7 @@ pub(super) fn blocks(t: &Tab, (left, top): (usize, usize), s: &mut Screen) {
                     x,
                     ch,
                     Style::Terminal(vt::Paint {
+                        underline: 0,
                         fg: vt::TRUE | fg,
                         bg,
                         flags: 0,
