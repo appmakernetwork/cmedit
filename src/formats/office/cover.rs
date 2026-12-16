@@ -133,8 +133,10 @@ fn chapter_image(chapter: &str, s: &str) -> Option<String> {
         resolve(chapter, &href)
     })
 }
-pub(crate) fn embedded_picture<R: Read + Seek>(input: R) -> Result<(String, Vec<u8>, String)> {
-    let mut zip = Archive::open(input)?;
+pub(crate) fn embedded_picture<R: Read + Seek>(
+    input: R,
+) -> Result<(String, Vec<u8>, String, bool)> {
+    let mut zip = Archive::open(input)?.for_view();
     if zip.has("META-INF/container.xml") {
         let p = package(&mut zip)?;
         let path = if let Some(cover) = p.cover {
@@ -155,7 +157,7 @@ pub(crate) fn embedded_picture<R: Read + Seek>(input: R) -> Result<(String, Vec<
             chapter_image(ch, &zip.text(ch)?).ok_or("No cover")?
         };
         let data = zip.member(&path)?;
-        return Ok((path, data, p.title));
+        return Ok((path, data, p.title, zip.unverified()));
     }
     for wanted in [
         "thumbnails/thumbnail.png",
@@ -170,7 +172,7 @@ pub(crate) fn embedded_picture<R: Read + Seek>(input: R) -> Result<(String, Vec<
         {
             let name = item.name.clone();
             let bytes = zip.member(&name)?;
-            return Ok((name, bytes, String::new()));
+            return Ok((name, bytes, String::new(), zip.unverified()));
         }
     }
     Err("No embedded preview")

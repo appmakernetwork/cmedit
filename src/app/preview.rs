@@ -552,15 +552,28 @@ impl Options<'_> {
         }
         if doc {
             let res = Book::preview(Cursor::new(&data), &resolve, &|| self.stop.stopped())
-                .and_then(|s| self.scene(&s, true));
+                .and_then(|s| {
+                    let mut facts = String::from("Word document · page 1");
+                    if s.warnings
+                        .iter()
+                        .any(|v| v == crate::formats::zip::UNVERIFIED)
+                    {
+                        facts.push_str(" · Unverified ZIP");
+                    }
+                    self.scene(&s, true).map(|img| Preview::picture(img, facts))
+                });
             match res {
-                Ok(img) => return Ok(Preview::picture(img, "Word document · page 1".into())),
+                Ok(preview) => return Ok(preview),
                 Err(msg) if self.thumb || self.stop.stopped() => return Err(msg),
                 _ => {}
             }
         }
+        // OpenDocument text and sheets use the native text preview.
+        // Their embedded thumbnail remains useful in the icon grid.
         if pkg
-            && let Ok((member, bytes, title)) = office::embedded_picture(Cursor::new(&data))
+            && (self.thumb || !matches!(ext.as_str(), "odt" | "ods"))
+            && let Ok((member, bytes, title, unverified)) =
+                office::embedded_picture(Cursor::new(&data))
             && let Ok(mut answer) = self.picture(Path::new(&member), &bytes)
         {
             answer.facts = if ext == "epub" {
@@ -572,6 +585,9 @@ impl Options<'_> {
             } else {
                 "Embedded preview".into()
             };
+            if unverified {
+                answer.facts.push_str(" · Unverified ZIP");
+            }
             return Ok(answer);
         }
         if pkg || doc || rtf {
@@ -589,11 +605,14 @@ impl Options<'_> {
                     office::read(Cursor::new(&data), path, office::Usage::SingleView, &|| {
                         self.stop.stopped()
                     })?;
-                (
-                    file.body().clone(),
-                    file.kind.name().to_string(),
-                    file.sheet(),
-                )
+                let mut label = file.kind.name().to_string();
+                if file
+                    .load_note()
+                    .is_some_and(|v| v.contains(crate::formats::zip::UNVERIFIED))
+                {
+                    label.push_str(" · Unverified ZIP");
+                }
+                (file.body().clone(), label, file.sheet())
             };
             let sample = reader
                 .chunks()

@@ -102,7 +102,46 @@ pub(crate) fn package_bytes(files: &[(&str, &[u8])]) -> Vec<u8> {
     archive(&list, b"")
 }
 fn open(data: &[u8]) -> Archive<Cursor<&[u8]>> {
-    Archive::open(Cursor::new(data)).unwrap()
+    Archive::open(Cursor::new(data)).unwrap().for_view()
+}
+#[test]
+fn read_only_recovery_never_ignores_supplied_checksums_or_sizes() {
+    let raw = zero_crc(&[("a", "unverified")]);
+    let mut view = open(&raw);
+    assert_eq!(view.member("a").unwrap(), b"unverified");
+    assert!(view.unverified());
+    let mut strict = Archive::open(Cursor::new(&raw)).unwrap();
+    assert!(strict.member("a").is_err());
+    let mixed = archive(
+        &[
+            stored("a", b"data"),
+            Member {
+                crc: crc32(b"x"),
+                ..stored("b", b"x")
+            },
+        ],
+        b"",
+    );
+    assert!(open(&mixed).member("a").is_err());
+    let mut partial = raw.clone();
+    partial[14] = 5;
+    assert!(open(&partial).member("a").is_err());
+    let corrupt = archive(
+        &[Member {
+            crc: crc32(b"good"),
+            ..stored("a", b"evil")
+        }],
+        b"",
+    );
+    assert!(open(&corrupt).member("a").is_err());
+    let wrong = archive(
+        &[Member {
+            size: 5,
+            ..stored("a", b"evil")
+        }],
+        b"",
+    );
+    assert!(open(&wrong).member("a").is_err());
 }
 fn listing(t: &mut Checks) {
     let a = archive(
@@ -216,6 +255,8 @@ fn members(t: &mut Checks) {
         },
     ];
     let arc = archive(&items, b"");
+    let mut strict = Archive::open(Cursor::new(&arc)).unwrap();
+    assert!(strict.member("a.txt").is_err());
     let mut a = open(&arc);
     t.ok(1030, !a.entries.is_empty());
     t.ok(
@@ -224,6 +265,7 @@ fn members(t: &mut Checks) {
     );
     t.eq(1032, a.member("a.txt"), Ok(b"first member".to_vec()));
     t.eq(1033, a.member("b.txt"), Ok(plain.to_vec()));
+    assert!(a.unverified());
     t.ok(
         1034,
         a.member("enc.txt")

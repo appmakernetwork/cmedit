@@ -340,9 +340,16 @@ fn document_previews_with_only_the_zip_checksums_repaired() {
         let img = thumb(&path).unwrap().image.unwrap();
         assert_eq!((img.width, img.height), want);
         let p = open(&path).unwrap();
-        assert!(picture(&p, 800, 600));
         if name == "report.odt" {
-            assert_eq!(p.facts, "Embedded preview")
+            assert_eq!(p.facts, "ODT");
+            assert!(
+                p.lines
+                    .iter()
+                    .any(|line| line.contains("An ODF paragraph."))
+            );
+            assert!(p.image.is_none());
+        } else {
+            assert!(picture(&p, 800, 600));
         }
     }
     let path = root.file("letter.docx", checksummed(DOCX));

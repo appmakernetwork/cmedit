@@ -47,8 +47,11 @@ pub struct Entry {
     crc: u32,
 }
 
+pub(crate) const UNVERIFIED: &str = "Unverified ZIP content — checksums missing";
 pub struct Archive<R> {
     input: R,
+    missing_crcs: bool,
+    unverified: bool,
     pub entries: Vec<Entry>,
     index: HashMap<String, usize>,
     pub comment: String,
@@ -201,6 +204,8 @@ impl<R: Read + Seek> Archive<R> {
         }
         Ok(Self {
             input,
+            missing_crcs: false,
+            unverified: false,
             entries,
             index,
             comment,
@@ -209,6 +214,18 @@ impl<R: Read + Seek> Archive<R> {
             len,
         })
     }
+    /// Read-only recovery for producers that omit every CRC. A supplied
+    /// checksum, a partially checksummed archive, or a descriptor with
+    /// an unfinished local header is never treated as a missing checksum.
+    /// `open` alone always verifies every member, including CRC zero.
+    pub fn for_view(mut self) -> Self {
+        self.missing_crcs = self.entries.iter().all(|e| e.crc == 0);
+        self
+    }
+    pub fn unverified(&self) -> bool {
+        self.unverified
+    }
+
     pub fn has(&self, name: &str) -> bool {
         self.index.contains_key(name)
     }
@@ -250,8 +267,18 @@ impl<R: Read + Seek> Archive<R> {
             14 => return Err("Unsupported ZIP compression (LZMA)"),
             _ => return Err("Unsupported ZIP compression"),
         };
-        if decoded.len() != size || inflate::crc32(&decoded) != entry.crc {
-            return Err("ZIP member checksum mismatch");
+        if decoded.len() != size {
+            return Err("ZIP member length mismatch");
+        }
+        if inflate::crc32(&decoded) != entry.crc {
+            if !self.missing_crcs
+                || word(&header, 14)? != 0
+                || short(&header, 6)? & 8 != 0
+                || word(&header, 18)? as usize != compressed
+            {
+                return Err("ZIP member checksum mismatch");
+            }
+            self.unverified = true;
         }
         Ok(decoded)
     }

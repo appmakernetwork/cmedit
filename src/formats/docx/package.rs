@@ -290,6 +290,7 @@ pub(super) fn part_order<'a>(
 }
 #[derive(Default)]
 pub struct Package {
+    pub(super) unverified: bool,
     pub main: String,
     pub title: Option<Arc<str>>,
     pub author: Option<Arc<str>>,
@@ -298,7 +299,7 @@ pub struct Package {
 }
 impl Package {
     pub fn read<R: Read + Seek>(input: R, stop: &dyn Fn() -> bool) -> Result<Self> {
-        let mut zip = Archive::open(input)?;
+        let mut zip = Archive::open_checked(input, stop)?.for_view();
         let Some(main) = main_part(&mut zip) else {
             // The archive opened, but has no document part. Report this
             // through an empty diagnostic model. No invalid member is read.
@@ -478,6 +479,7 @@ impl Package {
                 package.author = field("creator");
             }
         }
+        package.unverified = zip.unverified();
         Ok(package)
     }
     pub fn link(&self, base: &str, id: &str) -> Option<&str> {

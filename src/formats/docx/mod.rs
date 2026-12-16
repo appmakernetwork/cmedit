@@ -210,7 +210,9 @@ impl Book {
             false
         });
         if let Some(book) = first {
-            book.render(0, resolve, stop)
+            let mut scene = book.render(0, resolve, stop)?;
+            scene.warnings.extend(book.warnings.iter().cloned());
+            Ok(scene)
         } else {
             result?;
             Err("No Word document pages")

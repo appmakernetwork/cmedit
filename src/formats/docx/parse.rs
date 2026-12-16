@@ -209,6 +209,9 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
     if let Some(last) = cx.model.sections.last_mut() {
         last.end = cx.model.blocks.len()
     }
+    if pkg.unverified {
+        cx.model.warn(crate::formats::zip::UNVERIFIED);
+    }
     for note in cx.sheet.warnings {
         cx.model.warn(note);
     }

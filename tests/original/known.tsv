@@ -20,19 +20,3 @@ id	reason	observed
 889	The checksum-corrected PNG predictor fixture still ends in a short row that Rust rejects.	expected ["Filtered text, and par(en)s AB\\ <ok>", "Filtered text, and par(en)s AB\\ <ok>"], saw ["[No extractable text on this page]", "[No extractable text on this page]"]
 890	The predictor requests 100000 columns. Rust caps this field at 65536 even after correcting the checksum.	expected ["Filtered text, and par(en)s AB\\ <ok>", "Filtered text, and par(en)s AB\\ <ok>"], saw ["[No extractable text on this page]", "[No extractable text on this page]"]
 891	The checksum-corrected TIFF predictor fixture still ends in a short row that Rust rejects.	expected ["Filtered text, and par(en)s AB\\ <ok>", "Filtered text, and par(en)s AB\\ <ok>"], saw ["[No extractable text on this page]", "[No extractable text on this page]"]
-1032	Rust rejects the reference's zero ZIP checksum for stored content.	expected Ok([102, 105, 114, 115, 116, 32, 109, 101, 109, 98, 101, 114]), saw Err("ZIP member checksum mismatch")
-1033	Rust rejects the reference's zero ZIP checksum after DEFLATE.	expected Ok([104, 101, 108, 108, 111, 32, 100, 101, 102, 108, 97, 116, 101, 32, 119, 111, 114, 108, 100, 44, 32, 104, 101, 108, 108, 111, 32, 100, 101, 102, 108, 97, 116, 101, 32, 119, 111, 114, 108, 100, 44, …, saw Err("ZIP member checksum mismatch")
-1038	After stub adjustment Rust still rejects the zero checksum.	expected Ok([102, 105, 114, 115, 116, 32, 109, 101, 109, 98, 101, 114]), saw Err("ZIP member checksum mismatch")
-1447	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [true, true], saw [false, true]
-1448	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [true, true], saw [false, true]
-1449	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [true, true], saw [false, true]
-1450	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [true, true], saw [false, true]
-1451	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [true, true], saw [false, true]
-1453	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [12, 12], saw [0, 12]
-8882	The reference DOCX fixture has zero member checksums. The same bytes with correct CRCs render page one.	expected Ok(true), saw Err("DOCX body could not be decoded")
-8883	Rust checks member CRCs before EPUB cover extraction. The checksum-corrected fixture produces the 60×90 cover.	expected Ok((true, Some((60, 90)))), saw Err("No embedded thumbnail")
-8884	Zero CRCs block EPUB chapter lookup. With valid checksums Rust finds the 30×60 chapter picture.	expected Ok((true, Some((30, 60)))), saw Err("No embedded thumbnail")
-8885	The ODT has zero CRCs. The checksum-corrected thumbnail is 50×70.	expected Ok((true, Some((50, 70)))), saw Err("No embedded thumbnail")
-8896	The zero-CRC Word fixture falls back to a ZIP listing. With valid checksums the first page renders.	expected Ok("picture"), saw Ok("ZIP")
-8897	The original ODT fails ZIP validation. With valid CRCs Quick Look shows the embedded preview rather than the requested text.	expected true, saw false
-8898	The zero-CRC EPUB falls back to the ZIP listing. Rust displays the cover when the checksums are valid.	expected Ok("picture"), saw Ok("ZIP")

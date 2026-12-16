@@ -34,7 +34,12 @@ pub(crate) fn read<R: Read + Seek>(
     usage: Usage,
     stop: &dyn Fn() -> bool,
 ) -> Result<Reader> {
-    let mut zip = Archive::open_checked(input, stop)?;
+    let archive = Archive::open_checked(input, stop)?;
+    let mut zip = if usage == Usage::Search {
+        archive
+    } else {
+        archive.for_view()
+    };
     let title = path.file_name().unwrap_or_default().to_string_lossy();
     let result = if let Some(main) = super::docx::main_part(&mut zip) {
         zip.text(&main).and_then(|s| docx(&s, stop)).map(|doc| {
@@ -72,6 +77,14 @@ pub(crate) fn read<R: Read + Seek>(
     }
     match result {
         Ok(mut reader) => {
+            if zip.unverified() {
+                let warning = super::zip::UNVERIFIED;
+                reader.note = Some(
+                    reader
+                        .load_note()
+                        .map_or_else(|| warning.into(), |prior| format!("{warning} · {prior}")),
+                );
+            }
             // Search, Quick Look and conversion never toggle back to a
             // listing. Avoid materialising a second view for those calls.
             if usage == Usage::Editor {
