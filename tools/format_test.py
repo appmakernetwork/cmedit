@@ -410,7 +410,7 @@ class Formats(unittest.TestCase):
         path.write_bytes(data+b"\ntrailer <</Encrypt 8 0 R>>")
         result=subprocess.run([BINARY,str(path)],capture_output=True)
         self.assertNotEqual(result.returncode,0)
-        self.assertIn(b"Encrypted PDF",result.stderr)
+        self.assertIn("encrypted PDF — this view cannot decrypt it".encode(),result.stderr)
 
     def test_graphics_negotiation_and_payload(self):
         from PIL import Image

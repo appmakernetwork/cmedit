@@ -23,6 +23,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 pub const MAX_FILE: usize = 128 * 1024 * 1024;
 const MAX_PAGES: usize = 2000;
+const ENCRYPTED: &str = "encrypted PDF — this view cannot decrypt it";
 const MAX_STREAM: usize = 64 * 1024 * 1024;
 type Result<T> = std::result::Result<T, &'static str>;
 
@@ -129,7 +130,7 @@ fn objects<'a>(bytes: &'a [u8], stop: &dyn Fn() -> bool) -> Result<BTreeMap<usiz
             return Err("PDF object limit");
         }
         if word == b"/Encrypt" {
-            return Err("Encrypted PDF is unsupported");
+            return Err(ENCRYPTED);
         }
         if word != b"obj" || previous[0].is_none() || previous[1].is_none() {
             previous = [previous[1], number::<usize>(word)];
@@ -151,7 +152,7 @@ fn objects<'a>(bytes: &'a [u8], stop: &dyn Fn() -> bool) -> Result<BTreeMap<usiz
                 return Err("PDF object limit");
             }
             if tok == b"/Encrypt" {
-                return Err("Encrypted PDF is unsupported");
+                return Err(ENCRYPTED);
             }
             if tok == b"stream" {
                 obj.dict = &bytes[start..lex.at - tok.len()];

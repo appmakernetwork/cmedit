@@ -23,7 +23,6 @@ id	reason	observed
 705	The synthetic scan has no entropy data. Rust rejects it before the scan count or work limit is reached.	expected Some("work limit"), saw Some("Invalid JPEG Huffman code")
 709	The Rust loader runs every recognized JPEG on a worker, even below 64 KiB.	expected true, saw false
 856	The reference Flate stream ends with a dummy Adler checksum. The corrected copy decodes.	expected ["Compressed", "Compressed"], saw ["[No extractable text on this page]", "Compressed"]
-862	Both readers reject encrypted PDFs. The Rust CLI’s existing test requires “Encrypted PDF” while this check searches for “encrypted” in lowercase.	expected true, saw false
 871	The text reader retains all PDF page slots after its decoded-byte budget runs out.	expected true, saw false
 872	The reader uses per-page placeholders and provides no document-level decoding warning.	expected true, saw false
 874	No document-level decoding warning on a repeated Contents array.	expected true, saw false
