@@ -194,10 +194,13 @@ across pages and chapters. A spreadsheet cell is searched separately,
 even if it contains a line break. Search never joins two cells together.
 
 Workspace replacement skips these documents and reports how many were
-left alone. It asks before staging more than ten text files and accepts at
-most fifty at once. A workspace replacement prepares edits in buffers. Review the changed
-documents and save when satisfied. If a file changed during the search,
-search again before trying the replacement.
+left alone. It asks before staging more than ten text files. Up to fifty
+files open as changed buffers. Review the edits and save when satisfied.
+
+Above fifty eligible files, Write to Disk saves closed files directly.
+Those writes cannot be undone. An open tab keeps its changes unsaved
+and supports Undo. If another program changes a file, a conflict can
+leave earlier files saved. Read the result before repeating the search.
 
 ## Navigation and diagnostics
 
@@ -221,14 +224,16 @@ Ruff, Flake8, ESLint, Stylelint, Pyright and ShellCheck when installed.
 Pyright is opt-in and runs on save. Configure the individual tools in
 Settings. `lint = off` disables external checking. Project configuration
 and plugins can affect installed tools. Enable `lint-local` only for
-workspaces you trust.
+workspaces you trust. When lint is enabled, Settings can query the
+version of installed PATH tools outside the workspace.
 
 ## The file explorer
 
 Ctrl+B opens or focuses the explorer. Open a directory as a workspace
 with File → Open Folder or from the command line. Use the arrows to
 walk the tree and Enter to open an item. F2 renames, Insert creates and
-Delete asks for confirmation. Directories must be empty to delete them.
+Delete asks for confirmation. Deleting a directory removes everything
+in it. Cancel is selected initially.
 The context menu lists the actions available for the current item.
 
 ## The folder view
@@ -261,7 +266,8 @@ view share a selection. Set `folder-view = off` to prefer the explorer.
   Esc cancels. An occupied name leaves the field open.
 - Ctrl+click marks multiple entries. Ctrl+X, Ctrl+C and Ctrl+V move
   or copy them. Check the collision choices before continuing. Esc
-  cancels an active transfer.
+  cancels an active transfer. Replacing a folder removes its previous
+  contents. Choose Keep Both to preserve them under separate names.
 
 In a Git repository, pause over a tile or a row to see what its badge
 means. You can also select a file with the arrow keys to read its Git
@@ -423,6 +429,11 @@ total size of files below it. Modified dates come from the archive,
 and unusual compression methods and encrypted entries have notes.
 Use Ctrl+F to find a member or Ctrl+Shift+S to save the listing as text.
 
+The reader can recover some Office and EPUB files with missing ZIP
+checksums, and PDF page text with a missing integrity check. A warning
+means the data is unverified. Check the original before relying on a
+conversion.
+
 Office and EPUB files can
 be read as formatted text, chapters or worksheets. Where available,
 Alt+T shows the archive listing. Word documents use View → Archive
@@ -456,10 +467,16 @@ transport and how many bytes the editor sent through the terminal.
 
 A large JPEG can open with a smaller preview. Zooming into it requests
 a more detailed decode. Wait for refinement before judging an image.
-Editing and export wait for the finest supported scale. Esc cancels.
+Choose a drawing tool to start annotating during refinement. The drawing
+and undo history follow the new scale. Export waits for the finest
+supported scale. Esc cancels a pending request.
 Very large photographs can remain reduced. Check the status bar before
 exporting. GIF playback pauses while editing. Animated WebP and JPEG XL
 display their first frame.
+
+If opening a PNG or JPEG shows an integrity warning, the displayed
+picture may be incomplete. Save a copy under a new name. The editor
+blocks replacement of the original from recovered pixels.
 
 ### SVG pictures
 

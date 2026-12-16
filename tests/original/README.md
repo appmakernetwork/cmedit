@@ -16,8 +16,9 @@ lists literal check names and omits generated cases.
 
 The Make target writes `target/original.tsv` with the most recent result,
 the Rust test source line and any observed mismatch for each ID.
-[Known failures](known.tsv) still execute and count as failures. Each
-entry pins the observed difference and gives a reason. A new mismatch,
+The [known-failure file](known.tsv) has no entries. If an exception is
+added, it still executes and counts as a failure. Each entry pins the
+observed difference and gives a reason. A new mismatch,
 changed failure, unexpected pass, missing test or duplicate ID fails the
 normal run. Checks requiring an unavailable OS or font have a separate
 status. `make test-original-strict` exits unsuccessfully for any known
@@ -141,10 +142,28 @@ then rerun the normal and strict commands.
   typed effects, and terminal replies include their OSC terminators until
   the transfer driver strips them.
 - [Inflate](inflate.rs) uses the production fixed-size and prefix decoders
-  for the matching Haskell operations. The archive paths still require a
-  complete stream and validate checksums. [Crop](crop.rs) passes image
+  for the matching Haskell operations. Archive members require the full
+  decoded byte count. The [read-only ZIP tests](archive.rs) use `for_view`
+  for packages that omit all checksums. Separate tests require strict
+  decoding to reject the same bytes, and recovery to reject an incorrect
+  non-zero checksum or size. [Crop](crop.rs) passes image
   coordinates and the specified minimum size to the geometry routines.
   The [editor checks](crop_editor.rs) also drive the normal input path.
+- The [PNG](stream_png.rs) and [JPEG](jpeg.rs) display checks call the
+  same warning-bearing decoder as the editor. Raw JPEG samples and the
+  normal image reader remain strict. The shared-ID fixture also has an
+  independent Haskell hash over every RGBA byte.
+- A [reader](readers.rs) can display a laid-out projection without owning
+  a text source. Check `Document::source_buffer` for the source, and
+  `buffer` for the displayed text. The encoder rejects absent sources.
+  [CSV](csv.rs) distinguishes canonical record coordinates from offsets
+  in the preserved source. [Highlighting](syntax.rs) uses snapshot and
+  live-cache entry points for the two original cache contracts.
+- [Raster](raster.rs) checks the reference's fractional colours at the
+  compositor and checks the RGBA8 scene separately after rounding its
+  inputs. [Layer limits](raster_limits.rs) check the float-pixel allowance
+  and physical allocation peaks independently. A finished [worker](svg_view.rs)
+  can leave a result queued after its computation returns.
 - [Mixed dialogs](lint_settings.rs) use the small three-value Theme and
   Tab width choices supplied by the fixture. The real Settings page has
   its own menu comparison. The [terminal checks](activity.rs) inspect

@@ -120,13 +120,18 @@ navigate history. F5 refreshes the listing.
   This uses the same scan limits and skipped directories as Ctrl+P.
 - **Space** opens Quick Look. Step between entries with the arrows or wheel.
   PgUp and PgDn turn PDF pages. Enter opens the file. Escape closes the
-  preview and leaves existing marks in place.
+  preview and leaves existing marks in place. OpenDocument text and
+  spreadsheets show their contents here. The icon grid can still show
+  the embedded thumbnail.
 - **F2** selects a file's stem for renaming. Insert starts a new file and
   Ctrl+Shift+N starts a new folder on terminals reporting that shortcut.
   Enter or Tab commits the name. Escape cancels without creating anything.
   A name collision keeps the field open.
 - Ctrl+click marks several items. Ctrl+X, Ctrl+C and Ctrl+V move or copy
-  them. Right-click a directory to open a terminal there. Enable **Follow
+  them. For collisions, choose Keep Both, Replace when available, Skip
+  or Cancel. Replacing a folder removes its existing contents. Delete
+  asks for confirmation before removing a folder and everything inside.
+- Right-click a directory to open a terminal there. Enable **Follow
   Terminal Folder** to follow local OSC 7 directory reports from the active
   shell. A series of shell directory changes takes one Back step to undo.
   The menu setting lasts for this session. Use `folder-follow-terminal = on`
@@ -193,9 +198,16 @@ The [scope checks](docs/parity/README.md#workspace-search-scope) cover
 case folding, directory pruning and file selection.
 
 In the replacement panel Ctrl+Enter stages one selected file. Alt+R
-stages all eligible text files and reports skipped documents. Review
-the changed buffers, then use Save or Save All. A newly staged CSV opens
-as text so you can review the replacement. Alt+T switches to its table.
+acts on all eligible text files and reports skipped documents. For up
+to 50 files, review the changed buffers and use Save or Save All. A
+newly staged CSV opens as text. Alt+T switches to its table.
+
+**Over 50 files**, the confirmation offers to write closed files
+directly to disk. Those writes have no Undo. Each save checks the disk
+version again. A conflict can leave some files saved and others skipped.
+Open tabs keep their edits unsaved and undoable. Both paths have a
+128 MiB budget for the original and replacement text together.
+
 The scan reads snapshots of open buffers and skips large disk files,
 hidden directories, build output and directory symlinks.
 
@@ -348,12 +360,18 @@ both VP8L and VP8 with alpha, and JPEG XL handles modular and VarDCT files.
 For animated WebP and JPEG XL you see only the first displayed frame.
 PNG uses CPU detection for vectorised Sub and Paeth filters on x86-64.
 The inflater checks for BMI2 to accelerate bit shifts, PCLMULQDQ for
-CRC-32 and AVX2 for Adler-32. Portable routines handle other processors. Both paths
-validate the checksums before displaying a decoded image.
+CRC-32 and AVX2 for Adler-32. Portable routines handle other processors.
+
+**Recovered pictures.** If a PNG omits every chunk checksum or a JPEG
+has damaged scan data with single-symbol tables, the editor can sometimes
+display a recovered image. Check the warning when opening the file.
+Missing JPEG data can appear as grey or incorrect colours. These pictures
+can only be saved to a different path. The regular decoder and embedded
+images retain strict checks.
 
 Kitty can stretch a bounded raster to its full display size. On a large
-screen the editor limits a still-image upload, drawing preview or page
-to 2,097,152 pixels. Hit testing and selection use the displayed size.
+screen the editor limits still-image uploads to 2,097,152 pixels
+and vector previews to 1,200,000 pixels. Hit testing and selection use the displayed size.
 Fit-width pages normally reuse tiles. Above this pixel budget the
 renderer sends one scaled image to avoid seams. Image and page viewports
 are limited to 4,096 pixels per side. Sixel needs one sample per display
@@ -371,8 +389,10 @@ panel. A local transfer holds at most 256 objects and 64 MiB at a time.
 The panel still refuses child requests to open named objects.
 
 **Large photos.** A JPEG can open at a reduced scale. Zoom into a detail
-and the editor decodes a sharper image in the background. Editing or
-exporting waits for the finest supported scale. Press **Esc** to cancel.
+and the editor decodes a sharper image in the background. You can start
+drawing during refinement. The editor rescales annotations and their undo
+history when the sharper image arrives. Export and edits that change the
+underlying pixels wait for the finest supported scale. Press **Esc** to cancel.
 If the file changed on disk, use **File → Revert** to reload it first.
 Photos over the 40 million pixel or 20,000 pixel per side display limit
 remain reduced. Check the scale in the status bar before exporting.
@@ -479,7 +499,10 @@ ShellCheck. Installed tools run against eligible named files after an idle
 interval or on save. Pyright is opt-in and runs on save. Set `lint = off`
 to disable external checks. Project-local JavaScript tools require
 `lint-local = on`. Enable that option only in trusted workspaces. Even tools
-on PATH can load project configuration and plugins.
+on PATH can load project configuration and plugins. With lint enabled,
+Settings can query installed PATH tools outside the workspace for their
+version. Local packages and detected package-manager wrappers remain
+listed with their version unchecked.
 
 ### Terminal display
 
@@ -635,7 +658,7 @@ and exclude the terminal emulator's display time.
 ### Original Haskell assertions
 
 Rust runs **all 10,412 assertions** from the pinned Linux reference suite,
-including the generated Word corpus. **9,656 pass (92.7%)** and **756 differ**.
+including the generated Word corpus. **10,412 pass (100%).**
 The [module report](docs/parity/results.md) links each of the 45
 Haskell modules to its original IDs. A generated loop can contribute many
 IDs, including 884 literal-search cases. A single assertion may also check
@@ -644,15 +667,14 @@ hundreds of inputs. The pass rate measures this suite.
 Run `make test-original` to write `target/original.tsv` with each ID, label,
 Rust source location, result and diagnostic. The normal Cargo suite runs the
 same checks offline. It rejects a new difference, a changed diagnostic or
-an unexpected pass. `make test-original-strict` also fails on all
-[known differences](tests/original/known.tsv).
+an unexpected pass. `make test-original-strict` requires a pass for
+every ID. The [exception list](tests/original/known.tsv) is empty.
 
 The most recent Linux checks included the pinned Haskell fixtures, PNG
 and JPEG comparisons, picture and folder interactions in Kitty and
-Ghostty, and private X11 and Wayland displays. The remaining differences
-include edits during JPEG refinement, file collisions and Word drawings.
+Ghostty, and private X11 and Wayland displays.
 The [verification notes](docs/parity/README.md#recent-changes-and-remaining-differences)
-list representative IDs. Windows has a cross-build check. Native Windows
+explain the test adaptations and separate replay results. Windows has a cross-build check. Native Windows
 and macOS runs are still outstanding.
 
 Run `python3 -B tools/original_summary.py --check` to verify the published

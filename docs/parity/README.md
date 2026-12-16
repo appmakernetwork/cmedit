@@ -10,8 +10,8 @@ only when deliberately updating the baseline.
 ## Original test results
 
 The [module report](results.md) covers all 10,412 checks executed in a
-Linux reference run with the Word corpus. Rust passes 9,656 and records
-756 differences. [assertions.tsv](assertions.tsv) preserves the original
+Linux reference run with the Word corpus. Rust passes every ID in both
+normal and strict modes. [assertions.tsv](assertions.tsv) preserves the original
 order, including repeated labels and generated cases.
 Use these IDs when comparing tests. The older static index is useful for
 looking up source lines but misses generated cases.
@@ -19,8 +19,8 @@ looking up source lines but misses generated cases.
 `make test-original` runs the Rust counterparts offline and produces
 `target/original.tsv`. Each reported location identifies a file under
 [tests/original](../../tests/original/README.md) and its assertion line.
-The [known differences](../../tests/original/known.tsv) still count as
-failures. `make test-original-strict` fails on them. Standalone PTY and
+The [exception list](../../tests/original/known.tsv) is empty.
+`make test-original-strict` requires every ID to pass. Standalone PTY and
 differential tests retain their own denominators. The percentages here
 measure assertion coverage and do not measure feature completion.
 
@@ -38,43 +38,32 @@ in the [test notes](../../tests/original/README.md#conditional-cases-outside-the
 
 ### Recent changes and remaining differences
 
-Against Rust revision `c3941ce`, 447 more checks pass and the previous
-9,209 still pass. The ID order and original labels are unchanged. Of these
-fixes, 148 are in `ImageEditSpec`. The picture tests cover fractional
-crop geometry, untouched crop frames, resize limits, palette gestures,
-brush motion and interrupted drags. IDs 5807 and 5959 now pass.
+Rust revision `460a387` passed 9,656 checks and recorded 756 differences.
+All 756 now pass. The 9,656 previous passes still pass. The inventory,
+original labels and ordering are unchanged. A single change can resolve
+several assertions. Some changes correct how a test exercises the Rust
+implementation. See the [adapter notes](../../tests/original/README.md#adaptations-and-limits).
 
-The same run covers restart-aligned JPEG thumbnails, RGB output for
-opaque PNGs, bounded DEFLATE prefixes, Word units and paragraph ordinals,
-recent cursor positions, workspace replacements and folder navigation.
-Different screen coordinates and parser internals can require a different
-test entry point. See the [adapter notes](../../tests/original/README.md#adaptations-and-limits).
-
-- **Image editing.** 55 differences remain in `ImageEditSpec`. IDs
-  5766–5770 cover edits while a higher-resolution JPEG is loading.
-  Rust waits for the requested pixels. IDs 6178–6182 cover marker,
-  label and brush sizing at different preview scales.
-- **Word documents.** IDs 10151–10157 exercise SmartArt, text boxes and
-  VML. The clean corpus now passes its model and reflow checks. Six
-  hostile files, 94 whole-file mutations and 47 individual part mutations
-  still differ (10409, 10411 and 10412). Each group counts as one failed
-  assertion. Use `CMEDIT_ORIGINAL_VERBOSE=1 make test-original` for details.
-- **File handling.** ID 266 checks changes to inactive files.
-  IDs 3929–3932 and 3978–4004 include recovery after a file changes on
-  disk. Rust protects the newer file by recovering edits into an untitled
-  buffer. Warning messages and CSV table restoration still differ.
-- **Folders.** Listing generation checks now pass (9116–9117). The
-  explorer can still miss intermediate ancestors when revealing a nested
-  directory (9128). A batch with two identical basenames can resolve
-  both to the same destination (9336–9337). Directory deletion remains
-  restricted to empty directories (9133).
-- **Preview and input.** IDs 8922–8925 cover retaining Quick Look during
-  sorts and refreshes. The transfer decoder preserves an arrow key after
-  an interrupted reply (9783). ID 9796 still differs over which operation
-  Escape cancels when files are marked.
-- **Reader fixtures.** IDs 329–333 use a PNG with placeholder checksums.
-  The corresponding ZIP checks include 1032, 1033 and 1038. Keep strict
-  validation of stored files when evaluating recovery behaviour.
+- **Image editing** covers 55 previously failing checks in `ImageEditSpec`.
+  Drawing during a JPEG refinement preserves shape geometry, text size
+  and undo state when sharper pixels arrive. Recovered pictures require
+  Save As. A cancelled result cannot replace the displayed pixels.
+- **Word** covers 37 clean documents and checks the model on hostile
+  and mutated inputs (10409, 10411, 10412). VML, SmartArt, equations,
+  charts, line breaking, table flow and continued footnotes are included.
+  The separate visual and copy replays still have their own tolerances.
+- **Files and folders** cover changes to inactive tabs (266), stale
+  recovery snapshots, folder navigation, retaining Quick Look across
+  refreshes, handling two input files with the same basename (9336–9337)
+  and confirming destructive operations. A newly staged CSV keeps its
+  journal across an empty Undo (3168–3169).
+- **Graphics and terminal** cover virtual SVG coordinates, fine coverage
+  on thin strokes, non-isolated PDF groups, wide glyphs and combining
+  marks, terminal underline colours, popup layering and file transfers.
+- **Reader recovery** covers PNGs and ZIPs with all-zero checksums, PDF
+  page content with an uninitialised Adler trailer and JPEG scans with
+  single-symbol tables. Read-only views report the integrity issue.
+  Regular decoding and resource limits have separate negative tests.
 
 ### Behaviour changes made during the assertion port
 
@@ -110,7 +99,7 @@ The separate table and Word replays document these differences.
 | ConfigFile, Journal, sessions | [settings](../../src/settings.rs), [store](../../src/app/store.rs), [journal](../../src/app/journal.rs) | Live preview, atomic config writing, per-workspace sessions, changed-file snapshots, search history and crash recovery. Separate cmedit-rs state paths. No automatic migration of existing CMeDit settings. |
 | Syntax, Definition, Lint | [syntax](../../src/syntax/mod.rs), [definition](../../src/definition.rs), [diagnostics](../../src/lint/mod.rs), [worker](../../src/app/lint.rs) | Lexical highlighting, bounded context, definition picker, F8 navigation, six external linter adapters and terminal diagnostics. Highlighting and declaration rules are heuristic. Tool availability, versions and project configuration can affect output. |
 | EditorFind, Search, QuickOpen | [local search](../../src/search.rs), [workspace](../../src/app/search.rs), [regex](../../src/regex.rs), [picker](../../src/picker.rs) | Literal and multiline local searches, fuzzy file and command lookup, workspace globs, regular expressions, captures and staged replacement. [Alt+D](../../src/search_panel/documents.rs) includes seven reader formats with selection by section, paragraph or sheet cell. Read-only document hits cannot be staged. Plain files are searched line by line. |
-| Explorer and folder views | [tree](../../src/editor/tree.rs), [folder](../../src/editor/folder.rs), [navigation](../../src/app/location.rs), [naming](../../src/folder/naming.rs) | Grid and details layouts, sort, totals, marks, history, path completion, linked selection, drags, in-place rename and creation, collision handling and cancellable copies. The explorer uses dialogs. Inline [folder search](../../src/folder/search.rs) shares the Quick Open walker and relevance scores. It shows up to 256 files with their parent folders. Nested renames use a dialog. Deletion is limited to files and empty directories. |
+| Explorer and folder views | [tree](../../src/editor/tree.rs), [folder](../../src/editor/folder.rs), [navigation](../../src/app/location.rs), [naming](../../src/folder/naming.rs) | Grid and details layouts, sort, totals, marks, history, path completion, linked selection, drags, in-place rename and creation, collision handling and cancellable copies. The explorer uses dialogs. Inline [folder search](../../src/folder/search.rs) shares the Quick Open walker and relevance scores. It shows up to 256 files with their parent folders. Nested renames use a dialog. Deleting a folder and its contents requires explicit confirmation. |
 | Folder graphics and background work | [original artwork](../../assets/README.md), [catalogue](../../src/icons.rs), [tiles](../../src/render/tiles.rs), [Quick Look](../../src/app/preview.rs), [Git](../../src/app/git.rs), [terminal following](../../src/app/follow.rs) | Fine labels and popup menus, Kitty and sixel overlays, image and document thumbnails, PDF pages, DOCX first page, book covers and highlighted text. Git status has a five-second deadline and skips submodules and unsupported filter names. Local OSC 7 reports can move the folder view. Automatic Git status needs the POSIX process adapter. |
 | Csv | [table](../../src/csv/mod.rs), [actions](../../src/editor/table.rs) | Ragged records, quoted newlines, transient editing, rectangles, resizing, sort, undo and text toggle. The rope stays current. Existing quoting can be preserved where Haskell normalises it. Column and bulk changes can still rebuild a grid. |
 | Pager | [pager](../../src/pager.rs) | Sparse index, bounded line windows, scrolling, limited copy and restart. Very long lines have a display limit. |
@@ -474,7 +463,7 @@ for memory, undo depth and elapsed time with and without drawings.
 | Definition results | 2,048 hits, 512 bytes per query, 64 KiB per line |
 | Workspace disk inputs and results | 8 MiB per file, 2,000 matches per file, 20,000 total, 5,000 matching files |
 | Workspace document search | 64 MiB disk input, 200,000 paragraphs or non-empty cells and 16 Mi characters per document |
-| Bulk replacement | 50 files and a separate 128 MiB staging budget |
+| Bulk replacement | Stage up to 50 files. Above 50, confirm writes for closed files. Both paths share a 128 MiB preparation budget |
 | Table | 1 million records, 4,096 columns, 12 million cells, records under 16 MiB |
 | Session snapshots | 50 named files per session, up to 4 MiB per eligible clean file |
 | Ordinary image | 64 MiB encoded, 16,777,216 pixels, 65,536 per axis. GIF stores up to 4,096 frames and 256 MiB of frame pixels. |
@@ -495,7 +484,7 @@ for memory, undo depth and elapsed time with and without drawings.
 | PDF | 128 MiB input, 2,000 pages, 16 MiB extracted text |
 | SVG | 16 MiB source or expanded SVGZ, local resources restricted to the document tree |
 | DOCX | 256 XML parts with a 64 MiB XML budget, 96 MiB of page display lists |
-| Page rendering | 16 Mi pixels per vector raster, 256 × 1,024 pixel bands and a 16-page fit-width window |
+| Page rendering | 16 Mi pixels per vector raster. Three float RGBA canvases of layer allowance including the destination, clamped to 16–512 MiB. Physical RGBA8 layers use four bytes per pixel. 256 × 1,024 pixel bands and a 16-page fit-width window |
 | Prose | Fallback above 8,192 characters per line or 32,768 per viewport. Cache bounded at 512 lines and 65,536 characters |
 | Folder | 20,000 entries, 128 visible thumbnail requests, one active reader per queue. Up to 64 icon and badge rasters within 4 MiB per display, plus up to 4 MiB of alternate visible label states in Kitty |
 | Quick Look | 4,096 px per side and 12 million pixels total. Four cached answers with at most 16 MiB of images, 64 KiB text sample |
@@ -657,13 +646,14 @@ up bookmark and completion commands through Ctrl+P followed by `>`.
 
 The [Settings tests](../../tests/settings.rs) compare all 41 original
 section and row labels, values, defaults and their order with
-`Cmedit.EditorEdit.settingsSpec`. Rust also provides six Advanced controls
-for large files, local linters, graphical text and prose. Enter cycles a
+`Cmedit.EditorEdit.settingsSpec`. Rust also provides seven Advanced controls
+for large files, local linters, graphical text, prose and live statistics. Enter cycles a
 choice, Alt+Down opens a list, and Ctrl+S saves. The list and switches use
 the same [geometry](../../src/settings/layout.rs) for drawing and clicks.
 Cell mode keeps the value visible between chevrons. Graphical surfaces
-show switches for on/off choices. Linter notes report availability without
-running a program to query its version. Changes to recovery, automatic
+show switches for on/off choices. A metadata scan reports availability. With lint enabled, a separate worker
+can query versions for PATH tools outside the workspace. Local packages
+and known package-runner shims stay unchecked. Changes to recovery, automatic
 reload, terminal following and local linter execution wait for Save.
 
 ## Wrapped text, scrolling and selection

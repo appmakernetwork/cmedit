@@ -80,6 +80,19 @@ class ReportTests(TestCase):
         counts = summary.summarize(self.report, trace=self.trace)
         self.assertEqual(counts["Spec.hs"], {"pass": 1, "known failure": 1})
 
+    def test_clean_run_still_requires_every_assertion(self):
+        (self.root / "reference.txt").write_text("abc1234\n")
+        (self.root / "known.tsv").write_text("id\treason\tobserved\n")
+        header, one, two = self.report.read_text().splitlines()
+        two = two.replace("known failure", "pass").replace("mismatch\tgap", "\t")
+        self.report.write_text("\n".join([header, one, two]) + "\n")
+        counts = summary.summarize(self.report, trace=self.trace)
+        self.assertEqual(counts["Spec.hs"], {"pass": 2})
+        self.assertIn("2 passed (100.0%)", summary.markdown(counts))
+        self.report.write_text("\n".join([header, one]) + "\n")
+        with self.assertRaises(ValueError):
+            summary.summarize(self.report)
+
     def test_invalid_results_cannot_be_published(self):
         header, one, two = self.report.read_text().splitlines()
         for case in (

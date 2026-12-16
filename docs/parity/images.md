@@ -107,18 +107,29 @@ streams where Haskell can return a partial result.
   Display and export use at most 40 million pixels and 20,000 per side.
   Additional limits cover coefficient memory and scan work. At the size
   ceiling the best available raster may still be scaled. Exports flatten
-  the current picture and discard metadata.
+  the current picture and discard metadata. On the display path, a
+  bounded recovery pass accepts some short, single-symbol entropy
+  streams. It checks scan markers and a block-visit budget before
+  allocating planes. At most four components take part in a scan.
+  Raw samples, document images and ordinary decodes remain strict.
 - **PNG** supports the ordinary 16,777,216 pixel bound with up to 65,536
   per side, plus the permitted JPEG display sizes. Disk input is capped
   at 192 MiB. The [file reader](../../src/file/png.rs) feeds files of
   8 MiB or more into the [DEFLATE decoder](../../src/formats/inflate.rs)
   in blocks up to 64 KiB. It retains a 32 KiB history and reconstructs
-  scanlines by pass. Chunk CRCs, the zlib checksum, decoded size and end
-  marker must all pass before the result is published. For compatibility,
+  scanlines by pass. Ordinary decoding checks every CRC, the zlib
+  trailer, decoded size and end marker. When every CRC is zero, the
+  editor can display a complete raster with an integrity warning. Only
+  this path also permits a zero Adler value. An incorrect supplied
+  checksum or truncated row still fails. A late indexed palette makes
+  the stream reader rewind for a bounded whole-file retry. For compatibility,
   unknown row filters in a PNG leave the row unfiltered. Unused palette
   slots default to black with any separately supplied transparency. A
   missing palette is still an error for an indexed PNG. A pipe has a
   separate 64 MiB limit.
+- **Recovered images** can only be saved to another path. A warning
+  travels with the document, even after switching tabs. The output
+  worker checks the target before encoding and before publication.
 - **GIF** handles interlaced frames, transparent pixels, delays, local
   palettes and disposal including restoring the previous canvas. The
   retained timeline stops at 4,096 frames or 256 MiB of frame pixels,
