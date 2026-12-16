@@ -40,6 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut total = 0;
     let mut errors = 0;
     let mut longest = Duration::ZERO;
+    let (mut retried, mut recovered) = (0u64, 0u64);
     for path in args.map(PathBuf::from) {
         let source = fs::read(&path)?;
         let mut refused = 0;
@@ -51,7 +52,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     assert_eq!(img.pixels.len(), img.width * img.height);
                     std::hint::black_box(&img);
                 }
-                Ok(Err(_)) => refused += 1,
+                Ok(Err(_)) => {
+                    refused += 1;
+                    // Document readers stop here. The standalone viewer
+                    // can recover some JPEGs and PNGs, but every such
+                    // success must carry the warning used by Save As.
+                    if mutant.starts_with(&[0xff, 0xd8, 0xff])
+                        || mutant.starts_with(b"\x89PNG\r\n\x1a\n")
+                    {
+                        retried += 1;
+                        match std::panic::catch_unwind(|| image::read_for_view(&mutant, &|| false))
+                        {
+                            Ok(Ok(view)) => {
+                                assert!(
+                                    view.warning.is_some(),
+                                    "Unmarked recovery on {} seed {seed}",
+                                    path.display()
+                                );
+                                let img = view.image;
+                                assert_eq!(img.pixels.len(), img.width * img.height);
+                                recovered += 1;
+                            }
+                            Ok(Err(_)) => {}
+                            Err(_) => panic!("Viewer panicked on {} seed {seed}", path.display()),
+                        }
+                    }
+                }
                 Err(_) => panic!("Decoder panicked on {} seed {seed}", path.display()),
             }
             let elapsed = start.elapsed();
@@ -68,5 +94,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     assert!(total > 0);
     println!("{total} mutations, {errors} refused, slowest {longest:.2?}");
+    println!("{retried} standalone retries, {recovered} marked recoveries");
     Ok(())
 }

@@ -188,10 +188,12 @@ make image-fuzz
 
 The [mutation harness](../../examples/image_fuzz.rs) ran the reference
 mutation sequence with release overflow checks, 150 mutations per seed
-file. It completed 25,500 cases and refused 25,237 with decoder errors.
-No panic or ten-second timeout occurred. Accepted mutations are checked for
-consistent dimensions and pixel count. The mutation run tests bounded
-failure and does not validate the content of those images.
+file. Of 26,400 mutations, the strict decoder refused 26,094. The image
+viewer retried the 4,021 refusals with a JPEG or PNG signature. It recovered
+two images, both marked with an integrity warning. No panic or ten-second
+timeout occurred. The harness checks dimensions and pixel count on success
+and requires a warning on recovery. It does not validate the visual content
+of mutated images.
 
 See [release measurements](../benchmarks/README.md) for decoder time, peak
 memory and the hashes of the timed inputs and executables.
