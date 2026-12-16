@@ -316,7 +316,17 @@ impl Editor {
                     };
                     let left = d.left.saturating_add_signed(delta);
                     let max = self.widest_visible().saturating_sub(v.width);
-                    self.doc_mut().left = left.min(max);
+                    let d = self.doc_mut();
+                    d.left = left.min(max);
+                    // Wheel panning keeps the caret in the visible cell
+                    // range. Scrollbar drags are intentionally view-only.
+                    let col = d.display(d.cursor, v.tab);
+                    let target =
+                        col.clamp(d.left, d.left.saturating_add(v.width.saturating_sub(1)));
+                    if target != col {
+                        d.cursor.col = d.column(d.cursor.line, target, v.tab);
+                        d.update_desired(v);
+                    }
                 }
                 return vec![];
             }

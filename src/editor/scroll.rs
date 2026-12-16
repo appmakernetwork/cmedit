@@ -44,9 +44,12 @@ impl Bar {
         offset: usize,
     ) -> Option<Self> {
         let width = l.body_width().saturating_sub(gutter);
-        let total = total.max(offset.saturating_add(shown));
-        (l.hbar && l.terminal_top > l.top && width > 0 && shown > 0 && total > shown).then(|| {
-            Self {
+        (l.hbar
+            && l.terminal_top > l.top
+            && width > 0
+            && shown > 0
+            && (offset > 0 || total > shown))
+            .then(|| Self {
                 rect: Rect {
                     x: l.left + gutter,
                     y: l.terminal_top - 1,
@@ -57,8 +60,7 @@ impl Bar {
                 shown,
                 total,
                 offset,
-            }
-        })
+            })
     }
     fn length(self) -> usize {
         match self.axis {
@@ -135,7 +137,11 @@ impl Capture {
             (1, bar.thumb())
         };
         let rel = bar.relative(e, m, unit);
-        let grab = if (start..start + len).contains(&rel) {
+        let grab = if bar.axis == Axis::Horizontal {
+            // The horizontal track maps the pointer to the leading edge,
+            // including a press on the current thumb.
+            0
+        } else if (start..start + len).contains(&rel) {
             rel - start
         } else {
             len / 2
@@ -156,14 +162,22 @@ impl Capture {
         let start = rel.saturating_sub(self.grab);
         // Pressing within the thumb must not round the current location
         // to a different row, even with many records per pixel.
-        if start == self.start && self.bar.rect.contains(m.x, m.y) {
+        if self.bar.axis == Axis::Vertical
+            && start == self.start
+            && self.bar.rect.contains(m.x, m.y)
+        {
             return self.bar.offset;
         }
         let travel = (self.bar.length() * self.unit)
             .saturating_sub(self.len)
             .max(1) as u128;
         let max = self.bar.total.saturating_sub(self.bar.shown) as u128;
-        (((start as u128).min(travel) * max + travel / 2) / travel) as usize
+        let half = if self.bar.axis == Axis::Horizontal {
+            0
+        } else {
+            travel / 2
+        };
+        (((start as u128).min(travel) * max + half) / travel) as usize
     }
 }
 

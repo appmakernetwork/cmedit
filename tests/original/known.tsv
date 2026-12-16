@@ -60,13 +60,6 @@ id	reason	observed
 3169	The staged edit can be undone in Rust, so its journal ceases to be live when undo restores the disk bytes.	expected true, saw false
 3290	A second identical cell frame redraws the image at viewport size. The terminal diff cache does not cache the cell raster.	expected ((1, 79, 21), 0), saw ((1, 79, 21), 1)
 3316	Rust ignores the second unsolicited refinement while 1/2 already covers this view.	expected 2, saw 1
-3625	Horizontal wheel scrolling keeps the caret at its original document position.	expected true, saw false
-3663	The scrollbar extends its logical total to include the viewport and current offset.	expected Some(30), saw Some(86)
-3665	Rust centres the thumb at a track click; Haskell anchors its leading edge.	expected 149, saw 112
-3667	Dragging preserves the centred grab offset from the initial track click.	expected 221, saw 187
-3670	Release retains the drag offset, which differs from Haskell’s leading-edge target.	expected 221, saw 187
-3673	Pressing within the CSV thumb captures it without jumping.	expected (0, 6), saw (0, 0)
-3674	The CSV offset remains zero until the captured thumb moves.	expected true, saw false
 3762	Discovery excludes package-runner shims from its installed list, even without executing them.	expected [Some(true), Some(true), Some(true), Some(false)], saw [Some(true), Some(false), Some(false), Some(false)]
 3763	Settings checks metadata and file prefixes without executing ruff --version.	expected (true, true), saw (false, false)
 3765	Package-runner wrappers show as unavailable rather than installed with an unchecked version.	expected true, saw false
