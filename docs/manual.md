@@ -88,7 +88,9 @@ also enable `restore-session` to restore when starting without paths.
 A clean exit can keep snapshots of eligible text files. When a file
 has changed since the last session, you can choose the latest version
 or the snapshot as you left it. Restoring a snapshot leaves the file on
-disk alone until you save.
+disk alone until you save. Ctrl+S replaces the version you reviewed.
+If the file changes again, the editor asks before replacing it. Crash
+recovery also asks before overwriting a file changed since the draft.
 
 Journals and snapshots can contain file contents. Disable these writes
 with `journal = off` or `--no-journal` when appropriate. Recent paths,
@@ -231,9 +233,10 @@ version of installed PATH tools outside the workspace.
 
 Ctrl+B opens or focuses the explorer. Open a directory as a workspace
 with File → Open Folder or from the command line. Use the arrows to
-walk the tree and Enter to open an item. F2 renames, Insert creates and
-Delete asks for confirmation. Deleting a directory removes everything
-in it. Cancel is selected initially.
+walk the tree and Enter to open an item. F2 puts the cursor at the end
+of the name. Type to append or use Ctrl+A to replace the name. Insert
+creates an entry. Delete asks for confirmation with Cancel selected.
+Deleting a directory removes everything in it.
 The context menu lists the actions available for the current item.
 
 ## The folder view

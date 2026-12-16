@@ -91,11 +91,13 @@ before cutting.
 
 **Files.** Ctrl+O opens the browser. Ctrl+L in the browser accepts a path.
 Type to move to a matching name, use arrows to expand folders and press
-`.` to toggle hidden entries. In the explorer, F2 renames, Insert creates
-and Delete asks for confirmation. Right-click opens context actions.
-Directory deletion is limited to empty directories. Copies and moves support
-directories and offer conflict choices for occupied destinations. Escape
-cancels a running transfer. Save All batches named writable text documents.
+`.` to toggle hidden entries. In the explorer, F2 puts the cursor at the
+end of the current name. Type to append or press Ctrl+A to replace it.
+Insert creates an entry. Delete asks for confirmation with Cancel selected.
+**Confirming deletion of a folder removes everything in it.** Right-click
+opens context actions. Copies and moves support directories and offer
+conflict choices for occupied destinations. Escape cancels a running
+transfer. Save All batches named writable text documents.
 
 **Folder view.** Open a directory in the native window or on a terminal
 with pixel graphics. Ctrl+1 shows the grid, Ctrl+2 shows details, Alt+S
@@ -591,8 +593,11 @@ fallback colours. The four named themes keep their own RGB palettes.
 - Draft journals and session snapshots use `$XDG_CACHE_HOME/cmedit-rs` or
   `~/.cache/cmedit-rs`. They may contain plaintext. Recovery is best effort.
   The first checkpoint waits about two seconds. A sudden crash can lose
-  edits made since the last checkpoint. A changed original is protected
-  from automatic write-back.
+  edits made since the last checkpoint. Saving a recovered draft asks
+  before overwriting a file that changed on disk.
+- During a clean session restore, **As You Left Them** opens snapshots
+  as unsaved edits. Ctrl+S writes over the disk version you reviewed.
+  Another change on disk triggers a fresh confirmation.
 - `--no-journal` disables recovery and snapshot writes. File paths, search
   history and reading positions can still be saved. It is not a private mode.
 - Copy and paste use an internal mirror and available desktop helpers

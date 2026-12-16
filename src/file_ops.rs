@@ -136,8 +136,8 @@ fn copy_file(
     pending.0.clear();
     Ok(())
 }
-/// Recursive cleanup is confined to staging and explicitly replaced items.
-/// Ordinary Delete retains its empty-directory-only contract.
+/// Remove a staging tree, an explicitly replaced item or a confirmed
+/// DeleteTree target. Plain Delete still requires an empty directory.
 pub fn remove_tree_safe(p: &Path) -> io::Result<()> {
     if p.symlink_metadata()?.is_dir() {
         fs::remove_dir_all(p)
