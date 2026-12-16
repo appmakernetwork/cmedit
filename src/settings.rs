@@ -555,7 +555,11 @@ impl Settings {
     fn cycle(&mut self, next: bool) -> Decision {
         let row = &ROWS[self.selected];
         let n = row.choices.len();
-        self.apply((row.current(&self.draft) + if next { 1 } else { n - 1 }) % n)
+        self.apply(crate::dialog::cycle_index(
+            row.current(&self.draft),
+            n,
+            next,
+        ))
     }
     fn open_list(&mut self, rows: usize, cols: usize) -> bool {
         let i = ROWS[self.selected].current(&self.draft);

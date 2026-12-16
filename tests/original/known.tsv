@@ -1,9 +1,4 @@
 id	reason	observed
-129	An ordinary Dialog supports fields, checkboxes and buttons. The separate Settings choice list adds no mixed-dialog focus slot.	expected 5, saw 4
-132	The first button takes focus immediately after the checkbox because choices are separate.	expected true, saw false
-133	In an ordinary dialog index 3 selects the second button, with no choice row before it.	expected Submit(0), saw Submit(1)
-150	The Rust theme hint explains automatic background detection.	expected true, saw false
-151	Settings places Theme under Display instead of Appearance.	expected true, saw false
 266	The Rust poller checks the active document. An inactive file is checked only after switching to it.	expected true, saw false
 329	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok((2, 2)), saw Err("Bad PNG checksum")
 330	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok([255, 0, 0, 255]), saw Err("Bad PNG checksum")

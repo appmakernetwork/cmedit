@@ -703,8 +703,36 @@ fn dialog(e: &Editor, s: &mut Screen, d: &Dialog) {
         );
         y += 1;
     }
+    for (i, (choice, control)) in d.choices.iter().zip(d.choice_controls(r)).enumerate() {
+        if let Some(section) = choice.section {
+            s.clip(control.y - 1, x, w, section, Style::Title);
+        }
+        let focused = d.focused_choice() == Some(i);
+        let style = if focused { Style::Focus } else { Style::Panel };
+        s.fill(control.y, x, w, ' ', style);
+        s.clip(
+            control.y,
+            x,
+            control.x.saturating_sub(x + 1),
+            choice.label,
+            style,
+        );
+        if control.w >= 4 {
+            s.put(control.y, control.x, '‹', style);
+            s.clip(
+                control.y,
+                control.x + 2,
+                control.w - 4,
+                choice.value(),
+                style,
+            );
+            s.put(control.y, control.x + control.w - 1, '›', style);
+        }
+    }
     if !d.note.is_empty() {
         s.clip(r.y + r.h - 3, x, w, &d.note, Style::Error)
+    } else if let Some(i) = d.focused_choice() {
+        s.clip(r.y + r.h - 3, x, w, d.choices[i].hint, Style::Dim)
     }
     for (i, (area, label)) in d
         .button_positions(r)

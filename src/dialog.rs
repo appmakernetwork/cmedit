@@ -161,6 +161,48 @@ impl Field {
     }
 }
 
+/// A value picker inside a dialog. Each row has one focus stop. A section
+/// and a help line describe the row without accepting input themselves.
+#[derive(Clone, Debug)]
+pub struct Choice {
+    pub label: &'static str,
+    pub values: &'static [&'static str],
+    pub index: usize,
+    pub section: Option<&'static str>,
+    pub hint: &'static str,
+}
+
+pub(crate) fn cycle_index(current: usize, len: usize, next: bool) -> usize {
+    if len <= 1 {
+        return 0;
+    }
+    let i = current.min(len - 1);
+    if next {
+        (i + 1) % len
+    } else if i == 0 {
+        len - 1
+    } else {
+        i - 1
+    }
+}
+
+impl Choice {
+    pub fn cycle(&mut self, next: bool) {
+        self.index = cycle_index(self.index, self.values.len(), next);
+    }
+    pub fn value(&self) -> &'static str {
+        self.values.get(self.index).copied().unwrap_or_default()
+    }
+    fn control_width(&self) -> usize {
+        self.values
+            .iter()
+            .map(|s| width::cells(s))
+            .max()
+            .unwrap_or(0)
+            + 4
+    }
+}
+
 #[derive(Debug)]
 pub struct Dialog {
     pub kind: Kind,
@@ -168,6 +210,7 @@ pub struct Dialog {
     pub message: String,
     pub fields: Vec<Field>,
     pub checks: Vec<(String, bool)>,
+    pub choices: Vec<Choice>,
     pub buttons: Vec<String>,
     pub focus: usize,
     pub note: String,
@@ -263,6 +306,7 @@ impl Dialog {
             message: message.into(),
             fields: vec![],
             checks: vec![],
+            choices: vec![],
             buttons: buttons.iter().map(|&s| s.into()).collect(),
             focus: 0,
             note: String::new(),
@@ -280,8 +324,21 @@ impl Dialog {
     pub fn value(&self, i: usize) -> &str {
         &self.fields[i].text
     }
-    pub fn buttons_start(&self) -> usize {
+    pub fn choice(mut self, mut row: Choice) -> Self {
+        row.index = row.index.min(row.values.len().saturating_sub(1));
+        self.choices.push(row);
+        self
+    }
+    pub fn choices_start(&self) -> usize {
         self.fields.len() + self.checks.len()
+    }
+    pub fn focused_choice(&self) -> Option<usize> {
+        self.focus
+            .checked_sub(self.choices_start())
+            .filter(|&i| i < self.choices.len())
+    }
+    pub fn buttons_start(&self) -> usize {
+        self.choices_start() + self.choices.len()
     }
     // Share the same runs of buttons across sizing, painting and hit
     // testing. Rows wrap at 72 cells, or earlier on a smaller terminal.
@@ -305,7 +362,16 @@ impl Dialog {
     pub fn update(&mut self, key: &Key) -> Result {
         let nf = self.fields.len();
         let nb = self.buttons_start();
-        let total = nb + self.buttons.len();
+        let total = (nb + self.buttons.len()).max(1);
+        if let Some(i) = self.focused_choice()
+            && matches!(
+                key,
+                Key::Nav(Nav::Left | Nav::Right, _) | Key::Char(' ') | Key::Enter
+            )
+        {
+            self.choices[i].cycle(!matches!(key, Key::Nav(Nav::Left, _)));
+            return Result::Stay;
+        }
         match key {
             Key::Esc => return Result::Cancel,
             Key::Ctrl('v') if self.focus < nf => return Result::Paste,
@@ -381,15 +447,58 @@ impl Dialog {
             .max(width::cells(&self.title) + 6)
             .max(label + 21)
             .max(self.message.lines().map(width::cells).max().unwrap_or(0) + 4)
-            .max(width::cells(&self.note) + 4);
+            .max(width::cells(&self.note) + 4)
+            .max(
+                self.choices
+                    .iter()
+                    .map(|c| {
+                        width::cells(c.label)
+                            .saturating_add(c.control_width() + 2)
+                            .max(width::cells(c.hint))
+                            .max(width::cells(c.section.unwrap_or_default()))
+                            + 4
+                    })
+                    .max()
+                    .unwrap_or(0),
+            );
         let height = 4
             + 2 * (groups.len() - 1)
             + self.message.lines().count()
             + self.fields.iter().map(Field::height).sum::<usize>()
             + self.checks.len()
+            + self
+                .choices
+                .iter()
+                .map(|c| 1 + usize::from(c.section.is_some()))
+                .sum::<usize>()
             + usize::from(!self.fields.is_empty());
         Rect::centered(rows, cols, height, width)
     }
+    /// Draw and hit-test the very same value span, measured in cells.
+    pub(crate) fn choice_controls(&self, r: Rect) -> impl Iterator<Item = Rect> + '_ {
+        let mut y = r.y
+            + 1
+            + self.message.lines().count()
+            + usize::from(!self.fields.is_empty())
+            + self.fields.iter().map(Field::height).sum::<usize>()
+            + self.checks.len();
+        self.choices
+            .iter()
+            .map(move |c| {
+                y += usize::from(c.section.is_some());
+                let w = c.control_width().min(r.w.saturating_sub(4));
+                let rect = Rect {
+                    x: r.x + r.w.saturating_sub(w + 2),
+                    y,
+                    w,
+                    h: 1,
+                };
+                y += 1;
+                rect
+            })
+            .take_while(move |a| a.y < (r.y + r.h).saturating_sub(3))
+    }
+
     pub fn button_positions(&self, r: Rect) -> Vec<Rect> {
         let mut boxes = vec![Rect::default(); self.buttons.len()];
         if r.w < 5 || r.h < 3 {

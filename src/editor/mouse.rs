@@ -125,6 +125,16 @@ impl Editor {
                 self.sync_picture_size(0);
             }
             self.refresh_count();
+            return vec![];
+        }
+        let hit = d.choice_controls(r).enumerate().find(|(_, a)| a.y == m.y);
+        if let Some((i, a)) = hit
+            && (r.x + 2..r.x + r.w - 2).contains(&m.x)
+        {
+            d.focus = d.choices_start() + i;
+            if a.w >= 4 && a.contains(m.x, m.y) {
+                d.choices[i].cycle(m.x != a.x);
+            }
         }
         vec![]
     }

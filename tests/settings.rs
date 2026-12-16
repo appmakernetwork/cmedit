@@ -128,6 +128,51 @@ fn sections_values_and_dropdown_share_one_focus() {
 }
 
 #[test]
+fn mixed_dialog_choices_use_cell_widths_for_clicks_and_keyboard_focus() {
+    use cmedit_rs::dialog::{Choice, Dialog, Kind};
+    let mut e = Editor::new(20, 90, Config::default());
+    let c = Choice {
+        label: "字形",
+        values: &["大", "中", "small"],
+        index: 0,
+        section: Some("Shape"),
+        hint: "Character size",
+    };
+    e.dialog = Some(
+        Dialog::new(Kind::Message, "View", "Settings", &["OK"])
+            .field("Name", "one\ntwo")
+            .check("Wrap", true)
+            .choice(c),
+    );
+    let mut s = Screen::default();
+    draw(&e, &mut s);
+    let y = (0..s.rows)
+        .find(|&y| s.line_text(y).contains("字形"))
+        .unwrap();
+    let arrow = |ch| {
+        (0..s.cols)
+            .find(|&x| s.cells[y * s.cols + x].ch == ch)
+            .unwrap()
+    };
+    let (left, right) = (arrow('‹'), arrow('›'));
+    e.update(mouse(left, y, Button::Left));
+    let d = e.dialog.as_ref().unwrap();
+    assert_eq!(d.focused_choice(), Some(0));
+    assert_eq!(d.choices[0].value(), "small");
+    e.update(mouse(right, y, Button::Left));
+    e.update(Key::Enter);
+    draw(&e, &mut s);
+    assert!(s.line_text(y).contains("中") && s.line_text(y + 1).contains("Character size"));
+    e.update(Key::BackTab);
+    e.update(Key::Char(' '));
+    assert!(!e.dialog.as_ref().unwrap().checks[0].1);
+    e.update(Key::Tab);
+    e.update(Key::Tab);
+    e.update(Key::Enter);
+    assert!(e.dialog.is_none());
+}
+
+#[test]
 fn choice_enter_cycles_and_tab_reaches_save_and_cancel() {
     let mut e = open(16, 58);
     assert!(e.update(Key::Enter).is_empty());
