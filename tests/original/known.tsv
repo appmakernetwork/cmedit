@@ -38,11 +38,6 @@ id	reason	observed
 3168	Rust puts the staged replacement on the undo stack. Undo reverts the replacement and returns the file to clean.	expected true, saw false
 3169	The staged edit can be undone in Rust, so its journal ceases to be live when undo restores the disk bytes.	expected true, saw false
 3316	Rust ignores the second unsolicited refinement while 1/2 already covers this view.	expected 2, saw 1
-3762	Discovery excludes package-runner shims from its installed list, even without executing them.	expected [Some(true), Some(true), Some(true), Some(false)], saw [Some(true), Some(false), Some(false), Some(false)]
-3763	Settings checks metadata and file prefixes without executing ruff --version.	expected (true, true), saw (false, false)
-3765	Package-runner wrappers show as unavailable rather than installed with an unchecked version.	expected true, saw false
-3815	A completed result for an inactive file is discarded when the active document changes.	expected true, saw false
-3820	While tool detection is pending the row reads Checking availability….	expected true, saw false
 4165	With adjustment on the width is correct. With it off a 0.1 px line centred at y=10.5 misses all eight subpixel rows.	expected [true, true], saw [true, false]
 4192	The tile stores only the step width. Ink beyond the five-unit step is clipped instead of overlapping the next tile.	expected true, saw false
 4208	A separate 8-bit layer rounds antialiased edges before applying opacity. Folding the opacity directly into the leaf yields different bytes.	expected true, saw false

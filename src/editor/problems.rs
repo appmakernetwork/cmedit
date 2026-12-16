@@ -9,7 +9,12 @@ use crate::{
 };
 use std::path::{Path, PathBuf};
 
-#[derive(Default)]
+struct Pending {
+    id: u64,
+    revision: u64,
+    path: PathBuf,
+    items: Vec<Diagnostic>,
+}
 pub struct Issues {
     pub terminal: Vec<Problem>,
     pub source: Option<(u64, String)>,
@@ -18,9 +23,39 @@ pub struct Issues {
     current: Option<(u64, u64, Option<PathBuf>)>,
     pub badge: String,
     pub tools: [Option<bool>; 6],
+    pub versions: [Option<String>; 6],
+    parked: std::collections::VecDeque<Pending>,
+}
+impl Default for Issues {
+    fn default() -> Self {
+        Self {
+            terminal: vec![],
+            source: None,
+            index: None,
+            attached: vec![],
+            current: None,
+            badge: String::new(),
+            tools: [Some(false); 6],
+            versions: Default::default(),
+            parked: Default::default(),
+        }
+    }
 }
 
 impl Issues {
+    pub(crate) fn park(&mut self, id: u64, revision: u64, path: PathBuf, items: Vec<Diagnostic>) {
+        self.parked.retain(|p| p.id != id);
+        self.parked.truncate(7);
+        self.parked.push_front(Pending {
+            id,
+            revision,
+            path,
+            items,
+        });
+    }
+    pub(crate) fn clear_parked(&mut self) {
+        self.parked.clear();
+    }
     pub fn at_line(&self, line: usize) -> &[Diagnostic] {
         let items = &self.attached;
         let start = items.partition_point(|d| d.pos.line < line);
@@ -62,7 +97,19 @@ impl Issues {
 }
 impl Editor {
     pub fn sync_issues(&mut self) -> bool {
-        let d = self.doc();
+        let d = &self.docs[self.active];
+        if let Some(i) = self.issues.parked.iter().position(|item| item.id == d.id)
+            && let Some(mut pending) = self.issues.parked.remove(i)
+            && self.config.lint
+            && pending.revision == d.revision
+            && d.path.as_ref() == Some(&pending.path)
+        {
+            pending.items.retain(|item| {
+                item.tool != Tool::Terminal && self.config.lint_tools[item.tool as usize]
+            });
+            self.attach_issues(pending.items);
+            return true;
+        }
         if self.issues.on_path(d.id, d.revision, d.path.as_deref()) {
             return false;
         }

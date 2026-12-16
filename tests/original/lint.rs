@@ -465,7 +465,20 @@ fn detection(t: &mut Checks) {
     );
     let mut e = Editor::new(200, 110, Default::default());
     e.update(Key::Ctrl(','));
-    e.issues.tools = probe();
+    // The installed PATH fixture lives outside the workspace. Run the
+    // same bounded version phase as the settings worker.
+    let root = tmp.0.join("workspace");
+    fs::create_dir(&root).unwrap();
+    let details = super::versions(
+        &root,
+        false,
+        Some(bin.as_os_str()),
+        before,
+        &Default::default(),
+    )
+    .unwrap();
+    e.issues.tools = details.found;
+    e.issues.versions = details.versions;
     let status = lines(&e).join("\n");
     t.eq(
         3763,

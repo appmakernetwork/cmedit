@@ -215,7 +215,7 @@ fn popups(e: &Editor, s: &mut Screen) {
         dialog(e, s, d)
     }
     if let Some(st) = &e.settings {
-        settings::draw(s, st, e.issues.tools)
+        settings::draw(s, st, e.issues.tools, &e.issues.versions)
     }
 }
 

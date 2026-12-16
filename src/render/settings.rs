@@ -4,7 +4,12 @@ use crate::{
     width,
 };
 
-pub fn draw(s: &mut Screen, st: &Settings, tools: [Option<bool>; 6]) {
+pub fn draw(
+    s: &mut Screen,
+    st: &Settings,
+    tools: [Option<bool>; 6],
+    versions: &[Option<String>; 6],
+) {
     let g = st.layout(s.rows, s.cols);
     let r = g.area;
     s.cursor = None;
@@ -49,7 +54,12 @@ pub fn draw(s: &mut Screen, st: &Settings, tools: [Option<bool>; 6]) {
             Line::Note(i, tool) => {
                 let note = match tools[tool as usize] {
                     None => "Checking availability…".into(),
-                    Some(true) => "✓ installed".into(),
+                    Some(true) => format!(
+                        "✓ installed — {}",
+                        versions[tool as usize]
+                            .as_deref()
+                            .unwrap_or("version unchecked")
+                    ),
                     Some(false) => format!("✗ not installed — {}", ROWS[i].help),
                 };
                 s.clip(y, x + 4, w - 4, &note, Style::Dim);

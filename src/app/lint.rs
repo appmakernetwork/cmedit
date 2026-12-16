@@ -41,7 +41,9 @@ impl Version {
             && (tool != Tool::Flake8 || tools[Tool::Ruff as usize] != Some(true))
     }
     fn get(e: &Editor) -> Option<Self> {
-        let d = e.doc();
+        Self::for_document(e, e.doc())
+    }
+    fn for_document(e: &Editor, d: &crate::document::Document) -> Option<Self> {
         if !e.config.lint
             || d.table.is_some()
             || d.reader.is_some()
@@ -89,14 +91,14 @@ pub(super) struct Lint {
     due: Option<Instant>,
     pub saved: Option<u64>,
     worker: Worker<(Version, Vec<Diagnostic>, [Option<bool>; 6])>,
-    detection: Worker<[Option<bool>; 6]>,
+    detection: Worker<Discovery>,
     checking: bool,
 }
+fn installed(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|m| m.is_file() && process::executable(&m))
+}
 fn executable(path: &Path) -> bool {
-    let Ok(m) = fs::metadata(path) else {
-        return false;
-    };
-    if !m.is_file() || !process::executable(&m) {
+    if !installed(path) {
         return false;
     }
     let Ok(real) = path.canonicalize() else {
@@ -108,7 +110,7 @@ fn executable(path: &Path) -> bool {
         .is_ok_and(|n| !lint::may_fetch(&real, &bytes[..n]))
 }
 fn detect(tool: Tool, root: &Path, local: bool) -> Option<PathBuf> {
-    detect_in(tool, root, local, env::var_os("PATH").as_deref())
+    detect_in(tool, root, local, env::var_os("PATH").as_deref()).filter(|p| executable(p))
 }
 fn detect_in(
     tool: Tool,
@@ -119,14 +121,14 @@ fn detect_in(
     let name = tool.name();
     if local && matches!(tool, Tool::Eslint | Tool::Stylelint) {
         let bin = root.join("node_modules/.bin").join(name);
-        if executable(&bin) {
+        if installed(&bin) {
             return Some(bin);
         }
     }
     env::split_paths(paths?)
         .filter(|p| p.is_absolute())
         .map(|p| p.join(name))
-        .find(|p| executable(p))
+        .find(|p| installed(p))
 }
 fn discover(
     root: &Path,
@@ -143,6 +145,78 @@ fn discover(
     }
     Some(found)
 }
+struct Discovery {
+    found: [Option<bool>; 6],
+    versions: [Option<String>; 6],
+}
+/// Limit --version to installed PATH tools outside the workspace. Never
+/// run local packages, package-manager shims or a shell to fill a label.
+fn versions(
+    root: &Path,
+    local: bool,
+    paths: Option<&std::ffi::OsStr>,
+    found: [Option<bool>; 6],
+    stop: &Cancellation,
+) -> Option<Discovery> {
+    let mut versions = std::array::from_fn(|_| None);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let root = root.canonicalize().ok()?;
+    for tool in TOOLS {
+        if stop.stopped() {
+            return None;
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+        let Some(file) = detect_in(tool, &root, local, paths) else {
+            continue;
+        };
+        let Ok(real) = file.canonicalize() else {
+            continue;
+        };
+        if file.starts_with(&root) || real.starts_with(&root) || !executable(&real) {
+            continue;
+        }
+        let mut cmd = Command::new(&real);
+        cmd.arg("--version")
+            .current_dir(real.parent()?)
+            .env("NO_COLOR", "1")
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .env("npm_config_offline", "true")
+            .env("COREPACK_ENABLE_NETWORK", "0");
+        let Ok(out) = process::filter_output(
+            &mut cmd,
+            &[],
+            deadline.min(Instant::now() + Duration::from_millis(750)),
+            8192,
+            stop,
+        ) else {
+            continue;
+        };
+        if out.status.success() {
+            let data = if out.stdout.is_empty() {
+                out.stderr
+            } else {
+                out.stdout
+            };
+            let line = String::from_utf8_lossy(&data);
+            let text: String = line
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .chars()
+                .filter(|&c| !c.is_control() && !crate::width::invisible(c))
+                .take(96)
+                .collect();
+            if !text.is_empty() {
+                versions[tool as usize] = Some(text);
+            }
+        }
+    }
+    Some(Discovery { found, versions })
+}
+
 fn args(cmd: &mut Command, tool: Tool, path: &Path) {
     use Tool::*;
     match tool {
@@ -232,24 +306,44 @@ impl Lint {
     }
     pub fn tick(&mut self, e: &mut Editor) -> bool {
         let mut changed = false;
-        // Settings discovery reads metadata and a short prefix only. Never
-        // execute a package manager, installer or an unknown --version shim.
+        // Keep the metadata pass separate from bounded version probes.
+        // A listed tool is not automatically eligible for execution.
         if e.settings.is_some() && !self.checking {
             self.checking = true;
+            e.issues.tools = [None; 6];
+            e.issues.versions = Default::default();
             let root = e.root.clone();
             let local = e.config.lint_local;
+            let enabled = e.config.lint;
             self.detection.start(move |stop, tx| {
-                if let Some(found) = discover(&root, local, env::var_os("PATH").as_deref(), &stop) {
-                    let _ = tx.send(found);
+                let paths = env::var_os("PATH");
+                if let Some(found) = discover(&root, local, paths.as_deref(), &stop) {
+                    let _ = tx.send(Discovery {
+                        found,
+                        versions: Default::default(),
+                    });
+                    if enabled
+                        && let Some(info) = versions(&root, local, paths.as_deref(), found, &stop)
+                    {
+                        let _ = tx.send(info);
+                    }
                 }
             });
         }
-        if e.settings.is_none() {
-            self.checking = false
+        if e.settings.is_none() && self.checking {
+            self.checking = false;
+            self.detection.cancel();
         }
-        if let Some(found) = self.detection.receive() {
-            e.issues.tools = found;
+        while let Some(info) = self.detection.receive() {
+            e.issues.tools = info.found;
+            e.issues.versions = info.versions;
             changed = e.settings.is_some()
+        }
+        // Take a completed response before cancelling on tab switch.
+        // Running jobs are still cancelled immediately on a new version.
+        let ready = self.worker.receive();
+        if !e.config.lint {
+            e.issues.clear_parked();
         }
         let version = Version::get(e);
         let saved = self.saved.take() == Some(e.doc().id);
@@ -283,9 +377,15 @@ impl Lint {
                 }
             })
         }
-        if let Some((v, items, available)) = self.worker.receive()
-            && Some(&v) == self.active.as_ref()
-        {
+        if let Some((v, items, available)) = ready {
+            if Some(&v) != self.active.as_ref() {
+                if let Some(d) = e.docs.iter().find(|d| d.id == v.id)
+                    && Version::for_document(e, d).as_ref() == Some(&v)
+                {
+                    e.issues.park(v.id, v.revision, v.path, items);
+                }
+                return changed;
+            }
             for (known, found) in e.issues.tools.iter_mut().zip(available) {
                 if found.is_some() {
                     *known = found
