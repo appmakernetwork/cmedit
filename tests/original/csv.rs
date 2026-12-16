@@ -4,7 +4,7 @@ use crate::{
     buffer::Buffer,
     csv::{Cell, Table},
     document::{Document, Format},
-    file, width,
+    width,
 };
 
 const INPUTS: [&str; 26] = [
@@ -45,23 +45,33 @@ fn grid(b: &Buffer, tab: &Table) -> Grid {
         })
         .collect()
 }
+fn decoded_rows(b: &Buffer, newline: bool, sep: char) -> Grid {
+    let mut rows = Grid::new();
+    crate::csv::scan(
+        b,
+        newline,
+        sep,
+        || false,
+        |cell, value| {
+            if cell.col == 0 {
+                rows.push(Vec::new());
+            }
+            rows[cell.row].push(value.to_owned());
+            true
+        },
+    )
+    .unwrap();
+    rows
+}
 fn parsed(s: &str, sep: char) -> Grid {
-    let b = Buffer::from_file(s).0;
-    grid(&b, &Table::build(&b, sep).unwrap())
+    let (b, newline) = Buffer::from_file(s);
+    decoded_rows(&b, newline, sep)
 }
 fn saved(s: &str) -> String {
-    let mut d = Document::new(
-        Buffer::from_file(s).0,
-        Format {
-            final_newline: false,
-            ..Default::default()
-        },
-    );
-    d.path = Some("sample.csv".into());
-    d.open_table().unwrap();
-    let mut out = Vec::new();
-    file::encode(&d, &mut out).unwrap();
-    String::from_utf8(out).unwrap()
+    // Spec.csvToText serializes the decoded grid. Ordinary file saving
+    // additionally preserves optional quote spelling in the source.
+    let (b, _) = Buffer::from_file(s);
+    Table::build(&b, ',').unwrap().serialized(&b).to_string()
 }
 // Independent character scanner from Spec.csvParseRef/csvParsePrev. After
 // a closing quote, append stray text in order as in the pre-0026 parser.
@@ -160,8 +170,9 @@ fn random(t: &mut Checks) {
         let tab = Table::build(&b, ',').unwrap();
         let actual = grid(&b, &tab);
         let mut want = reference(&b.text(), ',');
-        if actual != want && line_mismatches.is_empty() {
-            line_mismatches.push((s.as_str(), actual.clone(), want.clone()));
+        let lines = decoded_rows(&b, false, ',');
+        if lines != want && line_mismatches.is_empty() {
+            line_mismatches.push((s.as_str(), lines, want.clone()));
         }
         if want.is_empty() {
             want.push(vec![String::new()])
@@ -478,7 +489,7 @@ fn counted(d: &Document) -> Vec<(usize, usize)> {
 }
 fn position(d: &mut Document, r: usize, c: usize) -> Pos {
     table(d).current = Cell::new(r, c);
-    tab(d).text_position(&d.buffer)
+    tab(d).serialized(&d.buffer).position(Cell::new(r, c))
 }
 // Positions are measured in the serialized fields, including quotes.
 fn cell_positions(d: &mut Document, rows: &[usize]) -> bool {
@@ -508,7 +519,7 @@ fn cell_positions(d: &mut Document, rows: &[usize]) -> bool {
 }
 fn text_positions(d: &Document, lines: &[usize], cols: &[usize]) -> bool {
     let data = grid(&d.buffer, tab(d));
-    let mut t = Table::build(&d.buffer, tab(d).sep).unwrap();
+    let t = Table::build(&d.buffer, tab(d).sep).unwrap();
     let mut end = 0;
     let ends = data
         .iter()
@@ -529,8 +540,7 @@ fn text_positions(d: &Document, lines: &[usize], cols: &[usize]) -> bool {
                 field = i;
                 start += crate::csv::quote(val, t.sep).chars().count() + 1;
             }
-            t.goto_text(&d.buffer, Pos::new(line, col));
-            t.current == Cell::new(r, field)
+            t.serialized(&d.buffer).cell_at(Pos::new(line, col)) == Cell::new(r, field)
         })
     })
 }

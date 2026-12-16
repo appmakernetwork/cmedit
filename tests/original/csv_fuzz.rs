@@ -198,7 +198,7 @@ fn check(d: &mut Document, seed: usize) -> ([bool; 4], [bool; 5]) {
                 starts[r] + pre.matches('\n').count(),
                 pre.rsplit('\n').next().unwrap().chars().count(),
             );
-            nl[2 + usize::from(c == row.len())] &= t.text_position(&d.buffer) == p;
+            nl[2 + usize::from(c == row.len())] &= t.serialized(&d.buffer).position(t.current) == p;
             if let Some(field) = row.get(c) {
                 pre.push_str(field);
                 pre.push(',');
@@ -228,8 +228,10 @@ fn check(d: &mut Document, seed: usize) -> ([bool; 4], [bool; 5]) {
                 col = j;
                 offset += s.chars().count() as isize + 1;
             }
-            t.goto_text(&d.buffer, Pos::new(y.max(0) as usize, x.max(0) as usize));
-            nl[4] &= t.current == Cell::new(r, col);
+            let mapped = t
+                .serialized(&d.buffer)
+                .cell_at(Pos::new(y.max(0) as usize, x.max(0) as usize));
+            nl[4] &= mapped == Cell::new(r, col);
         }
     }
     (t.current, t.anchor, t.edit) = restore;

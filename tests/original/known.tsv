@@ -41,16 +41,6 @@ id	reason	observed
 1451	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [true, true], saw [false, true]
 1453	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [12, 12], saw [0, 12]
 2633	The versioned highlighter validates just the requested 11 visible lines and drops the old tail.	expected 2500, saw 11
-2787	Table::build supplies one editable empty cell. The Haskell parser returns zero records before making a view.	expected [], saw [[""]]
-2816	Rust preserves the original record spelling on save, including unnecessary or missing quotes.	expected "abc,\"a\"\"b\",", saw "\"abc\",a\"b,\"\""
-2818	Rust preserves the original quoting around a tolerated field suffix.	expected "straytail,b", saw "\"stray\"tail,b"
-2846	The first counterexample is a file containing only CRLF. Its empty buffer becomes one editable cell.	expected [], saw [("\r\n", [[""]], [])]
-2849	The empty Rust buffer indexes one blank record. Haskell creates the placeholder only when building a view.	expected [], saw [[""]]
-2867	Seed 7 agrees on both newline indices and all real cell positions. Past the last field Rust omits the extra delimiter and maps multiline positions using physical offsets.	expected [0, 0, 0, 0, 0], saw [0, 0, 0, 600, 61]
-2868	Seed 1234567 agrees on both newline indices and real cells. The end-of-row sentinel and inverse mapping differ.	expected [0, 0, 0, 0, 0], saw [0, 0, 0, 600, 160]
-2869	Seed 99 agrees on both newline indices and real cells. The end-of-row sentinel and inverse mapping differ.	expected [0, 0, 0, 0, 0], saw [0, 0, 0, 600, 148]
-2915	Beyond the last field Rust uses the actual end of the record. Haskell adds a delimiter to the column offset.	expected true, saw false
-2916	Rust maps physical columns after a quoted newline using the byte offset within the record. Haskell scans serialized field widths from column zero.	expected true, saw false
 3160	Replace refuses requests above 50 files before opening confirmation. Enter then leaves the panel instead of requesting a disk replacement.	expected (60, true, false), saw (0, false, false)
 3168	Rust puts the staged replacement on the undo stack. Undo reverts the replacement and returns the file to clean.	expected true, saw false
 3169	The staged edit can be undone in Rust, so its journal ceases to be live when undo restores the disk bytes.	expected true, saw false

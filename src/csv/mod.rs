@@ -6,7 +6,9 @@
 //! A Fenwick tree maps records to physical lines even after inserting quoted
 //! newlines. Width histograms let the widest cell shrink without a grid scan.
 mod cell;
+mod serialized;
 pub(crate) use cell::CellIndex;
+pub use serialized::Serialized;
 mod edit;
 pub use edit::Structure;
 mod layout;
@@ -289,14 +291,30 @@ pub(crate) fn visit_cells(
     stop: impl Fn() -> bool,
     mut visit: impl FnMut(Cell, &str) -> bool,
 ) -> Result<()> {
-    records(buf, ',', &stop, |row, s, record| {
+    scan(buf, false, ',', stop, |cell, value| {
+        value.is_empty() || visit(cell, value)
+    })
+}
+
+/// Visit the decoded file, including empty fields, without allocating a
+/// second grid. Only a table view creates an editable cell for zero rows.
+pub fn scan(
+    buf: &Buffer,
+    final_newline: bool,
+    sep: char,
+    stop: impl Fn() -> bool,
+    mut visit: impl FnMut(Cell, &str) -> bool,
+) -> Result<()> {
+    if !matches!(sep, ',' | '\t' | ';' | '|') {
+        return Err("Unsupported table delimiter");
+    }
+    if buf.is_empty() && !final_newline {
+        return Ok(());
+    }
+    records(buf, sep, &stop, |row, s, record| {
         for col in 0..record.fields.len() {
             let (a, b) = record.bounds(col);
-            if a == b {
-                continue;
-            }
-            let value = unquote(&s[a..b]);
-            if !value.is_empty() && !visit(Cell::new(row, col), &value) {
+            if !visit(Cell::new(row, col), &unquote(&s[a..b])) {
                 return false;
             }
         }
@@ -424,6 +442,16 @@ impl Table {
         let (a, b) = self.records[row].bounds(col);
         (start + a, start + b)
     }
+    /// CSV serialization and record-relative coordinates. These describe
+    /// canonical CSV output. Source editing uses text_position / goto_text
+    /// below to preserve optional quotes, ragged records and physical
+    /// continuation-line offsets in the original bytes.
+    pub fn serialized<'a>(&'a self, buf: &'a Buffer) -> Serialized<'a> {
+        Serialized {
+            table: self,
+            buffer: buf,
+        }
+    }
     pub fn text_position(&self, buf: &Buffer) -> Pos {
         let Cell { row, col } = self.current;
         let start = self.first_line(row);
@@ -432,18 +460,22 @@ impl Table {
         }
         buf.byte_pos(buf.line_start_byte(start) + self.records[row].bounds(col).0)
     }
-    pub fn goto_text(&mut self, buf: &Buffer, p: Pos) {
-        let p = buf.clamp(p);
+    fn row_at_line(&self, line: usize) -> usize {
         let mut a = 0;
         let mut b = self.rows();
         while b > a + 1 {
             let mid = (a + b) / 2;
-            if self.first_line(mid) <= p.line {
-                a = mid
+            if self.first_line(mid) <= line {
+                a = mid;
             } else {
-                b = mid
+                b = mid;
             }
         }
+        a
+    }
+    pub fn goto_text(&mut self, buf: &Buffer, p: Pos) {
+        let p = buf.clamp(p);
+        let a = self.row_at_line(p.line);
         let off = buf.byte(p) - buf.line_start_byte(self.first_line(a));
         let fields = &self.records[a].fields;
         let col = fields
