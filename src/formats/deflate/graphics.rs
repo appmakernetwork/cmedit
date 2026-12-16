@@ -71,6 +71,16 @@ pub(crate) fn compress(data: &[u8]) -> Option<Vec<u8>> {
     if !(96..=16 * 1024 * 1024).contains(&data.len()) {
         return None;
     }
+    encode(data, true)
+}
+
+/// Explicit o=z streams, including the capability query, must use a
+/// dynamic code even if the payload would be shorter uncompressed.
+pub(crate) fn stream(data: &[u8]) -> Vec<u8> {
+    encode(data, false).expect("unconditional graphics stream")
+}
+
+fn encode(data: &[u8], only_smaller: bool) -> Option<Vec<u8>> {
     let mut bits = Bits {
         out: Vec::with_capacity(data.len().min(64 * 1024)),
         acc: 0,
@@ -81,7 +91,7 @@ pub(crate) fn compress(data: &[u8]) -> Option<Vec<u8>> {
     let mut i = 0;
     let (mut input_mark, mut output_mark) = (0, 0);
     while i + 4 <= data.len() {
-        if i - input_mark >= 65536 {
+        if only_smaller && i - input_mark >= 65536 {
             let written = bits.out.len();
             if (written - output_mark) * 100 >= (i - input_mark) * 95 {
                 return None;
@@ -120,7 +130,7 @@ pub(crate) fn compress(data: &[u8]) -> Option<Vec<u8>> {
     if bits.n > 0 {
         bits.out.push(bits.acc as u8);
     }
-    if bits.out.len() + 4 >= data.len() {
+    if only_smaller && bits.out.len() + 4 >= data.len() {
         return None;
     }
     bits.out.extend_from_slice(&adler32(1, data).to_be_bytes());

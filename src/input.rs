@@ -326,9 +326,12 @@ impl Control {
             }
             let key = if end - terminator <= limit {
                 let reply = String::from_utf8_lossy(&b[1..end]);
-                if let Some(spec) = reply.strip_prefix("]4;")
-                    && crate::caps::palette_changes(spec.trim_end_matches(['\x1b', '\\', '\x07']))
+                let invalid_palette = reply.strip_prefix("]4;").is_some_and(|spec| {
+                    crate::caps::palette_changes(spec.trim_end_matches(['\x1b', '\\', '\x07']))
                         .is_none()
+                });
+                if invalid_palette
+                    || (reply.starts_with("_G") && crate::caps::kitty_reply(&reply).is_none())
                 {
                     Key::Unknown
                 } else {

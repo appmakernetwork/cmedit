@@ -26,6 +26,56 @@ pub(super) struct Transport<'a> {
     pub mode: &'static str,
 }
 
+/// Select local versus inline transfer before writing the APC. The same
+/// geometry is used if the local backing store runs out mid-animation.
+#[derive(Copy, Clone)]
+pub(super) enum Command {
+    Display(usize, usize),
+    Upload(u32),
+    Frame(u32),
+}
+impl Command {
+    pub fn frame(self) -> bool {
+        matches!(self, Self::Frame(_))
+    }
+    pub fn write(
+        self,
+        out: &mut String,
+        (w, h): (usize, usize),
+        local: Option<char>,
+        compressed: bool,
+    ) {
+        out.push_str(match self {
+            Self::Display(..) => "\x1b_Ga=T,f=32,",
+            Self::Upload(_) => "\x1b_Ga=t,f=32,",
+            Self::Frame(_) => "\x1b_Ga=f,i=1,f=32,",
+        });
+        if let Some(kind) = local {
+            let _ = write!(out, "t={kind},");
+        }
+        if matches!(self, Self::Display(..)) {
+            out.push_str("i=1,");
+        }
+        out.push_str("q=2,");
+        if compressed {
+            out.push_str("o=z,");
+        }
+        if let Self::Upload(id) = self {
+            let _ = write!(out, "i={id},");
+        }
+        let _ = write!(out, "s={w},v={h}");
+        match self {
+            Self::Display(c, r) => {
+                let _ = write!(out, ",c={c},r={r}");
+            }
+            Self::Frame(ms) => {
+                let _ = write!(out, ",z={ms}");
+            }
+            Self::Upload(_) => {}
+        }
+        out.push(if local.is_some() { ';' } else { ',' });
+    }
+}
 impl Transport<'_> {
     // Reserve an entire animation at once. An over-budget animation must
     // never unlink one of its own earlier frames while still uploading.
@@ -65,9 +115,8 @@ impl Transport<'_> {
         packed: &Packed,
     ) {
         let start = out.len();
-        let _ = write!(out, "\x1b_Ga=t,f=32,q=2,i={id},s={width},v={height},");
         self.begin(1, width, height);
-        self.send(pixels, packed, false, out);
+        self.send(pixels, packed, (width, height), Command::Upload(id), out);
         self.record(out.len() - start);
     }
 
@@ -75,7 +124,14 @@ impl Transport<'_> {
         self.local.is_some() || self.zlib
     }
 
-    pub fn send(&mut self, pixels: &[u8], packed: &Packed, frame: bool, out: &mut String) {
+    pub fn send(
+        &mut self,
+        pixels: &[u8],
+        packed: &Packed,
+        size: (usize, usize),
+        command: Command,
+        out: &mut String,
+    ) {
         if let Some(local) = &mut self.local
             && let Some((kind, name)) = local.store(pixels)
         {
@@ -84,9 +140,7 @@ impl Transport<'_> {
             } else {
                 "kitty temp"
             };
-            out.push_str("t=");
-            out.push(kind);
-            out.push(';');
+            command.write(out, size, Some(kind), false);
             base64(name.as_bytes(), out);
             out.push_str("\x1b\\");
             return;
@@ -102,13 +156,15 @@ impl Transport<'_> {
         };
         if compressed.is_some() {
             self.mode = "kitty zlib";
-            out.push_str("o=z,");
         }
-        let data = compressed.unwrap_or(pixels);
-        let mut blocks = data.chunks(3072).peekable();
-        while let Some(block) = blocks.next() {
-            chunk(out, block, blocks.peek().is_none(), frame);
-        }
+        command.write(out, size, None, compressed.is_some());
+        chunks(out, compressed.unwrap_or(pixels), command.frame());
+    }
+}
+pub(super) fn chunks(out: &mut String, data: &[u8], frame: bool) {
+    let mut blocks = data.chunks(3072).peekable();
+    while let Some(block) = blocks.next() {
+        chunk(out, block, blocks.peek().is_none(), frame);
     }
 }
 

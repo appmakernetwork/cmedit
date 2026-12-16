@@ -170,17 +170,8 @@ pub(crate) fn run(t: &mut Checks) {
     graphics(t);
 }
 
-// GfxTransportSpec. The graphics encoder can decline expansion. For the
-// unconditional interface exercise the production streaming writer in
-// that case. Only the graphics encoder is used for Fast assertions.
-pub(crate) fn compress(data: &[u8]) -> Vec<u8> {
-    crate::formats::deflate::graphics(data).unwrap_or_else(|| {
-        let mut stream = crate::formats::deflate::Zlib::default();
-        let mut out = stream.feed(data);
-        out.extend(stream.finish());
-        out
-    })
-}
+// Both unconditional and size-conscious graphics encoders use dynamic codes.
+pub(crate) use crate::formats::deflate::graphics_stream as compress;
 fn adler(b: &[u8]) -> u32 {
     let (lo, hi) = b.iter().fold((1, 0), |(lo, hi), &c| {
         let lo = (lo + u32::from(c)) % 65521;

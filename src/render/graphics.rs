@@ -1,6 +1,6 @@
 //! Pixel overlays for images. Graphical menus are placed above the
 //! picture. A cell-only popup falls back to the complete cell model.
-use super::transport::{self, Transport};
+use super::transport::{self, Command, Transport};
 use crate::{
     caps::Protocol,
     editor::Editor,
@@ -35,7 +35,7 @@ pub(super) struct Placement {
     full_w: usize,
     full_h: usize,
 }
-pub(super) const DELETE: &str = "\x1b_Ga=d,d=A,q=2\x1b\\";
+pub(super) const DELETE: &str = "\x1b_Ga=d,d=A\x1b\\";
 
 impl Placement {
     pub(super) fn active(e: &Editor) -> Option<Self> {
@@ -364,13 +364,15 @@ impl Placement {
         match self.protocol {
             Protocol::Kitty => {
                 let (w, h) = self.photo.map_or((w, h), |p| p.pixels);
-                let _ = write!(
-                    out,
-                    "\x1b_Ga=T,f=32,i=1,q=2,s={w},v={h},c={},r={},",
-                    self.w, self.h
-                );
                 tx.begin(1, w, h);
-                self.kitty_payload(img, (w, h), packed, false, tx, out);
+                self.kitty_payload(
+                    img,
+                    (w, h),
+                    packed,
+                    Command::Display(self.w, self.h),
+                    tx,
+                    out,
+                );
             }
             Protocol::Sixel => self.sixel(img, out, w, h),
         }
@@ -381,7 +383,7 @@ impl Placement {
         img: &Image,
         (w, h): (usize, usize),
         packed: &Packed,
-        frame: bool,
+        command: Command,
         tx: &mut Transport,
         out: &mut String,
     ) {
@@ -393,7 +395,7 @@ impl Placement {
             && (img.width, img.height) == (w, h)
         {
             // The page worker has already rendered at device size.
-            tx.send(img.pixels.as_flattened(), packed, frame, out);
+            tx.send(img.pixels.as_flattened(), packed, (w, h), command, out);
         } else if tx.enabled() {
             // Only negotiated transports need a contiguous sampled raster.
             let mut pixels = Vec::with_capacity(w * h);
@@ -402,15 +404,22 @@ impl Placement {
                     pixels.push(self.sample(img, x, y, w, h));
                 }
             }
-            tx.send(pixels.as_flattened(), &Packed::Untried, frame, out);
+            tx.send(
+                pixels.as_flattened(),
+                &Packed::Untried,
+                (w, h),
+                command,
+                out,
+            );
         } else {
+            command.write(out, (w, h), None, false);
             let mut chunk = Vec::with_capacity(3072);
             for y in 0..h {
                 for x in 0..w {
                     chunk.extend_from_slice(&self.sample(img, x, y, w, h));
                     let last = y + 1 == h && x + 1 == w;
                     if chunk.len() == 3072 || last {
-                        transport::chunk(out, &chunk, last, frame);
+                        transport::chunk(out, &chunk, last, command.frame());
                         chunk.clear()
                     }
                 }

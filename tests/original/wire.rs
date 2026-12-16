@@ -51,7 +51,7 @@ fn place(x: usize, y: usize, w: usize, h: usize) -> Placement {
         full_h: h,
     }
 }
-fn animation(upload: Upload, ms: u32, local: bool, zlib: bool) -> String {
+fn animation(upload: Upload, ms: u32, local: bool, zlib: bool, prepared: bool) -> String {
     let mut e = editor("");
     let mut img = blank(4, 4, "GIF");
     img.pixels.fill([0xab; 4]);
@@ -64,7 +64,23 @@ fn animation(upload: Upload, ms: u32, local: bool, zlib: bool) -> String {
         ..place(1, 1, 10, 5)
     };
     let mut s = String::new();
-    p.draw_animation(&img, &e, &mut writer, &mut s);
+    if prepared {
+        // GfxTransportSpec supplies KpRaw or an explicit KpZlib for both
+        // frames, independently of the automatic compression threshold.
+        let bytes = if zlib {
+            Packed::Zlib(compress(img.pixels.as_flattened()).into())
+        } else {
+            Packed::Raw
+        };
+        p.draw_frames(
+            (img.width, img.height),
+            [(&img, ms, bytes.clone()), (&img, ms, bytes)].into_iter(),
+            &mut writer,
+            &mut s,
+        );
+    } else {
+        p.draw_animation(&img, &e, &mut writer, &mut s);
+    }
     s
 }
 fn picture(img: &Image, area: (usize, usize, usize, usize), writer: &mut Transport<'_>) -> String {
@@ -108,7 +124,7 @@ pub(crate) fn run(t: &mut Checks) {
         img.pixels.fill(rgba);
         let streamed = picture(&img, (1, 2, size.0, size.1), &mut tx(None, false));
         let mut raw = String::new();
-        tx(None, false).send(img.pixels.as_flattened(), &Packed::Raw, false, &mut raw);
+        transport::chunks(&mut raw, img.pixels.as_flattened(), false);
         t.ok(
             id,
             streamed.ends_with(&format!("{raw}\x1b8"))
@@ -139,7 +155,7 @@ pub(crate) fn run(t: &mut Checks) {
         &img,
         (50, 25),
         &Packed::Zlib(z.clone().into()),
-        false,
+        transport::Command::Display(20, 10),
         &mut tx(None, true),
         &mut msg,
     );
@@ -153,7 +169,7 @@ pub(crate) fn run(t: &mut Checks) {
         .collect::<Vec<_>>();
     t.ok(
         5455,
-        msg.starts_with("o=z,")
+        msg.starts_with("\x1b_Ga=T,f=32,i=1,q=2,o=z,s=50,v=25,c=20,r=10,")
             && chunks.len() >= 2
             && chunks[0].contains("m=1;")
             && chunks.last().unwrap().contains("m=0;")
@@ -161,40 +177,40 @@ pub(crate) fn run(t: &mut Checks) {
             && crate::encoding::decode64(&payload.concat()).as_ref() == Some(&z),
     );
     for (id, upload) in [(5456, Upload::Native), (5459, Upload::Swap)] {
-        let raw = animation(upload, 100, false, false);
-        let direct = animation(upload, 100, false, true);
+        let raw = animation(upload, 100, false, false, true);
+        let direct = animation(upload, 100, false, false, false);
         t.ok(
             id,
             !raw.is_empty() && raw == direct && raw.matches("m=0;").count() == 2,
         );
     }
-    let native = animation(Upload::Native, 100, true, false);
+    let native = animation(Upload::Native, 100, true, false, true);
     t.eq(
         5457,
         (
             native.contains("a=T,f=32,t=s,i=1,q=2,s=4,v=4,c=10,r=5;"),
             native.contains("a=f,i=1,f=32,t=s,q=2,s=4,v=4,z=100;"),
-            native.matches("t=s;").count(),
+            native.matches(",t=s,").count(),
         ),
         (true, true, 2),
     );
-    let native = animation(Upload::Native, 80, false, true);
+    let native = animation(Upload::Native, 80, false, true, true);
     t.ok(
         5458,
         native.contains("a=T,f=32,i=1,q=2,o=z,s=4,v=4,c=10,r=5,m=0;")
             && native.contains("a=f,i=1,f=32,q=2,o=z,s=4,v=4,z=80,m=0;"),
     );
-    let swap = animation(Upload::Swap, 100, true, false);
+    let swap = animation(Upload::Swap, 100, true, false, true);
     t.eq(
         5460,
         (
             swap.contains("a=t,f=32,t=s,q=2,i=1,s=4,v=4;"),
             swap.contains("a=t,f=32,t=s,q=2,i=2,s=4,v=4;"),
-            swap.matches("t=s;").count(),
+            swap.matches(",t=s,").count(),
         ),
         (true, true, 2),
     );
-    let swap = animation(Upload::Swap, 80, false, true);
+    let swap = animation(Upload::Swap, 80, false, true, true);
     t.ok(
         5461,
         (1..=2).all(|i| swap.contains(&format!("a=t,f=32,q=2,o=z,i={i},s=4,v=4,m=0;"))),

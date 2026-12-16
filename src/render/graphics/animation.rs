@@ -1,6 +1,6 @@
 //! Animated GIF output for kitty-capable terminals. A placement swap
 //! references two resident images and never needs to revisit the pixels.
-use super::{Editor, Image, Placement, Transport};
+use super::{Command, Editor, Image, Packed, Placement, Transport};
 use crate::editor::Playback;
 use std::fmt::Write;
 
@@ -59,7 +59,27 @@ impl Placement {
             return;
         };
         let frames = a.frames(img);
-        let (w, h) = resolution(self.w * self.cell_w, self.h * self.cell_h, frames.len());
+        // Kitty can enlarge a resident frame at placement time. Avoid
+        // constructing a bigger CPU raster for every frame of a small GIF.
+        let size = resolution(
+            (self.w * self.cell_w).min(img.width),
+            (self.h * self.cell_h).min(img.height),
+            frames.len(),
+        );
+        self.draw_frames(
+            size,
+            frames.map(|(image, delay)| (image, delay, Packed::Untried)),
+            tx,
+            out,
+        );
+    }
+    pub(super) fn draw_frames<'a>(
+        self,
+        (w, h): (usize, usize),
+        frames: impl ExactSizeIterator<Item = (&'a Image, u32, Packed)>,
+        tx: &mut Transport,
+        out: &mut String,
+    ) {
         tx.begin(frames.len(), w, h);
         let fitted = Self {
             full_w: w,
@@ -74,30 +94,17 @@ impl Placement {
         };
         let native = self.upload == Upload::Native;
         let mut root_delay = 0;
-        for (i, (frame, ms)) in frames.enumerate() {
-            if !native {
-                let _ = write!(out, "\x1b_Ga=t,f=32,q=2,i={},s={w},v={h},", i + 1);
+        for (i, (frame, ms, packed)) in frames.enumerate() {
+            let command = if !native {
+                Command::Upload(i as u32 + 1)
             } else if i == 0 {
-                let _ = write!(
-                    out,
-                    "\x1b7\x1b[{};{}H\x1b_Ga=T,f=32,i=1,q=2,s={w},v={h},c={},r={},",
-                    self.y + 1,
-                    self.x + 1,
-                    self.w,
-                    self.h
-                );
+                let _ = write!(out, "\x1b7\x1b[{};{}H", self.y + 1, self.x + 1);
                 root_delay = ms;
+                Command::Display(self.w, self.h)
             } else {
-                let _ = write!(out, "\x1b_Ga=f,i=1,f=32,q=2,s={w},v={h},z={ms},");
-            }
-            fitted.kitty_payload(
-                frame,
-                (w, h),
-                &super::Packed::Untried,
-                native && i > 0,
-                tx,
-                out,
-            );
+                Command::Frame(ms)
+            };
+            fitted.kitty_payload(frame, (w, h), &packed, command, tx, out);
         }
         if native {
             let _ = write!(
