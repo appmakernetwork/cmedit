@@ -9,7 +9,13 @@ use super::{
 use std::collections::HashSet;
 
 pub fn format(n: usize, kind: &str) -> String {
-    let n = n.min(99_999_999);
+    signed(n.min(99_999_999) as i64, kind)
+}
+pub fn signed(n: i64, kind: &str) -> String {
+    if n < 0 && !matches!(kind, "none" | "bullet") {
+        return n.to_string();
+    }
+    let n = n.max(0) as usize;
     match kind {
         "lowerLetter" | "upperLetter" if (1..=780).contains(&n) => {
             let base = if kind == "lowerLetter" { b'a' } else { b'A' };
@@ -229,11 +235,7 @@ impl<'a> Numbers<'a> {
                     },
                 );
             } else {
-                s.push(match ch {
-                    '\u{f0b7}' => '•',
-                    '\u{f0a7}' => '▪',
-                    _ => ch,
-                })
+                s.push(ch)
             }
             if s.len() > 1024 {
                 return None;

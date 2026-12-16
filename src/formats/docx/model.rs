@@ -21,6 +21,8 @@ pub enum Underline {
 
 #[derive(Clone, PartialEq)]
 pub struct Format {
+    pub symbols: Option<crate::vector::font::symbols::Symbols>,
+    pub slots: Option<Arc<fonts::Slots>>,
     pub family: Arc<str>,
     pub size: f32,
     pub style: Emphasis,
@@ -42,7 +44,9 @@ impl Default for Format {
     fn default() -> Self {
         Self {
             family: "Times New Roman".into(),
-            size: 11.,
+            symbols: None,
+            slots: None,
+            size: 10.,
             style: Default::default(),
             underline: Underline::Single,
             underline_color: None,
@@ -179,6 +183,7 @@ impl Border {
 pub type Borders = [Border; 4];
 #[derive(Clone)]
 pub struct ParagraphStyle {
+    pub breaks: Option<Arc<lines::breaks::Rules>>,
     pub run: Format,
     pub align: Align,
     pub indent: [f32; 3],
@@ -208,6 +213,7 @@ impl Default for ParagraphStyle {
     fn default() -> Self {
         Self {
             run: Default::default(),
+            breaks: None,
             align: Default::default(),
             indent: [0.; 3],
             before: 0.,
@@ -441,6 +447,16 @@ pub struct Model {
     pub warnings: Vec<String>,
 }
 impl Model {
+    pub fn empty(reason: &str) -> Self {
+        let mut m = Self {
+            sections: vec![Section::default()],
+            ..Default::default()
+        };
+        if !reason.is_empty() {
+            m.warn(reason);
+        }
+        m
+    }
     pub fn warn(&mut self, note: &str) {
         if self.warnings.len() < 16 && !self.warnings.iter().any(|s| s == note) {
             self.warnings.push(note.to_string())

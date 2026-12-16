@@ -11,7 +11,7 @@ use std::collections::HashSet;
 
 pub(super) const LINES: usize = 2000;
 pub(super) const OBSTACLES: usize = 64;
-pub(super) const NEW_NOTES: usize = 128;
+pub(super) const NEW_NOTES: usize = 64;
 
 pub struct Page {
     pub width: f32,

@@ -53,11 +53,12 @@ pub fn color(e: &E<'_>, theme: &Theme) -> Option<Pixel> {
                     }
                 }
             }
-            "tint" | "lumOff" | "lumMod" | "shade" => {
+            "lumOff" => c = style::lightness(c, 1., v),
+            "lumMod" => c = style::lightness(c, v, 0.),
+            "tint" | "shade" => {
                 for x in &mut c[..3] {
                     *x = match effect.name {
                         "tint" => 255. - (255. - *x as f32) * v,
-                        "lumOff" => *x as f32 + 255. * v,
                         _ => *x as f32 * v,
                     }
                     .round() as u8

@@ -3,6 +3,7 @@
 use super::{model::*, *};
 use crate::vector::{Matrix, Pixel, Point, Rect};
 use crate::width::char_width;
+pub(super) mod breaks;
 mod horizontal;
 use horizontal::LineWidth;
 
@@ -19,6 +20,22 @@ impl Glyph {
             ch,
             advance: advance.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
         }
+    }
+    /// Source spans are computed on demand so paragraph checkpoints still
+    /// retain eight bytes per scalar. Marks share their base's label.
+    pub fn source_spans(glyphs: &[Self]) -> impl Iterator<Item = (usize, usize)> + '_ {
+        let mut start = 0;
+        glyphs.iter().enumerate().map(move |(i, g)| {
+            if i > 0 && breaks::extends(g.ch) {
+                return (start, 0);
+            }
+            start = i;
+            let more = glyphs[i + 1..]
+                .iter()
+                .take_while(|next| breaks::extends(next.ch))
+                .count();
+            (i, 1 + more)
+        })
     }
     pub fn units(&self) -> Twip64 {
         self.advance.into()
@@ -176,15 +193,24 @@ impl Font {
                 ]
             }
         };
-        let size = self.size();
-        let shift = self.shift();
-        [
-            quant(a * size) + shift,
-            quant(d * size) - shift,
-            quant(g * size),
-        ]
+        // Superscripts and subscripts change the glyph origin and em.
+        // Keep the paragraph's baseline grid on the surrounding run.
+        let size = self.fmt.size.max(0.);
+        [quant(a * size), quant(d * size), quant(g * size)]
     }
     pub fn display(&self, c: char) -> (char, f32) {
+        if let Some(symbols) = self.fmt.symbols {
+            if ('\u{f020}'..='\u{f0ff}').contains(&c) && self.face.glyph(c).is_some() {
+                return (c, self.size());
+            }
+            if let Some(exact) = symbols.mapped(c) {
+                let ch = symbols
+                    .candidates(c)
+                    .find(|&ch| self.face.glyph(ch).is_some())
+                    .unwrap_or(exact);
+                return (ch, self.size());
+            }
+        }
         let small = self.fmt.small && c.is_lowercase();
         let ch = if self.fmt.caps || small {
             c.to_uppercase().next().unwrap_or(c)
@@ -200,11 +226,43 @@ impl Font {
             },
         )
     }
+    /// Multiple ink glyphs can belong to one selectable source scalar.
+    pub(super) fn letters(&self, c: char) -> impl Iterator<Item = char> {
+        let first = self.display(c).0;
+        let extra = (self.fmt.symbols.is_none()
+            && !c.is_ascii()
+            && (self.fmt.caps || self.fmt.small && c.is_lowercase()))
+        .then(|| c.to_uppercase().skip(1));
+        std::iter::once(first).chain(extra.into_iter().flatten())
+    }
     pub(super) fn advance(&self, c: char, next: Option<char>) -> Twip64 {
-        if matches!(c, '\u{ad}' | '\u{200b}' | '\u{2060}' | '\u{feff}') || char_width(c) == 0 {
+        if matches!(
+            c,
+            '\u{2028}' | '\u{2029}' | '\u{ad}' | '\u{200b}' | '\u{2060}' | '\u{feff}'
+        ) || char_width(c) == 0
+        {
             return 0;
         }
         let (ch, size) = self.display(c);
+        if !c.is_ascii()
+            && (self.fmt.small || self.fmt.caps)
+            && self.fmt.symbols.is_none()
+            && c.to_uppercase().nth(1).is_some()
+        {
+            let mut letters = self.letters(c).peekable();
+            let mut total = 0;
+            while let Some(letter) = letters.next() {
+                let right = letters
+                    .peek()
+                    .map(|&other| (other, size))
+                    .or_else(|| next.map(|r| self.display(r)));
+                total += self.letter_advance(letter, size, right);
+            }
+            return total.min(1 << 31);
+        }
+        self.letter_advance(ch, size, next.map(|r| self.display(r)))
+    }
+    pub(super) fn letter_advance(&self, ch: char, size: f32, next: Option<(char, f32)>) -> Twip64 {
         let id = self.face.glyph(ch).unwrap_or(0);
         let width = self.face.advance(id);
         // Face metrics are f32. Scale them onto the layout grid at
@@ -214,8 +272,7 @@ impl Font {
         let mut advance = (width * size * 1280.).round_ties_even() as Twip64;
         if self.fmt.kern > 0.
             && self.fmt.size >= self.fmt.kern
-            && let Some(r) = next
-            && let (right, sz) = self.display(r)
+            && let Some((right, sz)) = next
             && sz == size
             && let Some(other) = self.face.glyph(right)
         {
@@ -248,52 +305,13 @@ enum Unit<'a> {
 #[derive(Clone, Copy)]
 struct Atom<'a> {
     kind: Unit<'a>,
+    allowed: bool,
     font: &'a Arc<Font>,
     width: Twip64,
 }
 impl Atom<'_> {
     fn space(self) -> bool {
         matches!(self.kind, Unit::Char(' '))
-    }
-    fn allowed(self, next: Option<&Self>) -> bool {
-        let Unit::Char(c) = self.kind else {
-            return true;
-        };
-        // A space at the end of the line must not strand the next
-        // space, non-breaking character or combining mark on its own.
-        if let Some(n) = next {
-            if matches!(n.kind, Unit::Object(_)) {
-                return true;
-            }
-            if let Unit::Char(other) = n.kind
-                && (matches!(
-                    other,
-                    ' ' | '\u{a0}' | '\u{2011}' | '\u{202f}' | '\u{2060}' | '\u{feff}'
-                ) || char_width(other) == 0)
-            {
-                return false;
-            }
-        }
-        if matches!(c, ' ' | '-' | '\u{2010}' | '\u{ad}' | '\u{200b}') {
-            return true;
-        }
-        if let Some(Atom {
-            kind: Unit::Char(other),
-            ..
-        }) = next
-        {
-            if matches!(
-                c,
-                '\u{a0}' | '\u{2011}' | '\u{202f}' | '\u{2060}' | '\u{feff}'
-            ) {
-                return false;
-            }
-            if char_width(c) == 2 || char_width(*other) == 2 {
-                return !"（［｛〈《「『【〔〖〘〚‘“".contains(c)
-                    && !"、。，．！：；？）］｝〉》」』】〕〗〙〛’”ー".contains(*other);
-            }
-        }
-        false
     }
 }
 #[derive(Clone, Copy)]
@@ -315,7 +333,7 @@ fn boundary(atoms: &[Atom<'_>], i: usize) -> Boundary {
         Boundary::Required(Some(*kind))
     } else if i == atoms.len() {
         Boundary::Required(None)
-    } else if prev.is_some_and(|a| a.allowed(atoms.get(i))) {
+    } else if prev.is_some_and(|a| a.allowed) {
         Boundary::Allowed
     } else {
         Boundary::None
@@ -325,7 +343,12 @@ fn units<'a>(p: &'a Paragraph, page: PageNumber<'_>, limit: &mut usize) -> Resul
     let mut all = vec![];
     for run in &p.runs {
         let font = &run.font;
-        let single = |kind, width| Atom { kind, font, width };
+        let single = |kind, width| Atom {
+            kind,
+            font,
+            width,
+            allowed: false,
+        };
         match &run.content {
             Inline::Text(text) => {
                 if text.len() > *limit || all.len().saturating_add(text.len()) > 512000 {
@@ -362,10 +385,11 @@ fn units<'a>(p: &'a Paragraph, page: PageNumber<'_>, limit: &mut usize) -> Resul
             _ => (),
         }
     }
+    breaks::mark(&mut all, p.style.breaks.as_deref());
     Ok(all)
 }
 pub(super) fn auto_height(text: f32, k: i32) -> f32 {
-    ((text * 20.).round() as i64 * k as i64 / 240) as f32 / 20.
+    pt((grid(text) * i64::from(k.clamp(1, 31680)) + 120).div_euclid(240))
 }
 fn measure(p: &Paragraph, atoms: &[Atom<'_>], last: bool, pitch: f32) -> (f32, f32, f32) {
     let mut metrics =

@@ -15,7 +15,12 @@ pub(super) const TABLE_DEPTH: u8 = 8;
 pub(super) const FIELD_DEPTH: usize = 16;
 
 pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) -> Result<Model> {
-    let body = pkg.xml(&pkg.main).ok_or("Invalid DOCX body")?;
+    if stop() {
+        return Err("Cancelled");
+    }
+    let Some(body) = pkg.xml(&pkg.main) else {
+        return Ok(Model::empty("Invalid DOCX body"));
+    };
     let styles = pkg.tree("styles");
     let numbering = pkg.tree("numbering");
     let settings = pkg.tree("settings");
@@ -27,7 +32,8 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
                 .find_map(E::n)
         })
         .unwrap_or(0);
-    let sheet = Sheet::new(pkg, styles.as_ref(), resolve);
+    let mut sheet = Sheet::new(pkg, styles.as_ref(), resolve);
+    sheet.base.breaks = lines::breaks::Rules::read(settings.as_ref());
     let list = Numbers::new(numbering.as_ref(), &sheet);
     let mut cx = Parser {
         pkg,
@@ -97,7 +103,12 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
     }
     let default_font = cx.sheet.font(cx.sheet.base.run.clone());
     cx.model.note_separator = default_font.metrics().into_iter().sum();
-    let _body_lines = node::body(body, stop, |e| cx.body(&e))?;
+    let _body_lines = match node::body(body, stop, |e| cx.body(&e)) {
+        Err(msg @ ("Malformed DOCX XML" | "Incomplete DOCX XML" | "DOCX has no document body")) => {
+            return Ok(Model::empty(msg));
+        }
+        other => other?,
+    };
     #[cfg(test)]
     {
         cx.model.trace.body_lines = _body_lines;
@@ -106,7 +117,7 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
         cx.section(None)
     }
     if cx.model.blocks.is_empty() {
-        return Err("No visible DOCX paragraphs");
+        cx.model.warn("No visible DOCX paragraphs");
     }
     let mut parts: Vec<_> = pkg
         .parts()
@@ -168,6 +179,10 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
     }
     if let Some(last) = cx.model.sections.last_mut() {
         last.end = cx.model.blocks.len()
+    }
+    if cx.sheet.style_cycle.get() {
+        cx.model
+            .warn("Circular style inheritance has been cut short");
     }
     Ok(cx.model)
 }
@@ -252,12 +267,7 @@ impl Parser<'_> {
             (Ns::Word, "p") => {
                 let p = self.paragraph(e)?;
                 let section = e.child("pPr").and_then(|t| t.child("sectPr"));
-                if section.is_none()
-                    || !p.runs.is_empty()
-                    || self.section_start == self.model.blocks.len()
-                {
-                    self.model.blocks.push(Block::Para(Box::new(p)));
-                }
+                self.model.blocks.push(Block::Para(Box::new(p)));
                 if let Some(s) = section {
                     self.section(Some(s))
                 }
@@ -266,7 +276,32 @@ impl Parser<'_> {
                 let t = self.table(e, 0)?;
                 self.model.blocks.push(Block::Table(Box::new(t)));
             }
-            (Ns::Word, "sectPr") => self.section(Some(e)),
+            (Ns::Word, "sectPr") => {
+                // Keep a final explicit section after a paragraph break.
+                // Its empty mark points to the last real source paragraph.
+                if !self.model.blocks.is_empty() && self.section_start == self.model.blocks.len() {
+                    let line = self
+                        .model
+                        .blocks
+                        .iter()
+                        .rev()
+                        .find_map(|b| match b {
+                            Block::Para(p) => Some(p.line),
+                            _ => None,
+                        })
+                        .unwrap_or(0);
+                    let style = self.sheet.paragraph(None);
+                    let mark = self.sheet.font(style.run.clone());
+                    self.charge(512)?;
+                    self.model.blocks.push(Block::Para(Box::new(Paragraph {
+                        line,
+                        style,
+                        mark,
+                        runs: vec![],
+                    })));
+                }
+                self.section(Some(e));
+            }
             (Ns::Word, "del" | "moveFrom" | "sdtPr" | "altChunk") => (),
             _ => {
                 for c in &e.children {
@@ -408,6 +443,8 @@ impl Parser<'_> {
             self.inline(c, &mut p, None, 0)?
         }
         self.normalize_runs(&mut p.runs)?;
+        self.sheet
+            .itemize(&mut p.runs, &mut self.spent, self.stop)?;
         Ok(p)
     }
     fn normalize_runs(&mut self, runs: &mut Vec<Run>) -> Result<()> {
@@ -488,7 +525,7 @@ impl Parser<'_> {
                 if r.hidden {
                     return Ok(());
                 }
-                font = self.sheet.font(r);
+                font = self.sheet.text_font(r, e);
                 self.charge(128)?
             }
             (Ns::Word, "fldChar") => {

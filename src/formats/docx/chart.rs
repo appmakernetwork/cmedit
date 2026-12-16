@@ -13,7 +13,7 @@ mod plots;
 use labels::{DataLabels, Text};
 use marks::{Line, Marker, painted};
 
-pub(super) const MAX_POINTS: usize = 4096;
+pub(super) const MAX_POINTS: usize = 10000;
 const MAX_SERIES: usize = 64;
 const MAX_TOTAL: usize = 32768;
 const PALETTE: [Pixel; 6] = [

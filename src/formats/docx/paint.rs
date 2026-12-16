@@ -129,6 +129,9 @@ pub(super) fn visible(ch: char) -> bool {
     ) && !ch.is_control()
 }
 pub(super) fn decoration_metric(font: &Font, (pos, thickness): (f32, f32)) -> (f32, f32) {
+    if font.fmt.size <= 0. {
+        return (0., 1. / 1280.);
+    }
     (
         -quant(pos * font.size()),
         quant(thickness * font.size()).max(0.25),
@@ -194,7 +197,9 @@ impl Painter<'_, '_> {
             None
         };
         let mut at = 0;
-        for (i, glyph) in glyphs.iter().enumerate() {
+        for (i, (glyph, (start_index, source_len))) in
+            glyphs.iter().zip(Glyph::source_spans(glyphs)).enumerate()
+        {
             if self.steps == 0 || self.points == 0 || self.nodes.len() >= COMMANDS || (self.stop)()
             {
                 self.limited = true;
@@ -240,7 +245,10 @@ impl Painter<'_, '_> {
                             line_box: bounds,
                         });
                     }
-                    if !matches!(role, TextRole::Leader(_)) && self.glyphs.len() < 200_000 {
+                    if source_len > 0
+                        && !matches!(role, TextRole::Leader(_))
+                        && self.glyphs.len() < 200_000
+                    {
                         // Keep scripts and footnote marks with their source
                         // line regardless of the vertical shift of their ink.
                         let base = origin.map(Point::new(start, 0.));
@@ -258,11 +266,34 @@ impl Painter<'_, '_> {
                             },
                             bounds,
                             style: fmt.style,
-                            text: PageGlyph::label(text.encode_utf8(&mut [0; 4])),
+                            text: if source_len > 1 {
+                                glyphs[start_index..start_index + source_len]
+                                    .iter()
+                                    .map(|g| g.ch)
+                                    .collect::<String>()
+                                    .into()
+                            } else {
+                                let source = if fmt.caps && glyph.ch.to_uppercase().nth(1).is_some()
+                                {
+                                    glyph.ch
+                                } else {
+                                    text
+                                };
+                                PageGlyph::label(source.encode_utf8(&mut [0; 4]))
+                            },
                         });
                     }
                 }
-                if !ch.is_whitespace() {
+                let mut letters = font.letters(glyph.ch).peekable();
+                let mut pen = x;
+                while let Some(ch) = letters.next() {
+                    let x = pen;
+                    if let Some(&next) = letters.peek() {
+                        pen += pt(font.letter_advance(ch, size, Some((next, size))));
+                    }
+                    if ch.is_whitespace() {
+                        continue;
+                    }
                     let gid = face.glyph(ch).unwrap_or(0);
                     self.missing_glyph |= gid == 0;
                     let key = (Arc::as_ptr(face) as usize, gid);
@@ -393,6 +424,9 @@ impl Painter<'_, '_> {
         result
     }
     fn object(&mut self, m: Matrix, o: &Object) {
+        if o.w <= 0. || o.h <= 0. {
+            return;
+        }
         let area = Rect::new(0., 0., o.w, o.h);
         let m = m * Matrix::rotate(o.rotate as f32).around(Point::new(o.w / 2., o.h / 2.));
         let mut missing = false;
@@ -477,16 +511,6 @@ impl Painter<'_, '_> {
             self.fill(m, area, [238, 241, 244, 255]);
             self.nodes
                 .push(Node::stroke(Path::rect(area), [124, 132, 142, 255], 0.8).at(m));
-            for (a, b) in [(0, 2), (1, 3)] {
-                self.nodes.push(
-                    Node::stroke(
-                        Path::polygon(&[area.corners()[a], area.corners()[b]], false),
-                        [168, 175, 182, 255],
-                        0.6,
-                    )
-                    .at(m),
-                )
-            }
         }
     }
 }

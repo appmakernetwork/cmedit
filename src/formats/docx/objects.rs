@@ -67,7 +67,7 @@ pub fn parse<'a>(
         .find("extent")
         .or_else(|| e.find("ext"))
         .map_or((96., 64.), |s| {
-            (emu(s, "cx").clamp(1., 3168.), emu(s, "cy").clamp(1., 3168.))
+            (emu(s, "cx").clamp(0., 3168.), emu(s, "cy").clamp(0., 3168.))
         });
     let rotate = e.find("xfrm").map_or(0., |t| units::angle(&t.attr("rot")));
     let mut obj = Object {

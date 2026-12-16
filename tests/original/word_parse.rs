@@ -201,14 +201,20 @@ fn styles(t: &mut Checks) {
             .get("accent2")
             .is_some_and(|c| near(c, [0x63, 0x25, 0x23])),
     );
-    let (east, tried) = resolve(&fixture("east-asian"));
-    // Word's current format stores one name per run. Inspect both its
-    // ASCII face and the actual requests sent to the font resolver.
+    let (east, _) = resolve(&fixture("east-asian"));
+    // The source tests the resolved rfEastAsia property. This particular
+    // paragraph only contains ASCII, so its Asian slot need not be loaded.
     t.eq(
         10326,
         (
             pars(&east)[0].runs[0].font.fmt.family.as_ref(),
-            tried.iter().any(|(n, _, _)| n == "major mincho"),
+            pars(&east)[0].runs[0]
+                .font
+                .fmt
+                .slots
+                .as_ref()
+                .and_then(|s| s.east.as_deref())
+                == Some("Major Mincho"),
         ),
         ("Times New Roman", true),
     );

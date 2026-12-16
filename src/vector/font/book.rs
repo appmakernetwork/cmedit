@@ -5,7 +5,7 @@ use std::{
     collections::HashMap,
     sync::{Arc, OnceLock},
 };
-pub(super) const MAX_FACES: usize = 32;
+pub(super) const WORD_FACES: usize = 24;
 pub type Resolver<'a> = dyn Fn(&str, bool, bool) -> Option<Arc<Face>> + 'a;
 pub fn bundled(family: &str) -> Arc<Face> {
     bundled_face(family).load().expect("built-in TrueType font")
@@ -61,6 +61,7 @@ pub struct Book<'a> {
     faces: Vec<Arc<Face>>,
     keys: HashMap<(String, bool, bool), u8>,
     bytes: usize,
+    substitute: bool,
 }
 impl<'a> Book<'a> {
     pub fn new(resolve: &'a Resolver<'a>) -> Self {
@@ -69,6 +70,13 @@ impl<'a> Book<'a> {
             faces: vec![],
             keys: HashMap::new(),
             bytes: 0,
+            substitute: true,
+        }
+    }
+    pub(crate) fn word(resolve: &'a Resolver<'a>) -> Self {
+        Self {
+            substitute: false,
+            ..Self::new(resolve)
         }
     }
     pub fn select(&mut self, family: &str, bold: bool, italic: bool) -> u8 {
@@ -81,11 +89,21 @@ impl<'a> Book<'a> {
         if let Some(id) = self.keys.get(&key) {
             return *id;
         }
-        if self.keys.len() >= 64 || self.faces.len() >= MAX_FACES || self.bytes >= 48 * 1024 * 1024
-        {
+        let (keys, faces) = if self.substitute {
+            (64, 32)
+        } else {
+            (256, WORD_FACES)
+        };
+        if self.keys.len() >= keys || self.faces.len() >= faces || self.bytes >= 48 * 1024 * 1024 {
             return 0;
         }
-        let face = (self.resolve)(name, bold, italic).unwrap_or_else(|| bundled(name));
+        let face = (self.resolve)(name, bold, italic).unwrap_or_else(|| {
+            if self.substitute {
+                bundled(name)
+            } else {
+                Face::missing()
+            }
+        });
         let id = if let Some(i) = self.faces.iter().position(|f| Arc::ptr_eq(f, &face)) {
             i as u8
         } else {

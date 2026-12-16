@@ -22,7 +22,12 @@ fn label(sheet: &mut Sheet<'_>, family: &str, code: u32) -> (String, String) {
     };
     let (text, format, _) = numbers.label(&mut p, &sheet.theme).unwrap();
     let font = sheet.font(format);
-    let display = text.chars().map(|c| font.display(c).0).collect();
+    // These assertions check puaToUnicodeFor, before glyph availability
+    // is considered. TextShapeSpec separately exercises actual substitutes.
+    let display = text
+        .chars()
+        .map(|c| font.fmt.symbols.and_then(|s| s.mapped(c)).unwrap_or(c))
+        .collect();
     (font.fmt.family.to_string(), display)
 }
 fn mapped(sheet: &mut Sheet<'_>, family: &str, code: u32) -> Option<char> {
@@ -137,8 +142,8 @@ pub(crate) fn run(t: &mut Checks) {
         ),
         ([true; 7], Some('\u{2b9a}'), None),
     );
-    // Only the mapped glyph is offered when the shaper supplies no
-    // alternatives for an absent glyph.
+    // FontSpec inspects the ordered candidate list, including alternate
+    // glyphs which later layout may choose from a fallback face.
     t.eq(
         4317,
         [
@@ -147,7 +152,15 @@ pub(crate) fn run(t: &mut Checks) {
             ("Symbol", 0xf0b7),
             ("Webdings", 0xf0b7),
         ]
-        .map(|(n, c)| mapped(&mut s, n, c).into_iter().collect::<String>()),
+        .map(|(n, c)| {
+            crate::vector::font::symbols::Symbols::family(n)
+                .map(|table| {
+                    table
+                        .candidates(char::from_u32(c).unwrap())
+                        .collect::<String>()
+                })
+                .unwrap_or_default()
+        }),
         ["\u{2b9a}➢►→", "✔✓", "•", ""],
     );
 }

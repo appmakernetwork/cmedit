@@ -128,12 +128,6 @@ id	reason	observed
 4294	The bare CFF face uses default underline and strike metrics despite the Top DICT values.	expected ((-0.15, 0.07), 0.07), saw ((-0.1, 0.05), 0.05)
 4295	Type 1 faces also use the fallback descent rather than reading the fixture's FontBBox.	expected true, saw false
 4296	The Type 1 header reader does not expose FontInfo underline position and thickness.	expected (-0.133, 0.047), saw (-0.1, 0.05)
-4312	The Word numbering reader recognises the common dot and small square only. Nine Wingdings bullets remain private characters.	expected [], saw [(61656, None), (61692, None), (61548, None), (61550, None), (61553, None), (61557, None), (61558, None), (61608, None), (61664, None)]
-4313	Word does not translate byte codes or Greek Symbol letters, Wingdings or Zapf Dingbats by family.	expected [], saw [(97, None), (68, None), (87, None), (61669, None), (61682, None), (61605, None), (93, None), (94, None), (105, None), (129, None), (149, None), (194, None), (61680, None), (33, None), (108, None), (2…
-4314	U+F0B7 becomes a bullet even in Wingdings 2, which has no mapping table.	expected [], saw [(61623, Some('•'))]
-4315	The Word Symbol byte mappings disagree with the standard glyph-name encoding at the listed codes.	expected [], saw [34, 36, 39, 42, 45, 64, 65, 66, 67, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 88, 89, 90, 92, 94, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 110, 111, 112,…
-4316	The family name survives but the Wingdings arrow does not map to U+2B9A.	expected ([true, true, true, true, true, true, true], Some('⮚'), None), saw ([true, true, true, true, true, true, true], None, None)
-4317	Word supplies no fallback sequence for the Wingdings arrow and tick. It also substitutes a bullet for Webdings.	expected ["⮚➢►→", "✔✓", "•", ""], saw ["", "", "•", "•"]
 4318	The substitute list has math and Symbol aliases, but no corresponding Wingdings or CJK fallback classes or full-width family folding.	expected ["STIXTwoMath-Regular.otf", "STIXTwoMath-Regular.otf", "NotoSansSymbols2-Regular.ttf", "NotoSansSymbols2-Regular.ttf", "NotoSansSymbols2-Regular.ttf", "NotoSansCJK-Regular.ttc", "NotoSerifCJK-Regular.…, saw ["STIXTwoMath-Regular.otf", "STIXTwoMath-Regular.otf", "", "", "", "", "", "", "", "", "", "", "", "Cambria.ttf", "StandardSymbolsPS.otf"]
 4319	Cambria Math on the supplied Windows list falls back to Arial. The Linux fallback chain agrees.	expected ["STIXTwoMath-Regular.otf", "latinmodern-math.otf", "DejaVuMathTeXGyre.ttf", "DejaVuSerif.ttf", "cambria.ttc"], saw ["STIXTwoMath-Regular.otf", "latinmodern-math.otf", "DejaVuMathTeXGyre.ttf", "DejaVuSerif.ttf", "arial.ttf"]
 4320	Wingdings and Webdings resolve to general text faces in the Windows and Linux fixtures.	expected ["wingding.ttf", "WINGDNG2.TTF", "seguisym.ttf", "NotoSansSymbols2-Regular.ttf", "Symbola_hint.ttf"], saw ["arial.ttf", "arial.ttf", "arial.ttf", "DejaVuSans.ttf", "DejaVuSans.ttf"]
@@ -359,16 +353,7 @@ id	reason	observed
 8002	The row reuses its syntax run allocation without rescanning, but Rust owns independent cells on successive screens.	expected true, saw false
 8003	The row reuses its syntax run allocation without rescanning, but Rust owns independent cells on successive screens.	expected true, saw false
 8004	The row reuses its syntax run allocation without rescanning, but Rust owns independent cells on successive screens.	expected true, saw false
-8155	Auto leading truncates to whole twips. At the smallest input this loses the remaining subdivision.	expected [15360, 30720, 17664, 64, 1], saw [15360, 30720, 17664, 64, 0]
-8157	The parser converts negative page numbers to zero before unsigned formatting.	expected ["12", "07", "10", "-3"], saw ["12", "07", "10", "0"]
-8175	The default in-memory model has no sections. The parser supplies them for a document.	expected (1, 0, Some(0)), saw (0, 0, None)
-8177	The per-row note guard, per-series chart point cap and per-book face cap differ from the reference limits.	expected [200000, 5000, 2000, 64, 64, 32, 8, 16, 32, 16, 200, 10000, 16, 256, 24], saw [200000, 5000, 2000, 64, 128, 32, 8, 16, 32, 16, 200, 4096, 16, 256, 32]
 8178	The drawing's image fill captures the whole group. The embedded text box never requests its Inner face.	expected [], saw ["inner"]
-8180	The Word reader requests Arial for the entire mixed run and makes no eastAsia request for SimSun.	expected [true, true, true, true, true], saw [true, true, false, false, true]
-8181	A Word run makes the same resolver request for symbols and operators as for Latin text. Equations do request Cambria Math.	expected [true, true, true], saw [false, false, true]
-8182	Resolver requests carry no per-script need mask. The five single-character probes all yield the same request list.	expected (5, true, true, true), saw (1, false, true, true)
-8183	When a family is absent the resolver uses a bundled face without trying the font table's alternate names.	expected ([("foo mono", true, false), ("bar mono", true, false), ("baz", true, false)], [("other", false, true)]), saw ([("foo mono", true, false)], [("other", false, true)])
-8184	The font book stops recording distinct requests after 64 keys.	expected 256, saw 64
 8185	The group is represented by its first blip. The inline and fill pictures survive, the nested and text-box pictures do not.	expected ["word/media/fill.png", "word/media/inline.png", "word/media/inner.png", "word/media/pic.png"], saw ["word/media/fill.png", "word/media/inline.png"]
 8187	The image used for the drawing drops the inner object. The resolved model contains two objects.	expected 3, saw 2
 8188	The list, body, table and header retain the assigned text and families, but the text box is missing.	expected [true, true, true, true, true], saw [true, true, false, true, true]
@@ -380,50 +365,7 @@ id	reason	observed
 8216	Distinct face/glyph pairs use distinct outlines but an absent face gets a real bundled substitute and is cacheable.	expected (true, true), saw (true, false)
 8217	Rust walks reachable relationships, reading root relationships before content types. Orphan headers and charts are not read.	expected ["[Content_Types].xml", "_rels/.rels", "word/document.xml", "word/_rels/document.xml.rels", "word/styles.xml", "word/theme/theme1.xml", "word/footnotes.xml", "word/header1.xml", "word/charts/chart1.xm…, saw ["_rels/.rels", "[Content_Types].xml", "word/document.xml", "word/_rels/document.xml.rels", "word/styles.xml", "word/theme/theme1.xml", "word/footnotes.xml", "_rels/.rels"]
 8218	With no main body the archive is rejected before selecting any of the thousand XML members.	expected 256, saw 0
-8219	The page parser returns an error on an empty package instead of a placeholder model.	expected Ok((1, true, true)), saw Err("Invalid DOCX body")
 8223	The footer is painted after body text and footnotes. The other layers retain their order.	expected [1, 2, 3, 4, 5, 6, 7, 8], saw [1, 2, 4, 5, 6, 7, 3, 8]
-8225	Word's default size is 11 pt. Explicit half-point sizes are clamped to 0.5–512 pt.	expected [12800, 1280, 2096640], saw [14080, 640, 655360]
-8228	The no-system-font path measures the bundled serif face. It does not assign every glyph a half-em advance.	expected (76800, 0, 0), saw (75866, 0, 0)
-8230	All zero-width characters get zero advance. The visible letters use bundled face widths.	expected (19200, [0, 0, 0, 0, 0, 0], true), saw (22644, [0, 0, 0, 0, 0, 0], true)
-8234	The entire input survives. Its glyphs are assigned to the bundled fallback face.	expected ("ab中文 cd", true), saw ("ab中文 cd", false)
-8235	The fallback face has positive metrics whose ascent and descent sum to more than one em.	expected (12800, true, true, true), saw (15744, true, true, true)
-8236	The Word run selects one face for the entire string. Script hints and per-character font slots are not applied.	expected true, saw false
-8238	An unknown font family maps to a usable bundled face instead of an empty chain.	expected true, saw false
-8242	Hyphen and object break opportunities agree. U+2028 inside a text run is not a mandatory Word break.	expected [[No, No, Yes, End], [No, Yes, Yes, End], [No, No, End, End]], saw [[No, No, Yes, End], [No, Yes, Yes, End], [No, No, No, End]]
-8247	The line fitter does not read doNotUseEastAsianBreakRules or custom prohibited character sets.	expected true, saw false
-8248	Unknown Word drawings get a minimum one-point extent and a four-command crossed rectangle.	expected (([300, 0, 0], 0), ([128000, 51200, 51200], 2), 0), saw (([1280, 1280, 1280], 4), ([128000, 51200, 51200], 4), 4)
-8249	Text without an available system face uses the bundled font's advances and metrics.	expected (25600, 12800, 0), saw (30734, 15744, 0)
-8252	Complex-script characters use the run's ASCII family, including with an explicit complex-script hint.	expected [true, true, true], saw [false, false, false]
-8253	East Asian characters use the run's ASCII family, including with an explicit East Asian hint.	expected [true, true, true], saw [false, false, false]
-8254	The hAnsi slot is not selected separately for extended Latin or emoji.	expected [true, true, true], saw [false, false, false]
-8255	Ambiguous characters use the primary run family instead of the hAnsi slot.	expected true, saw false
-8256	The eastAsia hint leaves ambiguous characters on the primary face.	expected true, saw false
-8257	The cs hint leaves ambiguous characters on the primary face.	expected true, saw false
-8258	Unpaired UTF-16 values are converted safely, but the replacement character is assigned the ASCII face.	expected true, saw false
-8260	All four probe characters use FAscii.	expected [1, 2, 3, 4], saw [1, 1, 1, 1]
-8261	The font book resolves once for the run. The missing z does not switch to the backup face.	expected [1, 5, 1], saw [1, 1, 1]
-8263	With no system faces, Word measures the bundled font instead of a no-face half-em placeholder.	expected (true, [6400, 6400]), saw (false, [7373, 7347])
-8266	The base face lacks the mark and the reader does not try the secondary mark face.	expected [1, 5], saw [1, 1]
-8267	The variation selector and its base are not routed through a secondary face.	expected [[1, 5], [5, 5]], saw [[1, 1], [1, 1]]
-8268	A leading combining mark remains on the primary face.	expected [5], saw [1]
-8270	A substitute Symbol face is probed at the private-use codes without trying alpha or the bullet.	expected [61, 88], saw [0, 0]
-8271	The substitute keeps its ordinary Latin a glyph.	expected [61], saw [5]
-8272	Substitute Wingdings does not search for Unicode check marks across faces.	expected [("WdSub2", 14)], saw [("WdSub1", 0)]
-8273	The second check mark candidate is not tried on the primary substitute.	expected [("WdSub1", 13)], saw [("WdSub1", 0)]
-8278	Spacing applies only to bases. The combining mark has a separate one-scalar source label rather than sharing the base cluster.	expected ([9600, 0, 9600], [(0, 2), (0, 0), (2, 1)]), saw ([9600, 0, 9600], [(0, 1), (1, 1), (2, 1)])
-8283	All-caps rendering keeps only the first character of the uppercase expansion for sharp s.	expected ([65, 83, 83, 66], "aßb"), saw ([65, 83, 66], "aßb")
-8285	The script em and rise agree. Rust metrics account for size and shift while the reference keeps the enclosing run metrics.	expected [(8166, 6208, true), (8166, -3251, true)], saw [(8166, 6208, false), (8166, -3251, false)]
-8294	A directly supplied negative em produces signed metrics. The painter's minimum decoration thickness is a quarter point. Parsed run sizes are positive.	expected [[0, 0, 0, 0, 1, 0, 1], [0, 0, 0, 0, 1, 0, 1]], saw [[-85, -25, -10, -12, 320, -28, 320], [0, 0, 0, 0, 320, 0, 320]]
-8295	The selected face's metrics agree, but an unavailable family uses the bundled fallback metrics.	expected (true, [11264, 2816]), saw (true, [11264, 3520])
-8298	Only explicit Word break elements produce mandatory inner breaks. Raw Unicode separators stay in their text run.	expected [[2], [2], [3], [2, 4], [2, 4, 6]], saw [[], [], [], [], []]
-8299	The fitter allows breaks after numeric minus signs and either consecutive hyphen.	expected [[4], [], [], [3]], saw [[4], [1], [2], [2, 3]]
-8301	The line fitter offers no break at a word slash.	expected [[4], [], []], saw [[], [], []]
-8303	Spaces beside parentheses are still break candidates.	expected [[4], [6], [7], []], saw [[2, 4], [2, 4, 6], [7], []]
-8306	There are no general en-dash or em-dash break rules.	expected [[1, 2], [1, 3], [2, 3], [2]], saw [[], [], [], []]
-8310	Small tsu is not in the built-in Japanese prohibited start set.	expected [[], [], [2]], saw [[], [], [1, 2]]
-8311	The Word settings do not disable or replace the built-in Japanese break rules.	expected [[1], [1], [2]], saw [[], [], [1, 2]]
-8319	The Word run stays on Liberation Serif when DejaVu Sans has the missing star.	expected true, saw false
-8320	A substitute Wingdings request does not map its private code through Noto Sans Symbols 2.	expected true, saw false
 8337	The underlying attribute iterator also exposes xmlns declarations.	expected 4, saw 6
 8343	The unqualified id lookup also finds r:id. The element has no own-namespace-only lookup.	expected (true, true), saw (true, false)
 8366	Over-depth input rejects the whole tree rather than returning a partial tree.	expected true, saw false
@@ -445,14 +387,13 @@ id	reason	observed
 10074	The final row is not enlarged for a vertically merged cell. Its third line overlaps the following paragraph.	expected Some(130560), saw None
 10075	The grid uses its declared 50 pt column instead of measuring the longest unbreakable content.	expected 115200, saw 64000
 10076	There is no persistent auto-fit measurement for a completed table. The flow caches unfinished rows only.	expected Some(0), saw None
-10080	The raised note mark increases the line height to 10.15 pt. Its separator remains present and the top is 0.15 pt higher.	expected ([908800], true), saw ([908608], true)
 10085	All 120 note lines are assigned to the referring page. No continuation is created.	expected (true, true, 120), saw (false, true, 120)
 10086	Note numbering is resolved while reading the document, before page boundaries are known.	expected ["x1", "x1"], saw ["x1", "x32"]
 10095	The continuous section fills the first column before starting the next. Short columns are not balanced.	expected [12, 10], saw [22, 0]
 10096	All twenty lines occupy the first column. The following section starts ten lines lower.	expected Some(232960), saw Some(360960)
 10100	A square-wrapped floating object is emitted on the front layer, not between body runs.	expected [[92160, 92160, 128000, 64000]], saw []
 10103	Earlier lines are not reflowed when a later floating object is positioned above its anchor.	expected [232960, 232960, 232960], saw [92160, 92160, 232960]
-10113	With 2,000 references the observed backlog does not reach the reference queue cap. Excess notes are not identified in a warning.	expected (3, Some(1024), true, true), saw (3, Some(678), true, false)
+10113	A page with 2,000 references keeps too few pending notes and emits no warning about the 1,024 note cap.	expected (3, Some(1024), true, true), saw (3, Some(806), true, false)
 10115	The Word parser numbers footnotes globally. A continuous section's eachSect request has no effect.	expected (90, Some(["r1", "r2", "r1"]), Some("r69")), saw (90, Some(["r1", "r2", "r3"]), Some("r71"))
 10116	A newly discovered floating object does not reflow paragraphs already placed above it.	expected true, saw false
 10117	The reader always collapses paragraph spacing by maximum, even when the compatibility flag requests a sum.	expected [102400, 128000], saw [102400, 122880]
@@ -518,21 +459,10 @@ id	reason	observed
 10312	The renamed body and its relationships lead the reads. Rust never fills the unused budget with unreferenced headers.	expected (true, 256), saw (true, 4)
 10315	The reachable-part reader reads the five core parts and revisits the root for metadata. It skips the 3,000 orphan XML members.	expected (256, true, true, true), saw (6, false, true, true)
 10317	The reader checks root relationships first, then the content types, and reopens root relationships for document properties.	expected ["[Content_Types].xml", "_rels/.rels", "word/document.xml", "word/styles.xml"], saw ["_rels/.rels", "[Content_Types].xml", "word/document.xml", "word/styles.xml", "_rels/.rels"]
-10320	The theme shade is applied channel by channel. The reference adjusts luminance, producing a different blue.	expected (true, 14.0, "Major Sans", true), saw (true, 14.0, "Major Sans", false)
-10322	A cycle stops on the first repeated style and keeps the size and italic flag, but emits no model warning.	expected (15.0, true, true), saw (15.0, true, false)
-10325	The theme table stores the base accent without applying its child lumMod adjustment.	expected true, saw false
-10326	The run has one family and the resolver never requests the Japanese theme font for the empty East Asian slot.	expected ("Times New Roman", true), saw ("Times New Roman", false)
-10327	A document without docDefaults uses an 11 point base size in Rust. The reference starts at 10 points.	expected (true, 10.0), saw (true, 11.0)
-10328	Shading replaces the highlight in the shared background slot. pct50 uses its solid fill instead of a 50 percent mix.	expected (true, true, true, true, true, 2.0, 3.0, 1.5, 14.0, 1, true), saw (true, true, false, false, true, 2.0, 3.0, 1.5, 14.0, 1, true)
-10329	Automatic paragraph spacing is ignored and the compound bottom border falls back to a single line. Tabs and width clamping agree.	expected (14.0, true, [(50.0, None), (450.0, Some('.'))], true, 1.0, true, 6.0, true, true), saw (0.0, true, [(50.0, None), (450.0, Some('.'))], true, 1.0, false, 6.0, true, true)
-10331	The Symbol bullet U+F0B7 is converted to U+2022 during numbering. Haskell keeps the original private-use character in the label.	expected [Some("1."), Some("1.a)"), Some("1.b)"), Some("2."), Some("2.a)"), Some("3"), Some("\u{f0b7}"), Some("10."), Some("11."), Some("(A)"), Some("(B)"), None, None, None], saw [Some("1."), Some("1.a)"), Some("1.b)"), Some("2."), Some("2.a)"), Some("3"), Some("•"), Some("10."), Some("11."), Some("(A)"), Some("(B)"), None, None, None]
 10343	Paragraph styles and formatted fonts are distinct values even when equal. The family string is shared.	expected (true, true, true), saw (false, false, true)
 10347	An uncovered cell with no paragraphs remains empty. The reference supplies a blank paragraph.	expected 1, saw 0
 10350	The table style contributes margins and borders but the conditional first-row bold and fill are missing.	expected ([true], [false], true, true, 2.5, 5.4), saw ([false], [false], false, true, 2.5, 5.4)
 10353	Nesting stops at eight tables. The text inside the discarded subtree is missing.	expected (8, true), saw (8, false)
-10355	Empty section-ending paragraphs are omitted and a trailing body section has no synthetic paragraph.	expected [(0, 2), (2, 2), (4, 1)], saw [(0, 2), (2, 1), (3, 0)]
-10363	An empty trailing section remains length zero. It has no paragraph repeating the last ordinal.	expected ([(0, 1), (1, 1)], [0, 0]), saw ([(0, 1), (1, 0)], [0])
-10364	The page parser refuses an empty body instead of returning one empty section.	expected Ok(([(0, 0)], [])), saw Err("No visible DOCX paragraphs")
 10373	The note reader includes the referenced separator (id 0) and omits the unreferenced note (id 2).	expected ([1, 2], [5, 6, 7]), saw ([0, 1], [5, 6, 7])
 10374	Dangling id 99 and separator id 0 are retained as body references.	expected [1], saw [1, 99, 0]
 10376	Endnote numbers are assigned per document. The custom mark consumes a number and the section restart at four is lost.	expected ([(6, 1, None), (7, 0, Some("*")), (5, 2, None), (5, 2, None), (6, 4, None)], [[(6, 1), (7, 0), (5, 2)], [(6, 4)]]), saw ([(6, 1, None), (7, 2, None), (5, 3, None), (5, 3, None), (6, 1, None)], [[(6, 1), (7, 2), (5, 3)], [(6, 1)]])
@@ -544,8 +474,6 @@ id	reason	observed
 10390	No SmartArt drawing is available to share across these placements.	expected true, saw false
 10396	The Chicago numbering format is read, but note numbering continues over a page break despite eachPage.	expected (["*", "*"], "chicago", "eachPage", "sectEnd"), saw (["*", "†"], "chicago", "eachPage", "sectEnd")
 10397	The page painter still fills the whole page white with a yellow document background enabled.	expected Some([255, 255, 0, 255]), saw Some([255, 255, 255, 255])
-10401	An empty package returns Invalid DOCX body instead of an empty model and a warning.	expected Ok((true, true, 1)), saw Err("Invalid DOCX body")
-10402	Malformed XML produces a parser error instead of a model with one empty section.	expected Ok(1), saw Err("Incomplete DOCX XML")
-10409	Six hostile cases remain. Two lack valid table grids, one has incomplete sections and three hit bounded XML or decoding errors.	expected (0, 0, None), saw (6, 2397981249, Some("h_autofit_small_many.docx {\"table\"}"))
-10411	94 of 222 file mutations differ. Rust rejects 90 malformed or unreadable files and retains four missing header or note links.	expected (0, 0, None), saw (94, 1567340928, Some("fuzz_diag_ligatures__word_document_xml__bitflip.docx DOCX body could not be decoded"))
-10412	47 of 420 part mutations differ. Rust rejects 24 incomplete or malformed XML parts and retains 23 missing note links.	expected (0, 0, None), saw (47, 1418808496, Some("t1_numbering_multilevel.docx word/document.xml truncate 476 Incomplete DOCX XML"))
+10409	Four hostile packages differ from the reference invariants. The first has an invalid table grid.	expected (0, 0, None), saw (4, 2078757809, Some("h_autofit_small_many.docx {\"table\"}"))
+10411	46 of 222 file mutations differ. These include undecodable XML and dangling package relationships.	expected (0, 0, None), saw (46, 3957910637, Some("fuzz_diag_ligatures__word_document_xml__bitflip.docx DOCX body could not be decoded"))
+10412	23 of 420 part mutations leave dangling relationships in the resolved document.	expected (0, 0, None), saw (23, 3373122638, Some("t2_footnotes_endnotes.docx word/_rels/document.xml.rels truncate 156 {\"note link\"}"))

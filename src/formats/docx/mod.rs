@@ -4,6 +4,7 @@ mod chart;
 #[cfg(test)]
 pub(crate) use chart::original_word_chart;
 mod draw;
+mod fonts;
 mod geometry;
 #[cfg(test)]
 pub(crate) use geometry::original_word_presets;
@@ -195,7 +196,16 @@ impl Book {
             resume.clone()
         } else {
             let pkg = package::Package::read(input, stop)?;
-            let model = Arc::new(parse::document(&pkg, resolve, stop)?);
+            // Supply the bundled faces at the reader boundary. A caller
+            // measuring against an empty face table gets Word's half-em
+            // placeholder metrics instead of an arbitrary installed font.
+            let fonts = |name: &str, b, i| {
+                resolve(name, b, i).or_else(|| Some(crate::vector::font::bundled(name)))
+            };
+            let model = Arc::new(parse::document(&pkg, &fonts, stop)?);
+            if model.blocks.is_empty() {
+                return Err("No visible DOCX paragraphs");
+            }
             Resume {
                 model,
                 cursor: Default::default(),

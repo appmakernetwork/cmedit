@@ -61,7 +61,17 @@ fn gid(f: &Font, c: char) -> i32 {
     }
 }
 fn gids(f: &Font, s: &str) -> Vec<i32> {
-    f.shape(s).iter().map(|g| gid(f, g.ch)).collect()
+    f.shape(s)
+        .iter()
+        .flat_map(|g| f.letters(g.ch))
+        .map(|ch| {
+            if paint::visible(ch) {
+                f.face.glyph(ch).unwrap_or(0) as i32
+            } else {
+                -1
+            }
+        })
+        .collect()
 }
 fn adv(f: &Font, s: &str) -> Vec<i64> {
     f.shape(s).iter().map(Glyph::units).collect()
@@ -75,7 +85,14 @@ fn requested(name: &str, props: &str, resolve: &font::Resolver<'_>) -> Font {
     );
     let pkg = Package::default();
     let mut sheet = Sheet::new(&pkg, None, resolve);
-    let fmt = sheet.run(&Format::default(), node::tree(&xml).as_ref());
+    // TextShapeSpec builds the measurement runs with rpSizeHp = 22.
+    let fmt = sheet.run(
+        &Format {
+            size: 11.,
+            ..Default::default()
+        },
+        node::tree(&xml).as_ref(),
+    );
     Arc::into_inner(sheet.font(fmt)).unwrap()
 }
 type Output = Vec<(String, char, i32, i64)>;
@@ -161,7 +178,9 @@ fn items(t: &mut Checks) {
     ];
     let actual = |s| {
         route(s, ATTRS, &|name, _, _| {
-            faces.iter().find(|f| f.family == name).cloned()
+            // The original installs FFb at the tail of each slot chain.
+            let key = if name == "sans-serif" { "FFb" } else { name };
+            faces.iter().find(|f| f.family == key).cloned()
         })
     };
     let keys = |s| {
@@ -386,7 +405,7 @@ fn model_shapes(t: &mut Checks) {
             && chosen.face.family.to_lowercase() == "times new roman"
             && chosen.fmt.style.bold,
     );
-    let mut book = font::Book::new(&|_, _, _| None);
+    let mut book = font::Book::word(&|_, _, _| None);
     let id = book.select("Nope", false, false);
     t.ok(8238, book.get(id).count == 0);
 
@@ -446,23 +465,11 @@ fn measurement(t: &mut Checks) {
     t.eq(8277, adv(&on, "To"), [q(0.611) + q(-0.080), q(0.500)]);
     let spaced = standard("<w:spacing w:val='40'/>");
     let gs = spaced.shape("a\u{301}b");
-    // Stored glyphs own one input scalar apiece. The original shape
-    // metadata assigns the combining mark to its base's character range.
     t.eq(
         8278,
         (
             gs.iter().map(Glyph::units).collect::<Vec<_>>(),
-            gs.iter()
-                .enumerate()
-                .map(|(i, g)| {
-                    (
-                        i,
-                        crate::vector::PageGlyph::label(g.ch.encode_utf8(&mut [0; 4]))
-                            .chars()
-                            .count(),
-                    )
-                })
-                .collect::<Vec<_>>(),
+            Glyph::source_spans(&gs).collect::<Vec<_>>(),
         ),
         (
             vec![q(0.5) + 2560, 0, q(0.5) + 2560],

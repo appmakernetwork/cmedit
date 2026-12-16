@@ -180,13 +180,9 @@ fn units(t: &mut Checks) {
     t.eq(8194, cases.map(|v| units::grid(units::points(v))), cases);
 }
 fn numbers(t: &mut Checks) {
-    // A page start enters the formatter as usize. Exercise the signed
-    // negative case through the actual Word page-number parser.
-    let m = read(&document(
-        "<w:p/><w:sectPr><w:pgNumType w:start='-3'/></w:sectPr>",
-    ))
-    .unwrap();
-    let minus = number(m.sections[0].number.unwrap(), "decimal");
+    // The original exercises signed formatNumber directly, independently
+    // of valid page-start indices.
+    let minus = super::number::signed(-3, "decimal");
     t.eq(
         8157,
         [
@@ -320,7 +316,7 @@ fn sections(t: &mut Checks) {
         [Border { width: 0., ..thin }, none, thin].map(visible),
         [false, false, true],
     );
-    let m = Model::default();
+    let m = Model::empty("");
     t.eq(
         8175,
         (

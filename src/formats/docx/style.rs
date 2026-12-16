@@ -36,11 +36,24 @@ pub fn rgb(s: &str) -> Option<Pixel> {
     let [_, r, g, b] = u32::from_str_radix(s, 16).ok()?.to_be_bytes();
     Some([r, g, b, 255])
 }
+/// Adjust HSL lightness while keeping hue and saturation. The channel
+/// deviations about the midpoint scale with the available chroma.
+pub(super) fn lightness(mut pixel: Pixel, mul: f32, offset: f32) -> Pixel {
+    let [r, g, b, _] = pixel.map(f32::from);
+    let mid = (r.max(g).max(b) + r.min(g).min(b)) * 0.5;
+    let target = (mid * mul + 255. * offset).clamp(0., 255.);
+    let factor = target.min(255. - target) / mid.min(255. - mid).max(0.5);
+    for c in &mut pixel[..3] {
+        *c = (target + (*c as f32 - mid) * factor).round() as u8;
+    }
+    pixel
+}
 #[derive(Default)]
 pub struct Theme {
     pub colors: HashMap<String, Pixel>,
     pub major: Arc<str>,
     pub minor: Arc<str>,
+    pub east: [Arc<str>; 2],
 }
 impl Theme {
     fn load(pkg: &Package) -> Self {
@@ -55,11 +68,39 @@ impl Theme {
                     *family = key(&latin.attr("typeface"))
                 }
             }
+            let lang = pkg
+                .tree("settings")
+                .and_then(|s| {
+                    s.child("themeFontLang")
+                        .map(|l| l.attr("eastAsia").to_lowercase())
+                })
+                .unwrap_or_default();
+            let script = match lang.split('-').next() {
+                Some("ja") => "Jpan",
+                Some("ko") => "Hang",
+                Some("zh") if matches!(lang.as_str(), "zh-hk" | "zh-tw" | "zh-mo" | "zh-hant") => {
+                    "Hant"
+                }
+                Some("zh") => "Hans",
+                _ => "",
+            };
+            for (i, name) in ["majorFont", "minorFont"].iter().enumerate() {
+                if let Some(spec) = t.find(name) {
+                    let pick = spec
+                        .child("ea")
+                        .filter(|x| !x.attr("typeface").is_empty())
+                        .or_else(|| {
+                            spec.all("font")
+                                .find(|n| !script.is_empty() && n.attr("script") == script)
+                        });
+                    if let Some(n) = pick {
+                        v.east[i] = key(&n.attr("typeface"));
+                    }
+                }
+            }
             if let Some(s) = t.find("clrScheme") {
                 for entry in s.children.iter().take(128) {
-                    if let Some(c) = entry.children.first()
-                        && let Some(color) = rgb(&c.val()).or_else(|| rgb(&c.attr("lastClr")))
-                    {
+                    if let Some(color) = draw::color(entry, &v) {
                         v.colors.insert(entry.name.to_owned(), color);
                     }
                 }
@@ -86,23 +127,42 @@ impl Theme {
         let Some(mut c) = self.get(&e.attr(name)) else {
             return rgb(&e.attr(attr));
         };
-        if let Ok(k) = u8::from_str_radix(&e.attr(shade), 16) {
-            for x in &mut c[..3] {
-                *x = (*x as u16 * k as u16 / 255) as u8
-            }
-        }
         if let Ok(k) = u8::from_str_radix(&e.attr(tint), 16) {
-            for x in &mut c[..3] {
-                *x = 255 - ((255 - *x) as u16 * k as u16 / 255) as u8
-            }
+            let amount = k as f32 / 255.;
+            c = lightness(c, amount, 1. - amount);
+        }
+        if let Ok(k) = u8::from_str_radix(&e.attr(shade), 16) {
+            c = lightness(c, k as f32 / 255., 0.);
         }
         Some(c)
+    }
+    pub fn shading(&self, e: &E<'_>) -> Pixel {
+        let fill = self.color(e, "fill");
+        let pattern = e.val();
+        let ratio = match pattern.as_ref() {
+            "nil" => return EMPTY,
+            "solid" => 1.,
+            s if s.starts_with("pct") => s[3..].parse::<u16>().unwrap_or(0).min(100) as f32 / 100.,
+            _ => return fill.unwrap_or(EMPTY),
+        };
+        let mut result = fill.unwrap_or(WHITE);
+        let ink = self.color(e, "color").unwrap_or(BLACK);
+        for i in 0..3 {
+            result[i] = (result[i] as f32 * (1. - ratio) + ink[i] as f32 * ratio).round() as u8;
+        }
+        result
     }
     pub fn border(&self, e: &E<'_>) -> Border {
         let style = match e.val().as_ref() {
             "" | "nil" | "none" => return Border::default(),
             "thick" => BorderStyle::Thick,
-            "double" => BorderStyle::Double,
+            "double" | "thinThickSmallGap" | "thinThickMediumGap" | "thinThickLargeGap"
+            | "thickThinSmallGap" | "thickThinMediumGap" | "thickThinLargeGap" => {
+                BorderStyle::Double
+            }
+            "thinThickThinSmallGap" | "thinThickThinMediumGap" | "thinThickThinLargeGap" => {
+                BorderStyle::Triple
+            }
             "triple" => BorderStyle::Triple,
             "dotted" => BorderStyle::Dotted,
             "dashed" | "dashSmallGap" => BorderStyle::Dashed,
@@ -140,6 +200,7 @@ impl Theme {
     fn apply_character(&self, r: &mut Format, n: &E<'_>, base: Option<&Format>) {
         let mut strike = None;
         let mut double_strike = None;
+        let mut highlight = None;
         for c in &n.children {
             let toggle = |flag: fn(&Format) -> bool| c.on() && !base.is_some_and(flag);
             match c.name {
@@ -161,6 +222,7 @@ impl Theme {
                     } else if !alt.is_empty() {
                         r.family = key(&alt)
                     }
+                    fonts::Slots::update(r, c, self);
                 }
                 "b" => r.style.bold = toggle(|f| f.style.bold),
                 "i" => r.style.italic = toggle(|f| f.style.italic),
@@ -191,7 +253,7 @@ impl Theme {
                 "vanish" => r.hidden = c.on(),
                 "sz" => {
                     if let Some(sz) = units::measure(&c.val(), 2.) {
-                        r.size = sz.clamp(0.5, 512.)
+                        r.size = sz.clamp(1., 1638.)
                     }
                 }
                 "position" => {
@@ -210,9 +272,9 @@ impl Theme {
                 "spacing" => r.spacing = c.pt("val").unwrap_or(0.).clamp(-1584., 1584.),
                 "kern" => r.kern = units::measure(&c.val(), 2.).unwrap_or(0.),
                 "color" => r.color = self.color(c, "val").unwrap_or(BLACK),
-                "shd" => r.bg = self.color(c, "fill").unwrap_or(EMPTY),
+                "shd" => r.bg = self.shading(c),
                 "highlight" => {
-                    r.bg = match c.val().as_ref() {
+                    let color = match c.val().as_ref() {
                         "yellow" => [255, 255, 0, 255],
                         "green" => [0, 255, 0, 255],
                         "blue" => [0, 0, 255, 255],
@@ -224,10 +286,14 @@ impl Theme {
                         "black" => BLACK,
                         "white" => WHITE,
                         _ => EMPTY,
-                    }
+                    };
+                    highlight = Some(color);
                 }
                 _ => (),
             }
+        }
+        if let Some(c) = highlight {
+            r.bg = c;
         }
         // Producers may explicitly clear the other strike style after
         // setting the active one. Property order must not erase the ink.
@@ -258,6 +324,12 @@ impl Theme {
                     if let Some(x) = c.pt("after") {
                         p.after = x.clamp(0., 1584.)
                     }
+                    if matches!(c.attr("beforeAutospacing").as_ref(), "1" | "true" | "on") {
+                        p.before = 14.;
+                    }
+                    if matches!(c.attr("afterAutospacing").as_ref(), "1" | "true" | "on") {
+                        p.after = 14.;
+                    }
                     if let Some(x) = c.int("line") {
                         p.leading = match c.attr("lineRule").as_ref() {
                             "exact" => Leading::Exact(x.unsigned_abs() as f32 * 0.05),
@@ -273,7 +345,7 @@ impl Theme {
                 "contextualSpacing" => p.contextual = c.on(),
                 "snapToGrid" => p.snap = c.on(),
                 "pBdr" => self.borders(&mut p.borders, c),
-                "shd" => p.bg = self.color(c, "fill").unwrap_or(EMPTY),
+                "shd" => p.bg = self.shading(c),
                 "numPr" => {
                     if let Some(i) = c.num("numId") {
                         p.numbering = (i > 0).then_some(i)
@@ -307,6 +379,7 @@ pub struct Sheet<'a> {
     #[cfg(test)]
     pub(super) font_trace: original_word_parse::FontTrace,
     pub theme: Theme,
+    pub style_cycle: std::cell::Cell<bool>,
     pub base: ParagraphStyle,
     pub math_family: Arc<str>,
     default: Arc<str>,
@@ -314,6 +387,7 @@ pub struct Sheet<'a> {
     entries: HashMap<Arc<str>, &'a E<'a>>,
     paragraphs: HashMap<Arc<str>, ParagraphStyle>,
     embedded: HashMap<(String, bool, bool), Arc<Face>>,
+    alternatives: HashMap<String, Vec<Arc<str>>>,
     pub book: font::Book<'a>,
 }
 impl<'a> Sheet<'a> {
@@ -344,6 +418,7 @@ impl<'a> Sheet<'a> {
                 entries.insert(id, entry);
             }
         }
+        let mut alternatives = HashMap::new();
         let mut embedded = HashMap::new();
         #[cfg(test)]
         let mut font_trace = original_word_parse::FontTrace::default();
@@ -353,6 +428,15 @@ impl<'a> Sheet<'a> {
                 let name = f.attr("name");
                 if name.len() > 512 {
                     continue;
+                }
+                let names: Vec<_> = f
+                    .all("altName")
+                    .take(8)
+                    .map(|v| key(&v.val()))
+                    .filter(|v| !v.is_empty())
+                    .collect();
+                if !names.is_empty() {
+                    alternatives.insert(name.to_ascii_lowercase(), names);
                 }
                 #[cfg(test)]
                 font_trace.declaration(&name, f);
@@ -392,6 +476,7 @@ impl<'a> Sheet<'a> {
         }
         Self {
             theme,
+            style_cycle: std::cell::Cell::new(false),
             entries,
             default,
             default_character,
@@ -399,12 +484,14 @@ impl<'a> Sheet<'a> {
             base,
             paragraphs: HashMap::new(),
             embedded,
+            alternatives,
             #[cfg(test)]
             font_trace,
-            book: font::Book::new(resolve),
+            book: font::Book::word(resolve),
         }
     }
-    pub fn font(&mut self, fmt: Format) -> Arc<Font> {
+    pub fn font(&mut self, mut fmt: Format) -> Arc<Font> {
+        fmt.symbols = font::symbols::Symbols::family(&fmt.family);
         let k = (
             fmt.family.to_ascii_lowercase(),
             fmt.style.bold,
@@ -414,7 +501,25 @@ impl<'a> Sheet<'a> {
             f.clone()
         } else {
             let index = self.book.select(&fmt.family, k.1, k.2);
-            self.book.shared(index)
+            let mut face = self.book.shared(index);
+            if let Some(names) = self.alternatives.get(&k.0)
+                && (face.count == 0
+                    || face.family.starts_with("CMeDit")
+                        && !face.family.eq_ignore_ascii_case(&fmt.family))
+            {
+                for name in names {
+                    let next = self.book.select(name, k.1, k.2);
+                    let candidate = self.book.shared(next);
+                    if candidate.count > 0
+                        && (!candidate.family.starts_with("CMeDit")
+                            || candidate.family.eq_ignore_ascii_case(name))
+                    {
+                        face = candidate;
+                        break;
+                    }
+                }
+            }
+            face
         };
         Arc::new(Font { face, fmt })
     }
@@ -426,6 +531,7 @@ impl<'a> Sheet<'a> {
                 break;
             };
             if out.iter().any(|&other| std::ptr::eq(other, e)) {
+                self.style_cycle.set(true);
                 break;
             }
             out.push(e);

@@ -7,13 +7,14 @@ mod program;
 pub mod text;
 mod type1;
 #[cfg(test)]
-pub(crate) const MAX_FACES: usize = book::MAX_FACES;
+pub(crate) const MAX_FACES: usize = book::WORD_FACES;
 pub use book::{Book, Resolver, bundled};
 pub(crate) use book::{BundledFace, bundled_face};
 mod glyf;
 mod gpos;
 pub mod hint;
 pub mod names;
+pub(crate) mod symbols;
 use crate::vector::Path;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -205,6 +206,37 @@ fn post_strings(post: &[u8]) -> Vec<Range<usize>> {
     strings
 }
 impl Face {
+    /// A face table may be deliberately empty, for instance during
+    /// measurement before any fonts have been acquired.
+    pub(crate) fn missing() -> Arc<Self> {
+        static MISSING: OnceLock<Arc<Face>> = OnceLock::new();
+        MISSING
+            .get_or_init(|| {
+                Arc::new(Self {
+                    program: None,
+                    data: Arc::default(),
+                    tables: Tables::new(),
+                    maps: vec![],
+                    post: vec![],
+                    by_name: OnceLock::new(),
+                    gpos: OnceLock::new(),
+                    count: 0,
+                    units: 1000.,
+                    metrics: Metrics::read(&[], &[], &[], 1000.),
+                    family: String::new(),
+                    style: String::new(),
+                    full_name: String::new(),
+                    ps_name: String::new(),
+                    bold: false,
+                    italic: false,
+                    fixed: false,
+                    weight: 400,
+                    hmetrics: 0,
+                    long_loca: false,
+                })
+            })
+            .clone()
+    }
     pub fn parse(data: Arc<[u8]>, index: usize) -> Option<Self> {
         if data.len() > MAX_BYTES {
             return None;
