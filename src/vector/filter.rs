@@ -171,14 +171,38 @@ pub(super) fn apply(
     budget: &mut Budget<'_>,
 ) -> bool {
     let (w, h) = (img.width, img.height);
-    if filter.len() > 32 || filter.len() + 1 > room / (w * h) {
+    const MAX_FILTERS: usize = 32;
+    if filter.len() > MAX_FILTERS || w == 0 || h == 0 {
         return false;
     }
+    // An Inkscape effect can contain many steps but only two or three
+    // live images. Keep each named result until its last consumer, then
+    // reuse its storage. Forward and invalid references stay transparent.
+    let mut last_use: [usize; MAX_FILTERS] = std::array::from_fn(|i| i);
+    for (i, f) in filter.iter().enumerate() {
+        let mut mark = |source| {
+            if let Source::Result(n) = source
+                && n < i
+            {
+                last_use[n] = i;
+            }
+        };
+        mark(f.input);
+        match &f.op {
+            Primitive::Blend(src, _) | Primitive::Composite(src, _) => mark(*src),
+            Primitive::Merge(nodes) => nodes.iter().copied().for_each(mark),
+            _ => {}
+        }
+    }
+    let capacity = room / (w * h);
+    let mut spare = None;
     let mut results: Vec<Vec<Pixel>> = vec![];
     let mut spaces = Vec::new();
     let scale = |q: Point| Point::new(q.x * m.0.hypot(m.1), q.y * m.2.hypot(m.3));
-    for f in filter {
-        if !budget.spend(w * h) {
+    for (step, f) in filter.iter().enumerate() {
+        let live = results.iter().filter(|r| !r.is_empty()).count();
+        let scratch = usize::from(matches!(f.op, Primitive::Blur(_) | Primitive::Shadow(..)));
+        if live + 1 + scratch > capacity || !budget.spend(w * h) {
             return false;
         }
         let working = |src: Source| match src {
@@ -204,7 +228,7 @@ pub(super) fn apply(
             }
         };
         let from_rgb = |p| if linear { convert(p, true) } else { p };
-        let mut out = vec![[0; 4]; w * h];
+        let mut out = spare.take().unwrap_or_else(|| vec![[0; 4]; w * h]);
         let first = |i| input(f.input, i);
         let offset = |pt: Point, i: usize| {
             let delta = m.map(pt) - m.map(Point::default());
@@ -274,7 +298,14 @@ pub(super) fn apply(
             }
         }
         results.push(out);
-        spaces.push(linear)
+        spaces.push(linear);
+        if step + 1 < filter.len() {
+            for (n, result) in results.iter_mut().enumerate() {
+                if last_use[n] == step {
+                    spare = Some(std::mem::take(result));
+                }
+            }
+        }
     }
     if let Some(mut last) = results.pop() {
         if spaces.last() == Some(&true) {
@@ -285,4 +316,78 @@ pub(super) fn apply(
         img.pixels = last
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vector::raster::blank;
+
+    fn step(input: Source, op: Primitive) -> Filter {
+        Filter {
+            input,
+            op,
+            linear_rgb: false,
+            region: None,
+        }
+    }
+
+    fn run(graph: &[Filter], slots: usize) -> (bool, Pixel) {
+        let mut img = blank(4, 4, [1, 2, 3, 255]);
+        let mut budget = Budget {
+            stop: &|| false,
+            fuel: &mut 1_000_000,
+        };
+        let ok = apply(&mut img, graph, Matrix::ID, 16 * slots, &mut budget);
+        (ok, img.pixels[0])
+    }
+
+    #[test]
+    fn long_chains_reuse_dead_results_and_preserve_named_inputs() {
+        let red = [255, 0, 0, 255];
+        let mut graph = vec![
+            step(Source::Graphic, Primitive::Flood(red)),
+            step(Source::Graphic, Primitive::Flood([0, 0, 255, 255])),
+        ];
+        for i in 2..30 {
+            graph.push(step(
+                Source::Result(i - 1),
+                Primitive::Offset(Point::default()),
+            ));
+        }
+        graph.push(step(
+            Source::Clear,
+            Primitive::Merge(vec![Source::Result(29), Source::Result(0)]),
+        ));
+        assert_eq!(run(&graph, 3), (true, red));
+        assert_eq!(run(&graph, 2), (false, [1, 2, 3, 255]));
+        graph[30] = step(
+            Source::Result(29),
+            Primitive::Composite(Source::Result(0), Op::Out),
+        );
+        assert_eq!(run(&graph, 3), (true, [0; 4]));
+        graph[30] = step(
+            Source::Clear,
+            Primitive::Blend(Source::Result(0), Blend::Normal),
+        );
+        assert_eq!(run(&graph, 3), (true, red));
+    }
+
+    #[test]
+    fn blur_reserves_scratch_and_failed_filters_preserve_the_original() {
+        let mut graph = vec![step(Source::Graphic, Primitive::Blur(Point::new(1., 1.)))];
+        assert_eq!(run(&graph, 1), (false, [1, 2, 3, 255]));
+        assert!(run(&graph, 2).0);
+        graph.push(step(
+            Source::Result(0),
+            Primitive::Shadow(Point::default(), Point::default(), [0; 4]),
+        ));
+        assert_eq!(run(&graph, 2), (false, [1, 2, 3, 255]));
+        assert!(run(&graph, 3).0);
+        let forward = [step(
+            Source::Result(usize::MAX),
+            Primitive::Offset(Point::default()),
+        )];
+        assert_eq!(run(&forward, 1), (true, [0; 4]));
+    }
 }
