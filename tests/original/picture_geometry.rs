@@ -89,7 +89,8 @@ fn geometry(t: &mut Checks) {
         !bar.is_empty()
             && bar
                 .iter()
-                .all(|(x, _, a)| e.picture_bar_hit(*x) == Some(*a)),
+                // The numeric size is a readout, like the crop angle.
+                .all(|(x, _, a)| e.picture_bar_hit(*x) == (*a != Action::Size(0)).then_some(*a)),
     );
     t.ok(
         5585,

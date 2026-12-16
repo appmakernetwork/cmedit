@@ -104,7 +104,6 @@ impl Editor {
                 add(&(i + 1).to_string(), Swatch(colour));
             }
         }
-        add("‹", Size(-1));
         // Prefer all five actions to a seven-cell colour value when
         // the full tool names only just fit.
         if ((75..84).contains(&width) || (116..126).contains(&width))
@@ -113,15 +112,14 @@ impl Editor {
         {
             add(" # ", Color);
         } else {
-            add(&p.style.hex(), Color);
+            add(&format!("{} ", p.style.hex()), Color);
         }
-        add("› ", Size(1));
-        if matches!(p.tool, Tool::Text | Tool::Number) {
-            add(&format!("{}px ", p.style.size), Color)
-        } else if p.tool.retouch() {
-            add(&format!("{}px ", p.brush), Color)
-        } else {
-            add(&format!("{} ", p.style.width), Color);
+        let text = matches!(p.tool, Tool::Text | Tool::Number);
+        let size = if text { p.style.size as usize } else { p.brush };
+        add("-", Size(-1));
+        add(&size.to_string(), Size(0));
+        add("+ ", Size(1));
+        if !text && !p.tool.retouch() {
             add("Fill ", Fill)
         }
         add("Undo ", Undo);

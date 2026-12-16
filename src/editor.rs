@@ -410,7 +410,16 @@ impl Editor {
             self.motion_seen |= m.drag && m.button == crate::input::Button::None;
             // Hits on chrome and side panels can consume the event
             // before it reaches the canvas.
-            if m.button == crate::input::Button::None || m.pressed && !m.drag {
+            if m.button == crate::input::Button::None
+                || m.pressed
+                    && !m.drag
+                    && matches!(
+                        m.button,
+                        crate::input::Button::Left
+                            | crate::input::Button::Middle
+                            | crate::input::Button::Right
+                    )
+            {
                 self.clear_brush_hover();
             }
             self.hint_hover =
