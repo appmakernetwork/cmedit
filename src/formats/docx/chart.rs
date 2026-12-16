@@ -9,6 +9,7 @@ mod date;
 #[cfg(test)]
 pub(super) use axes::TICKS;
 mod labels;
+pub(super) use labels::font as text_font;
 mod marks;
 mod plots;
 use labels::{DataLabels, Text};
@@ -43,6 +44,7 @@ pub struct Chart {
     data_labels: usize,
     pub(super) warnings: Vec<&'static str>,
     plot_commands: usize,
+    pub(super) points: usize,
 }
 
 impl Chart {
@@ -569,6 +571,13 @@ pub fn render(obj: &mut Object, root: &E<'_>, sheet: &mut Sheet<'_>) -> bool {
             obj.graphic = Graphic::Chart(Arc::new(output));
             return true;
         };
+        for (series, item) in element.all("ser").zip(&g.data) {
+            output.points += 1
+                + item.values.len()
+                + item.xs.len()
+                + item.sizes.len()
+                + series.child("cat").map_or(0, |c| values(Some(c)).len());
+        }
         series_left -= g.data.len();
         points_left -= g.n * g.data.len();
         graphs.push(g);

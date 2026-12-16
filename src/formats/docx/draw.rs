@@ -17,6 +17,8 @@ pub struct Frame<'a> {
     pub rect: Rect,
     pub transform: Matrix,
     pub align: f32,
+    pub no_wrap: bool,
+    pub color: Option<Pixel>,
 }
 pub(super) fn emu(n: &E<'_>, k: &str) -> f32 {
     n.emu(k).unwrap_or(0.)
@@ -91,7 +93,9 @@ fn paint(props: &E<'_>, theme: &Theme, r: Rect, amount: f32) -> Option<Brush> {
     if props.child("noFill").is_some() {
         return None;
     }
-    if let Some(grad) = props.child("gradFill")
+    if let Some(grad) = (props.name == "gradFill")
+        .then_some(props)
+        .or_else(|| props.child("gradFill"))
         && let Some(list) = grad.child("gsLst")
     {
         let mut stops: Vec<_> = list
@@ -146,7 +150,7 @@ fn paint(props: &E<'_>, theme: &Theme, r: Rect, amount: f32) -> Option<Brush> {
         let line = match pattern.attr("prst").as_ref() {
             "horz" => Rect::new(0., 0., 6., 1.),
             "vert" => Rect::new(0., 0., 1., 6.),
-            _ => Rect::new(0., 0., 2., 2.),
+            _ => return Some(Brush::Solid(shade(fg, amount))),
         };
         return Some(Brush::Pattern {
             tile: rect,
@@ -157,6 +161,9 @@ fn paint(props: &E<'_>, theme: &Theme, r: Rect, amount: f32) -> Option<Brush> {
             ]
             .into(),
         });
+    }
+    if props.name == "solidFill" {
+        return color(props, theme).map(|c| Brush::Solid(shade(c, amount)));
     }
     solid(props, theme).map(|c| Brush::Solid(shade(c, amount)))
 }
@@ -269,7 +276,34 @@ fn transform(t: Option<&E<'_>>, w: f32, h: f32) -> Matrix {
     (Matrix::rotate(angle) * Matrix::scale(sign("flipH"), sign("flipV")))
         .around(Point::new(w * 0.5, h * 0.5))
 }
+// Style indices are one-based. 1001 is the first background fill.
+fn reference<'a>(
+    fmt: Option<&'a E<'_>>,
+    style: Option<&E<'_>>,
+    kind: &str,
+    theme: &Theme,
+) -> Option<(&'a E<'a>, Theme)> {
+    let entry = style?.child(kind)?;
+    let index = entry.int("idx")?;
+    let (list, n) = match kind {
+        "lnRef" => ("lnStyleLst", index),
+        _ if index > 1000 => ("bgFillStyleLst", index - 1000),
+        _ => ("fillStyleLst", index),
+    };
+    let item = fmt?
+        .child(list)?
+        .children
+        .get(usize::try_from(n).ok()?.checked_sub(1)?)?;
+    let mut bound = theme.clone();
+    if let Some(c) = color(entry, theme) {
+        bound.colors.insert("phClr".into(), c);
+    }
+    Some((item, bound))
+}
 struct Drawing<'a, 'b> {
+    fmt: Option<&'b E<'b>>,
+    media: Option<(&'b package::Package, &'b str)>,
+    pictures: Vec<model::Picture>,
     layers: Vec<Node>,
     frames: Vec<Frame<'a>>,
     theme: &'b Theme,
@@ -340,13 +374,55 @@ impl<'a> Drawing<'a, '_> {
             }
             return;
         }
-        let Some(pr) = pr else { return };
+        let Some(pr) = pr.or_else(|| (e.name == "pic").then_some(e)) else {
+            return;
+        };
+        let fill_node = e
+            .child("blipFill")
+            .or_else(|| pr.child("blipFill"))
+            .or_else(|| (e.name == "pic").then_some(e));
+        let mut image = fill_node.and_then(|n| {
+            let (pkg, base) = self.media?;
+            objects::image(n, base, pkg)
+        });
+        if fill_node.is_some() && image.is_none() {
+            (self.warn)("Unsupported or missing embedded picture");
+            if e.name == "pic" {
+                return;
+            }
+        }
+        if pr
+            .child("effectLst")
+            .is_some_and(|n| !n.children.is_empty())
+            || pr.child("effectDag").is_some()
+        {
+            (self.warn)("Shape effects are not shown");
+        }
         if let Some(preset) = pr.child("prstGeom")
             && !geometry::known(&preset.attr("prst"))
         {
             // Never copy an untrusted shape name into the status line.
             (self.warn)("unknown preset shape drawn as a rectangle");
         }
+        let style = e.child("style");
+        let fill = (!pr.children.iter().any(|n| n.name.ends_with("Fill")))
+            .then(|| reference(self.fmt, style, "fillRef", self.theme))
+            .flatten();
+        let (props, palette) = fill.as_ref().map_or((pr, self.theme), |(n, t)| (*n, t));
+        if let Some(pat) = pr.child("pattFill")
+            && !matches!(pat.attr("prst").as_ref(), "horz" | "vert")
+        {
+            (self.warn)("Unsupported pattern approximated with foreground colour");
+        }
+        let line = pr
+            .child("ln")
+            .is_none()
+            .then(|| reference(self.fmt, style, "lnRef", self.theme))
+            .flatten();
+        let outline = pr
+            .child("ln")
+            .map(|l| (l, self.theme))
+            .or_else(|| line.as_ref().map(|(n, t)| (*n, t)));
         let (layers, mut text) = geometry::paths(pr, w, h);
         for part in layers {
             if part.path.0.len() > self.remaining {
@@ -355,30 +431,42 @@ impl<'a> Drawing<'a, '_> {
             }
             self.remaining -= part.path.0.len();
             let path = Arc::new(part.path);
-            if let Some(by) = part.fill
-                && let Some(brush) = paint(pr, self.theme, local, by)
+            if let Some(picture) = image.take() {
+                self.pictures.push(model::Picture {
+                    image: picture,
+                    after: self.layers.len(),
+                    area: local,
+                    transform: m,
+                    mask: path.clone(),
+                });
+            } else if let Some(by) = part.fill
+                && let Some(brush) = paint(props, palette, local, by)
             {
                 self.layers.push(Node::fill(path.clone(), brush).at(m))
             }
             if part.stroke
-                && let Some(line) = pr.child("ln")
+                && let Some((line, pal)) = outline
             {
-                stroke(&mut self.layers, line, self.theme, path, m)
+                stroke(&mut self.layers, line, pal, path, m)
             }
         }
-        if let Some(body) = e.child("txbx").and_then(|b| b.child("txbxContent")) {
+        if let Some(body) = e
+            .child("txbx")
+            .and_then(|b| b.child("txbxContent"))
+            .or_else(|| e.child("txBody"))
+        {
             // A single reflection of the shape must not mirror text. Undo
             // it around the preset text rectangle before applying insets.
             let reflected = xfrm.is_some_and(|xf| {
                 let flipped = |k| matches!(xf.attr(k).as_ref(), "1" | "true");
                 flipped("flipH") != flipped("flipV")
             });
-            let transform = if reflected {
+            let mut transform = if reflected {
                 m * Matrix::scale(-1., 1.).around(Point::new(text.x + text.w * 0.5, 0.))
             } else {
                 m
             };
-            let props = e.child("bodyPr");
+            let props = e.child("bodyPr").or_else(|| body.child("bodyPr"));
             let side = |k, def| props.and_then(|p| p.emu(k)).unwrap_or(def);
             let (l, t) = (side("lIns", 7.2), side("tIns", 3.6));
             text.x += l;
@@ -390,7 +478,22 @@ impl<'a> Drawing<'a, '_> {
                 Some("b") => 1.,
                 _ => 0.,
             };
+            let vertical = props.map(|p| p.attr("vert")).unwrap_or_default();
+            if !matches!(vertical.as_ref(), "" | "horz") {
+                (self.warn)("A vertical text box uses rotated text");
+                let (dx, dy, angle) = if vertical == "vert270" {
+                    (text.x, text.y + text.h, -std::f32::consts::FRAC_PI_2)
+                } else {
+                    (text.x + text.w, text.y, std::f32::consts::FRAC_PI_2)
+                };
+                transform = transform * Matrix::translate(dx, dy) * Matrix::rotate(angle);
+                text = Rect::new(0., 0., text.h, text.w);
+            }
             self.frames.push(Frame {
+                color: style
+                    .and_then(|s| s.child("fontRef"))
+                    .and_then(|n| color(n, self.theme)),
+                no_wrap: props.is_some_and(|p| p.attr("wrap") == "none"),
                 body,
                 rect: text,
                 transform,
@@ -399,17 +502,31 @@ impl<'a> Drawing<'a, '_> {
         }
     }
 }
+#[cfg(test)]
 pub fn drawing<'a>(
     e: &'a E<'a>,
     obj: &mut model::Object,
     theme: &Theme,
     warn: &mut dyn FnMut(&'static str),
 ) -> Vec<Frame<'a>> {
-    let root = e
-        .find("wgp")
-        .or_else(|| e.find("grpSp"))
-        .or_else(|| e.find("wsp"))
-        .or_else(|| e.find("sp"));
+    drawing_in(e, obj, theme, None, None, warn)
+}
+pub fn drawing_in<'a>(
+    e: &'a E<'a>,
+    obj: &mut model::Object,
+    theme: &Theme,
+    fmt: Option<&E<'_>>,
+    media: Option<(&package::Package, &str)>,
+    warn: &mut dyn FnMut(&'static str),
+) -> Vec<Frame<'a>> {
+    fn shape_root<'a>(e: &'a E<'a>) -> Option<&'a E<'a>> {
+        match e.name {
+            "wgp" | "grpSp" | "wsp" | "sp" | "spTree" | "pic" => Some(e),
+            "txbxContent" => None,
+            _ => e.children.iter().find_map(shape_root),
+        }
+    }
+    let root = shape_root(e);
     let Some(root) = root else {
         warn("unsupported drawing element");
         return vec![];
@@ -418,10 +535,13 @@ pub fn drawing<'a>(
     obj.w = obj.w.max(0.);
     obj.h = obj.h.max(0.);
     if obj.w == 0. && obj.h == 0. {
-        obj.graphic = model::Graphic::Shape(vec![]);
+        obj.graphic = model::Graphic::Shape(Arc::new([]));
         return vec![];
     }
     let mut d = Drawing {
+        fmt,
+        media,
+        pictures: vec![],
         layers: vec![],
         theme,
         frames: vec![],
@@ -429,7 +549,13 @@ pub fn drawing<'a>(
         remaining: 65536,
     };
     d.shape(root, Rect::new(0., 0., obj.w, obj.h), Matrix::ID, 0);
-    obj.graphic = model::Graphic::Shape(d.layers);
+    obj.graphic = if !d.pictures.is_empty() {
+        model::Graphic::Composite(d.layers.into(), d.pictures.into())
+    } else if root.name == "pic" && d.layers.is_empty() {
+        model::Graphic::Placeholder
+    } else {
+        model::Graphic::Shape(d.layers.into())
+    };
     obj.rotate = 0.;
     d.frames
 }

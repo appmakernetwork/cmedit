@@ -41,7 +41,11 @@ impl Text {
     }
 }
 
-pub(super) fn font(base: &Format, props: Option<&E<'_>>, sheet: &mut Sheet<'_>) -> Arc<Font> {
+pub(in crate::formats::docx) fn font(
+    base: &Format,
+    props: Option<&E<'_>>,
+    sheet: &mut Sheet<'_>,
+) -> Arc<Font> {
     let mut fmt = base.clone();
     if let Some(pr) = props.and_then(|e| e.find("rPr").or_else(|| e.find("defRPr"))) {
         if let Some(n) = pr.number("sz") {

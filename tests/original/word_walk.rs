@@ -182,6 +182,13 @@ impl Seen {
         if let Graphic::Image { data, .. } = &o.graphic {
             self.images.push(String::from_utf8(data.to_vec()).unwrap());
         }
+        if let Graphic::Composite(_, pictures) = &o.graphic {
+            self.images.extend(
+                pictures
+                    .iter()
+                    .map(|p| String::from_utf8(p.image.data.to_vec()).unwrap()),
+            );
+        }
         for it in &o.boxes {
             match &it.op {
                 lines::Op::Object(o) => self.object(o),

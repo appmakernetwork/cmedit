@@ -48,7 +48,7 @@ pub(super) fn lightness(mut pixel: Pixel, mul: f32, offset: f32) -> Pixel {
     }
     pixel
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Theme {
     pub colors: HashMap<String, Pixel>,
     pub major: Arc<str>,

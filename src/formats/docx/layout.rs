@@ -763,6 +763,13 @@ impl<'a> Flow<'a> {
             self.trace.footer = footer..footer + foot.ops.len();
         }
         page.add(&foot.ops, ml, section.h - section.foot - foot.height)?;
+        // Stable document order breaks ties within each z-order plane.
+        for plane in [&mut behind, &mut front] {
+            plane.sort_by_key(|item| match &item.op {
+                Op::Object(o) => o.float.map_or(0, |f| f.z),
+                _ => 0,
+            });
+        }
         if !behind.is_empty() {
             behind.extend(page.items);
             page.items = behind

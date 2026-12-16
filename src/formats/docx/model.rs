@@ -187,6 +187,7 @@ impl Border {
 pub type Borders = [Border; 4];
 #[derive(Clone)]
 pub struct ParagraphStyle {
+    pub no_wrap: bool,
     pub breaks: Option<Arc<lines::breaks::Rules>>,
     pub run: Format,
     pub align: Align,
@@ -218,6 +219,7 @@ impl Default for ParagraphStyle {
         Self {
             run: Default::default(),
             breaks: None,
+            no_wrap: false,
             align: Default::default(),
             indent: [0.; 3],
             before: 0.,
@@ -287,6 +289,7 @@ pub enum Wrap {
     #[default]
     None,
     Square,
+    Tight,
     TopBottom,
 }
 #[derive(Clone, Copy, Default)]
@@ -295,6 +298,7 @@ pub struct Float {
     pub vertical: Anchor,
     pub wrap: Wrap,
     pub behind: bool,
+    pub z: u32,
     pub distance: [f32; 4],
 }
 #[derive(Clone, Copy, Default)]
@@ -305,6 +309,21 @@ pub struct Anchor {
     pub paragraph: bool,
 }
 
+pub struct ImagePart {
+    pub data: Arc<[u8]>,
+    pub crop: [f32; 4],
+    pub opacity: f32,
+    pub svg: bool,
+}
+/// A picture within a drawing is decoded only when its page is painted.
+/// The order relative to paths and outlines is retained across placement.
+pub struct Picture {
+    pub image: ImagePart,
+    pub after: usize,
+    pub area: crate::vector::Rect,
+    pub transform: crate::vector::Matrix,
+    pub mask: Arc<crate::vector::Path>,
+}
 #[derive(Clone)]
 pub enum Graphic {
     Image {
@@ -313,7 +332,8 @@ pub enum Graphic {
         opacity: f32,
         svg: bool,
     },
-    Shape(Vec<Node>),
+    Shape(Arc<[Node]>),
+    Composite(Arc<[Node]>, Arc<[Picture]>),
     Chart(Arc<chart::Chart>),
     /// Inline math has no paragraph alignment of its own.
     Equation(Option<Align>),
@@ -465,7 +485,7 @@ impl Model {
         m
     }
     pub fn warn(&mut self, note: &str) {
-        if self.warnings.len() < 16 && !self.warnings.iter().any(|s| s == note) {
+        if self.warnings.len() < 32 && !self.warnings.iter().any(|s| s == note) {
             self.warnings.push(note.to_string())
         }
     }

@@ -35,14 +35,13 @@ fn anchor(e: &E<'_>) -> Float {
         horizontal: position(e.child("positionH")),
         vertical: position(e.child("positionV")),
         distance: ["distT", "distR", "distB", "distL"].map(|key| emu(e, key)),
+        z: e.attr("relativeHeight").parse().unwrap_or_default(),
         behind: matches!(e.attr("behindDoc").as_ref(), "true" | "1"),
         wrap: if e.child("wrapTopAndBottom").is_some() {
             Wrap::TopBottom
-        } else if e
-            .children
-            .iter()
-            .any(|n| matches!(n.name, "wrapSquare" | "wrapTight" | "wrapThrough"))
-        {
+        } else if e.child("wrapTight").is_some() || e.child("wrapThrough").is_some() {
+            Wrap::Tight
+        } else if e.child("wrapSquare").is_some() {
             Wrap::Square
         } else {
             Wrap::None
@@ -101,6 +100,49 @@ pub fn parse<'a>(
         }
         return obj;
     }
+    // Do not promote a shape fill or a picture nested in a text box to
+    // the sole content of the outer drawing.
+    if e.find("wgp").is_some()
+        || e.find("grpSp").is_some()
+        || e.find("wsp").is_some()
+        || e.find("sp").is_some()
+    {
+        return obj;
+    }
+    if let Some(pr) = e.find("spPr")
+        && (pr.child("xfrm").is_some_and(|x| {
+            rotate != 0.
+                || ["flipH", "flipV"]
+                    .iter()
+                    .any(|k| matches!(x.attr(k).as_ref(), "1" | "true"))
+        }) || pr
+            .child("prstGeom")
+            .is_some_and(|g| g.attr("prst") != "rect")
+            || pr
+                .children
+                .iter()
+                .any(|c| matches!(c.name, "custGeom" | "ln" | "effectLst" | "effectDag")))
+    {
+        return obj;
+    }
+    if let Some(ImagePart {
+        data,
+        svg,
+        opacity,
+        crop,
+    }) = image(e, base, pkg)
+    {
+        obj.graphic = Graphic::Image {
+            data,
+            svg,
+            opacity,
+            crop,
+        };
+    }
+    obj
+}
+
+pub fn image(e: &E<'_>, base: &str, pkg: &Package) -> Option<ImagePart> {
     // svgBlip is an optional replacement inside blip. Keep the original
     // raster when its relationship or the SVG part is missing. Crop and
     // alpha belong to the picture and still apply to the replacement.
@@ -127,12 +169,16 @@ pub fn parse<'a>(
             .and_then(|n| n.find("alphaModFix"))
             .and_then(|n| n.pct("amt"))
             .map_or(1., |n| (n / 100000.).clamp(0., 1.));
-        obj.graphic = Graphic::Image {
+        let suffix = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+        if matches!(suffix.as_str(), "emf" | "wmf") {
+            return None;
+        }
+        return Some(ImagePart {
             data,
             crop,
             opacity,
-            svg: path.to_ascii_lowercase().ends_with(".svg"),
-        };
+            svg: suffix == "svg",
+        });
     }
-    obj
+    None
 }

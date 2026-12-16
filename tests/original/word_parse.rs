@@ -831,6 +831,7 @@ fn objects(t: &mut Checks) {
                 Wrap::None => "none",
                 Wrap::TopBottom => "topBottom",
                 Wrap::Square => "square",
+                Wrap::Tight => "tight",
             },
             f.horizontal.absolute,
             f.horizontal.offset,
@@ -920,7 +921,7 @@ fn budget(t: &mut Checks) {
     t.eq(10389, drawings.len(), 30);
     t.ok(
         10390,
-        !drawings.is_empty() && drawings.windows(2).all(|p| std::ptr::eq(p[0], p[1])),
+        !drawings.is_empty() && drawings.windows(2).all(|p| Arc::ptr_eq(p[0], p[1])),
     );
 }
 

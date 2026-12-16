@@ -131,7 +131,8 @@ impl<'a> LineWidth<'a> {
                 if self.shrink {
                     spaces += a.width;
                 }
-            } else if i > 0
+            } else if !self.p.no_wrap
+                && i > 0
                 && (a.width > 0 || matches!(a.kind, Unit::Tab(_)))
                 && seg.end() - spaces / 4 > self.right
             {

@@ -12,7 +12,7 @@ impl MathBox {
             float: None,
             rotate: 0.,
             boxes: vec![],
-            graphic: Graphic::Shape(vec![node]),
+            graphic: Graphic::Shape(Arc::new([node])),
         };
         self.body
             .push(Item::new(0., 0., Op::Object(Arc::new(object))));

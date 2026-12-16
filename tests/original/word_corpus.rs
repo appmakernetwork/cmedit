@@ -91,6 +91,13 @@ fn embedded(o: &Object, pkg: &Package) -> bool {
     {
         return false;
     }
+    if let Graphic::Composite(_, pictures) = &o.graphic
+        && pictures
+            .iter()
+            .any(|p| !pkg.contains_payload(&p.image.data))
+    {
+        return false;
+    }
     o.boxes.iter().all(|it| match &it.op {
         lines::Op::Object(child) => embedded(child, pkg),
         _ => true,

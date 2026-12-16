@@ -511,7 +511,7 @@ impl Area<'_> {
             match kind {
                 Wrap::None => (),
                 Wrap::TopBottom => y = y.max(r.bottom() - self.y),
-                Wrap::Square => {
+                Wrap::Square | Wrap::Tight => {
                     let a = r.x - self.x;
                     let b = r.right() - self.x;
                     if a - left > size * 2. && right - b > size * 2. {

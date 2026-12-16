@@ -294,8 +294,14 @@ fn picture(raw: &str, w: usize, h: usize, svg: bool, pixel: [u8; 4]) -> Package 
     package(&inline(raw, w, h), rels, &media)
 }
 fn same_image(pkg: &Package, o: &Object, path: &str) -> bool {
-    matches!(&o.graphic, Graphic::Image { data, .. }
-        if pkg.bytes(path).is_some_and(|bytes| Arc::ptr_eq(&bytes, data)))
+    let Some(bytes) = pkg.bytes(path) else {
+        return false;
+    };
+    match &o.graphic {
+        Graphic::Image { data, .. } => Arc::ptr_eq(&bytes, data),
+        Graphic::Composite(_, pics) => pics.iter().any(|p| Arc::ptr_eq(&bytes, &p.image.data)),
+        _ => false,
+    }
 }
 fn pictures(t: &mut Checks) {
     let blue = [0, 0, 255, 255];

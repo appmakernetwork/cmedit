@@ -429,7 +429,9 @@ impl Painter<'_, '_> {
         result
     }
     fn object(&mut self, m: Matrix, o: &Object) {
-        if o.w <= 0. || o.h <= 0. {
+        if (o.w <= 0. || o.h <= 0.)
+            && !matches!(o.graphic, Graphic::Shape(_) | Graphic::Composite(..))
+        {
             return;
         }
         let area = Rect::new(0., 0., o.w, o.h);
@@ -477,6 +479,50 @@ impl Painter<'_, '_> {
                 self.steps = self.steps.saturating_sub(nodes.len());
                 self.nodes.push(Node::group(nodes.clone()).at(m))
             }
+            Graphic::Composite(nodes, pictures) => {
+                if self.steps < nodes.len() + pictures.len() {
+                    self.limited = true;
+                    return;
+                }
+                self.steps -= nodes.len() + pictures.len();
+                let mut group = Vec::with_capacity(nodes.len() + pictures.len());
+                let mut start = 0;
+                for picture in pictures.iter() {
+                    if (self.stop)() {
+                        self.limited = true;
+                        return;
+                    }
+                    group.extend_from_slice(&nodes[start..picture.after]);
+                    start = picture.after;
+                    let ImagePart {
+                        data,
+                        svg,
+                        opacity,
+                        crop: [l, t, r, b],
+                    } = &picture.image;
+                    if let Some(image) = self.decode(data, *svg) {
+                        let crop =
+                            Rect::new(*l, *t, (1. - l - r).max(0.001), (1. - t - b).max(0.001));
+                        group.push(
+                            Node::new(Kind::Group(Group {
+                                children: Arc::new([image.at(crop.fit(picture.area, "none"))]),
+                                clip: Some(Arc::new([Node::fill(picture.mask.clone(), WHITE)])),
+                                ..Default::default()
+                            }))
+                            .at(picture.transform)
+                            .alpha(*opacity),
+                        );
+                    } else {
+                        self.missing_image = true;
+                        group.push(
+                            Node::fill(picture.mask.clone(), [238, 241, 244, 255])
+                                .at(picture.transform),
+                        );
+                    }
+                }
+                group.extend_from_slice(&nodes[start..]);
+                self.nodes.push(Node::group(group).at(m));
+            }
             Graphic::Image {
                 data,
                 svg,
@@ -503,6 +549,7 @@ impl Painter<'_, '_> {
             }
             Graphic::Placeholder => missing = true,
         }
+        let frame_start = self.nodes.len();
         for item in &o.boxes {
             if self.steps == 0 || self.nodes.len() >= COMMANDS || (self.stop)() {
                 self.limited = true;
@@ -516,6 +563,14 @@ impl Painter<'_, '_> {
                 Op::Object(o) => self.object(t, o),
                 _ => (),
             }
+        }
+        if matches!(o.graphic, Graphic::Shape(_) | Graphic::Composite(..)) && !o.boxes.is_empty() {
+            let children = self.nodes.split_off(frame_start);
+            self.nodes.push(Node::new(Kind::Group(Group {
+                children: children.into(),
+                clip: Some(Arc::new([Node::fill(Path::rect(area), WHITE).at(m)])),
+                ..Default::default()
+            })));
         }
         if missing {
             self.fill(m, area, [238, 241, 244, 255]);

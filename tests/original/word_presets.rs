@@ -52,7 +52,7 @@ fn draw_shape(name: &str, w: f32, h: f32, attrs: &str, paint: &str) -> Vec<Node>
         &mut |_| {},
     );
     if let Graphic::Shape(shapes) = o.graphic {
-        shapes
+        shapes.to_vec()
     } else {
         vec![]
     }

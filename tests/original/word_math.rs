@@ -129,7 +129,7 @@ impl Equation {
                 Op::Fill(r, _) => out.paths.push(r.map(it.m)),
                 Op::Object(o) => {
                     if let Graphic::Shape(nodes) = &o.graphic {
-                        for n in nodes {
+                        for n in nodes.iter() {
                             let m = it.m * n.m;
                             out.finite &= m.valid();
                             if let Kind::Fill(path, ..) | Kind::Stroke(path, ..) = &n.op {

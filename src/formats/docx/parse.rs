@@ -74,8 +74,13 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
         section_start: 0,
         shapes: 0,
         charts: HashMap::new(),
+        diagrams: HashMap::new(),
+        chart_points: 1_000_000,
+        art_bytes: 16 << 20,
         box_depth: 0,
         table_text: vec![],
+        box_style: (false, None),
+        theme_xml: pkg.tree("theme"),
     };
     if let Some(family) = settings
         .as_ref()
@@ -231,8 +236,13 @@ struct Parser<'a> {
     section_start: usize,
     shapes: usize,
     charts: objects::Charts<'a>,
+    diagrams: HashMap<(&'a str, u32, u32), (Graphic, Vec<lines::Item>)>,
+    chart_points: usize,
+    art_bytes: usize,
     box_depth: usize,
     table_text: Vec<&'a E<'a>>,
+    box_style: (bool, Option<crate::vector::Pixel>),
+    theme_xml: Option<E<'a>>,
 }
 fn field(instr: &str, pkg: &Package, cached: &str, totals: &mut bool) -> Option<Inline> {
     let mut words = instr.split_whitespace();
@@ -454,6 +464,15 @@ impl Parser<'_> {
         self.charge(512)?;
         let pr = e.child("pPr");
         let mut style = self.sheet.paragraph(pr);
+        style.no_wrap = self.box_style.0;
+        if let Some(c) = self.box_style.1
+            && pr
+                .and_then(|p| p.child("rPr"))
+                .and_then(|r| r.child("color"))
+                .is_none()
+        {
+            style.run.color = c;
+        }
         for props in &self.table_text {
             self.sheet.theme.character(&mut style.run, props);
         }
@@ -754,62 +773,23 @@ impl Parser<'_> {
                     self.model
                         .warn("A tight wrap was approximated by a rectangle");
                 }
-                if self.box_depth < 4
-                    && e.find("spPr").is_some()
-                    && !matches!(obj.graphic, Graphic::Image { .. })
-                {
-                    self.box_depth += 1;
-                    for frame in draw::drawing(e, &mut obj, &self.sheet.theme, &mut |note| {
-                        self.model.warn(note)
-                    }) {
-                        let mut story = vec![];
-                        let save = std::mem::take(&mut self.field);
-                        self.children(frame.body, &mut story, 0)?;
-                        #[cfg(test)]
-                        self.model
-                            .trace
-                            .box_lines
-                            .extend(story.iter().filter_map(|b| match b {
-                                Block::Para(p) => Some(p.line),
-                                _ => None,
-                            }));
-                        #[cfg(test)]
-                        self.model
-                            .trace
-                            .box_marks
-                            .extend(story.iter().filter_map(|b| match b {
-                                Block::Para(p) => Some(p.mark.fmt.color),
-                                _ => None,
-                            }));
-                        self.field = save;
-                        let area = lines::Area {
-                            width: frame.rect.w,
-                            rules: self.model.rules,
-                            pitch: 0.,
-                            page: lines::PageNumber {
-                                value: 1,
-                                format: "decimal",
-                            },
-                            x: 0.,
-                            y: 0.,
-                            obstacles: &[],
-                        };
-                        #[cfg(test)]
-                        self.model.trace.box_widths.push(area.width);
-                        let mut budget = 128 * 1024;
-                        let layout = table::story(&story, area, &mut budget, true)?;
-                        let y = frame.rect.y + frame.align * (frame.rect.h - layout.height).max(0.);
-                        let m = frame.transform * crate::vector::Matrix::translate(frame.rect.x, y);
-                        self.charge(layout.cost())?;
-                        obj.boxes.extend(
-                            layout
-                                .ops
-                                .iter()
-                                .filter(|it| it.m.5 <= frame.rect.h)
-                                .map(|it| it.at(m)),
-                        );
+                if let Graphic::Chart(chart) = &obj.graphic {
+                    if let Some(left) = self.chart_points.checked_sub(chart.points) {
+                        self.chart_points = left;
+                    } else {
+                        self.model.warn("Too many chart points in the document");
+                        obj.graphic = Graphic::Placeholder;
                     }
-                    self.box_depth -= 1;
+                }
+                if self.box_depth < 4 && matches!(obj.graphic, Graphic::Placeholder) {
+                    if let Some(diagram) = e.find("relIds") {
+                        self.diagram(diagram, &mut obj)?;
+                    } else if e.find("spPr").is_some()
+                        || e.find("wgp").is_some()
+                        || e.find("grpSp").is_some()
+                    {
+                        self.drawing(e, self.base, &mut obj)?;
+                    }
                 }
                 if matches!(obj.graphic, Graphic::Placeholder) {
                     self.model
@@ -819,6 +799,7 @@ impl Parser<'_> {
                     512 + match &obj.graphic {
                         Graphic::Chart(c) => c.cost(),
                         Graphic::Shape(items) => items.len() * 256,
+                        Graphic::Composite(items, pics) => (items.len() + pics.len()) * 256,
                         Graphic::Equation(_) => obj.boxes.iter().map(lines::Item::cost).sum(),
                         _ => 0,
                     },
@@ -831,6 +812,144 @@ impl Parser<'_> {
         for c in &e.children {
             self.inline(c, p, Some(font.clone()), depth + 1)?
         }
+        Ok(())
+    }
+
+    fn diagram(&mut self, d: &E<'_>, obj: &mut Object) -> Result<()> {
+        let base = match self.pkg.diagram(self.base, &d.relationship("dm")) {
+            Ok(base) => base,
+            Err(msg) => {
+                self.model.warn(msg);
+                return Ok(());
+            }
+        };
+        let key = (base, obj.w.to_bits(), obj.h.to_bits());
+        if let Some((graphic, boxes)) = self.diagrams.get(&key) {
+            obj.graphic = graphic.clone();
+            obj.boxes.clone_from(boxes);
+            obj.rotate = 0.;
+            self.charge(obj.boxes.iter().map(lines::Item::cost).sum())?;
+        } else if let Some(src) = self
+            .pkg
+            .xml(base)
+            .filter(|s| s.len() <= 4 << 20 && s.len() <= self.art_bytes)
+            && let Some(root) = node::tree(src)
+        {
+            self.art_bytes -= src.len();
+            self.drawing(&root, base, obj)?;
+            if self.diagrams.len() < 128 && obj.boxes.is_empty() {
+                self.diagrams
+                    .insert(key, (obj.graphic.clone(), obj.boxes.clone()));
+            }
+        } else {
+            self.model.warn("Missing or oversized SmartArt drawing");
+        }
+        Ok(())
+    }
+    fn drawing_text(&mut self, body: &E<'_>, out: &mut Vec<Block>) -> Result<()> {
+        for source in body.all("p") {
+            let mut style = self.sheet.base.clone();
+            style.no_wrap = self.box_style.0;
+            style.run.color = self.box_style.1.unwrap_or(style.run.color);
+            let pr = source.child("pPr");
+            if let Some(pr) = pr {
+                style.align = match pr.attr("algn").as_ref() {
+                    "ctr" => Align::Center,
+                    "r" => Align::Right,
+                    "just" => Align::Justify,
+                    _ => Align::Left,
+                };
+            }
+            let mark = chart::text_font(&style.run, pr, &mut self.sheet);
+            let mut p = Paragraph {
+                style,
+                mark,
+                runs: vec![],
+                line: usize::MAX,
+            };
+            for r in &source.children {
+                let content = if r.name == "br" {
+                    Inline::Break(Break::Line)
+                } else if let Some(n) = r.child("t") {
+                    self.charge(128 + n.text.len())?;
+                    Inline::Text(n.text.as_ref().into())
+                } else {
+                    continue;
+                };
+                p.runs.push(Run {
+                    font: chart::text_font(&p.mark.fmt, Some(r), &mut self.sheet),
+                    content,
+                });
+            }
+            self.normalize_runs(&mut p.runs)?;
+            self.sheet
+                .itemize(&mut p.runs, &mut self.spent, self.stop)?;
+            out.push(Block::Para(Box::new(p)));
+        }
+        Ok(())
+    }
+    fn drawing(&mut self, e: &E<'_>, base: &str, obj: &mut Object) -> Result<()> {
+        self.box_depth += 1;
+        for frame in draw::drawing_in(
+            e,
+            obj,
+            &self.sheet.theme,
+            self.theme_xml.as_ref().and_then(|r| r.find("fmtScheme")),
+            Some((self.pkg, base)),
+            &mut |note| self.model.warn(note),
+        ) {
+            let mut story = vec![];
+            let save = std::mem::take(&mut self.field);
+            let prev = std::mem::replace(&mut self.box_style, (frame.no_wrap, frame.color));
+            if frame.body.name == "txBody" {
+                self.drawing_text(frame.body, &mut story)?;
+            } else {
+                self.children(frame.body, &mut story, 0)?;
+            }
+            let mut budget = 20000;
+            if cap_box(&mut story, &mut budget, &mut self.model) {
+                self.model.warn("a text box with too much text was cut");
+            }
+            self.box_style = prev;
+            #[cfg(test)]
+            self.model
+                .trace
+                .box_lines
+                .extend(story.iter().filter_map(|b| match b {
+                    Block::Para(p) => Some(p.line),
+                    _ => None,
+                }));
+            #[cfg(test)]
+            self.model
+                .trace
+                .box_marks
+                .extend(story.iter().filter_map(|b| match b {
+                    Block::Para(p) => Some(p.mark.fmt.color),
+                    _ => None,
+                }));
+            self.field = save;
+            let area = lines::Area {
+                width: frame.rect.w,
+                rules: self.model.rules,
+                pitch: 0.,
+                page: lines::PageNumber {
+                    value: 1,
+                    format: "decimal",
+                },
+                x: 0.,
+                y: 0.,
+                obstacles: &[],
+            };
+            #[cfg(test)]
+            self.model.trace.box_widths.push(area.width);
+            let mut budget = 128 * 1024;
+            let layout = table::story(&story, area, &mut budget, true)?;
+            let y = frame.rect.y + frame.align * (frame.rect.h - layout.height).max(0.);
+            let m = frame.transform * crate::vector::Matrix::translate(frame.rect.x, y);
+            self.charge(layout.cost())?;
+            obj.boxes.extend(layout.ops.iter().map(|it| it.at(m)));
+        }
+        self.box_depth -= 1;
         Ok(())
     }
 
@@ -1079,6 +1198,60 @@ impl Parser<'_> {
 }
 /// Split only at a UTF-8 boundary. An adversarial all-mark sequence
 /// must still make progress and respect the scalar limit.
+// Charge text in reading order. Keep later paragraphs after cutting a
+// single long line. A table that does not fit as a whole is omitted.
+fn cap_box(blocks: &mut Vec<Block>, left: &mut usize, model: &mut Model) -> bool {
+    for (i, b) in blocks.iter_mut().enumerate() {
+        match b {
+            Block::Table(t) => {
+                if t.rows
+                    .iter_mut()
+                    .flat_map(|r| r.cells.iter_mut())
+                    .any(|cell| cap_box(&mut cell.content, left, model))
+                {
+                    blocks.truncate(i);
+                    return true;
+                }
+            }
+            Block::Para(p) => {
+                let mut line = 1000;
+                let mut cut = false;
+                p.runs.retain_mut(|run| match &mut run.content {
+                    Inline::Text(s) => {
+                        let n = s.chars().count();
+                        let keep = (*left).min(n);
+                        *left -= keep;
+                        cut |= keep < n;
+                        let keep = if p.style.no_wrap {
+                            if keep > line {
+                                model.warn("a text box line too long to show whole was cut");
+                            }
+                            let size = line.min(keep);
+                            line -= size;
+                            size
+                        } else {
+                            keep
+                        };
+                        if keep < n {
+                            *s = s.chars().take(keep).collect::<String>().into();
+                        }
+                        keep != 0
+                    }
+                    Inline::Break(_) => {
+                        line = 1000;
+                        !cut
+                    }
+                    _ => !cut,
+                });
+                if cut {
+                    blocks.truncate(i + 1);
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
 fn run_end(s: &str, limit: usize) -> usize {
     if s.len() <= limit {
         return s.len();

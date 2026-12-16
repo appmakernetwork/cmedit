@@ -554,7 +554,7 @@ fn frame(items: Vec<Item>) -> Object {
     Object {
         w: 5.,
         h: 7.,
-        graphic: Graphic::Shape(vec![]),
+        graphic: Graphic::Shape(Arc::new([])),
         boxes: items,
         float: None,
         descent: 0.,

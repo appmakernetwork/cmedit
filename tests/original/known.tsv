@@ -353,10 +353,6 @@ id	reason	observed
 8002	The row reuses its syntax run allocation without rescanning, but Rust owns independent cells on successive screens.	expected true, saw false
 8003	The row reuses its syntax run allocation without rescanning, but Rust owns independent cells on successive screens.	expected true, saw false
 8004	The row reuses its syntax run allocation without rescanning, but Rust owns independent cells on successive screens.	expected true, saw false
-8178	The drawing's image fill captures the whole group. The embedded text box never requests its Inner face.	expected [], saw ["inner"]
-8185	The group is represented by its first blip. The inline and fill pictures survive, the nested and text-box pictures do not.	expected ["word/media/fill.png", "word/media/inline.png", "word/media/inner.png", "word/media/pic.png"], saw ["word/media/fill.png", "word/media/inline.png"]
-8187	The image used for the drawing drops the inner object. The resolved model contains two objects.	expected 3, saw 2
-8188	The list, body, table and header retain the assigned text and families, but the text box is missing.	expected [true, true, true, true, true], saw [true, true, false, true, true]
 8202	Both anchors are committed with the paragraph. There is no checkpoint after placing just a float.	expected (true, 2, true), saw (true, 0, true)
 8206	The split-cell cursor cannot advance within this nested table. All 32 paragraphs are emitted.	expected (true, true, true, 32), saw (true, false, true, 32)
 8207	Both long footnote stories are attached to the last body page, with no continuation cursor.	expected (true, true, true, 26), saw (true, false, true, 26)
@@ -387,31 +383,15 @@ id	reason	observed
 10113	A page with 2,000 references keeps too few pending notes and emits no warning about the 1,024 note cap.	expected (3, Some(1024), true, true), saw (3, Some(806), true, false)
 10116	A newly discovered floating object does not reflow paragraphs already placed above it.	expected true, saw false
 10117	The reader always collapses paragraph spacing by maximum, even when the compatibility flag requests a sum.	expected [102400, 128000], saw [102400, 122880]
-10121	The shape text is wrapped to the box and clipped vertically. There is no per-line truncation note, and the following paragraph is lost.	expected (2, true, true, true), saw (316, false, false, false)
-10122	Text-box content is limited by layout work and clipping, without a separate 20,000-character cap and warning.	expected (true, true), saw (false, false)
 10123	Inside and outside both resolve to the top of the page regardless of page parity.	expected [Some(960000), Some(0), Some(0), Some(960000)], saw [Some(0), Some(0), Some(0), Some(0)]
-10142	Rust paints a pattern brush. Haskell approximates the pattern with a solid fill and reports a warning.	expected (true, true, true, true), saw (true, true, false, false)
-10143	Word shape styling does not resolve fillRef, lnRef and fontRef through the theme format scheme.	expected (true, true, true), saw (false, false, false)
-10147	The Word reader uses the image path for rotated, flipped, outlined, non-rectangular and effect-bearing pictures and for EMF and WMF parts. External and missing links are rejected.	expected [false, false, false, false, false, false, false, false, false, false], saw [true, true, true, true, true, true, true, true, false, false]
-10148	An EMF part becomes an image until decoding fails, so the reader does not return the expected placeholder and warning.	expected (true, true, true), saw (true, false, true)
-10151	The package resolves both diagram parts but the Word drawing reader does not follow SmartArt dataModelExt for the picture or text.	expected (true, true), saw (false, false)
-10152	A single related diagramDrawing is not used for the SmartArt fallback. A missing drawing has no SmartArt diagnostic.	expected (true, true), saw (false, false)
-10153	A vertical text box uses the horizontal width of 80 pt instead of 40 pt, wraps, and lacks the clip and vertical-text notice.	expected (true, [40.0], true, true, true, (100.0, 50.0)), saw (false, [80.0], false, true, false, (100.0, 50.0))
 10154	VML shape types and custom paths become placeholders, including a type-202 text box whose definition is in a different picture.	expected (true, true), saw (false, false)
 10155	VML primitives and groups are placeholders. The OLE image resolves but uses the default 96 x 64 pt extent instead of its CSS dimensions.	expected ([true, true, true, true, true], true, (90.0, 30.0), true), saw ([false, false, false, false, false], true, (96.0, 64.0), true)
 10156	The Word reader has no VML textpath layout. The rotated behind-text watermark becomes an inline placeholder.	expected (true, true, "CONFIDENTIAL", true), saw (false, false, "", true)
 10157	Multiple VML children produce a placeholder without a diagnostic identifying the extra shapes.	expected (true, true), saw (false, false)
 10182	None of the four VML coordsize fallback cases produces a path from the VML shape.	expected [Some(Rect { x: 0.0, y: 0.0, w: 80.0, h: 40.0 }), Some(Rect { x: 0.0, y: 0.0, w: 80.0, h: 40.0 }), Some(Rect { x: 0.0, y: 0.0, w: 80.0, h: 40.0 }), Some(Rect { x: 0.0, y: 0.0, w: 80.0, h: 40.0 })], saw [None, None, None, None]
 10183	The custom DrawingML path stays within 64 times the bounds. VML coordinates cannot be checked because the reader emits no path.	expected (true, true), saw (false, true)
-10184	Unknown names collapse to a constant message. Rust limits the model to 16 distinct warnings while Haskell retains 32 for one drawing.	expected (true, true, 500, true, 32), saw (true, true, 500, true, 16)
 10185	The reader produces a placeholder for the long VML textpath. No text or truncation warning reaches either the model or painted glyphs.	expected (1024, true, true, true), saw (0, false, false, false)
-10186	Word frame width and text layout are retained, but wrap='none' still creates soft line breaks when the text exceeds that width.	expected ([100.0], true, "hello", true), saw ([100.0], false, "hello", true)
 10187	The VML reader does not construct the line or move and arc for the ae and al commands.	expected [true, true], saw [false, false]
 10188	The VML reader does not construct quadratic curves, implied midpoints or automatic closure from qb.	expected [true, true, true], saw [false, false, false]
-10189	Multiple diagramDrawing targets produce a generic placeholder without the ambiguity warning.	expected (true, true), saw (false, false)
 10191	DrawingML stroke widths and expanded arcs stay bounded. The VML rectangle does not yield a stroke.	expected (true, true, true), saw (false, true, true)
 10343	Paragraph styles and formatted fonts are distinct values even when equal. The family string is shared.	expected (true, true, true), saw (false, false, true)
-10380	The object retains the correct anchor position, extent and distances. Tight wrapping becomes square and the model has no relative Z index.	expected (1, Some((true, "tight", true, 72.0, true, Center, 9.0, 144.0))), saw (1, Some((true, "square", true, 72.0, true, Center, 9.0, 144.0)))
-10387	The per-series point cap truncates point arrays. All 120 charts are placed, without a cumulative million-point cutoff or a note.	expected Ok(((49, 71), true)), saw Ok(((120, 0), false))
-10389	The diagram data relationship does not produce a SmartArt drawing. All 30 placements fall back to placeholders.	expected 30, saw 0
-10390	No SmartArt drawing is available to share across these placements.	expected true, saw false

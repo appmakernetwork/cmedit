@@ -484,6 +484,28 @@ impl Package {
         let r = self.rels.get(base)?.get(id)?;
         (r.local && self.files.contains_key(&r.path)).then_some(r.path.as_str())
     }
+    // SmartArt points to cached drawing data from a diagramData part.
+    // The relationship ID is in the containing document's scope.
+    pub(super) fn diagram(&self, base: &str, id: &str) -> std::result::Result<&str, &'static str> {
+        let missing = "SmartArt has no usable cached drawing";
+        let rels = self.rels.get(base).ok_or(missing)?;
+        let drawing =
+            |r: &&Rel| r.local && r.kind == "diagramDrawing" && self.files.contains_key(&r.path);
+        if let Some(part) = rels.get(id).filter(|r| r.local && r.kind == "diagramData")
+            && let Some(xml) = self.xml(&part.path).filter(|s| s.len() <= 4 << 20)
+            && let Some(tree) = node::tree(xml)
+            && let Some(ext) = tree.find("dataModelExt")
+            && let Some(target) = rels.get(ext.attr("relId").as_ref()).filter(drawing)
+        {
+            return Ok(&target.path);
+        }
+        let mut candidates = rels.values().filter(drawing);
+        let one = candidates.next().ok_or(missing)?;
+        if candidates.any(|r| r.path != one.path) {
+            return Err("SmartArt has ambiguous drawing relationships");
+        }
+        Ok(&one.path)
+    }
     pub fn part(&self, kind: &str) -> Option<&str> {
         self.rels
             .get(&self.main)
