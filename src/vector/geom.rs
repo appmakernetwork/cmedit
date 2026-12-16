@@ -191,6 +191,9 @@ impl Rect {
         Self::points(self.corners().map(|p| m.map(p))).unwrap_or_default()
     }
     pub fn fit(self, dest: Self, aspect: &str) -> Matrix {
+        if self.w <= 0. || self.h <= 0. {
+            return Matrix::translate(dest.x - self.x, dest.y - self.y);
+        }
         let (sx, sy) = (dest.w / self.w, dest.h / self.h);
         let (sx, sy) = if aspect.trim_start().starts_with("none") {
             (sx, sy)
@@ -325,8 +328,13 @@ impl Path {
         };
         let mut last = Point::default();
         let mut start = last;
+        // Validate even control points. One invalid coordinate invalidates
+        // the command, not just the two edges that happen to meet there.
+        let safe = |p: Point| p.x.abs() < 1e15 && p.y.abs() < 1e15;
         for v in &self.0 {
             match *v {
+                Verb::Move(p) | Verb::Line(p) if !safe(p) => return None,
+                Verb::Cubic(a, b, c) if !safe(a) || !safe(b) || !safe(c) => return None,
                 Verb::Move(p) => {
                     start = p;
                     last = p;
@@ -367,7 +375,13 @@ impl Path {
                 }
             }
         }
-        (lo.valid() && hi.valid()).then(|| Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y))
+        // Stay conservative under cancellation (e.g. -1e11 through +10).
+        let extent = |a: f32, b: f32| {
+            let d = b - a;
+            if a + d < b { d.next_up() } else { d }
+        };
+        (lo.valid() && hi.valid())
+            .then(|| Rect::new(lo.x, lo.y, extent(lo.x, hi.x), extent(lo.y, hi.y)))
     }
     /// Flatten into separate source-space contours. Absolute tolerance
     /// comes from the caller's current view transform.

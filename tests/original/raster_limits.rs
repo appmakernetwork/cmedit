@@ -108,7 +108,7 @@ pub(in crate::vector) fn run(t: &mut Checks) {
         &|| false,
     )
     .is_err();
-    let cap = |side| (side * side + layer_room(side, side)) * PIXEL;
+    let cap = |side| super::default_max_layer_bytes(side, side);
     t.eq(
         4249,
         (too_big, [100, 1000, 4000].map(cap)),

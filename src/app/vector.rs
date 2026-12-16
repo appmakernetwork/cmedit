@@ -666,8 +666,9 @@ mod tests {
             image.pixels[(image.height - 2) * image.width + image.width - 2],
             [255, 0, 0, 255]
         );
+        assert!(matches!(surface.packed, Packed::Zlib(_)));
         let header = format!(
-            "i=1,q=2,s={},v={},c={},r={},",
+            "i=1,q=2,o=z,s={},v={},c={},r={},",
             image.width,
             image.height,
             t.width / 10,

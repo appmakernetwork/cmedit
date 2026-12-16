@@ -12,7 +12,8 @@ mod glyph;
 pub(crate) use bitmap::prescale;
 const MAX_PIXELS: usize = 16 * 1024 * 1024;
 const MAX_DEPTH: usize = 48;
-const SAMPLES: i32 = 8;
+const SAMPLES: usize = 8;
+const MAX_CUTS: usize = 32;
 
 #[derive(Debug)]
 pub struct Output {
@@ -24,20 +25,28 @@ impl Output {
     pub(crate) fn warning(&self) -> Option<&'static str> {
         if self.skipped > 0 {
             Some(if self.exhausted {
-                "Partial picture — image not drawn, rendering limit"
+                "Partial picture — image not drawn, rendering incomplete (limit)"
             } else {
                 "Partial picture — image not drawn"
             })
         } else {
             self.exhausted
-                .then_some("Partial picture — rendering limit")
+                .then_some("Partial picture — rendering incomplete (limit)")
         }
     }
 }
 
-/// The layer allowance is in RGBA pixels, in addition to the destination.
+/// Keep the reference allowance of three live float RGBA canvases,
+/// including the destination. Charge every sample against that allowance
+/// even when the physical representation needs only four bytes.
+const SAMPLE_BYTES: usize = std::mem::size_of::<[f32; 4]>();
+fn default_max_layer_bytes(w: usize, h: usize) -> usize {
+    w.saturating_mul(h)
+        .saturating_mul(3 * SAMPLE_BYTES)
+        .clamp(16 << 20, 512 << 20)
+}
 fn layer_room(w: usize, h: usize) -> usize {
-    (w * h * 8).clamp(4 * 1024 * 1024, 48 * 1024 * 1024)
+    (default_max_layer_bytes(w, h) / SAMPLE_BYTES).saturating_sub(w * h)
 }
 
 pub(super) fn blank(w: usize, h: usize, bg: Pixel) -> Image {
@@ -110,10 +119,10 @@ pub(crate) fn render_limited(
 
 #[derive(Clone, Copy, Debug)]
 struct Edge {
-    first: i32,
-    end: i32,
-    x: f32,
-    slope: f32,
+    first: f32,
+    end: f32,
+    x: f64,
+    slope: f64,
     winding: i32,
 }
 #[derive(Default)]
@@ -134,24 +143,24 @@ impl Scan {
         } else {
             1
         };
-        let snap = |y: f32| ((y * SAMPLES as f32 - 0.5).ceil() as i32).clamp(0, h as i32 * SAMPLES);
-        let (first, end) = (snap(a.y), snap(b.y));
+        let first = a.y.max(0.);
+        let end = b.y.min(h as f32);
         if end <= first {
             return;
         }
-        let dy = (b.x - a.x) / (b.y - a.y);
-        let x = a.x + ((first as f32 + 0.5) / SAMPLES as f32 - a.y) * dy;
-        if x.is_finite() && dy.is_finite() {
-            self.edges.push(Edge {
-                first,
-                end,
-                x,
-                slope: dy / SAMPLES as f32,
-                winding,
-            })
-        }
+        // Clip before interpolation. Large offscreen endpoints must not
+        // round away an entire on-screen interval.
+        let slope = (b.x as f64 - a.x as f64) / (b.y as f64 - a.y as f64);
+        let x = a.x as f64 + (first as f64 - a.y as f64) * slope;
+        self.edges.push(Edge {
+            first,
+            end,
+            x,
+            slope,
+            winding,
+        });
     }
-    fn span(&mut self, x0: f32, x1: f32, l: &mut usize, r: &mut usize) {
+    fn span(&mut self, x0: f32, x1: f32, height: f32, l: &mut usize, r: &mut usize) {
         let w = self.row.len();
         let a = x0.clamp(0., w as f32);
         let b = x1.clamp(0., w as f32);
@@ -163,13 +172,13 @@ impl Scan {
         *l = (*l).min(i);
         *r = (*r).max(j);
         if j <= i + 1 {
-            self.row[i] += b - a
+            self.row[i] += height * (b - a)
         } else {
-            self.row[i] += (i + 1) as f32 - a;
+            self.row[i] += height * ((i + 1) as f32 - a);
             for v in &mut self.row[i + 1..j - 1] {
-                *v += 1.
+                *v += height
             }
-            self.row[j - 1] += b - (j - 1) as f32
+            self.row[j - 1] += height * (b - (j - 1) as f32)
         }
     }
 
@@ -185,30 +194,61 @@ impl Scan {
         if self.edges.is_empty() {
             return true;
         }
-        self.edges.sort_unstable_by_key(|e| e.first);
+        self.edges
+            .sort_unstable_by(|a, b| a.first.total_cmp(&b.first));
         self.row.resize(dst.width, 0.);
         let mut i = 0;
         self.active.clear();
-        let mut y = self.edges[0].first / SAMPLES;
-        while i < self.edges.len() || !self.active.is_empty() {
-            if y >= dst.height as i32 {
-                break;
+        let mut y = self.edges[0].first as usize;
+        while y < dst.height && (i < self.edges.len() || !self.active.is_empty()) {
+            let top = y as f32;
+            let bottom = top + 1.;
+            self.active.retain(|e| e.end > top);
+            while i < self.edges.len() && self.edges[i].first < bottom {
+                self.active.push(self.edges[i]);
+                i += 1;
+            }
+            // Split at actual endpoints, so a very thin horizontal
+            // stroke cannot fall between samples. Vertical edges need
+            // no subdivision. Limit additional cuts per row, including
+            // for a malicious path with thousands of tiny segments.
+            let mut cuts = [0f32; SAMPLES + 1 + MAX_CUTS];
+            let steps = if self.active.iter().all(|e| e.slope == 0.) {
+                1
+            } else {
+                SAMPLES
+            };
+            for (k, v) in cuts[..=steps].iter_mut().enumerate() {
+                *v = top + k as f32 / steps as f32;
+            }
+            let mut n = steps + 1;
+            for e in &self.active {
+                for cut in [e.first, e.end] {
+                    if top < cut && cut < bottom && n < cuts.len() {
+                        cuts[n] = cut;
+                        n += 1;
+                    }
+                }
+            }
+            if n > steps + 1 {
+                cuts[..n].sort_unstable_by(f32::total_cmp);
             }
             let (mut l, mut r) = (dst.width, 0);
-            for k in 0..SAMPLES {
-                let j = y * SAMPLES + k;
-                while i < self.edges.len() && self.edges[i].first <= j {
-                    self.active.push(self.edges[i]);
-                    i += 1
+            for part in cuts[..n].windows(2) {
+                let height = part[1] - part[0];
+                if height <= 0. {
+                    continue;
                 }
-                self.active.retain(|e| e.end > j);
+                let middle = (part[0] as f64 + part[1] as f64) * 0.5;
                 self.cross.clear();
                 if !budget.spend(1 + self.active.len() * 2) {
                     return false;
                 }
-                for e in &mut self.active {
-                    self.cross.push((e.x, e.winding));
-                    e.x += e.slope
+                for e in &self.active {
+                    if middle >= e.first as f64 && middle < e.end as f64 {
+                        let x = e.x + (middle - e.first as f64) * e.slope;
+                        self.cross.push((x as f32, e.winding));
+                    }
                 }
                 self.cross.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
                 let mut level = 0;
@@ -228,24 +268,24 @@ impl Scan {
                         if !budget.spend((x - start).min(dst.width as f32) as usize) {
                             return false;
                         }
-                        self.span(start, x, &mut l, &mut r)
+                        self.span(start, x, height, &mut l, &mut r)
                     }
                 }
             }
             if r > l {
-                let row = &mut dst.pixels[y as usize * dst.width..][..dst.width];
+                let row = &mut dst.pixels[y * dst.width..][..dst.width];
                 for (i, v) in self.row[l..r].iter_mut().enumerate() {
                     let weight = std::mem::take(v);
                     if weight <= 0. {
                         continue;
                     }
                     let color = ink.sample(Point::new((i + l) as f32 + 0.5, y as f32 + 0.5));
-                    blend.over(&mut row[l + i], color, weight * opacity / SAMPLES as f32)
+                    blend.over(&mut row[l + i], color, weight * opacity)
                 }
             }
             y += 1;
             if self.active.is_empty() && i < self.edges.len() {
-                y = y.max(self.edges[i].first / SAMPLES)
+                y = y.max(self.edges[i].first as usize)
             }
         }
         true
@@ -337,7 +377,11 @@ fn ink_bounds(nodes: &[Node], m: Matrix, left: &mut usize, depth: usize) -> Opti
                     } else {
                         t.max_scale() * std::f32::consts::SQRT_2
                     };
-                    b.pad((pen.width.abs() * pen.miter.max(1.) * k).max(1.))
+                    let pad = pen.width.abs() * pen.miter.max(1.) * k;
+                    if !pad.is_finite() {
+                        return None;
+                    }
+                    b.pad(pad.max(1.))
                 } else {
                     b
                 }
@@ -380,15 +424,17 @@ impl Context<'_> {
                     };
                     self.fuel = self.fuel.saturating_sub(path.0.len() as u64);
                     let Some(bounds) = path.bounds() else {
+                        self.skipped += usize::from(!path.0.is_empty());
                         continue;
                     };
                     let pad = pen.map_or(0., |p: &Pen| {
                         p.width.abs() * p.miter.max(1.) * if p.fixed { 1. } else { m.max_scale() }
                     });
-                    if !bounds
-                        .map(m)
-                        .pad(if node.glyph.is_some() { 2. } else { 1. + pad })
-                        .intersects(viewport)
+                    if pad.is_finite()
+                        && !bounds
+                            .map(m)
+                            .pad(if node.glyph.is_some() { 2. } else { 1. + pad })
+                            .intersects(viewport)
                     {
                         continue;
                     }
