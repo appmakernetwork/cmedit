@@ -499,7 +499,9 @@ impl Editor {
             .is_some_and(|p| p.pending.is_some())
         {
             if matches!(key, Key::Esc | Key::Ctrl('q')) {
-                self.doc_mut().photo.as_mut().unwrap().pending = None;
+                let p = self.doc_mut().photo.as_mut().unwrap();
+                p.pending = None;
+                p.cancelled = true;
                 self.status = "Picture operation cancelled".into();
                 if key == Key::Ctrl('q') {
                     return self.file_key(&key).unwrap_or_default();

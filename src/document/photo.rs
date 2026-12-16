@@ -30,6 +30,7 @@ pub(crate) struct Photo {
     pub refinements: u8,
     pub failed: bool,
     pub pending: Option<Action>,
+    pub cancelled: bool,
     /// A tool was selected while the full JPEG was being read. Vector edits
     /// may proceed, but no operation can bake or export the preview.
     pub annotating: bool,
@@ -53,6 +54,7 @@ impl Photo {
             refinements: 0,
             failed: false,
             pending: None,
+            cancelled: false,
             annotating: false,
             invalid_dimensions: false,
         }

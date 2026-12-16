@@ -99,7 +99,8 @@ impl Editor {
         // A finer valid result satisfies an outstanding coarser request.
         // Never install a downgrade, a cancelled result, or a failed
         // unsolicited decode. The driver also checks the document stamp.
-        if den > wanted
+        if wanted >= p.den && (p.refinements == 0 || p.cancelled)
+            || den > wanted
             || den >= p.den
             || !den.is_power_of_two()
             || den < p.finest()
@@ -137,6 +138,7 @@ impl Editor {
         }
         *old = img.into();
         p.den = den;
+        p.cancelled = false;
         p.refinements += 1;
         if promoted {
             self.status = "Full picture ready".into();
