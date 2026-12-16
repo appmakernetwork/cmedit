@@ -9,7 +9,7 @@ use crate::{
     jobs::Worker,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io,
     path::PathBuf,
     time::{Duration, Instant, SystemTime},
@@ -22,12 +22,22 @@ struct Read {
     result: io::Result<Document>,
 }
 
+struct FolderRead {
+    id: u64,
+    revision: u64,
+    dir: PathBuf,
+    entries: Vec<crate::folder::Entry>,
+}
+
 #[derive(Default)]
 pub(super) struct Poll {
     next: Option<Instant>,
     changed: Option<(PathBuf, Option<Stamp>)>,
     ignored: Option<(PathBuf, Stamp)>,
     dirs: BTreeMap<PathBuf, SystemTime>,
+    parked: usize,
+    dirty: BTreeSet<PathBuf>,
+    folders: Worker<FolderRead>,
     reader: Worker<Read>,
 }
 
@@ -47,6 +57,19 @@ impl Poll {
     }
 
     pub fn tick(&mut self, e: &mut Editor) -> bool {
+        if let Some(read) = self.folders.receive()
+            && let Some(d) = e.docs.iter_mut().find(|d| d.id == read.id)
+            && let Some(f) = &mut d.folder
+            && f.dir == read.dir
+            && f.revision == read.revision
+        {
+            if f.naming.is_some() || f.search.is_some() {
+                self.dirty.insert(read.dir);
+            } else {
+                f.install(read.dir, read.entries, crate::folder::Visit::Refresh);
+                return true;
+            }
+        }
         if let Some(read) = self.reader.receive() {
             let d = e.doc();
             if d.path.as_ref() != Some(&read.path)
@@ -82,7 +105,25 @@ impl Poll {
             return false;
         }
         self.next = Some(now + Duration::from_secs(1));
-        let repaint = self.refresh_dirs(e);
+        let mut repaint = self.refresh_dirs(e);
+        // The active document owns the reload workflow. Only flag
+        // background tabs, and rotate a bounded number of stats per tick.
+        let n = e.docs.len();
+        for _ in 0..n.min(32) {
+            self.parked = (self.parked + 1) % n;
+            if self.parked == e.active {
+                continue;
+            }
+            let d = &mut e.docs[self.parked];
+            if !d.disk_changed
+                && let Some(path) = &d.path
+                && let Ok(Some(stamp)) = file::stamp(path)
+                && Some(stamp) != d.stamp
+            {
+                d.disk_changed = true;
+                repaint = true;
+            }
+        }
         if let Some(field) = e.naming()
             && !field.creating()
             && !field.busy
@@ -172,19 +213,58 @@ impl Poll {
     }
 
     fn refresh_dirs(&mut self, e: &mut Editor) -> bool {
-        let Some(t) = e.explorer.panel.as_ref() else {
-            self.dirs.clear();
-            return false;
-        };
+        let open: BTreeSet<_> = e
+            .docs
+            .iter()
+            .filter_map(|d| d.folder.as_ref().map(|f| &f.dir))
+            .collect();
+        let mut watch = open.clone();
+        if let Some(t) = e.explorer.panel.as_ref() {
+            watch.insert(&t.root);
+            watch.extend(t.expanded.iter());
+        }
+        self.dirs.retain(|p, _| watch.contains(p));
+        self.dirty.retain(|p| open.contains(p));
         let mut dirty = Vec::new();
-        self.dirs
-            .retain(|p, _| p == &t.root || t.expanded.contains(p));
-        for dir in std::iter::once(&t.root).chain(&t.expanded) {
-            if let Ok(m) = dir.metadata().and_then(|m| m.modified())
-                && self.dirs.insert(dir.clone(), m) != Some(m)
-            {
-                dirty.push(dir.clone())
+        for dir in watch {
+            if let Ok(m) = dir.metadata().and_then(|m| m.modified()) {
+                let old = self.dirs.insert(dir.to_owned(), m);
+                if old != Some(m) {
+                    if old.is_some() && open.contains(dir) {
+                        self.dirty.insert(dir.clone());
+                    }
+                    if e.explorer
+                        .panel
+                        .as_ref()
+                        .is_some_and(|t| t.root == *dir || t.expanded.contains(dir))
+                    {
+                        dirty.push(dir.clone());
+                    }
+                }
             }
+        }
+        // Keep parked directories in the watch set, but defer expensive
+        // listing work until visible and discard any superseded result.
+        let doc = e.doc();
+        if let Some(f) = doc.folder.as_ref()
+            && f.naming.is_none()
+            && f.search.is_none()
+            && !self.folders.running()
+            && self.dirty.remove(&f.dir)
+        {
+            let (id, revision, dir) = (doc.id, f.revision, f.dir.clone());
+            self.folders.start(move |stop, tx| {
+                if let Ok(entries) = super::folder::listing(&dir, &|| stop.stopped())
+                    && !stop.stopped()
+                {
+                    let _ = tx.send(FolderRead {
+                        id,
+                        revision,
+                        dir,
+                        entries,
+                    });
+                }
+            });
         }
         let redraw = !dirty.is_empty();
         for p in dirty {

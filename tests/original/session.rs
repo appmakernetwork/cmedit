@@ -857,13 +857,28 @@ fn reading_limits(t: &mut Checks) {
     t.eq(
         933,
         (
-            s.lines().count(),
+            // Positions and bookmarks have independent retention limits.
             s.lines()
-                .map(|r| r.split_whitespace().count().saturating_sub(2))
+                .filter(|r| r.split_whitespace().nth(1).and_then(Place::parse).is_some())
+                .count(),
+            s.lines()
+                .map(|r| {
+                    r.split_whitespace()
+                        .skip(2)
+                        .filter_map(Place::parse)
+                        .count()
+                })
                 .sum::<usize>(),
         ),
         (100, 256),
     );
+    let parked = &mut e.docs[255];
+    parked.bookmarks.clear();
+    super::load_position(parked);
+    assert!(parked.bookmarks.contains(&Place {
+        unit: 256,
+        ..Default::default()
+    }));
     let d = e.doc_mut();
     let key = super::path_key(d.path.as_ref().unwrap());
     fs::write(

@@ -531,7 +531,10 @@ fn changed_files(e: &mut Editor, session: &Session) {
 }
 
 // Reading history stores scalar coordinates and bookmarks only, never text.
-// Up to 200 files with at most 200 bookmarks each.
+// Position and bookmark limits are independent. A "-" position keeps
+// bookmarks for a file whose location has aged out of the recent list.
+const POSITIONS: usize = 100;
+const BOOKMARKS: usize = 256;
 pub fn load_position(d: &mut crate::document::Document) {
     let Some(config) = config_dir() else { return };
     let Some(path) = &d.path else { return };
@@ -539,7 +542,7 @@ pub fn load_position(d: &mut crate::document::Document) {
         return;
     };
     let key = path_key(path);
-    for line in data.lines().take(200) {
+    for line in data.lines().take(POSITIONS + BOOKMARKS) {
         let mut fields = line.split_whitespace();
         if fields.next() != Some(key.as_str()) {
             continue;
@@ -550,7 +553,7 @@ pub fn load_position(d: &mut crate::document::Document) {
             .unwrap_or_default();
         d.set_place(place);
         d.bookmarks = fields
-            .take(200)
+            .take(BOOKMARKS)
             .filter_map(crate::document::Place::parse)
             .collect();
         break;
@@ -558,50 +561,64 @@ pub fn load_position(d: &mut crate::document::Document) {
 }
 
 fn save_positions(e: &Editor, config: &Path) -> io::Result<()> {
+    use crate::document::Place;
     use std::fmt::Write as _;
     let path = config.join("reading");
     let mut keys = std::collections::HashSet::new();
     let mut value = String::new();
-    for d in e
+    let (mut pos_left, mut marks_left) = (POSITIONS, BOOKMARKS);
+    let mut record = |key: &str, pos: Option<Place>, marks: &mut dyn Iterator<Item = Place>| {
+        if key.is_empty() || key.len() > 512 || keys.contains(key) {
+            return;
+        }
+        // Keep the existing file format for the common case. A discarded
+        // position never consumes a slot on the next read/write cycle.
+        let pos = pos.filter(|_| pos_left != 0);
+        let mut marks = marks.take(marks_left).peekable();
+        if pos.is_none() && marks.peek().is_none() {
+            return;
+        }
+        keys.insert(key.to_owned());
+        value.push_str(key);
+        if let Some(pos) = pos {
+            pos_left -= 1;
+            let _ = write!(value, " {pos}");
+        } else {
+            value.push_str(" -");
+        }
+        for mark in marks {
+            marks_left -= 1;
+            let _ = write!(value, " {mark}");
+        }
+        value.push('\n');
+    };
+    let open: std::collections::HashSet<_> = e
         .docs
         .iter()
         .filter(|d| d.pager.is_some() || d.reader.is_some() || d.image.is_some())
-        .take(200)
-    {
-        let Some(p) = &d.path else { continue };
-        let key = path_key(p);
-        let place = d.reading_position();
-        let _ = write!(value, "{key} {place}");
-        for bookmark in d.bookmarks.iter().take(200) {
-            let _ = write!(value, " {bookmark}");
-        }
-        value.push('\n');
-        keys.insert(key);
-    }
-    if keys.is_empty() {
+        .filter_map(|d| {
+            let key = path_key(d.path.as_ref()?);
+            record(
+                &key,
+                Some(d.reading_position()),
+                &mut d.bookmarks.iter().copied(),
+            );
+            Some(key)
+        })
+        .collect();
+    if open.is_empty() {
         return Ok(());
     }
     if let Ok(old) = read_limited(&path, 1024 * 1024) {
-        for line in old
-            .lines()
-            .filter(|s| {
-                s.split_whitespace()
-                    .next()
-                    .is_some_and(|k| !keys.contains(k))
-            })
-            .take(200 - keys.len())
-        {
-            value.push_str(line);
-            value.push('\n');
+        for line in old.lines().take(POSITIONS + BOOKMARKS) {
+            let mut fields = line.split_whitespace();
+            if let Some(key) = fields.next()
+                && !open.contains(key)
+            {
+                let pos = fields.next().and_then(Place::parse);
+                record(key, pos, &mut fields.filter_map(Place::parse));
+            }
         }
-    }
-    // Never create a history larger than the corresponding bounded read.
-    if value.len() > 1024 * 1024 {
-        let end = value.as_bytes()[..1024 * 1024]
-            .iter()
-            .rposition(|b| *b == b'\n')
-            .map_or(0, |i| i + 1);
-        value.truncate(end);
     }
     atomic(&path, value.as_bytes())
 }

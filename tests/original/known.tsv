@@ -1,5 +1,4 @@
 id	reason	observed
-266	The Rust poller checks the active document. An inactive file is checked only after switching to it.	expected true, saw false
 329	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok((2, 2)), saw Err("Bad PNG checksum")
 330	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok([255, 0, 0, 255]), saw Err("Bad PNG checksum")
 331	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok([0, 255, 0, 255]), saw Err("Bad PNG checksum")
@@ -24,7 +23,6 @@ id	reason	observed
 889	The checksum-corrected PNG predictor fixture still ends in a short row that Rust rejects.	expected ["Filtered text, and par(en)s AB\\ <ok>", "Filtered text, and par(en)s AB\\ <ok>"], saw ["[No extractable text on this page]", "[No extractable text on this page]"]
 890	The predictor requests 100000 columns. Rust caps this field at 65536 even after correcting the checksum.	expected ["Filtered text, and par(en)s AB\\ <ok>", "Filtered text, and par(en)s AB\\ <ok>"], saw ["[No extractable text on this page]", "[No extractable text on this page]"]
 891	The checksum-corrected TIFF predictor fixture still ends in a short row that Rust rejects.	expected ["Filtered text, and par(en)s AB\\ <ok>", "Filtered text, and par(en)s AB\\ <ok>"], saw ["[No extractable text on this page]", "[No extractable text on this page]"]
-933	Reading history uses 200 files and per-file bookmark caps. Haskell has 100 positions and a separate 256-bookmark list.	expected (100, 256), saw (200, 200)
 1032	Rust rejects the reference's zero ZIP checksum for stored content.	expected Ok([102, 105, 114, 115, 116, 32, 109, 101, 109, 98, 101, 114]), saw Err("ZIP member checksum mismatch")
 1033	Rust rejects the reference's zero ZIP checksum after DEFLATE.	expected Ok([104, 101, 108, 108, 111, 32, 100, 101, 102, 108, 97, 116, 101, 32, 119, 111, 114, 108, 100, 44, 32, 104, 101, 108, 108, 111, 32, 100, 101, 102, 108, 97, 116, 101, 32, 119, 111, 114, 108, 100, 44, …, saw Err("ZIP member checksum mismatch")
 1038	After stub adjustment Rust still rejects the zero checksum.	expected Ok([102, 105, 114, 115, 116, 32, 109, 101, 109, 98, 101, 114]), saw Err("ZIP member checksum mismatch")
@@ -90,6 +88,5 @@ id	reason	observed
 8896	The zero-CRC Word fixture falls back to a ZIP listing. With valid checksums the first page renders.	expected Ok("picture"), saw Ok("ZIP")
 8897	The original ODT fails ZIP validation. With valid CRCs Quick Look shows the embedded preview rather than the requested text.	expected true, saw false
 8898	The zero-CRC EPUB falls back to the ZIP listing. Rust displays the cover when the checksums are valid.	expected Ok("picture"), saw Ok("ZIP")
-8971	Directory polling watches the explorer root and expanded nodes. A parked folder tab alone is not watched.	expected true, saw false
 9232	The Rust status command disables all configured filters for this invocation, including global and system filters. The reference limits overrides to repository-defined names.	expected Some({"Mixed", "a.b", "pwn"}), saw Some({"Mixed", "a.b", "lfs", "pwn", "sys"})
 9968	The loading spinner animates on the status bar, not a popup card. The filename, definitions, About and Quick Open cards are present.	expected [true, true, true, true, true, true], saw [false, false, true, true, true, true]
