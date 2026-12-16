@@ -57,8 +57,19 @@ pub(crate) fn tab_title(text: &str) -> std::borrow::Cow<'_, str> {
 pub type Point = (usize, usize);
 
 #[derive(Debug, PartialEq, Eq)]
+pub struct Hover {
+    pub tab: u64,
+    pub row: usize,
+    pub span: std::ops::Range<usize>,
+    pub label: String,
+    pub file: PathBuf,
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub enum Request {
+    Hover(std::sync::Arc<Hover>),
     Spawn(u64),
+    CheckClose(u64),
     Close(u64),
     Write(u64, Vec<u8>),
     Rerun(u64, Vec<u8>),
@@ -143,6 +154,7 @@ pub struct Tab {
     pub selection: Option<(Point, Point)>, // absolute, inclusive, normalized
     pub attention: bool,
     pub(crate) last_notice: Option<u64>,
+    pub(crate) hover: Option<(std::sync::Arc<Hover>, bool)>,
     pub search: String,
 }
 
@@ -151,6 +163,7 @@ impl Tab {
         self.vt.live_top() - self.offset.min(self.vt.max_scroll())
     }
     pub fn scroll(&mut self, n: isize) {
+        self.hover = None;
         self.blocks.jump = None;
         self.offset = self
             .offset
@@ -189,6 +202,9 @@ impl Tab {
     pub fn feed_at(&mut self, bytes: &[u8], now: Clock) -> Vec<Event> {
         let alt = self.vt.alternate();
         let top = self.top();
+        if !bytes.is_empty() {
+            self.hover = None;
+        }
         let mut events = self.vt.feed(bytes);
         // A single read can contain a directory change and the next
         // command. Record its reported directory in order. The driver
@@ -205,7 +221,7 @@ impl Tab {
                 value,
             } = ev
             {
-                self.blocks.mark(*line, *col, *kind, value);
+                self.blocks.mark_at(*line, *col, *kind, value, now.ms);
                 self.stats.mark(
                     now,
                     directory.as_deref().unwrap_or(&self.cwd),
@@ -275,6 +291,7 @@ impl Panel {
             selection: None,
             attention: false,
             last_notice: None,
+            hover: None,
             search: String::new(),
         }
     }
@@ -388,7 +405,7 @@ impl Panel {
             let title = tab_title(&t.vt.title);
             let label: &str = if title.is_empty() { &t.shell } else { &title };
             let space = right.saturating_sub(x + 3 * (n - i - 1));
-            let mut text = format!("{}{} ", if t.attention { '!' } else { ' ' }, i + 1);
+            let mut text = format!("{}{}:", if t.attention { '!' } else { ' ' }, i + 1);
             if !short && space > 5 {
                 text.push_str(width::take_cells(
                     label,

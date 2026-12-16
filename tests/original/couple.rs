@@ -104,7 +104,9 @@ fn blocks(t: &mut Checks) {
     });
     t.ok(
         7734,
-        tab(&run).blocks.rows[0].label().contains("running 2.0 s"),
+        tab(&run).blocks.rows[0]
+            .label_at(tab(&run).stats.job.as_ref())
+            .contains("running 2.0 s"),
     );
     let mut d = sh();
     feed(&mut d, 0, "\x1b]133;A\x07\x1b]133;D;0\x07");
@@ -117,6 +119,7 @@ fn blocks(t: &mut Checks) {
             && ds.finished == 0,
     );
     let bs = &mut active(&mut d).blocks;
+    bs.set_limit(50);
     for i in 0..200 {
         bs.mark(i * 3, 0, 'A', "");
         bs.mark(i * 3 + 1, 0, 'C', "");
@@ -574,23 +577,23 @@ fn pointer(t: &mut Checks) {
         m.button = Button::None;
         Key::Mouse(m)
     };
-    e.update(hover(0, 6));
+    let effects = e.update(hover(0, 6));
+    let [Effect::Terminal(Request::Hover(request))] = effects.as_slice() else {
+        panic!("expected a terminal file probe")
+    };
     t.ok(
         7837,
-        matches!(tab(&e).link((0,6)),Some(Link::File(p,q)) if p=="x.c"&&q==Pos::new(2,4)),
+        request.file == Path::new("/w/x.c")
+            && request.label == "x.c:3:5"
+            && matches!(tab(&e).link((0,6)),Some(Link::File(p,q)) if p=="x.c"&&q==Pos::new(2,4)),
     );
+    // Supply the same found/missing worker callbacks as TermCoupleSpec.
+    e.terminal_link_resolved(request, true);
     t.ok(7838, e.status.contains("x.c:3:5"));
     let s = screen(&e);
     t.ok(7839,matches!(s.cells[y*e.cols+5+g].style,crate::render::Style::Terminal(p) if p.flags&crate::vt::UNDERLINE!=0));
-    let tmp = super::Scratch::new();
-    let saved = std::mem::replace(&mut active(&mut e).cwd, tmp.0.clone());
-    e.status.clear();
-    e.update(hover(0, 6));
-    t.ok(
-        7840,
-        !tmp.0.join("x.c").exists() && !e.status.contains("x.c:3:5"),
-    );
-    active(&mut e).cwd = saved;
+    e.terminal_link_resolved(request, false);
+    t.ok(7840, !e.status.contains("x.c:3:5"));
     e.update(hover(1, 2));
     t.ok(7841, e.status.contains("https://example.org/a"));
     let s = screen(&e);
@@ -767,7 +770,8 @@ fn round_trip(t: &mut Checks) {
     };
     let (mut e, task) = base();
     t.eq(7903, task.buffer.range(task.start, task.end), "b,1");
-    let rev = e.doc().revision;
+    let rev = e.doc().text_revision();
+    let general = e.doc().revision;
     e.update(Key::Alt('t'));
     let shown = e.doc().table.is_some();
     super::editor::keys(
@@ -788,7 +792,7 @@ fn round_trip(t: &mut Checks) {
             shown,
             e.doc().table.is_none(),
             text.as_str(),
-            e.doc().revision == rev,
+            e.doc().text_revision() == rev && e.doc().revision > general,
         ),
         (true, true, "b,ZZZZ\na,2\nc,3", true),
     );

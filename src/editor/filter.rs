@@ -75,7 +75,7 @@ impl Editor {
             end,
             newline: d.selection().is_none() && d.format.final_newline,
             id: d.id,
-            revision: d.revision,
+            revision: d.text_revision(),
         };
         self.filters.history.retain(|old| old != cmd);
         self.filters.history.truncate(19);
@@ -100,7 +100,7 @@ impl Editor {
         }
         if !self.can_filter()
             || d.id != task.id
-            || d.revision != task.revision
+            || d.text_revision() != task.revision
             || d.buffer != task.buffer
         {
             self.status =

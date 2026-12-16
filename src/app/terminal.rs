@@ -163,6 +163,7 @@ pub(super) struct Shells {
     live: BTreeMap<u64, Live>,
     server: Option<Server>,
     sampler: Worker<Reading>,
+    hover: Worker<(std::sync::Arc<crate::terminal::Hover>, bool)>,
     waiting: VecDeque<(Target, Instant)>,
     report: Option<(u64, Instant)>,
 }
@@ -495,6 +496,28 @@ impl Shells {
                     }
                 }
             }
+            Request::Hover(link) => {
+                self.hover.start(move |cancel, tx| {
+                    if cancel.stopped() {
+                        return;
+                    }
+                    let found = super::expand(&link.file).is_file();
+                    if !cancel.stopped() {
+                        let _ = tx.send((link, found));
+                    }
+                });
+            }
+            Request::CheckClose(id) => {
+                let busy = self
+                    .live
+                    .get(&id)
+                    .is_some_and(|l| l.pty.job().is_some() || !l.pending.is_empty());
+                for effect in e.terminal_close_checked(id, busy) {
+                    if let crate::editor::Effect::Terminal(Request::Close(tab)) = effect {
+                        self.live.remove(&tab);
+                    }
+                }
+            }
             Request::Close(id) => {
                 self.live.remove(&id);
             }
@@ -672,6 +695,9 @@ impl Shells {
     }
     pub fn pump(&mut self, e: &mut Editor) -> bool {
         let mut repaint = false;
+        if let Some((link, found)) = self.hover.receive() {
+            repaint |= e.terminal_link_resolved(&link, found);
+        }
         if e.terminal.tabs.is_empty() {
             self.server = None
         }

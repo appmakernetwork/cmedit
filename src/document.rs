@@ -200,6 +200,7 @@ pub struct Document {
     pub format: Format,
     pub bookmarks: BTreeSet<Place>,
     pub revision: u64,
+    table_revisions: u64,
     saved: Buffer,
     saved_format: Format,
     undo: VecDeque<Snapshot>,
@@ -268,6 +269,7 @@ impl Document {
             last: Edit::None,
             bookmarks: BTreeSet::new(),
             revision: 0,
+            table_revisions: 0,
         }
     }
     pub(crate) fn syntax_path(&self) -> Option<&std::path::Path> {
@@ -1112,6 +1114,16 @@ impl Document {
             self.cursor = t.text_position(&self.buffer);
         }
     }
+    /// CSV edits update the authoritative byte buffer directly. Keep
+    /// the general invalidation counter monotonic, but a text filter must
+    /// also compare its saved input after a trip through the table.
+    pub(crate) fn text_revision(&self) -> u64 {
+        self.revision.wrapping_sub(self.table_revisions)
+    }
+    pub(crate) fn changed_table(&mut self) {
+        self.revision += 1;
+        self.table_revisions += 1;
+    }
     pub(crate) fn commit_table_edit(&mut self) {
         if let Some(t) = self.table.as_mut()
             && let Some(edit) = t.edit.take()
@@ -1146,7 +1158,7 @@ impl Document {
         push(&mut self.undo, before);
         self.redo.clear();
         self.last = Edit::None;
-        self.revision += 1;
+        self.changed_table();
         Ok(result)
     }
 }

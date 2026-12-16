@@ -91,7 +91,7 @@ fn make(path: &str, pos: Pos, level: Severity, msg: &str) -> Problem {
     }
 }
 pub fn parse_errors(text: &str) -> Vec<Problem> {
-    let lines: Vec<_> = text.lines().take(5000).collect();
+    let lines: Vec<_> = text.lines().take(10_000).collect();
     let mut out = Vec::new();
     let mut rust = None;
     for (i, &raw) in lines.iter().enumerate() {

@@ -18,7 +18,7 @@ fn request(r: Request) -> Vec<Effect> {
 
 impl Editor {
     pub fn menu_count(&self) -> usize {
-        6 + usize::from(!self.terminal.tabs.is_empty())
+        6 + usize::from(self.terminal.unsupported || !self.terminal.tabs.is_empty())
     }
 
     pub(crate) fn terminal_pixels(&self) -> bool {
@@ -105,6 +105,31 @@ impl Editor {
         self.layout_terminal();
         request(Request::Close(id))
     }
+    pub fn terminal_close_checked(&mut self, id: u64, busy: bool) -> Vec<Effect> {
+        if self.terminal.tab().is_none_or(|t| t.id != id) {
+            return vec![];
+        }
+        if busy {
+            self.dialog = Some(Dialog::new(
+                Kind::TerminalClose(id),
+                "Running Command",
+                "This terminal is running a command. Close it?",
+                &["Close", "Cancel"],
+            ));
+            vec![]
+        } else {
+            self.close_terminal(id)
+        }
+    }
+    fn can_send_text(&self) -> bool {
+        let d = self.doc();
+        d.table.is_none()
+            && d.reader.is_none()
+            && d.image.is_none()
+            && d.folder.is_none()
+            && !d.showing_vector()
+            && d.pager.is_none()
+    }
     pub(super) fn terminal_items(&self, header: bool) -> Vec<Item> {
         use Action::*;
         let mut items = Vec::new();
@@ -136,22 +161,48 @@ impl Editor {
             }
             add("Open Out&put as Document", "", OpenOutput);
             add("Errors from Output", "", Errors);
-            if t.exit.is_none() && self.doc().selection().is_some() {
-                add("Send Selection to Terminal", "", Send)
-            }
-            add("Select A&ll", "", SelectAll);
-            if t.blocks.gutter() != 0 {
+            if self.can_send_text() {
                 add(
-                    if self.terminal.rerun.is_some() {
-                        "&Rerun on Save: on"
+                    if self.doc().selection().is_some() {
+                        "Send Selection to Terminal"
                     } else {
-                        "&Rerun on Save: off"
+                        "Send Current Line to Terminal"
                     },
                     "",
-                    Rerun,
+                    Send,
+                )
+            }
+            add("Select A&ll", "", SelectAll);
+            if t.blocks.gutter() != 0 || !t.blocks.rows.is_empty() {
+                if t.blocks.gutter() != 0 {
+                    add(
+                        if self.terminal.rerun.is_some() {
+                            "&Rerun on Save: on"
+                        } else {
+                            "&Rerun on Save: off"
+                        },
+                        "",
+                        Rerun,
+                    );
+                }
+                add(
+                    "Previous Command",
+                    if self.terminal.focused {
+                        "Ctrl+Shift+↑"
+                    } else {
+                        ""
+                    },
+                    PreviousCommand,
                 );
-                add("Previous Command", "Ctrl+Shift+↑", PreviousCommand);
-                add("Next Command", "Ctrl+Shift+↓", NextCommand);
+                add(
+                    "Next Command",
+                    if self.terminal.focused {
+                        "Ctrl+Shift+↓"
+                    } else {
+                        ""
+                    },
+                    NextCommand,
+                );
             }
             if t.exit.is_none() {
                 add("Paste from Clip&board", "", Paste)
@@ -208,7 +259,19 @@ impl Editor {
         add("Clo&se Terminal", "", Close);
         if self.terminal.tabs.len() > 1 {
             for (i, t) in self.terminal.tabs.iter().enumerate() {
-                add(&format!("&{}  {}", i + 1, t.shell), "", Select(i))
+                let next = (self.terminal.active + 1) % self.terminal.tabs.len();
+                let prev = (self.terminal.active + self.terminal.tabs.len() - 1)
+                    % self.terminal.tabs.len();
+                let hint = if !self.terminal.focused {
+                    ""
+                } else if i == next {
+                    "Ctrl+PgDn"
+                } else if i == prev {
+                    "Ctrl+PgUp"
+                } else {
+                    ""
+                };
+                add(&format!("&{}  {}", i + 1, t.shell), hint, Select(i))
             }
         }
         items
@@ -234,19 +297,50 @@ impl Editor {
             Errors => return vec![Effect::ScanErrors],
             Activity => return self.open_activity(),
             Send => {
-                if let Some((a, b)) = self.doc().selection()
-                    && self.doc().table.is_none()
-                {
-                    let text = crate::terminal::typeable(&self.doc().buffer.range(a, b), "\n\t");
-                    if let Some(t) = self.terminal.tab()
-                        && t.exit.is_none()
-                    {
-                        let req = Request::Write(t.id, t.vt.paste(&text));
-                        self.focus_terminal();
-                        self.layout_terminal();
-                        return request(req);
+                if !self.can_send_text() {
+                    self.status = "Send Selection works on a text document".into();
+                    return vec![];
+                }
+                let d = self.doc();
+                let selection = d.selection();
+                let line = d.cursor.line;
+                let (a, b) = selection
+                    .unwrap_or_else(|| (crate::buffer::Pos::start(line), d.buffer.eol(line)));
+                if d.buffer.byte(b).saturating_sub(d.buffer.byte(a)) > 32 << 20 {
+                    self.status = "Terminal input queue full".into();
+                    return vec![];
+                }
+                let text = crate::terminal::typeable(&d.buffer.range(a, b), "\n\t");
+                let body = text.trim_end_matches('\n');
+                let mut effects = vec![];
+                if self.terminal.tab().is_none_or(|t| t.exit.is_some()) {
+                    effects = self.terminal_action(New);
+                    if effects.is_empty() {
+                        return effects;
                     }
                 }
+                let Some(t) = self.terminal.tab_mut().filter(|t| t.exit.is_none()) else {
+                    return effects;
+                };
+                let mut bytes = t.vt.paste(body);
+                bytes.push(b'\r');
+                effects.push(Effect::Terminal(Request::Write(t.id, bytes)));
+                t.offset = 0;
+                self.terminal.focused = false;
+                self.terminal.visible = true;
+                self.layout_terminal();
+                if selection.is_none() {
+                    let last = self.doc().buffer.lines().saturating_sub(1);
+                    self.doc_mut()
+                        .goto_text(crate::buffer::Pos::start((line + 1).min(last)));
+                }
+                self.ensure_visible();
+                let n = body.lines().count();
+                self.status = format!(
+                    "Sent {n} line{} to the terminal",
+                    if n == 1 { "" } else { "s" }
+                );
+                return effects;
             }
             New | Toggle | Open => {
                 if p.tabs.len() >= MAX_TABS {
@@ -292,13 +386,9 @@ impl Editor {
                 let id = t.id;
                 match a {
                     Close if t.stats.job.is_some() || t.paused => {
-                        self.dialog = Some(Dialog::new(
-                            Kind::TerminalClose(id),
-                            "Running Command",
-                            "This terminal is running a command. Close it?",
-                            &["Close", "Cancel"],
-                        ))
+                        return self.terminal_close_checked(id, true);
                     }
+                    Close if t.exit.is_none() => return request(Request::CheckClose(id)),
                     Close => return self.close_terminal(id),
                     Restart if t.exit.is_some() => {
                         let next = p.restart(self.config.terminal_scrollback);
@@ -362,7 +452,17 @@ impl Editor {
                         p.focused = false;
                         self.panel.visible = false;
                         self.explorer.focused = false;
-                        self.loaded(Document::new(Buffer::new(&text), Default::default()));
+                        let (buffer, final_newline) = Buffer::from_file(&text);
+                        let mut doc = Document::new(
+                            buffer,
+                            crate::document::Format {
+                                final_newline,
+                                ..Default::default()
+                            },
+                        );
+                        doc.label = Some("Terminal output.txt".into());
+                        doc.readonly = true;
+                        self.loaded(doc);
                         self.status = "Terminal output".into()
                     }
                     Find => {
@@ -579,6 +679,27 @@ impl Editor {
 }
 
 impl Editor {
+    pub(crate) fn terminal_link_resolved(
+        &mut self,
+        req: &std::sync::Arc<crate::terminal::Hover>,
+        found: bool,
+    ) -> bool {
+        if self.terminal.visible
+            && let Some(t) = self.terminal.tab_mut()
+            && let Some((current, active)) = &mut t.hover
+            && std::sync::Arc::ptr_eq(current, req)
+        {
+            *active = found;
+            if found {
+                self.status = format!("Ctrl+Click to open {}", req.label);
+            } else if self.status.starts_with("Ctrl+Click to open ") {
+                self.status.clear();
+            }
+            true
+        } else {
+            false
+        }
+    }
     fn terminal_mouse(&mut self, mut m: Mouse) -> Option<Vec<Effect>> {
         use Action::*;
         if !self.terminal.visible {
@@ -659,6 +780,17 @@ impl Editor {
             }
             Drag::None => {}
         }
+        if m.button == Button::None
+            && (m.x < gutter
+                || m.x >= self.cols - 1
+                || !(grid..self.rows - 2).contains(&m.y)
+                || t.vt.modes.mouse != 0)
+        {
+            t.hover = None;
+            if self.status.starts_with("Ctrl+Click to open ") {
+                self.status.clear();
+            }
+        }
         if !(top..self.rows - 2).contains(&m.y) {
             if m.pressed && !m.drag && m.y != 0 && matches!(m.button, Button::Left | Button::Right)
             {
@@ -696,8 +828,32 @@ impl Editor {
             && (m.button == Button::None
                 || m.mods.ctrl && m.button == Button::Left && m.pressed && !m.drag)
         {
-            if let Some(link) = t.link(point) {
+            if let Some((link, a, b)) = t.link_span(point) {
                 if m.button == Button::None {
+                    if let crate::terminal::Link::File(path, _) = &link {
+                        let file = if path.starts_with("~/") {
+                            path.into()
+                        } else {
+                            t.cwd.join(path)
+                        };
+                        let next = crate::terminal::Hover {
+                            tab: t.id,
+                            row: point.0,
+                            span: a..b,
+                            file,
+                            label: link.label(),
+                        };
+                        if t.hover.as_ref().is_some_and(|(old, _)| **old == next) {
+                            return Some(vec![]);
+                        }
+                        if self.status.starts_with("Ctrl+Click to open ") {
+                            self.status.clear();
+                        }
+                        let req = std::sync::Arc::new(next);
+                        t.hover = Some((req.clone(), false));
+                        return Some(request(Request::Hover(req)));
+                    }
+                    t.hover = None;
                     self.status = format!("Ctrl+Click to open {}", link.label());
                     return Some(vec![]);
                 }
@@ -714,13 +870,14 @@ impl Editor {
                 };
                 return Some(vec![effect]);
             }
+            t.hover = None;
             if self.status.starts_with("Ctrl+Click to open ") {
                 self.status.clear()
             }
         }
         if m.x < gutter && !t.vt.alternate() {
             if let Some(b) = t.blocks.rows.iter().find(|b| b.prompt == point.0) {
-                self.status = b.label();
+                self.status = b.label_at(t.stats.job.as_ref());
                 if m.pressed
                     && !m.drag
                     && m.button == Button::Left

@@ -13,6 +13,7 @@ struct Report {
     manual: bool,
     failed: bool,
     items: Vec<Problem>,
+    unresolved: bool,
 }
 #[derive(Default)]
 pub(super) struct Scans(Worker<Report>);
@@ -24,10 +25,10 @@ impl Scans {
         t.blocks.reported = t.blocks.finished;
         let output = if manual {
             t.selected()
-                .or_else(|| t.last_output(5000))
+                .or_else(|| t.last_output(10_000))
                 .unwrap_or_else(|| t.vt.all_text())
         } else {
-            t.last_output(5000).unwrap_or_default()
+            t.last_output(10_000).unwrap_or_default()
         };
         let block = t.blocks.completed();
         let failed = block.and_then(|b| b.exit).is_some_and(|n| n != 0);
@@ -46,6 +47,7 @@ impl Scans {
             {
                 items.clear()
             }
+            let had_paths = !items.is_empty();
             let mut paths = HashMap::<PathBuf, Option<PathBuf>>::new();
             items.retain_mut(|p| {
                 if stop.stopped() {
@@ -76,6 +78,7 @@ impl Scans {
                     source,
                     manual,
                     failed,
+                    unresolved: had_paths && items.is_empty(),
                     items,
                 });
             }
@@ -91,6 +94,9 @@ impl Scans {
             && e.terminal.by_id(r.source.0).is_some()
         {
             e.terminal_problems(r.source, r.items, r.manual, r.failed);
+            if r.manual && r.unresolved {
+                e.status = "The diagnostics name no file found on disk".into();
+            }
             return true;
         }
         false

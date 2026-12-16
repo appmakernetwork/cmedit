@@ -31,7 +31,11 @@ pub(crate) fn active(e: &mut Editor) -> &mut Tab {
     e.terminal.tab_mut().unwrap()
 }
 pub(crate) fn action(e: &mut Editor, a: Action) -> Vec<Effect> {
-    e.action(menu::Action::Terminal(a))
+    let fx = e.action(menu::Action::Terminal(a));
+    if let [Effect::Terminal(Request::CheckClose(id))] = fx.as_slice() {
+        return e.terminal_close_checked(*id, false);
+    }
+    fx
 }
 pub(crate) fn opened(mut e: Editor, bytes: &[u8]) -> Editor {
     e.update(TOGGLE);
@@ -239,8 +243,15 @@ fn input(t: &mut Checks) {
             && matches!(fx.as_slice(), [Effect::Terminal(Request::Close(_))]),
     );
     let mut e = shell();
-    let fx = action(&mut e, Action::Close);
-    t.ok(6494, e.terminal.tabs.len() == 1 && !fx.is_empty());
+    let fx = e.action(menu::Action::Terminal(Action::Close));
+    t.ok(
+        6494,
+        e.terminal.tabs.len() == 1
+            && matches!(fx.as_slice(), [Effect::Terminal(Request::CheckClose(_))]),
+    );
+    if let [Effect::Terminal(Request::CheckClose(id))] = fx.as_slice() {
+        e.terminal_close_checked(*id, false);
+    }
     t.ok(6495, e.terminal.tabs.is_empty());
     let mut busy = shell();
     active(&mut busy).feed(b"\x1b]133;B\x07sleep 5\x1b]133;C\x07");
@@ -289,7 +300,11 @@ fn mouse(t: &mut Checks) {
     let hit = |a| header.iter().find(|p| p.2 == a).map(|p| p.0);
     let button = |x, n| {
         let mut e = shell();
-        e.update(Key::Mouse(press(x, top, n)));
+        for f in e.update(Key::Mouse(press(x, top, n))) {
+            if let Effect::Terminal(Request::CheckClose(id)) = f {
+                e.terminal_close_checked(id, false);
+            }
+        }
         e
     };
     t.ok(

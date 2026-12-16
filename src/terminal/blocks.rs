@@ -8,6 +8,7 @@ const LIMIT: usize = 200;
 #[derive(Default)]
 pub struct Blocks {
     nonce: Option<String>,
+    limit: Option<usize>,
     pending: Option<(String, bool)>,
     pub rows: VecDeque<Block>,
     pub finished: u64,
@@ -23,6 +24,8 @@ pub struct Block {
     pub end: Option<usize>,
     pub command: String,
     pub exit: Option<i32>,
+    pub started: u64,
+    pub elapsed: Option<u64>,
     pub trusted: bool,
 }
 impl Block {
@@ -35,19 +38,30 @@ impl Block {
         }
     }
     pub fn label(&self) -> String {
-        format!(
-            "{} {}{}{}",
-            self.badge(),
-            self.command,
-            if self.trusted || self.command.is_empty() {
-                ""
-            } else {
-                " (unverified)"
-            },
-            self.exit
-                .map(|n| format!("  [exit {n}]"))
-                .unwrap_or_default()
-        )
+        self.label_at(None)
+    }
+    pub fn label_at(&self, current: Option<&super::Run>) -> String {
+        let mut text = if self.command.is_empty() {
+            "Command".to_owned()
+        } else {
+            self.command.clone()
+        };
+        if !self.trusted && !self.command.is_empty() {
+            text.push_str(" (unverified)");
+        }
+        if let Some(code) = self.exit {
+            text.push_str(&format!(" · exit {code}"));
+        }
+        if let Some(ms) = self.elapsed {
+            text.push_str(&format!(" · {}", super::stats::duration(ms)));
+        } else if self.output.is_some() && self.end.is_none() {
+            text.push_str(" · running");
+            if let Some(r) = current.filter(|r| r.line == self.output) {
+                text.push(' ');
+                text.push_str(&r.duration());
+            }
+        }
+        text
     }
 }
 fn unescape(s: &str) -> String {
@@ -83,14 +97,22 @@ impl Blocks {
     pub fn completed(&self) -> Option<&Block> {
         self.rows.iter().find(|b| b.end.is_some())
     }
+    pub fn set_limit(&mut self, n: usize) {
+        let limit = n.clamp(1, LIMIT);
+        self.rows.truncate(limit);
+        self.limit = Some(limit);
+    }
     fn start(&mut self, y: usize) {
-        self.rows.truncate(LIMIT - 1);
+        self.rows.truncate(self.limit.unwrap_or(LIMIT) - 1);
         self.rows.push_front(Block {
             prompt: y,
             ..Default::default()
         });
     }
     pub fn mark(&mut self, line: usize, col: usize, kind: char, value: &str) {
+        self.mark_at(line, col, kind, value, 0)
+    }
+    pub(super) fn mark_at(&mut self, line: usize, col: usize, kind: char, value: &str, ms: u64) {
         match kind {
             'A' => {
                 self.pending = None;
@@ -98,6 +120,7 @@ impl Blocks {
                     if last.output.is_none() {
                         self.rows.pop_front();
                     } else if last.end.is_none() {
+                        last.elapsed = Some(ms.saturating_sub(last.started));
                         last.end = Some(line)
                     }
                 }
@@ -126,6 +149,7 @@ impl Blocks {
                 }
                 let b = &mut self.rows[0];
                 b.output = Some(line);
+                b.started = ms;
                 (b.command, b.trusted) = self.pending.take().unwrap_or_default();
             }
             'D' => {
@@ -135,6 +159,7 @@ impl Blocks {
                     && b.end.is_none()
                 {
                     b.end = Some(line.max(out));
+                    b.elapsed = Some(ms.saturating_sub(b.started));
                     b.exit = value.split(';').next().and_then(|s| s.parse().ok());
                     self.finished += 1;
                 }
@@ -190,7 +215,7 @@ impl Tab {
         };
         self.offset = self.vt.live_top().saturating_sub(b.prompt);
         self.blocks.jump = Some(b.prompt);
-        Some(b.label())
+        Some(b.label_at(self.stats.job.as_ref()))
     }
     pub fn last_output(&self, limit: usize) -> Option<String> {
         let block = self.blocks.completed()?;

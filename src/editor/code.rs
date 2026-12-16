@@ -268,7 +268,7 @@ impl Editor {
             .words
             .len()
             .min(MAX_VISIBLE)
-            .min(l.body_height().saturating_sub(1));
+            .min(l.rows.saturating_sub(l.top + 3));
         if h == 0 || l.cols < 3 {
             return None;
         }
@@ -283,7 +283,8 @@ impl Editor {
             .max(12)
             .min(l.cols.saturating_sub(2).max(3));
         let (above, below, col) = self.text_anchor(cp.start, l)?;
-        let y = if below + h <= l.top + l.body_height() {
+        // A completion is a popup over the panel, just like a menu.
+        let y = if below + h <= l.rows.saturating_sub(2) {
             below
         } else {
             above.saturating_sub(h).max(l.top)

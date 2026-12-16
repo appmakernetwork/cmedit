@@ -17,7 +17,11 @@ fn editor() -> Editor {
     e
 }
 fn action(e: &mut Editor, a: Action) -> Vec<Effect> {
-    e.action(menu::Action::Terminal(a))
+    let effects = e.action(menu::Action::Terminal(a));
+    if let [Effect::Terminal(Request::CheckClose(id))] = effects.as_slice() {
+        return e.terminal_close_checked(*id, false);
+    }
+    effects
 }
 fn mouse(x: usize, y: usize, pressed: bool, drag: bool) -> Key {
     Key::Mouse(Mouse {

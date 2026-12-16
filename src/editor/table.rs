@@ -76,7 +76,7 @@ impl Editor {
                     t.restore_index(&d.buffer, t.current, edit.index)
                         .expect("previously indexed cell");
                     d.cursor = t.text_position(&d.buffer);
-                    d.revision += 1;
+                    d.changed_table();
                 }
             } else if !d.readonly && d.table.as_ref().unwrap().edit.is_none() {
                 d.undo(matches!(key, Ctrl('y')));
@@ -272,7 +272,7 @@ fn edit_key(t: &mut Table, d: &mut Document, key: &Key) -> Result<bool, &'static
             t.edit = Some(edit);
             return Err(msg);
         }
-        d.revision += 1;
+        d.changed_table();
     }
     t.edit = Some(edit);
     Ok(true)

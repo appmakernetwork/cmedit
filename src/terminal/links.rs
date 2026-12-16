@@ -37,23 +37,34 @@ impl Link {
             .and_then(|s| s.strip_suffix(')'))
             .unwrap_or(word);
         if let Some(path) = word.strip_prefix("file://").filter(|p| p.starts_with('/')) {
-            // Apply the same UTF-8 and control-character checks as OSC 7.
-            // Keep path punctuation literal, including encoded line suffixes.
-            return Some(Link::File(vt::percent_decode(path)?, Pos::ZERO));
+            // A display link uses replacement characters for invalid UTF-8.
+            // Working-directory reports remain strict. Reject controls in both.
+            return Some(Link::File(vt::percent_decode(path, true)?, Pos::ZERO));
         }
         if word.contains("://") {
             return None;
         }
-        let (path, p) = location(word)?;
-        Some(Link::File(path.to_owned(), p))
+        if let Some((path, p)) = location(word) {
+            return Some(Link::File(path.to_owned(), p));
+        }
+        // Extensionless files (including build scripts) are only hinted
+        // after the driver verifies them in the terminal directory.
+        (word.chars().any(char::is_alphabetic)
+            && word
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_')))
+        .then(|| Link::File(word.to_owned(), Pos::ZERO))
     }
 }
 impl Tab {
-    pub fn link(&self, (y, x): Point) -> Option<Link> {
+    pub fn link(&self, point: Point) -> Option<Link> {
+        self.link_span(point).map(|(link, _, _)| link)
+    }
+    pub(crate) fn link_span(&self, (y, x): Point) -> Option<(Link, usize, usize)> {
         let line = self.vt.cells(y)?;
         let head = line.get(x)?;
         if let Some(url) = head.link() {
-            return Link::parse(url);
+            return Some((Link::parse(url)?, x, x + 1));
         }
         if head.ch.is_whitespace() {
             return None;
@@ -66,6 +77,24 @@ impl Tab {
         while b < line.len() && !line[b].ch.is_whitespace() {
             b += 1
         }
-        Link::parse(&vt::text(&line[a..b]))
+        while a < b && matches!(line[a].ch, '\'' | '"' | '[' | '<' | '`') {
+            a += 1;
+        }
+        while b > a
+            && matches!(
+                line[b - 1].ch,
+                '\'' | '"' | ']' | '>' | '`' | '.' | ',' | ';' | ':'
+            )
+        {
+            b -= 1;
+        }
+        if b > a + 1 && line[a].ch == '(' && line[b - 1].ch == ')' {
+            a += 1;
+            b -= 1;
+        }
+        if !(a..b).contains(&x) {
+            return None;
+        }
+        Some((Link::parse(&vt::text(&line[a..b]))?, a, b))
     }
 }

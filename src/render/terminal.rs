@@ -99,7 +99,11 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen) {
             if v.modes.reverse {
                 paint.flags ^= vt::REVERSE
             }
-            if g.link().is_some() {
+            if g.link().is_some()
+                || t.hover.as_ref().is_some_and(|(link, active)| {
+                    *active && pos == link.row && link.span.contains(&x)
+                })
+            {
                 paint.flags |= vt::UNDERLINE
             }
             let selected = t
@@ -126,6 +130,18 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen) {
                 Style::Menu
             };
             s.put(screen_y, l.cols - 1, ' ', style)
+        }
+    }
+    if max > 0 && h > 0 && !v.alternate() {
+        // Keep failures visible even when their prompt is off screen.
+        for block in &t.blocks.rows {
+            if block.prompt < v.first() {
+                break;
+            }
+            if block.exit.is_some_and(|n| n != 0) {
+                let row = (block.prompt - v.first()).saturating_mul(h) / (max + h);
+                s.put(y + 1 + row.min(h - 1), l.cols - 1, '✗', Style::Error);
+            }
         }
     }
     if visible_grid(e).is_none() || e.caps.pixels().is_none() {

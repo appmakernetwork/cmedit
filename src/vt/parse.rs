@@ -27,7 +27,7 @@ pub(super) struct Parser {
 fn clean(s: &str) -> String {
     s.chars().filter(|c| !c.is_control()).take(4096).collect()
 }
-pub(crate) fn percent_decode(path: &str) -> Option<String> {
+pub(crate) fn percent_decode(path: &str, lossy: bool) -> Option<String> {
     let mut bytes = path.as_bytes();
     let mut out = Vec::new();
     while let Some((&b, tail)) = bytes.split_first() {
@@ -40,9 +40,12 @@ pub(crate) fn percent_decode(path: &str) -> Option<String> {
             out.push(b)
         }
     }
-    String::from_utf8(out)
-        .ok()
-        .filter(|s| !s.chars().any(char::is_control))
+    let path = match String::from_utf8(out) {
+        Ok(s) => s,
+        Err(err) if lossy => String::from_utf8_lossy(err.as_bytes()).into_owned(),
+        Err(_) => return None,
+    };
+    (!path.chars().any(char::is_control)).then_some(path)
 }
 
 impl Vt {
@@ -361,7 +364,7 @@ impl Vt {
             "7" => {
                 if let Some((host, path)) =
                     body.strip_prefix("file://").and_then(|s| s.split_once('/'))
-                    && let Some(path) = percent_decode(path)
+                    && let Some(path) = percent_decode(path, false)
                 {
                     self.event(Event::Cwd(clean(host), format!("/{path}")))
                 }

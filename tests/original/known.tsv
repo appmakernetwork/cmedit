@@ -115,30 +115,6 @@ id	reason	observed
 4856	The first frame has no raster at all. Rust has no 1×1 placeholder image.	expected Some((1, 1)), saw None
 4859	The worker keeps its result receiver until the consumer drains the completion, even after the worker has returned.	expected true, saw false
 6445	The bookmark is added. Rust appends its line number to the status text.	expected "Bookmark added", saw "Bookmark added at line 1"
-6494	The panel checks the current job state and closes idle tabs directly. There is no separate PTY busy query on Close.	expected true, saw false
-6523	Tab numbers use spaces where Haskell places colons.	expected true, saw false
-6593	Completion is clipped to the document area. The last row of the shorter popup remains clickable.	expected true, saw false
-6609	Rust lists individual tabs without a next-tab accelerator and hides command actions until authenticated integration.	expected [[Some("Ctrl+PgDn"), Some("")], [Some("Ctrl+Shift+↑"), Some("")]], saw [[Some(""), Some("")], [None, None]]
-6621	The panel command is hidden when PTYs are unavailable, but Rust has no host-split menu.	expected true, saw false
-7724	The command label contains a badge and exit code. Its duration appears only in Terminal Activity.	expected "make -j8 · exit 2 · 12.4 s", saw "✗ make -j8  [exit 2]"
-7734	The running command label omits elapsed time.	expected true, saw false
-7736	Rust has a fixed 200-block limit. The reference can also request a 50-block limit.	expected 50, saw 200
-7761	The trailing comma is included in the hit area even though it is removed from the parsed file name.	expected true, saw false
-7762	Rust recognizes a.ts(3,4) but does not treat a single bare x as a file.	expected true, saw false
-7798	The terminal scrollbar does not show failed command markers.	expected true, saw false
-7821	Send Selection needs a selection in Rust. It sends nothing for a bare current line.	expected [[112, 114, 105, 110, 116, 40, 49, 41, 13]], saw []
-7822	Without a selection, Send leaves the cursor on the current line.	expected true, saw false
-7823	Send uses terminal paste semantics without adding a final Enter.	expected [[112, 114, 105, 110, 116, 40, 49, 41, 13, 112, 114, 105, 110, 116, 40, 50, 41, 13]], saw [[112, 114, 105, 110, 116, 40, 49, 41, 13, 112, 114, 105, 110, 116, 40, 50, 41]]
-7830	Open Output leaves the pager but creates an editable document instead of a read-only output view.	expected true, saw false
-7832	Open Output is writable. It offers an ordinary save flow even when the text has no path.	expected true, saw false
-7839	Hovering over a plain file name shows a hint but only OSC 8 links are underlined.	expected true, saw false
-7840	Hover advertises any path-shaped token before testing for a real file. Existence is checked on open.	expected true, saw false
-7886	The primary screen shows gutter marks but no scrollbar marks for failed commands.	expected true, saw false
-7891	The terminal scrollbar still lacks failure marks on returning to the primary screen.	expected true, saw false
-7896	An invalid UTF-8 file URI is refused instead of opening a replacement-character path.	expected Some("/tmp/a�b"), saw None
-7900	With no matching file the Problems scan reports no problems instead of distinguishing unresolved paths.	expected true, saw false
-7904	CSV edits advance the Rust document revision. The reference leaves this counter unchanged. Both produce the same edited text.	expected (true, true, "b,ZZZZ\na,2\nc,3", true), saw (true, true, "b,ZZZZ\na,2\nc,3", false)
-7919	The bounded Rust diagnostic parser reads 5,000 lines. Two errors appear after line 8,000 in this fixture.	expected 3, saw 1
 7975	Seeded rows differ on the mark cap, whitespace style, overlapping spans and links over caret pairs. CMEDIT_ORIGINAL_ROWS=1 prints the first differing column of each case.	expected (0, None), saw (132, Some((0, 0)))
 7981	Rust applies marker ink to tab padding and visible spaces and shows an end-of-line mark.	expected None, saw Some(1)
 7982	Rust applies marker ink to tab padding and visible spaces and shows an end-of-line mark.	expected None, saw Some(0)
