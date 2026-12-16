@@ -5,9 +5,11 @@ use crate::{
 };
 use std::collections::VecDeque;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Stop {
     index: usize,
+    // Folder history outlives a closed tab. Never retain a listing here.
+    folder: Option<(std::path::PathBuf, std::path::PathBuf)>,
     pos: Pos,
     anchor: Option<Pos>,
     table: Option<(crate::csv::Cell, Option<crate::csv::Cell>)>,
@@ -58,6 +60,14 @@ impl Navigation {
         }
         recent.into_iter().chain((0..n).filter(move |&i| !seen[i]))
     }
+    pub fn inserted_first(&mut self) {
+        for i in &mut self.trail {
+            *i += 1;
+        }
+        for stop in self.back.iter_mut().chain(&mut self.forward) {
+            stop.index = stop.index.saturating_add(1);
+        }
+    }
     pub fn removed(&mut self, i: usize) {
         self.trail.retain_mut(|index| {
             if *index == i {
@@ -71,9 +81,10 @@ impl Navigation {
         for queue in [&mut self.back, &mut self.forward] {
             queue.retain_mut(|stop| {
                 if stop.index == i {
-                    return false;
+                    stop.index = usize::MAX;
+                    return stop.folder.is_some();
                 }
-                if stop.index > i {
+                if stop.index > i && stop.index != usize::MAX {
                     stop.index -= 1
                 }
                 true
@@ -86,6 +97,11 @@ impl Editor {
     fn location(&self) -> Stop {
         Stop {
             index: self.active,
+            folder: self
+                .doc()
+                .folder
+                .as_ref()
+                .map(|f| (f.dir.clone(), f.active_path())),
             pos: self.doc().paragraph_pos(self.doc().cursor),
             anchor: self.doc().anchor.map(|p| self.doc().paragraph_pos(p)),
             table: self.doc().table.as_ref().map(|t| (t.current, t.anchor)),
@@ -102,19 +118,60 @@ impl Editor {
         push(&mut self.navigation.back, stop);
         self.navigation.forward.clear();
     }
+    pub(super) fn reachable_history(&self, back: bool) -> bool {
+        if back && !self.navigation.can_back() {
+            return false;
+        }
+        let queue = if back {
+            &self.navigation.back
+        } else {
+            &self.navigation.forward
+        };
+        queue.iter().any(|stop| {
+            stop.folder.is_some()
+                || self
+                    .docs
+                    .get(stop.index)
+                    .is_some_and(|doc| doc.path.is_some())
+        })
+    }
     pub(super) fn navigate_history(&mut self, back: bool) {
         let current = self.location();
+        let in_folder = current.folder.is_some();
         let nav = &mut self.navigation;
         let (from, to) = if back {
             (&mut nav.back, &mut nav.forward)
         } else {
             (&mut nav.forward, &mut nav.back)
         };
-        while let Some(stop) = from.pop_back() {
-            if stop == current || stop.index >= self.docs.len() {
+        while let Some(mut stop) = from.pop_back() {
+            if stop == current
+                || stop.folder.is_none()
+                    && self
+                        .docs
+                        .get(stop.index)
+                        .is_none_or(|d| in_folder && d.path.is_none())
+            {
                 continue;
             }
             push(to, current);
+            if let Some((dir, selected)) = &stop.folder {
+                if let Some(i) = self
+                    .docs
+                    .iter()
+                    .position(|d| d.folder.as_ref().is_some_and(|f| f.dir == *dir))
+                {
+                    stop.index = i;
+                    if let Some(f) = self.docs[i].folder.as_mut() {
+                        f.reveal(selected);
+                    }
+                } else {
+                    let mut doc = self.new_folder(dir.clone());
+                    doc.folder.as_mut().unwrap().pending_select = Some(selected.clone());
+                    stop.index = self.docs.len();
+                    self.append(doc);
+                }
+            }
             if self.active != stop.index {
                 self.doc_mut().park_photo();
                 self.dismiss_folder_panels();
@@ -147,7 +204,9 @@ impl Editor {
             self.status.clear();
             return;
         }
-        self.status = if back {
+        self.status = if in_folder && back {
+            "No earlier location"
+        } else if back {
             "No earlier position"
         } else {
             "No later position"

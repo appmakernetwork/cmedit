@@ -104,12 +104,41 @@ fn install_refresh(e: &mut Editor, dir: PathBuf, entries: Vec<Entry>, generation
     }
     install(e, dir, entries, Visit::Refresh);
 }
+pub(super) fn selection(e: &Editor) -> Option<PathBuf> {
+    Some(e.explorer.panel.as_ref()?.node()?.entry.path.clone())
+}
 pub(super) fn install(e: &mut Editor, dir: PathBuf, entries: Vec<Entry>, visit: Visit) {
+    let selected = selection(e);
+    install_at(e, dir, entries, visit, selected);
+}
+pub(super) fn install_at(
+    e: &mut Editor,
+    dir: PathBuf,
+    entries: Vec<Entry>,
+    visit: Visit,
+    requested: Option<PathBuf>,
+) {
+    let current = selection(e);
+    let moved = current != requested;
+    let focused = e.explorer.focused;
     if let Some(tree) = e.explorer.panel.as_mut()
         && dir.starts_with(&tree.root)
     {
-        if dir != tree.root {
-            tree.expand(dir.clone());
+        let mut parent = tree.root.clone();
+        for part in dir.strip_prefix(&tree.root).unwrap().components().take(256) {
+            parent.push(part);
+            if tree.expanded.contains(&parent) {
+                continue;
+            }
+            if !tree.expand(parent.clone()) {
+                break;
+            }
+            if parent != dir
+                && let Ok(children) =
+                    crate::file_ops::listing(&parent, crate::browser::Target::Explorer)
+            {
+                tree.merge(parent.clone(), children);
+            }
         }
         tree.merge(
             dir.clone(),
@@ -125,6 +154,12 @@ pub(super) fn install(e: &mut Editor, dir: PathBuf, entries: Vec<Entry>, visit: 
         )
     }
     e.folder_ready(dir, entries, visit);
+    if moved {
+        if let (Some(path), Some(tree)) = (current, e.explorer.panel.as_mut()) {
+            tree.reveal(&path);
+        }
+        e.explorer.focused = focused;
+    }
     if let Some(f) = e.doc_mut().folder.as_mut() {
         f.today = crate::platform::local_parts(
             std::time::SystemTime::now()

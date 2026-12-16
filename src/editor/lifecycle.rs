@@ -39,7 +39,7 @@ impl Editor {
         }
         self.recents.push_front(path.into());
     }
-    fn append(&mut self, mut doc: Document) {
+    pub(super) fn append(&mut self, mut doc: Document) {
         doc.id = self.next_id;
         self.next_id += 1;
         self.docs.push(doc)
@@ -604,7 +604,9 @@ impl Editor {
                 if let Ok(n) = d.value(0).trim().parse::<usize>()
                     && n > 0
                 {
-                    self.push_navigation();
+                    if self.doc().unit().is_some() || self.doc().cursor.line.abs_diff(n - 1) >= 20 {
+                        self.push_navigation();
+                    }
                     self.doc_mut().seek_reading(n - 1);
                     self.doc_mut().desired = 0;
                     self.ensure_visible();

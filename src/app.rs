@@ -135,19 +135,33 @@ pub fn load(e: &mut Editor, path: &Path) {
     }
 }
 
-fn list(e: &mut Editor, target: crate::browser::Target, path: PathBuf, reset: bool) {
-    match crate::file_ops::listing(&path, target) {
-        Ok(entries) => {
-            e.listed(target, path, entries, reset);
-            if reset && target == crate::browser::Target::Explorer {
-                for action in e.offer_folder() {
-                    if let Effect::Folder(path, visit) = action {
-                        folder::open(e, path, visit)
+fn list(e: &mut Editor, target: crate::browser::Target, mut path: PathBuf, reset: bool) {
+    for _ in 0..=256 {
+        match crate::file_ops::listing(&path, target) {
+            Ok(entries) => {
+                e.listed(target, path.clone(), entries, reset);
+                if target != crate::browser::Target::Explorer {
+                    return;
+                }
+                if reset {
+                    if e.caps.pixels().is_some() {
+                        for action in e.offer_folder() {
+                            if let Effect::Folder(path, visit) = action {
+                                folder::open(e, path, visit);
+                            }
+                        }
                     }
+                } else if let Some(Effect::List(_, next, _)) = e.sync_folder_selection()
+                    && next != path
+                    && next.starts_with(&path)
+                {
+                    path = next;
+                    continue;
                 }
             }
+            Err(err) => e.open_error(format!("{}: {err}", path.display())),
         }
-        Err(err) => e.open_error(format!("{}: {err}", path.display())),
+        return;
     }
 }
 
@@ -464,6 +478,7 @@ pub fn run_display(
     }
     let mut jobs = Jobs::default();
     let mut polling = poll::Poll::default();
+    let probe_start = std::time::Instant::now();
     let mut animation = animation::Timer::default();
     let mut graphics = graphics::Transfers::default();
     let mut blink = std::time::Instant::now();
@@ -503,6 +518,14 @@ pub fn run_display(
     let mut registered = native;
     'driver: loop {
         graphics.expire();
+        // Close the startup offer after a silent capability probe. A later
+        // unrelated response must not steal focus from the current file.
+        if e.explorer.offer.is_some()
+            && e.caps.pixels().is_none()
+            && probe_start.elapsed() >= std::time::Duration::from_secs(1)
+        {
+            e.explorer.offer = None;
+        }
         if !registered && (e.doc().vector.is_some() || e.doc().folder.is_some() || e.graphics()) {
             registered = true;
             if let Display::Tty(term, _) = &mut display

@@ -166,6 +166,7 @@ fn pure(t: &mut Checks) {
         values: candidates(&[("a", true), ("b", false), ("c", true)]),
         common: String::new(),
         total: 3,
+        folded: false,
     });
     f.cycle(1);
     f.cycle(1);
@@ -845,7 +846,12 @@ fn fields(t: &mut Checks) {
         )
     };
     let initial = matches("Ab");
-    let later = matches(&initial.common);
+    let later = crate::folder::location::complete_fold(
+        candidates(&[("abc1", true), ("ABC2", true), ("zed", false)]),
+        &initial.common,
+        false,
+        initial.folded,
+    );
     t.ok(
         9598,
         initial.common == "abc"

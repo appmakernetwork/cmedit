@@ -207,7 +207,13 @@ fn open(e: &mut Editor, fx: &[Effect], s: &str, list: Vec<Entry>) -> bool {
         return false;
     }
     e.folder_ready(p.clone(), list, v.clone());
-    folder(e).dir == p.as_path()
+    if *v == Visit::Startup {
+        e.docs
+            .iter()
+            .any(|d| d.folder.as_ref().is_some_and(|f| f.dir == p.as_path()))
+    } else {
+        folder(e).dir == p.as_path()
+    }
 }
 fn lifecycle(t: &mut Checks) {
     let mut e = gfx(40, 120);

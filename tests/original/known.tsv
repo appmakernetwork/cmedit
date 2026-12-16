@@ -75,7 +75,6 @@ id	reason	observed
 3169	The staged edit can be undone in Rust, so its journal ceases to be live when undo restores the disk bytes.	expected true, saw false
 3290	A second identical cell frame redraws the image at viewport size. The terminal diff cache does not cache the cell raster.	expected ((1, 79, 21), 0), saw ((1, 79, 21), 1)
 3316	Rust ignores the second unsolicited refinement while 1/2 already covers this view.	expected 2, saw 1
-3513	Go To records a two-line move as a navigation stop.	expected 1, saw 2
 3625	Horizontal wheel scrolling keeps the caret at its original document position.	expected true, saw false
 3663	The scrollbar extends its logical total to include the viewport and current offset.	expected Some(30), saw Some(86)
 3665	Rust centres the thumb at a track click; Haskell anchors its leading edge.	expected 149, saw 112
@@ -519,8 +518,6 @@ id	reason	observed
 8897	The original ODT fails ZIP validation. With valid CRCs Quick Look shows the embedded preview rather than the requested text.	expected true, saw false
 8898	The zero-CRC EPUB falls back to the ZIP listing. Rust displays the cover when the checksums are valid.	expected Ok("picture"), saw Ok("ZIP")
 8971	Directory polling watches the explorer root and expanded nodes. A parked folder tab alone is not watched.	expected true, saw false
-9000	On a silent probe the folder stays closed, but its startup offer is retained for a later reply.	expected true, saw false
-9003	The newly created folder view is in front of the edited file.	expected true, saw false
 9012	The picker uses glyphs but the dropdown masks the covered tiles without painting fallback glyphs.	expected true, saw false
 9014	The window capability still plans folder tiles when the global graphics setting is off.	expected true, saw false
 9028	The cell screen still contains the Duplicate row and border underneath the planned pixel menu. Actual terminal occlusion is checked separately.	expected true, saw false
@@ -530,23 +527,9 @@ id	reason	observed
 9055	Cropped pictures remain in the uncovered parts of a tile. A partial overlap does not turn the entire tile into a cell icon.	expected (true, true), saw (true, false)
 9057	The Rust Kitty planner retains uncovered icon or label placements within a partially covered tile. The uploaded image set is unchanged.	expected [true, true, true, true], saw [true, false, true, true]
 9059	Sixel repaints visible fragments of partially covered tiles. Haskell removes all placements on each overlapping tile.	expected [true, true, true, true], saw [true, false, true, true]
-9067	Tree reveal looks only through loaded rows and sends no request for a missing ancestor.	expected true, saw false
-9070	Moving into a child of an expanded folder does not request that directory in the active grid.	expected true, saw false
-9071	The grid has no in-flight directory visit or pending child selection for a second explorer move.	expected true, saw false
-9072	A listing refresh has no pending explorer child to select and returns focus to the grid.	expected true, saw false
-9119	The synchronous install callback reveals its folder even if the explorer selection moved.	expected true, saw false
-9122	Switching back to an unpopulated folder tab does not request a listing. Normal folder opens are synchronous.	expected [true, true, true, true], saw [true, false, false, false]
-9128	Installing a nested folder expands the immediate directory only and skips intermediate ancestors.	expected ([], ["/w/proj/sub", "/w/proj/sub/deep"]), saw ([], ["/w/proj/sub/deep"])
 9232	The Rust status command disables all configured filters for this invocation, including global and system filters. The reference limits overrides to repository-defined names.	expected Some({"Mixed", "a.b", "pwn"}), saw Some({"Mixed", "a.b", "lfs", "pwn", "sys"})
 9250	In the cell grid the M badge is at the left edge of the label instead of its right edge.	expected 'M', saw ' '
 9251	In the cell grid the aggregated folder dot precedes its name.	expected '●', saw ' '
-9505	Rust records the previous location on successful load. Haskell records it at the open request.	expected true, saw false
-9508	Moving down to the newly expanded child does not visit the child's folder from the explorer.	expected true, saw false
-9509	Closing the folder removes its navigation stop, so Back cannot reopen that folder.	expected true, saw false
-9511	Rust follows an untitled text stop by document index even when Back starts in a folder.	expected true, saw false
-9598	Computing a fresh completion loses the initial case fold. The editor retains its candidates and passes the two-Tab check.	expected true, saw false
-9607	A text navigation entry with no path still enables Back and its hint in the folder view.	expected [(false, false), (true, true)], saw [(true, true), (true, true)]
-9608	Rust requires an exact case-insensitive hostname. It does not equate a short host name with its qualified name.	expected true, saw false
 9858	Mask keys include size, so another size can coexist with all 26 masks at the previous size.	expected 0, saw 26
 9862	The monospace mask cache shares 512 slots across sizes and faces. The original single-size cache caps at 256.	expected 256, saw 512
 9877	Rust renders an available combining glyph in the pixel strip instead of sending the row to terminal cells.	expected true, saw false

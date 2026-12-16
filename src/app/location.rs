@@ -4,7 +4,7 @@ use crate::{
     editor::{Editor, FolderHover},
     folder::{
         Entry, Visit,
-        location::{Candidate, Matches, Request, complete},
+        location::{Candidate, Matches, Request, complete_fold},
     },
     jobs::{Cancellation, Worker},
 };
@@ -23,6 +23,7 @@ enum Found {
 pub(super) struct Driver {
     job: Worker<io::Result<Found>>,
     target: Option<(u64, PathBuf, Option<String>)>,
+    selected: Option<PathBuf>,
     typed: Option<(u64, u64, Instant)>,
     hover: Option<(FolderHover, Instant)>,
 }
@@ -45,6 +46,7 @@ fn inspect(request: Request, stop: &Cancellation) -> io::Result<Found> {
             dir,
             fragment,
             hidden,
+            folded,
         } => {
             let mut items = Vec::new();
             for entry in fs::read_dir(dir)?.take(20_000).flatten() {
@@ -64,7 +66,9 @@ fn inspect(request: Request, stop: &Cancellation) -> io::Result<Found> {
                         .is_ok_and(|t| t.is_dir() || t.is_symlink() && entry.path().is_dir()),
                 });
             }
-            Ok(Found::Matches(complete(items, &fragment, hidden)))
+            Ok(Found::Matches(complete_fold(
+                items, &fragment, hidden, folded,
+            )))
         }
         Request::Children { dir, hidden, keep } => {
             let mut paths = vec![];
@@ -112,6 +116,7 @@ impl Driver {
     }
     pub fn start(&mut self, e: &Editor, request: Request) {
         let Some(f) = &e.doc().folder else { return };
+        self.selected = super::folder::selection(e);
         self.target = Some((
             e.doc().id,
             f.dir.clone(),
@@ -195,7 +200,7 @@ impl Driver {
                 {
                     e.doc_mut().folder.as_mut().unwrap().hidden = true;
                 }
-                super::folder::install(e, dir, entries, visit);
+                super::folder::install_at(e, dir, entries, visit, self.selected.take());
             }
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
                 e.path_error("No such file or folder".into())

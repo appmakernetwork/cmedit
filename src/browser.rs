@@ -172,6 +172,32 @@ impl Tree {
             _ => self.root.clone(),
         }
     }
+    /// Expand the loaded part of a path and request the first missing
+    /// directory. Each later listing can resume at the next ancestor.
+    pub(crate) fn reveal_path(&mut self, path: &Path) -> Option<PathBuf> {
+        let parent = path.parent()?;
+        let relative = parent.strip_prefix(&self.root).ok()?;
+        let mut current = self.root.clone();
+        let mut changed = false;
+        for part in relative.components().take(256) {
+            current.push(part);
+            if !self.expanded.contains(&current) {
+                if !self.expand(current.clone()) {
+                    return None;
+                }
+                changed = true;
+            }
+            if !self.listings.contains_key(&current) {
+                return Some(current);
+            }
+        }
+        if changed {
+            self.rebuild(Some(path));
+        } else {
+            self.reveal(path);
+        }
+        None
+    }
     pub fn reveal(&mut self, path: &Path) {
         if let Some(i) = self.rows.iter().position(|row| row.entry.path == path) {
             self.selected = i

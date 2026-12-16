@@ -40,6 +40,7 @@ pub enum Request {
         dir: PathBuf,
         fragment: String,
         hidden: bool,
+        folded: bool,
     },
     Visit(PathBuf),
     Children {
@@ -67,8 +68,17 @@ pub struct Matches {
     pub values: Vec<Candidate>,
     pub common: String,
     pub total: usize,
+    pub folded: bool,
 }
 pub fn complete(entries: Vec<Candidate>, fragment: &str, hidden: bool) -> Matches {
+    complete_fold(entries, fragment, hidden, false)
+}
+pub(crate) fn complete_fold(
+    entries: Vec<Candidate>,
+    fragment: &str,
+    hidden: bool,
+    fold_first: bool,
+) -> Matches {
     let folded = fragment.to_lowercase();
     let mut partial = vec![];
     let mut exact = false;
@@ -76,7 +86,7 @@ pub fn complete(entries: Vec<Candidate>, fragment: &str, hidden: bool) -> Matche
         if !hidden && !fragment.starts_with('.') && entry.name.starts_with('.') {
             continue;
         }
-        if entry.name.starts_with(fragment) {
+        if !fold_first && entry.name.starts_with(fragment) {
             if !exact {
                 partial.clear();
                 exact = true;
@@ -107,6 +117,7 @@ pub fn complete(entries: Vec<Candidate>, fragment: &str, hidden: bool) -> Matche
         values: partial,
         common,
         total,
+        folded: !exact,
     }
 }
 #[derive(Debug)]
@@ -158,6 +169,7 @@ impl Location {
             dir: expand(home, dir, prefix),
             fragment: fragment.into(),
             hidden,
+            folded: self.matches.folded && self.matches.common == fragment,
         }
     }
     pub fn apply(&mut self, found: Matches) {

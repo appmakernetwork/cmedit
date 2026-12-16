@@ -30,8 +30,8 @@ impl Editor {
     pub(crate) fn folder_history(&self) -> (bool, bool) {
         let f = self.doc().folder.as_deref();
         (
-            self.navigation.can_back() || f.is_some_and(|f| !f.back.is_empty()),
-            self.navigation.can_forward() || f.is_some_and(|f| !f.forward.is_empty()),
+            self.reachable_history(true) || f.is_some_and(|f| !f.back.is_empty()),
+            self.reachable_history(false) || f.is_some_and(|f| !f.forward.is_empty()),
         )
     }
 
@@ -215,15 +215,49 @@ impl Editor {
         true
     }
 
-    pub(super) fn sync_folder_selection(&mut self) {
-        if let Some(f) = self.docs[self.active].folder.as_ref()
-            && let Some(entry) = f.active()
-            && f.naming.is_none()
-            && entry.kind != FileKind::Parent
-            && let Some(tree) = self.explorer.panel.as_mut()
-        {
-            tree.reveal(&entry.path)
+    pub(crate) fn sync_folder_selection(&mut self) -> Option<Effect> {
+        let f = self.docs[self.active].folder.as_ref()?;
+        let entry = f.active()?;
+        if self.explorer.focused || f.naming.is_some() || entry.kind == FileKind::Parent {
+            return None;
         }
+        let height = self.layout().body_height().saturating_sub(1).max(1);
+        let tree = self.explorer.panel.as_mut()?;
+        if let Some(missing) = tree.reveal_path(&entry.path) {
+            return Some(Effect::List(
+                crate::browser::Target::Explorer,
+                missing,
+                false,
+            ));
+        }
+        tree.scroll(height);
+        None
+    }
+    pub(super) fn follow_tree_selection(&mut self) -> Option<Effect> {
+        let tree = self.explorer.panel.as_ref()?;
+        let path = tree.node()?.entry.path.clone();
+        let dir = path.parent()?;
+        let f = self.docs[self.active].folder.as_mut()?;
+        if f.naming.is_some() || f.searching() || !dir.starts_with(&tree.root) {
+            return None;
+        }
+        if dir != f.dir {
+            // Selection in the tree is not a navigation jump. Empty the
+            // previous listing before changing its root, keeping history.
+            f.install(dir.into(), vec![], Visit::Refresh);
+            f.entries.clear();
+            f.pending_select = Some(path.clone());
+            self.docs[self.active].label =
+                dir.file_name().map(|s| s.to_string_lossy().into_owned());
+            return Some(Effect::Folder(dir.into(), Visit::Select(path)));
+        }
+        if f.pending_select.is_some() {
+            f.pending_select = Some(path);
+        } else {
+            f.reveal(&path);
+            self.ensure_visible();
+        }
+        None
     }
     pub(crate) fn missing_folder(
         &mut self,
@@ -242,7 +276,51 @@ impl Editor {
         history.pop_front();
         history.front().map(|(dir, _)| dir.clone())
     }
+    pub(super) fn new_folder(&self, dir: PathBuf) -> Document {
+        let mut d = Document::default();
+        d.readonly = true;
+        let mut folder = Folder::new(dir.clone());
+        folder.home = self.home.clone();
+        folder.details = self.config.folder_details;
+        folder.dirs_first = self.config.folder_dirs_first;
+        folder.order = self.config.folder_order;
+        folder.reverse = folder.order.descending(self.config.folder_descending);
+        d.folder = Some(Box::new(folder));
+        d.label = dir.file_name().map(|s| s.to_string_lossy().into_owned());
+        d
+    }
+    pub(super) fn on_switch(&self, previous: u64, effects: &mut Vec<Effect>) {
+        if self.doc().id != previous
+            && let Some(f) = self.doc().folder.as_ref()
+            && f.entries.is_empty()
+            && !f.searching()
+            && !effects.iter().any(|e| matches!(e, Effect::Folder(..)))
+        {
+            effects.push(Effect::Folder(f.dir.clone(), Visit::Refresh));
+        }
+    }
     pub fn folder_ready(&mut self, dir: PathBuf, entries: Vec<Entry>, mut visit: Visit) {
+        if visit == Visit::Startup {
+            if self.doc().modified()
+                && !self
+                    .docs
+                    .iter()
+                    .any(|d| d.folder.as_ref().is_some_and(|f| f.dir == dir))
+            {
+                let mut d = self.new_folder(dir.clone());
+                d.folder
+                    .as_mut()
+                    .unwrap()
+                    .install(dir, entries, Visit::Open);
+                d.id = self.next_id;
+                self.next_id += 1;
+                self.navigation.inserted_first();
+                self.docs.insert(0, d);
+                self.active += 1;
+                return;
+            }
+            visit = Visit::Open;
+        }
         // An asynchronous refresh is addressed to the directory that
         // requested it. Never turn a different active tab into its target.
         if matches!(visit, Visit::Open | Visit::Refresh) {
@@ -271,15 +349,7 @@ impl Editor {
         }
         self.folder_hover = None;
         if visit == Visit::Open {
-            let mut d = Document::default();
-            d.readonly = true;
-            let mut folder = Folder::new(dir.clone());
-            folder.home = self.home.clone();
-            folder.details = self.config.folder_details;
-            folder.dirs_first = self.config.folder_dirs_first;
-            folder.order = self.config.folder_order;
-            folder.reverse = folder.order.descending(self.config.folder_descending);
-            d.folder = Some(Box::new(folder));
+            let d = self.new_folder(dir.clone());
             self.loaded(d);
         }
         let d = self.doc_mut();
@@ -292,8 +362,17 @@ impl Editor {
         );
         let naming = f.naming.is_some();
         let renaming = f.naming.as_ref().is_some_and(|n| !n.creating());
-        let refresh = visit == Visit::Refresh;
+        let pending = if f.dir == dir && matches!(visit, Visit::Select(_) | Visit::Refresh) {
+            f.pending_select.take()
+        } else {
+            f.pending_select = None;
+            None
+        };
+        let refresh = visit == Visit::Refresh || pending.is_some();
         f.install(dir.clone(), entries, visit);
+        if let Some(p) = pending {
+            f.reveal(&p);
+        }
         let vanished = naming && f.naming.is_none();
         let h = self.layout().body_height().saturating_sub(1);
         if !refresh {
@@ -317,11 +396,11 @@ impl Editor {
         }
     }
     pub(crate) fn offer_folder(&mut self) -> Vec<Effect> {
-        if self.caps.pixels().is_some()
+        if let Some(path) = self.explorer.offer.take()
+            && self.caps.pixels().is_some()
             && self.config.folder_view
-            && let Some(path) = self.explorer.offer.take()
         {
-            return vec![Effect::Folder(path, Visit::Open)];
+            return vec![Effect::Folder(path, Visit::Startup)];
         }
         vec![]
     }
@@ -468,7 +547,10 @@ impl Editor {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         match action {
             Open if entry.is_some_and(Entry::dir) => return self.visit_folder(path),
-            Open if !parent => return clip.into_iter().map(Effect::Open).collect(),
+            Open if !parent => {
+                self.push_navigation();
+                return clip.into_iter().map(Effect::Open).collect();
+            }
             Parent => {
                 if let Some(up) = dir.parent() {
                     return self.visit_folder(up.into());

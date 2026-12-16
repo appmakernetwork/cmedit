@@ -30,6 +30,15 @@ impl Editor {
         let remote = if host.is_empty()
             || host.eq_ignore_ascii_case("localhost")
             || host.eq_ignore_ascii_case(local)
+            || (!local.is_empty()
+                && !host.starts_with('.')
+                && !local.starts_with('.')
+                && (!host.contains('.') || !local.contains('.'))
+                && host
+                    .split('.')
+                    .next()
+                    .unwrap()
+                    .eq_ignore_ascii_case(local.split('.').next().unwrap()))
         {
             t.cwd.clone_from(&path);
             String::new()

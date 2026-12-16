@@ -19,6 +19,7 @@ use std::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Visit {
     Open,
+    Startup,
     Push,
     Follow,
     Back,
@@ -294,6 +295,7 @@ pub struct Folder {
     pub naming: Option<naming::Naming>,
     pub git: git::Marks,
     pub pending_dir: Option<(u64, PathBuf)>,
+    pub(crate) pending_select: Option<PathBuf>,
     followed: bool,
     pub drop_pending: bool,
     pub back: VecDeque<(PathBuf, PathBuf)>,
@@ -349,6 +351,7 @@ impl Folder {
             naming: None,
             git: Default::default(),
             pending_dir: None,
+            pending_select: None,
             followed: false,
             drop_pending: false,
             back: VecDeque::new(),
@@ -487,7 +490,7 @@ impl Folder {
                 }
                 target
             }
-            Visit::Open => None,
+            Visit::Open | Visit::Startup => None,
         };
         if visit != Visit::Refresh {
             self.followed = visit == Visit::Follow;

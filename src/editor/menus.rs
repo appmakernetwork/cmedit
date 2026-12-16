@@ -60,7 +60,9 @@ impl Editor {
     }
 
     pub fn action(&mut self, action: Action) -> Vec<Effect> {
+        let previous = self.doc().id;
         let mut effects = self.run_action(action);
+        self.on_switch(previous, &mut effects);
         self.sync_terminal_focus(&mut effects);
         effects
     }

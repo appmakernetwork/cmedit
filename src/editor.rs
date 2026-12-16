@@ -368,7 +368,9 @@ impl Editor {
     }
 
     pub fn update(&mut self, key: Key) -> Vec<Effect> {
+        let previous = self.doc().id;
         let mut effects = self.dispatch(key, true);
+        self.on_switch(previous, &mut effects);
         self.check_brush_hover();
         self.sync_terminal_focus(&mut effects);
         effects
@@ -449,6 +451,7 @@ impl Editor {
         }
         if matches!(key, Key::Reply(_))
             && self.explorer.offer.is_some()
+            && self.caps.pixels().is_some()
             && self.loading.is_none()
             && self.dialog.is_none()
         {
@@ -597,8 +600,16 @@ impl Editor {
                 .folder
                 .as_ref()
                 .is_some_and(|f| f.search_focused())
-            && let Some(effects) = self.folder_query(&key)
+            && let Some(mut effects) = self.folder_query(&key)
         {
+            if self
+                .doc()
+                .folder
+                .as_ref()
+                .is_some_and(|f| f.searching() && !f.search_focused())
+            {
+                effects.extend(self.sync_folder_selection());
+            }
             return effects;
         }
         if self.doc().folder.as_ref().is_some_and(|f| f.drop_pending)
@@ -642,27 +653,22 @@ impl Editor {
         {
             return effects;
         }
-        if let Some(effects) = self.tree_dispatch(&key) {
+        if let Some(mut effects) = self.tree_dispatch(&key) {
             if self.explorer.focused
+                && self.explorer.modal.is_none()
                 && self.doc().folder.is_some()
+                && effects.is_empty()
+                && self.menu.is_none()
                 && matches!(key, Key::Nav(_, _) | Key::Mouse(_))
-                && let Some(node) = self.explorer.panel.as_ref().and_then(|tree| tree.node())
             {
-                let path = node.entry.path.clone();
-                if let Some(f) = self.doc_mut().folder.as_mut()
-                    && f.naming.is_none()
-                    && path.parent() == Some(&f.dir)
-                {
-                    f.reveal(&path);
-                    self.ensure_visible()
-                }
+                effects.extend(self.follow_tree_selection());
             }
             return effects;
         }
         if self.doc().folder.is_some()
-            && let Some(effects) = self.folder_key(&key)
+            && let Some(mut effects) = self.folder_key(&key)
         {
-            self.sync_folder_selection();
+            effects.extend(self.sync_folder_selection());
             return effects;
         }
         if self.graphics_key(&mut key) {

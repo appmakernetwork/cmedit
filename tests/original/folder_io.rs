@@ -134,13 +134,14 @@ fn listings(t: &mut Checks) {
         e.folder_ready(docs.into(), vec![], Visit::Open);
         let tree = e.explorer.panel.as_mut().unwrap();
         tree.reveal(Path::new("/w/proj/tests"));
+        let requested = tree.node().map(|n| n.entry.path.clone());
         if moved {
             tree.reveal(src)
         }
         if other {
             e.folder_ready(src.into(), vec![], Visit::Push);
         }
-        install(&mut e, docs.into(), vec![], visit);
+        super::install_at(&mut e, docs.into(), vec![], visit, requested);
         e.explorer
             .panel
             .unwrap()
