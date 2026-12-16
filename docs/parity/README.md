@@ -74,7 +74,10 @@ Other fixes cover pager selection beyond EOF, the CSV join-lines shortcut,
 caret position on reload, VT control strings, picture annotations, terminal
 filter cancellation, hint-bar hit testing and folder naming. Journal delay
 uses the size-based write budget. Restoring an unnamed active tab favours
-the preceding named document.
+the preceding named document. A recovered crash draft uses the original
+disk timestamp for conflict checks. A user choosing **As You Left Them**
+after a clean exit reviews a particular disk version. Save accepts that
+version and still reports a conflict if it changes again.
 
 The final batches fixed clipped wide characters, stale sixel dropdowns,
 image brush and filled-shape edges, and cancellation of a drag after the
@@ -502,8 +505,8 @@ the reference-dependent commands. Linux is the tested host.
 
 | Command | Evidence |
 | --- | --- |
-| `make lint windows-check test-full` | Formatting, Clippy with warnings denied, Windows cross-target type check, then 590 standalone Rust tests in both debug and release. All 13 reference-dependent tests run separately under the parity and artwork targets. |
-| `make pty` | 67 editor tests using a real pseudo-terminal. Includes signals, terminal restoration, screen reconstruction, mouse, clipboard stubs, config, recovery, concurrent instances, undo, workspace changes, mixed text/CSV session restart and a giant wrapped line. |
+| `make lint windows-check test-full` | Formatting, Clippy with warnings denied, Windows cross-target type check, then 673 Rust tests in both debug and release. One test runs the 10,412 original assertions. The parity and artwork targets run 13 additional tests that need reference tools and fixtures. |
+| `make pty` | 72 editor tests using a real pseudo-terminal. Includes signals, terminal restoration, screen reconstruction, mouse, clipboard stubs, config, recovery, concurrent instances, undo, workspace changes, mixed text/CSV session restart and a giant wrapped line. |
 | `make formats images` | 22 file and conversion workflows, plus 86 lossless raster, 88 JPEG and 330 WebP comparisons with Pillow and 28 rejected truncated inputs. |
 | `make png-parity` | 356 synthetic PNGs from the original stress generator, compared with Haskell and on a single core. |
 | `make pty-jpeg jpeg-parity` | Six original large-photo scenarios, three additional PTY tests, 705 pixel checks from the upstream generator and 68 additional checks covering independent strips and turns. Run these targets serially as they share a photo fixture. |
@@ -602,17 +605,20 @@ case out and runs the newer one through `make pty-strips`. Its additional
 remain separate from text rows, stale images go away, and changing
 documents restores the correct mouse protocol.
 
-The standalone build also passed `cargo test --frozen --offline` and
-`cargo build --release --frozen --offline` in a clean source archive
-of `c2e011d` with an empty Cargo cache and no adjacent reference checkout.
-Its optimized executable had the same SHA-256 as the in-tree build.
+A clean archive of `23024f7` with an empty Cargo cache and no adjacent
+reference checkout passed all 673 standalone tests in both profiles
+with `--frozen --offline`. Its optimized executable and strict assertion
+report were byte-identical to their in-tree counterparts. With the
+reference tools and generated DEFLATE corpus available, all 686 Rust
+tests also passed together in release mode.
 
 The Linux PTY checks use silent and simulated capability replies. The
 private-display runs additionally used the real Kitty, Ghostty and XTerm
 emulators. Kitty and Ghostty each ran 50 cycles in cell mode and 50 in
 full graphics mode (`--mouse-cycles 50`). Across 200 cycles of switching
 between picture editing, menus, documents and Find, the capture recorded
-3,820 SGR mouse reports and 600 restores with no legacy mouse reports.
+3,797 SGR mouse reports and 600 restores with no legacy mouse reports.
+The number of motion reports varies with event coalescing.
 Native X11 shared memory, X11 image uploads and nested Wayland also passed.
 
 The `x86_64-pc-windows-gnu` release build and all 26 test executables

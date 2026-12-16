@@ -10,7 +10,7 @@ tests also compare layout data.
 | --- | --- | ---: |
 | [17 SVG fixtures](svg.tsv) | All within 1% | 0.028% on text along a path |
 | 2,404 SVG icons under `/usr/share/icons` | All within 1% at 256 × 256 | 0.43% |
-| [13 PDF fixtures](pdf.tsv) | All within 1% | 0.134% on tiling patterns |
+| [13 PDF fixtures](pdf.tsv) | All within 1% | 0.135% on tiling patterns |
 | [37 DOCX fixtures](docx.tsv) | All 98 pages matched in size and met the pixel threshold | 0.0051% on section page counts |
 
 ## What the numbers mean
@@ -36,6 +36,10 @@ tests also compare layout data.
   `-fuzz 15% -metric AE`. The icon and DOCX checks use the equivalent
   root-mean-square RGB difference threshold of 15% of full scale. The
   result is the fraction of pixels over that threshold.
+- SVG filters reserve memory for their live results, the current output
+  and any blur scratch. A named result remains available through its final
+  use in a blend, composite or merge. This let all 15 affected status icons
+  complete their long filter chains at 256 × 256 within the layer budget.
 - The SVG stroke and bitmap pages have no pixels above threshold.
   Curved text uses the first subpath, including its closing segment.
   Glyph placement uses 16 steps per cubic, independent of zoom. Tests
@@ -204,6 +208,13 @@ glyphs, and found no invalid outlines. It skipped a bitmap-only emoji
 face. One Quicksand bounding box was outside tolerance. Two of 2,349,926
 CFF advances disagreed with the fonts' own metric tables. The AFM
 comparison matched all 87,651 widths tested.
+
+FontTools independently reproduced these three differences on the installed
+files. Quicksand Light glyph 666 (`second`) declares horizontal bounds of
+46–321 units. Both readers computed 44–325 from its component outlines.
+The two width differences are the `.notdef` glyphs in StandardSymbolsPS
+and D050000L. Both charstrings declare 1,000 units while the horizontal
+metrics tables specify 250 and 278 respectively.
 
 The TrueType check compared vertical coordinates at 8, 12, 14, 17 and
 22 pixels. All 1,670 font and size combinations agreed. Both readers found
