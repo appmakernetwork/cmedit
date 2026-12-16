@@ -93,21 +93,48 @@ fn basic(t: &mut Checks) {
         ..Default::default()
     };
     t.ok(8198, a == other);
-    let mut cell = a;
+    let mut cell = a.clone();
     cell.cells[0] = 1;
     t.ok(
         8199,
         [
-            Position { section: 1, ..a },
-            Position { number: 9, ..a },
-            Position { within: 1, ..a },
-            Position { blank: true, ..a },
-            Position { block: 5, ..a },
-            Position { row: 1, ..a },
-            Position { consumed: 18, ..a },
-            Position { cut: 1., ..a },
+            Position {
+                section: 1,
+                ..a.clone()
+            },
+            Position {
+                number: 9,
+                ..a.clone()
+            },
+            Position {
+                within: 1,
+                ..a.clone()
+            },
+            Position {
+                blank: true,
+                ..a.clone()
+            },
+            Position {
+                block: 5,
+                ..a.clone()
+            },
+            Position {
+                row: 1,
+                ..a.clone()
+            },
+            Position {
+                consumed: 18,
+                ..a.clone()
+            },
+            Position {
+                cut: 1.,
+                ..a.clone()
+            },
             cell,
-            Position { natural: true, ..a },
+            Position {
+                natural: true,
+                ..a.clone()
+            },
         ]
         .iter()
         .all(|q| *q != a),
@@ -125,7 +152,7 @@ fn checkpoints(m: &Model, max: usize) -> (Vec<Position>, Vec<Page>, bool) {
     let mut pos = vec![];
     let mut pages = vec![];
     for index in 0..max {
-        pos.push(flow.cursor);
+        pos.push(flow.cursor.clone());
         let Ok((page, done)) = flow.page(index) else {
             break;
         };
@@ -283,7 +310,7 @@ fn progress(t: &mut Checks) {
         !a.progressed_from(&a)
             && !Position {
                 number: a.number + 1,
-                ..a
+                ..a.clone()
             }
             .progressed_from(&a),
     );
@@ -305,7 +332,7 @@ fn progress(t: &mut Checks) {
         number: 99,
         within: 4,
         natural: true,
-        ..a
+        ..a.clone()
     };
     t.ok(
         8211,
@@ -514,7 +541,7 @@ fn caps(t: &mut Checks) {
     let first = from(Position::default(), PAGES);
     t.ok(
         8215,
-        from(mid, PAGES) == (Ok(()), vec!["two".into()])
+        from(mid.clone(), PAGES) == (Ok(()), vec!["two".into()])
             && from(mid, 10) == (Ok(()), vec!["two".into()])
             && first.0.is_ok()
             && first.1 == ["one", "two"]

@@ -474,6 +474,7 @@ pub struct Model {
     pub sections: Vec<Section>,
     pub stories: HashMap<String, Vec<Block>>,
     pub notes: HashMap<i32, Vec<Block>>,
+    pub page_notes: HashMap<i32, (usize, Arc<str>)>,
     pub note_separator: f32,
     pub endnotes: Option<usize>,
     pub rules: LineRules,

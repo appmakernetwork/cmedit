@@ -47,7 +47,7 @@ fn typeset(m: &Model, from: Position, index: usize, limit: usize, max: usize) ->
     let mut flow = Flow::new(m, from, FUEL, &|| false);
     let mut pages = vec![];
     for i in index..index + max {
-        let start = flow.cursor;
+        let start = flow.cursor.clone();
         let Ok((page, last)) = flow.page_with_limit(i, limit) else {
             break;
         };
@@ -696,21 +696,23 @@ fn pagination(t: &mut Checks) {
     let n = pages.len();
     t.ok(10049, n > 5 && advances(&pages));
     let replay = |p: &Placed| {
-        let mut flow = Flow::new(&m, p.start, FUEL, &|| false);
+        let mut flow = Flow::new(&m, p.start.clone(), FUEL, &|| false);
         let (_, last) = flow.page(p.layers.index).unwrap();
         (!last).then_some(flow.cursor)
     };
     t.ok(10050, pages.last().is_some_and(|p| replay(p).is_none()));
     t.ok(
         10051,
-        pages.windows(2).all(|w| replay(&w[0]) == Some(w[1].start)),
+        pages
+            .windows(2)
+            .all(|w| replay(&w[0]) == Some(w[1].start.clone())),
     );
     let same = |k: usize| {
         let Some(p) = pages.get(k) else { return false };
-        let next = typeset(&m, p.start, k, LINES, PAGES);
+        let next = typeset(&m, p.start.clone(), k, LINES, PAGES);
         next.iter()
-            .map(|p| p.start)
-            .eq(pages[k..].iter().map(|p| p.start))
+            .map(|p| &p.start)
+            .eq(pages[k..].iter().map(|p| &p.start))
     };
     t.ok(10052, [0, 3, n.saturating_sub(1)].into_iter().all(same));
     let joined = pages
@@ -1084,7 +1086,7 @@ fn memory(t: &mut Checks) {
         let mut flow = Flow::new(&m, Default::default(), FUEL, &|| false);
         let mut starts = vec![];
         for i in 0..PAGES {
-            starts.push(flow.cursor);
+            starts.push(flow.cursor.clone());
             let (_, last) = flow.page(i).unwrap();
             if last {
                 return (flow, starts, true);
@@ -1941,13 +1943,13 @@ fn progress_probe(m: Model) -> [bool; 3] {
     // Render from a fresh flow so a hit in the previous page's line
     // cache cannot stand in for the checkpoint's actual resume state.
     for (i, p) in ps.iter().take(30).enumerate() {
-        let mut cold = Flow::new(&m, p.start, FUEL, &|| false);
+        let mut cold = Flow::new(&m, p.start.clone(), FUEL, &|| false);
         let Ok((page, last)) = cold.page(i) else {
             result[2] = false;
             continue;
         };
         if i < 3 {
-            let mut repeat = Flow::new(&m, p.start, FUEL, &|| false);
+            let mut repeat = Flow::new(&m, p.start.clone(), FUEL, &|| false);
             result[1] &= repeat.page(i).is_ok_and(|(q, _)| equal_pages(&page, &q));
         }
         if let Some(next) = ps.get(i + 1) {

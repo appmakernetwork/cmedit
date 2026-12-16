@@ -8,6 +8,7 @@ use super::{
 };
 use crate::vector::{Matrix, Point, Rect};
 use std::collections::HashSet;
+mod footnotes;
 
 pub(super) const LINES: usize = 2000;
 pub(super) const OBSTACLES: usize = 64;
@@ -32,8 +33,10 @@ struct MergedCell<'a> {
     y: f32,
     items: &'a [Item],
 }
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Position {
+    notes: Arc<[footnotes::Pending]>,
+    note_progress: usize,
     block: usize,
     row: usize,
     consumed: usize,
@@ -51,7 +54,7 @@ pub struct Position {
 #[derive(Clone, Copy, Default)]
 pub(super) struct PageStart {
     physical: usize,
-    key: (usize, usize, usize, usize, u32, usize),
+    key: (usize, usize, usize, usize, u32, usize, usize),
     blank: bool,
 }
 impl PageStart {
@@ -71,6 +74,7 @@ impl Position {
                 self.consumed,
                 self.cut.max(0.).to_bits(),
                 self.float_index,
+                self.note_progress,
             ),
             blank: self.blank,
         }
@@ -97,6 +101,8 @@ impl Default for Position {
             row: 0,
             consumed: 0,
             float_index: 0,
+            notes: Arc::default(),
+            note_progress: 0,
             cut: 0.,
             cells: [0; 63],
             section: 0,
@@ -180,6 +186,7 @@ pub struct Flow<'a> {
     pub fuel: usize,
     pub stop: &'a dyn Fn() -> bool,
     cached: Option<CachedRows>,
+    split: Option<footnotes::Split>,
     // Test-only observation of layer boundaries before page items are
     // flattened. No text, glyphs, or model references are retained here.
     #[cfg(test)]
@@ -360,6 +367,7 @@ impl<'a> Flow<'a> {
             fuel,
             stop,
             cached: None,
+            split: None,
             #[cfg(test)]
             trace: Default::default(),
         }
@@ -477,9 +485,15 @@ impl<'a> Flow<'a> {
         let mut col = 0;
         let mut balance = None;
         let mut after_prev = 0f32;
-        let mut notes: Vec<Line> = vec![];
-        let mut note_ids = HashSet::new();
-        let mut reserved = 0.;
+        let mut notes = footnotes::Footnotes::default();
+        let cap = (bottom - top)
+            * if pos.block >= doc.blocks.len() {
+                1.
+            } else {
+                0.5
+            };
+        notes.carry(&pos, self, plain, cap)?;
+        let mut reserved = notes.height;
         let mut behind = vec![];
         let mut front = vec![];
         let mut obstacles = prior.to_vec();
@@ -797,35 +811,15 @@ impl<'a> Flow<'a> {
                 if row.ops.iter().any(|i|matches!(&i.op, Op::Object(o) if matches!(o.graphic,Graphic::Equation(Some(_))) && o.w>width+0.01)){
                     page.warn("A display equation is wider than the column");
                 }
-                let mut add_notes: Vec<(i32, Line)> = vec![];
-                let mut delta = 0.;
-                for item in &row.ops {
-                    if let Op::Note(id) = item.op
-                        && id > 0
-                        && !note_ids.contains(&id)
-                        && !add_notes.iter().any(|(key, _)| *key == id)
-                        && let Some(body) = doc.notes.get(&id)
-                    {
-                        let note = table::story(body, plain, &mut self.fuel, false)?;
-                        let previous = add_notes.last().map(|(_, n)| n).or_else(|| notes.last());
-                        let gap = previous.map_or(doc.note_separator, |n| n.after + n.trailing);
-                        delta += gap + note.height - note.trailing;
-                        add_notes.push((id, note));
-                        if add_notes.len() > NEW_NOTES {
-                            break;
-                        }
-                    }
-                }
-                if !first && para.is_some() && y + row.height + reserved + delta > bottom + 0.01 {
+                let capacity = bottom - y - row.height;
+                if (!first && para.is_some() && capacity < reserved - 0.01)
+                    || !notes.offer(row, self, plain, capacity, first || para.is_none())?
+                {
                     switch = Some(Break::Column);
                     pos.natural = true;
                     break;
                 }
-                reserved += delta;
-                for (id, note) in add_notes {
-                    note_ids.insert(id);
-                    notes.push(note)
-                }
+                reserved = notes.height;
                 let available = (bottom - y - reserved).max(1.);
                 if !row.slots.is_empty() && (pos.cut > 0. || row.height > available + 0.01) {
                     let (used, more) = page.row_fragment(row, x, y, available, &mut pos.cells)?;
@@ -952,6 +946,7 @@ impl<'a> Flow<'a> {
             }
         }
         page.columns(&doc.sections[section_start], top, bottom - reserved)?;
+        notes.label_body(&mut page);
         #[cfg(test)]
         {
             let n = behind.len();
@@ -960,15 +955,8 @@ impl<'a> Flow<'a> {
             self.trace.body = self.trace.footer.end..n + page.items.len();
             self.trace.bottom = bottom - reserved;
         }
-        if !notes.is_empty() {
-            let mut at = bottom - reserved;
-            page.note_rule(ml, at + doc.note_separator * 0.5, plain.width);
-            at += doc.note_separator;
-            for n in notes {
-                page.add(&n.ops, ml, at)?;
-                at += n.height + n.after
-            }
-        }
+        notes.finish(&mut page, &mut pos, plain, bottom, doc.note_separator)?;
+        finished &= pos.notes.is_empty();
         #[cfg(test)]
         {
             self.trace.notes = self.trace.body.end..behind.len() + page.items.len();

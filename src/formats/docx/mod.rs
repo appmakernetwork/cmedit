@@ -281,7 +281,7 @@ impl Book {
         let model = work.model.clone();
         let warnings: Arc<[String]> = model.warnings.clone().into();
         let mut pages = self.pages.to_vec();
-        let mut flow = layout::Flow::new(&model, work.cursor, work.fuel, stop);
+        let mut flow = layout::Flow::new(&model, work.cursor.clone(), work.fuel, stop);
         loop {
             if stop() {
                 return Err("Cancelled");
@@ -304,7 +304,7 @@ impl Book {
             let capped = limit == PAGES && pages.len() >= PAGES;
             if pages.len() == 1 || done || capped || pages.len().is_multiple_of(24) {
                 work.fuel = flow.fuel;
-                work.cursor = flow.cursor;
+                work.cursor = flow.cursor.clone();
                 let mut snapshot = Self {
                     fallback: fallback.get(),
                     pending: !done,

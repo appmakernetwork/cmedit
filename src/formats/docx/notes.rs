@@ -149,6 +149,12 @@ pub(super) fn number_stories(
                         endings.push(id);
                     }
                 }
+                if !label.is_empty() && which == 0 && properties[which].restart == Restart::Page {
+                    m.page_notes.insert(
+                        id,
+                        (properties[which].start, properties[which].format.clone()),
+                    );
+                }
                 if !label.is_empty() {
                     p.runs.push(Run {
                         font: run.font.clone(),
