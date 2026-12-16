@@ -3,7 +3,7 @@
 //! releases its captured inputs immediately.
 use std::sync::{
     Arc, Condvar, Mutex,
-    atomic::{AtomicU8, Ordering},
+    atomic::{AtomicBool, AtomicU8, Ordering},
     mpsc::{self, Receiver, SyncSender, TryRecvError},
 };
 use std::thread::{self, JoinHandle};
@@ -17,15 +17,21 @@ const RUNNING: u8 = 0;
 const CANCELLED: u8 = 1;
 const COMMITTING: u8 = 2;
 #[derive(Clone, Default)]
-pub struct Cancellation(Arc<AtomicU8>);
+pub struct Cancellation(Arc<JobState>);
+#[derive(Default)]
+struct JobState {
+    phase: AtomicU8,
+    done: AtomicBool,
+}
 impl Cancellation {
     pub fn stopped(&self) -> bool {
-        self.0.load(Ordering::Acquire) == CANCELLED
+        self.0.phase.load(Ordering::Acquire) == CANCELLED
     }
     /// Output is ready for publication. Exactly one of this operation and
     /// a concurrent user cancellation can acquire the job.
     pub(crate) fn begin_commit(&self) -> bool {
         self.0
+            .phase
             .compare_exchange(RUNNING, COMMITTING, Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
     }
@@ -66,16 +72,18 @@ impl<T> Worker<T> {
     /// Ask a running job to stop while retaining its cleanup acknowledgement.
     pub fn request_stop(&self) {
         if let Some(stop) = &self.stop {
-            stop.0.store(CANCELLED, Ordering::Release)
+            stop.0.phase.store(CANCELLED, Ordering::Release)
         }
     }
     /// Leave the receiver and acknowledgement intact after a handoff.
     pub(crate) fn cancel_before_commit(&mut self) -> bool {
         if let Some(stop) = &self.stop
-            && stop
-                .0
-                .compare_exchange(RUNNING, CANCELLED, Ordering::AcqRel, Ordering::Acquire)
-                == Err(COMMITTING)
+            && stop.0.phase.compare_exchange(
+                RUNNING,
+                CANCELLED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) == Err(COMMITTING)
         {
             return false;
         }
@@ -84,11 +92,19 @@ impl<T> Worker<T> {
     }
     pub fn cancel(&mut self) {
         if let Some(c) = self.stop.take() {
-            c.0.store(CANCELLED, Ordering::Release)
+            c.0.phase.store(CANCELLED, Ordering::Release)
         }
         self.result = None;
         self.slot.0.lock().unwrap().task = None;
     }
+    /// Whether this generation is still queued or computing. The result
+    /// mailbox can outlive execution and must still be drained by the UI.
+    pub fn executing(&self) -> bool {
+        self.stop
+            .as_ref()
+            .is_some_and(|c| !c.0.done.load(Ordering::Acquire))
+    }
+    /// Work or undelivered results may remain.
     pub fn running(&self) -> bool {
         self.result.is_some()
     }
@@ -133,7 +149,8 @@ impl<T: Send + 'static> Worker<T> {
         let notify = self.notify.clone();
         self.slot.0.lock().unwrap().task = Some(Box::new(move || {
             STARTED.fetch_add(1, Ordering::Relaxed);
-            job(stop, tx);
+            job(stop.clone(), tx);
+            stop.0.done.store(true, Ordering::Release);
             if let Some(signal) = notify {
                 signal()
             }

@@ -532,10 +532,10 @@ impl Surface {
             self.layers.clear();
         }
         let tiles = draw_base(e, &mut self.base, &mut self.highlight);
-        let popup = e.loading.is_none()
-            && e.rows >= 4
+        let popup = e.rows >= 4
             && e.cols >= 8
-            && (e.menu.is_some()
+            && (e.loading.is_some()
+                || e.menu.is_some()
                 || e.dialog.is_some()
                 || e.settings.is_some()
                 || e.completion.is_some()

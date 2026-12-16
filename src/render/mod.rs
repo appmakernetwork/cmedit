@@ -107,8 +107,8 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) -> Vec<tiles::Ti
             {
                 image::draw_vector(s, l, &sheet.cells, view.mode, true);
                 pages::cells(e, s)
-            } else if let Some(cell) = view.cells.as_ref() {
-                image::draw_vector(s, l, &cell.image, view.mode, false);
+            } else if let Some(image) = view.cell_image() {
+                image::draw_vector(s, l, image, view.mode, false);
                 pages::cells(e, s)
             } else {
                 s.clip(
@@ -188,6 +188,30 @@ fn popup_sheet(e: &Editor, base: &Screen) -> Screen {
 }
 fn popups(e: &Editor, s: &mut Screen) {
     let graphics = e.graphical_ui();
+    if let Some((name, frame)) = &e.loading {
+        if graphics && s.rows >= 7 && s.cols >= 20 {
+            let w = (width::cells(name).saturating_add(16))
+                .clamp(28, 64)
+                .min(s.cols - 2);
+            let x = (s.cols - w) / 2;
+            let y = (s.rows - 4) / 2;
+            let spinner = ['|', '/', '-', '\\'][frame % 4];
+            for row in y..y + 3 {
+                s.fill(row, x, w, ' ', Style::Panel);
+            }
+            s.clip(
+                y,
+                x + 1,
+                w - 2,
+                &format!(" {spinner} Loading"),
+                Style::Focus,
+            );
+            s.clip(y + 1, x + 2, w - 4, name, Style::Panel);
+            s.clip(y + 2, x + 2, w - 4, "Esc Cancel", Style::HintKey);
+            s.cursor = None;
+        }
+        return;
+    }
     if let Some(t) = &e.explorer.modal {
         tree::modal(s, t, graphics)
     }

@@ -927,11 +927,12 @@ impl Strips {
                 });
             }
         }
-        if draw && modal {
+        if modal || e.loading.is_some() {
             let popup = super::popup_sheet(e, s);
             let fallback = e
                 .completion
                 .as_ref()
+                .filter(|_| draw)
                 .and_then(|completion| e.completion_rect(completion))
                 .filter(|_| {
                     popup.cells.iter().any(|c| {

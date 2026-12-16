@@ -42,6 +42,18 @@ impl Target {
     }
 }
 
+impl Scene {
+    /// Integer coordinates for viewport navigation. Preserve detail on
+    /// tiny SVGs and leave the source transform in its original units.
+    pub fn logical_size(&self) -> (usize, usize) {
+        const SIDE: usize = 1 << 24;
+        let long = self.width.max(self.height) as f64;
+        let axis =
+            |x: f32| ((x as f64 / long * SIDE as f64).round_ties_even() as usize).clamp(1, SIDE);
+        (axis(self.width), axis(self.height))
+    }
+}
+
 pub struct Surface {
     pub(crate) packed: crate::formats::deflate::Packed,
     pub target: Target,
@@ -94,6 +106,17 @@ impl View {
             drag: None,
         })
     }
+    /// A transparent one-pixel source keeps the pre-parse frame well
+    /// defined without manufacturing a cache entry or a target size.
+    pub fn cell_image(&self) -> Option<&Image> {
+        static EMPTY: std::sync::OnceLock<Image> = std::sync::OnceLock::new();
+        if let Some(cell) = &self.cells {
+            return Some(&cell.image);
+        }
+        (self.visible && self.pages.is_none() && self.scene.is_none() && self.error.is_none())
+            .then(|| EMPTY.get_or_init(|| Image::new(1, 1, "SVG").unwrap()))
+    }
+
     pub fn invalidate(&mut self, revision: u64) {
         self.epoch = self.epoch.wrapping_add(1);
         self.revision = revision;
@@ -270,10 +293,23 @@ impl View {
                 ((start + delta).clamp(0., size - 2. * mid) + mid) / size
             }
         };
-        self.focus = Point::new(
-            shift(g.left, c.x, g.size.x, dx * grid.cw as f32),
-            shift(g.top, c.y, g.size.y, dy * grid.ch as f32),
-        )
+        let mut x = shift(g.left, c.x, g.size.x, dx * grid.cw as f32);
+        let mut y = shift(g.top, c.y, g.size.y, dy * grid.ch as f32);
+        // Snap a movable SVG axis to the same virtual coordinates at
+        // every zoom. Never turn a fixed or centred axis into a crop.
+        if self.pages.is_none()
+            && let Some(scene) = &self.scene
+        {
+            let (w, h) = scene.logical_size();
+            let quantize = |x: f32, n: usize| (x * n as f32).round_ties_even() / n as f32;
+            if g.size.x > 2. * c.x && w > 1 {
+                x = quantize(x, w);
+            }
+            if g.size.y > 2. * c.y && h > 1 {
+                y = quantize(y, h);
+            }
+        }
+        self.focus = Point::new(x, y);
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

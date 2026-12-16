@@ -434,7 +434,11 @@ impl Editor {
                 d.bookmarks.pop_first();
             }
             d.bookmarks.insert(line);
-            self.status = format!("Bookmark added at line {}", line.line.saturating_add(1));
+            self.status = if d.reader.is_some() || d.image.is_some() || d.showing_vector() {
+                "Bookmark added".into()
+            } else {
+                format!("Bookmark added at line {}", line.line.saturating_add(1))
+            };
         }
     }
 }

@@ -53,12 +53,6 @@ id	reason	observed
 4260	A zero-area source rectangle yields a non-finite fit matrix instead of falling back to translation.	expected [Matrix(0.5, 0.0, 0.0, 0.5, 0.0, 25.0), Matrix(1.0, 0.0, 0.0, 1.0, -10.0, -10.0)], saw [Matrix(0.5, 0.0, 0.0, 0.5, 0.0, 25.0), Matrix(NaN, NaN, NaN, NaN, NaN, NaN)]
 4267	Non-finite and huge points can leave partial ink. The renderer skips individual edges and does not count three rejected commands.	expected (0.0, 3), saw (28.007843137254902, 0)
 4269	The 1e11-coordinate rectangle disappears during clipping instead of filling the upper half of the image.	expected 200.0, saw 0.0
-4819	The SVG viewport uses floating-point coordinates in the 48-by-48 source scene. The 2^24 integer grid is absent.	expected (16777216, 16777216), saw (48, 48)
-4820	The aspect ratio is preserved in 200-by-100 source units without scaling the longer side to 2^24.	expected (16777216, 8388608), saw (200, 100)
-4821	At a 1000:1 aspect ratio the floating-point short axis remains one source unit.	expected true, saw false
-4856	The first frame has no raster at all. Rust has no 1×1 placeholder image.	expected Some((1, 1)), saw None
-4859	The worker keeps its result receiver until the consumer drains the completion, even after the worker has returned.	expected true, saw false
-6445	The bookmark is added. Rust appends its line number to the status text.	expected "Bookmark added", saw "Bookmark added at line 1"
 8882	The reference DOCX fixture has zero member checksums. The same bytes with correct CRCs render page one.	expected Ok(true), saw Err("DOCX body could not be decoded")
 8883	Rust checks member CRCs before EPUB cover extraction. The checksum-corrected fixture produces the 60×90 cover.	expected Ok((true, Some((60, 90)))), saw Err("No embedded thumbnail")
 8884	Zero CRCs block EPUB chapter lookup. With valid checksums Rust finds the 30×60 chapter picture.	expected Ok((true, Some((30, 60)))), saw Err("No embedded thumbnail")
@@ -66,4 +60,3 @@ id	reason	observed
 8896	The zero-CRC Word fixture falls back to a ZIP listing. With valid checksums the first page renders.	expected Ok("picture"), saw Ok("ZIP")
 8897	The original ODT fails ZIP validation. With valid CRCs Quick Look shows the embedded preview rather than the requested text.	expected true, saw false
 8898	The zero-CRC EPUB falls back to the ZIP listing. Rust displays the cover when the checksums are valid.	expected Ok("picture"), saw Ok("ZIP")
-9968	The loading spinner animates on the status bar, not a popup card. The filename, definitions, About and Quick Open cards are present.	expected [true, true, true, true, true, true], saw [false, false, true, true, true, true]

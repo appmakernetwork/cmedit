@@ -345,7 +345,7 @@ pub(super) fn crop(e: &Editor) -> Rect {
 fn zoom(t: &mut Checks, dir: &Scratch) {
     const SIDE: usize = 1 << 24;
     let mut e = ready(dir, CIRCLE);
-    let dims = |s: &Scene| (s.width as usize, s.height as usize);
+    let dims = Scene::logical_size;
     t.eq(4819, dims(scene(&e)), (SIDE, SIDE));
     let size =
         |w, h| dims(&svg::parse(format!("<svg width='{w}' height='{h}'/>").as_bytes()).unwrap());
@@ -593,11 +593,7 @@ fn safety(t: &mut Checks, dir: &Scratch) {
         ["a/B.SVG", "x.svgz", "x.xml"].map(|p| svg::is_path(p.as_ref())),
         [true, true, false],
     );
-    let placeholder = e
-        .doc()
-        .image
-        .as_deref()
-        .or_else(|| view(&e).cells.as_ref().map(|s| &s.image));
+    let placeholder = e.doc().image.as_deref().or_else(|| view(&e).cell_image());
     t.eq(
         4856,
         placeholder.map(|im| (im.width, im.height)),
@@ -639,7 +635,7 @@ fn jobs(t: &mut Checks) {
     }));
     finished.start(|_, _| {});
     done.recv_timeout(Duration::from_secs(2)).unwrap();
-    t.ok(4859, !finished.running());
+    t.ok(4859, !finished.executing());
     let died = busy(&mut w);
     w.cancel();
     t.ok(
