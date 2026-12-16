@@ -605,13 +605,13 @@ fn patterns(t: &mut Checks) {
             && px(&r, 52, 41) == RED
             && near(1., ink(&r), 1800.),
     );
-    // Rust's pattern rectangle carries the step. The child extends two
-    // units beyond it as in the reference's 10 by 10 cell with xStep 5.
-    let p = pattern(
-        Rect::new(0., 0., 5., 10.),
+    let p = Brush::tiling(
+        Rect::new(0., 0., 10., 10.),
+        (5., 10.),
         Matrix::ID,
         Node::fill(rect(0., 0., 7., 10.), BLUE).alpha(0.5),
-    );
+    )
+    .unwrap();
     let r = single(30, 10, Node::fill(rect(0., 0., 30., 10.), p));
     t.ok(
         4192,
@@ -846,20 +846,28 @@ fn compare_blends(bg: Pixel, source: Pixel, translucent: bool) -> Vec<Blend> {
         let pair = if translucent { partial } else { opaque };
         let item = blended(Node::group([Node::fill(full(4.), source)]), blend);
         let r = backdrop(4, 4, bg, item);
-        let p = if translucent {
+        // The reference colours have fractional byte values (0.1,
+        // for example, is 25.5). Test the formula before quantization
+        // and separately check that the scene uses it at byte precision.
+        let (d, s) = if translucent {
+            ([0.25, 0.7, 0.5, 1.], [0.9, 0.4, 0.2, 0.6])
+        } else {
+            ([0.8, 0.3, 0.1, 1.], [0.2, 0.5, 0.9, 1.])
+        };
+        let p = blend.composite(d, s);
+        let byte = blend.composite(bg.map(|x| x as f32 / 255.), source.map(|x| x as f32 / 255.));
+        let actual = if translucent {
             px(&r, 2, 2)
         } else {
             px(&r, 1, 1)
         };
-        if p[3] != 255 || pair.iter().zip(p).any(|(u, v)| u.abs_diff(v) > 1) {
+        if actual != byte || p[3] != 255 || pair.iter().zip(p).any(|(u, v)| u.abs_diff(v) > 1) {
             fail.push(blend)
         }
     }
     fail
 }
-// PDF's transparency groups carry the /I flag. Use that input path
-// to exercise both isolation choices even though the Rust display list
-// has no separate isolation field.
+// Exercise isolation through a PDF form with an explicit /I flag.
 fn isolation(isolated: bool) -> Pixel {
     use crate::formats::pdf::{
         Pdf,

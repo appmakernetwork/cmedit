@@ -391,6 +391,24 @@ fn ink_bounds(nodes: &[Node], m: Matrix, left: &mut usize, depth: usize) -> Opti
     }
     total
 }
+// Weighted combination of premultiplied colours. For a non-isolated
+// group this interpolates the already-composited result with its original
+// backdrop. For a knockout the source already contains shape coverage.
+fn combine(dst: Pixel, src: Pixel, keep: f32, take: f32) -> Pixel {
+    let a = dst[3] as f32 * keep;
+    let b = src[3] as f32 * take;
+    let total = a + b;
+    if total < 0.5 {
+        return [0; 4];
+    }
+    let mut pixel = [0; 4];
+    for i in 0..3 {
+        pixel[i] = ((dst[i] as f32 * a + src[i] as f32 * b) / total).round() as u8;
+    }
+    pixel[3] = total.round() as u8;
+    pixel
+}
+
 impl Context<'_> {
     fn draw(&mut self, img: &mut Image, items: &[Node], parent: Matrix, depth: usize) -> bool {
         #[cfg(test)]
@@ -564,14 +582,26 @@ impl Context<'_> {
         true
     }
     fn group(&mut self, img: &mut Image, g: &Group, m: Matrix, node: &Node, depth: usize) -> bool {
-        if node.opacity >= 1.
-            && node.blend == Blend::Normal
+        if node.blend == Blend::Normal
             && g.mask.is_none()
             && g.clip.is_none()
             && g.filters.is_empty()
             && !g.knockout
         {
-            return self.draw(img, &g.children, m, depth);
+            if node.opacity >= 1. {
+                return self.draw(img, &g.children, m, depth);
+            }
+            // A single normally blended leaf needs only one coverage
+            // conversion. Do not round its antialiased alpha twice.
+            if let [child] = &*g.children
+                && child.blend == Blend::Normal
+                && matches!(
+                    child.op,
+                    Kind::Fill(..) | Kind::Stroke(..) | Kind::Image(..)
+                )
+            {
+                return self.draw(img, &[child.clone().alpha(node.opacity)], m, depth);
+            }
         }
         // Restrict all temporary images, including the mask and the
         // filter chain, to the actual affected region.
@@ -608,7 +638,20 @@ impl Context<'_> {
         self.room -= count;
         self.fuel = self.fuel.saturating_sub(count as u64);
         let mut tmp = blank(w, h, [0; 4]);
-        if g.knockout && g.children.len() > 1 && count <= self.room {
+        let backdrop =
+            g.backdrop && !g.knockout && g.filters.is_empty() && node.blend == Blend::Normal;
+        if backdrop {
+            for (row, line) in tmp.pixels.chunks_exact_mut(w).enumerate() {
+                let at = (row + y) * img.width + x;
+                line.copy_from_slice(&img.pixels[at..at + w]);
+            }
+        }
+        if g.knockout && g.children.len() > 1 {
+            if count > self.room {
+                self.room += count;
+                self.skipped += 1;
+                return self.fuel > 0;
+            }
             self.room -= count;
             let mut piece = blank(w, h, [0; 4]);
             for child in g.children.iter() {
@@ -617,9 +660,21 @@ impl Context<'_> {
                 if !self.draw(&mut piece, std::slice::from_ref(child), m, depth) {
                     return false;
                 }
-                for (dest, src) in tmp.pixels.iter_mut().zip(&piece.pixels) {
+                // Knock out the previous shape only where the new
+                // child covers it. Paint opacity is distinct from shape.
+                let alpha = match &child.op {
+                    Kind::Fill(_, Brush::Solid(c), _) | Kind::Stroke(_, Brush::Solid(c), _) => c[3],
+                    _ => 255,
+                };
+                let opaque = (child.opacity * alpha as f32).round().max(1.);
+                for (dest, &src) in tmp.pixels.iter_mut().zip(&piece.pixels) {
                     if src[3] > 0 {
-                        *dest = *src
+                        let keep = (1. - src[3] as f32 / opaque).max(0.);
+                        *dest = if keep == 0. {
+                            src
+                        } else {
+                            combine(*dest, src, keep, 1.)
+                        };
                     }
                 }
             }
@@ -654,13 +709,19 @@ impl Context<'_> {
             if !self.draw(&mut cover, mask, m, depth) {
                 return false;
             }
-            for (v, c) in tmp.pixels.iter_mut().zip(cover.pixels) {
+            for (i, (v, c)) in tmp.pixels.iter_mut().zip(cover.pixels).enumerate() {
                 let value = if luma {
                     (c[0] as u32 * 54 + c[1] as u32 * 183 + c[2] as u32 * 19) as f32 / 65280.
                 } else {
                     1.
                 };
-                v[3] = (v[3] as f32 * value * c[3] as f32 / 255.).round() as u8
+                let opacity = value * c[3] as f32 / 255.;
+                if backdrop {
+                    let old = img.pixels[(i / w + y) * img.width + x + i % w];
+                    *v = combine(old, *v, 1. - opacity, opacity);
+                } else {
+                    v[3] = (v[3] as f32 * opacity).round() as u8;
+                }
             }
             self.room += count;
         }
@@ -670,7 +731,11 @@ impl Context<'_> {
             }
             let begin = (row + y) * img.width + x;
             for (v, &src) in img.pixels[begin..begin + w].iter_mut().zip(source) {
-                node.blend.over(v, src, node.opacity)
+                if backdrop {
+                    *v = combine(*v, src, 1. - node.opacity, node.opacity);
+                } else {
+                    node.blend.over(v, src, node.opacity)
+                }
             }
         }
         self.room += count;

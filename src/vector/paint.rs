@@ -16,6 +16,39 @@ pub enum Brush {
         items: Arc<[Node]>,
     },
 }
+impl Brush {
+    /// Repeat a bounded pattern cell on an independent X/Y lattice.
+    /// The caller supplies a node clipped to the cell (the PDF form
+    /// carries this clip). Build only one period, in paint order.
+    pub fn tiling(cell: Rect, step: (f32, f32), transform: Matrix, item: Node) -> Option<Self> {
+        let (w, h) = step;
+        if ![cell.w, cell.h, w, h]
+            .into_iter()
+            .all(|v| v.is_finite() && v > 0.)
+        {
+            return None;
+        }
+        let nx = ((cell.w / w).ceil() as usize).max(1);
+        let ny = ((cell.h / h).ceil() as usize).max(1);
+        if nx.saturating_mul(ny) > 64 {
+            return None;
+        }
+        let mut items = Vec::with_capacity(nx * ny);
+        for j in (0..ny).rev() {
+            for i in (0..nx).rev() {
+                items.push(
+                    item.clone()
+                        .at(Matrix::translate(-(i as f32) * w, -(j as f32) * h)),
+                );
+            }
+        }
+        Some(Self::Pattern {
+            tile: Rect::new(cell.x, cell.y, w, h),
+            transform,
+            items: items.into(),
+        })
+    }
+}
 impl From<Pixel> for Brush {
     fn from(c: Pixel) -> Self {
         Self::Solid(c)
@@ -267,31 +300,51 @@ impl Blend {
             _ => std::array::from_fn(channel),
         }
     }
+    /// Composite straight RGBA colours in the unit interval. Keep
+    /// fractional channel values through the blend and coverage operations
+    /// and quantize only the final pixel.
+    pub fn composite(self, backdrop: [f32; 4], source: [f32; 4]) -> Pixel {
+        let [r, g, b, alpha] = backdrop;
+        let [u, v, w, opacity] = source;
+        let d = [r, g, b];
+        let s = [u, v, w];
+        let a = opacity.clamp(0., 1.);
+        let da = alpha.clamp(0., 1.);
+        let weight = da * (1. - a);
+        let total = a + weight;
+        if total <= 0. {
+            return [0; 4];
+        }
+        let blend = self.blend(d, s);
+        let mut result = [0; 4];
+        for i in 0..3 {
+            let value = d[i] * weight + a * ((1. - da) * s[i] + da * blend[i]);
+            result[i] = (value * 255. / total).round() as u8;
+        }
+        result[3] = (total * 255.).round() as u8;
+        result
+    }
     #[inline]
     pub fn over(self, d: &mut Pixel, s: Pixel, coverage: f32) {
+        if self != Self::Normal && d[3] != 0 {
+            let mut src = s.map(|v| v as f32 / 255.);
+            src[3] *= coverage.clamp(0., 1.);
+            *d = self.composite(d.map(|v| v as f32 / 255.), src);
+            return;
+        }
         let a = (coverage.clamp(0., 1.) * s[3] as f32).round() as u32;
         if a == 0 {
             return;
         }
-        if d[3] == 0 || (self == Self::Normal && a == 255) {
+        if d[3] == 0 || a == 255 {
             *d = [s[0], s[1], s[2], a as u8];
             return;
         }
         let da = u32::from(d[3]);
         let weight = da * (255 - a);
         let total = a * 255 + weight;
-        if self == Self::Normal {
-            for i in 0..3 {
-                d[i] = ((d[i] as u32 * weight + s[i] as u32 * a * 255 + total / 2) / total) as u8
-            }
-        } else {
-            let rgb = |p: Pixel| std::array::from_fn(|i| p[i] as f32 / 255.);
-            let b = self.blend(rgb(*d), rgb(s));
-            for i in 0..3 {
-                let v = (d[i] as u32 * weight + s[i] as u32 * a * (255 - da)) as f32
-                    + b[i] * (255 * a * da) as f32;
-                d[i] = (v / total as f32).round() as u8
-            }
+        for i in 0..3 {
+            d[i] = ((d[i] as u32 * weight + s[i] as u32 * a * 255 + total / 2) / total) as u8
         }
         d[3] = ((total + 127) / 255) as u8
     }

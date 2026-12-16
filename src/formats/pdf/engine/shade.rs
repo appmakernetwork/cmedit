@@ -67,11 +67,7 @@ impl Engine<'_> {
                     state.stroke.brush = c.into()
                 }
                 let tile = self.subscene(reference.id()?, &f.resources, state, stencil, None)?;
-                Some(Brush::Pattern {
-                    transform,
-                    tile: Rect::new(r.x, r.y, w, h),
-                    items: Arc::new([tile.node]),
-                })
+                Brush::tiling(r, (w, h), transform, tile.node)
             }
             2 => self.gradient(f, d.get("Shading"), transform),
             _ => None,

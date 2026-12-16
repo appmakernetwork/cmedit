@@ -70,6 +70,8 @@ impl Default for Pen {
 
 #[derive(Clone, Debug, Default)]
 pub struct Group {
+    /// PDF non-isolated groups let their children see the parent colour.
+    pub backdrop: bool,
     pub knockout: bool,
     pub children: Arc<[Node]>,
     pub clip: Option<Arc<[Node]>>,

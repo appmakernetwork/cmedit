@@ -29,11 +29,6 @@ id	reason	observed
 1450	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [true, true], saw [false, true]
 1451	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [true, true], saw [false, true]
 1453	The reference ZIP writer leaves CRC fields zero. Rust falls back to the archive listing. The valid-CRC control passes.	expected [12, 12], saw [0, 12]
-4192	The tile stores only the step width. Ink beyond the five-unit step is clipped instead of overlapping the next tile.	expected true, saw false
-4208	A separate 8-bit layer rounds antialiased edges before applying opacity. Folding the opacity directly into the leaf yields different bytes.	expected true, saw false
-4209	SoftLight differs from the original double-precision formula by more than one byte on the opaque pair. The Rust scene takes 8-bit input colours.	expected [], saw [SoftLight]
-4214	The PDF transparency group ignores /I false. Both groups are isolated, so the yellow Multiply child cannot see the blue backdrop.	expected [true, true], saw [false, true]
-4239	Knockout replaces the whole pixel even where the child only half covers the underlying red shape.	expected true, saw false
 8882	The reference DOCX fixture has zero member checksums. The same bytes with correct CRCs render page one.	expected Ok(true), saw Err("DOCX body could not be decoded")
 8883	Rust checks member CRCs before EPUB cover extraction. The checksum-corrected fixture produces the 60×90 cover.	expected Ok((true, Some((60, 90)))), saw Err("No embedded thumbnail")
 8884	Zero CRCs block EPUB chapter lookup. With valid checksums Rust finds the 30×60 chapter picture.	expected Ok((true, Some((30, 60)))), saw Err("No embedded thumbnail")

@@ -151,6 +151,7 @@ impl Engine<'_> {
         let node = Node::new(Kind::Group(Group {
             children: f.nodes.into(),
             clip: bbox.map(|area| vec![Node::fill(Path::rect(area), WHITE)].into()),
+            backdrop: transparent && !group.get("I").flag(),
             knockout: group.get("K").flag(),
             ..Group::default()
         }));
