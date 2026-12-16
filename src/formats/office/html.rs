@@ -245,6 +245,21 @@ mod tests {
         input::{Key, Nav},
         render::{Screen, Style, draw},
     };
+
+    #[test]
+    fn heading_sizes_do_not_insert_extra_cell_rows_or_leak_into_body_text() {
+        for (i, size) in [36, 32, 30, 28, 28, 28].into_iter().enumerate() {
+            let n = i + 1;
+            let src = format!("<body><h{n}>Title</h{n}><p>Body</p></body>");
+            let mut part = read(&src, &|| false).unwrap().unwrap();
+            let flow = part.formatted.as_mut().unwrap();
+            assert_eq!(flow.paragraphs()[0].half_points, size);
+            assert_eq!(flow.paragraphs()[1].half_points, 0);
+            assert_eq!(flow.fit(&part.body, 80, 4).text(), "Title\n\nBody\n");
+            assert_eq!(flow.fit(&part.body, 4, 4).text(), "Titl\ne\n\nBody\n");
+        }
+    }
+
     fn book() -> Reader {
         let mut parts = vec![];
         for name in ["First", "第二", "End"] {

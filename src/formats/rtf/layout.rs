@@ -211,13 +211,9 @@ impl Formatting {
                 });
             });
             let mut after = 0;
-            // Reserve extra leading for large chapter headings on cell
-            // displays. The underlying source and export stay unchanged.
-            for (enabled, rule) in [
-                (p.page_after, true),
-                (p.space_after, false),
-                (p.half_points >= 28 && p.space_after && !p.page_after, false),
-            ] {
+            // Cell rows use fixed leading, even when the source specifies a
+            // larger point size. Only explicit paragraph spacing adds a gap.
+            for (enabled, rule) in [(p.page_after, true), (p.space_after, false)] {
                 if enabled && rows.len() <= MAX_ROWS {
                     after += 1;
                     let at = bytes + hard.len();

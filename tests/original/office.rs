@@ -241,20 +241,11 @@ fn epub(t: &mut Checks) {
             .collect::<Vec<_>>(),
         [(0, 1, true, false), (1, 2, true, true), (2, 3, true, false)],
     );
-    // Check the original size and its effect on cell layout.
-    let height = |body| {
-        let mut s = html(body);
-        let fmt = s.formatted.as_mut().unwrap();
-        let fitted = fmt.fit(&s.body, 80, 4);
-        fitted.lines()
-    };
-    let title = height("<h1>Title</h1>");
-    let body = height("<p>Title</p>");
-    let title_size = html("<h1>Title</h1>").formatted.unwrap().paragraphs()[0].half_points;
-    t.ok(
-        1117,
-        title_size >= 28 && body > 0 && title * 24 >= body * 28,
-    );
+    // Spec.hs checks rfSize on the first run. Cell line count is
+    // independent of the source font size, including for headings.
+    let title = html("<h1>Title</h1>");
+    let title_size = title.formatted.unwrap().paragraphs()[0].half_points;
+    t.ok(1117, !title.spans.is_empty() && title_size >= 28);
     let s = html("<p>p</p><ul><li>a</li><li>b</li></ul>");
     t.eq(
         1119,
