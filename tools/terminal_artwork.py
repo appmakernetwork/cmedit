@@ -253,7 +253,7 @@ def mixed_rows(name, output, path, points=11):
         tw, th = ((n * zoom + 50) // 100 for n in (cw, ch))
         if zoom != 100:
             s.key(*['ctrl+equal'] * 4)
-            until('text zoom', lambda: re.search(rb'i=210\d+,s=\d+,v=%d,' % th, wire.read_bytes()))
+            until('text zoom', lambda: re.search(rb'i=210\d+,s=\d+,v=%d[,;]' % th, wire.read_bytes()))
         time.sleep(.25)
         pointer_ready(s, data, 28 * cw, 6 * ch, cw)
         mark = wire.stat().st_size
@@ -558,7 +558,9 @@ def document(name, s, data, wire):
         # This goes to the editor in Kitty. A 200% text zoom should leave
         # the explorer divider visible all the way down the window.
         s.key(*['ctrl+equal'] * 7)
-        full = rb'i=210\d+,s=\d+,v=%d,' % (2 * height)
+        # A local upload ends its header at the height. Inline data
+        # continues with a comma and the chunk flag.
+        full = rb'i=210\d+,s=\d+,v=%d[,;]' % (2 * height)
         until('200% editor zoom', lambda: re.search(full, wire.read_bytes()[mark:]))
         time.sleep(.25)
         img = s.capture('zoom')
@@ -572,11 +574,11 @@ def document(name, s, data, wire):
         s.key('ctrl+equal')
         until('font size recheck', lambda: measure.search(data.read_bytes()[before:]))
         height, width = map(int, measure.findall(data.read_bytes())[-1])
-        fresh = rb'i=210\d+,s=\d+,v=%d,' % height
+        fresh = rb'i=210\d+,s=\d+,v=%d[,;]' % height
         until('recomputed text size', lambda: re.search(fresh, wire.read_bytes()[mark:]))
         mark = wire.stat().st_size
         s.key('alt+f')
-        menu = rb'i=239\d+,s=\d+,v=%d,' % height
+        menu = rb'i=239\d+,s=\d+,v=%d[,;]' % height
         until('recomputed dropdown size', lambda: re.search(menu, wire.read_bytes()[mark:]))
         time.sleep(.2)
         s.capture('zoom')

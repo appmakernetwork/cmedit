@@ -526,6 +526,36 @@ fn kitty_label_reuse_tracks_listing_cell_size_and_visibility() {
 }
 
 #[test]
+fn kitty_menu_bar_preserves_exposed_artwork_and_reuses_the_upload() {
+    use cmedit_rs::render::Renderer;
+    let mut e = Editor::new(39, 106, Config::default());
+    e.caps.receive("_Gi=31;OK");
+    e.caps.receive("[6;18;9t");
+    let files = (0..20)
+        .map(|i| Entry::new(format!("/work/Folder-{i:02}").into(), true, 0, 0))
+        .collect();
+    e.folder_ready("/work".into(), files, Visit::Open);
+    let mut renderer = Renderer::default();
+    assert!(renderer.frame(&e).contains("Ga=t,"));
+    e.update(Key::Alt('v'));
+    assert!(e.menu.as_ref().is_some_and(|m| m.open && m.bar.is_some()));
+    let frame = renderer.frame(&e);
+    assert!(!frame.contains("Ga=t,"));
+    let edges: Vec<_> = frame
+        .split("\x1b_Ga=p,")
+        .skip(1)
+        .map(|s| s.split('\x1b').next().unwrap())
+        .filter(|s| s.contains("i=300") && s.contains(",x="))
+        .collect();
+    assert!(!edges.is_empty(), "lost entire icons at dropdown edges");
+    assert!(edges.iter().all(|s| s.contains(",w=") && s.contains(",h=")));
+    e.update(Key::Esc);
+    let restored = renderer.frame(&e);
+    assert!(restored.contains("Ga=p,"));
+    assert!(!restored.contains("Ga=t,"));
+}
+
+#[test]
 fn clipped_and_uncovered_folder_labels_keep_the_cell_fallback() {
     use cmedit_rs::render::Renderer;
     let mut e = Editor::new(24, 80, Config::default());

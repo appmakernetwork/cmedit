@@ -51,13 +51,18 @@ pub fn draw(e: &Editor, s: &mut Screen) {
 }
 
 fn draw_cached(e: &Editor, s: &mut Screen, cache: &mut Highlight) -> Vec<tiles::Tile> {
-    let tiles = draw_base(e, s, cache);
+    let tiles = draw_base(e, s, cache, false);
     if s.rows >= 4 && s.cols >= 8 && e.loading.is_none() && folder_menu::plan(e).is_none() {
         popups(e, s);
     }
     tiles
 }
-fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) -> Vec<tiles::Tile> {
+fn draw_base(
+    e: &Editor,
+    s: &mut Screen,
+    cache: &mut Highlight,
+    compose_fragments: bool,
+) -> Vec<tiles::Tile> {
     let mut pictures = Vec::new();
     let l = e.layout();
     s.reset(l.rows, l.cols);
@@ -95,6 +100,12 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) -> Vec<tiles::Ti
     } else if let Some(f) = &e.doc().folder {
         *cache = Highlight::default();
         pictures = tiles::Tiles::plan(e, f, l);
+        // A standalone Screen has no compositor for partial images. Keep
+        // the cell glyphs there. Terminal and window frames draw fragments
+        // instead, with no fallback glyph bleeding through transparent ink.
+        if !compose_fragments {
+            pictures.retain(|t| t.complete());
+        }
         folder::draw(e, l, s, f, &pictures);
     } else if let Some(view) = e.doc().vector.as_ref().filter(|v| v.visible) {
         *cache = Highlight::default();
@@ -948,7 +959,7 @@ impl Renderer {
         local: Option<&mut dyn transport::Local>,
     ) -> &str {
         let popup = folder_menu::plan(editor);
-        let pictures = draw_base(editor, &mut self.screen, &mut self.highlight);
+        let pictures = draw_base(editor, &mut self.screen, &mut self.highlight, true);
         // Keep the normal cell fallback even with a menu open, but never
         // rasterise the menu into a document row (especially a zoomed one).
         // Retain no document cells here outside a graphical popup.

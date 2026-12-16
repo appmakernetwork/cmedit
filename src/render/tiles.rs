@@ -122,6 +122,9 @@ impl Tile {
         self.cut
     }
 
+    pub(super) fn complete(self) -> bool {
+        self.covered.is_none()
+    }
     pub(super) fn visible(self) -> bool {
         self.covered != Some(self.rect)
     }
@@ -407,6 +410,7 @@ impl Tiles {
             .as_ref()
             .filter(|m| !e.graphical_ui() && m.open && super::folder_menu::plan(e).is_none())
             .map(|m| m.rect(e.rows, e.cols).0);
+        let dropdown = menu.filter(|_| e.menu.as_ref().is_some_and(|m| m.bar.is_some()));
         let dialog = e
             .dialog
             .as_ref()
@@ -422,9 +426,10 @@ impl Tiles {
             let Some(tile_rect) = g.rect(f.top, i) else {
                 continue;
             };
-            // A cell menu owns all intersecting tiles. Keep their uploads
-            // resident, but place neither icon fragments nor a cropped label.
-            let hidden = cover(tile_rect, [menu, None, None]).is_some();
+            // Context menus own their intersecting tiles. A menu-bar
+            // dropdown can extend across much of the grid. Preserve the
+            // exposed artwork by cropping the existing placements.
+            let hidden = dropdown.is_none() && cover(tile_rect, [menu, None, None]).is_some();
             let Some(r) = g.icon(tile_rect) else {
                 continue;
             };
@@ -469,7 +474,7 @@ impl Tiles {
                 covered: if hidden {
                     Some(r)
                 } else {
-                    cover(r, [candidates, None, dialog])
+                    cover(r, [candidates, dropdown, dialog])
                 },
             };
             v.push(tile);
@@ -496,7 +501,7 @@ impl Tiles {
                     covered: if hidden {
                         Some(r)
                     } else {
-                        cover(r, [candidates, None, dialog])
+                        cover(r, [candidates, dropdown, dialog])
                     },
                     ..tile
                 });

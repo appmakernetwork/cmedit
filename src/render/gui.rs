@@ -531,7 +531,7 @@ impl Surface {
             self.canvas = strips::empty(w, h);
             self.layers.clear();
         }
-        let tiles = draw_base(e, &mut self.base, &mut self.highlight);
+        let tiles = draw_base(e, &mut self.base, &mut self.highlight, true);
         let popup = e.rows >= 4
             && e.cols >= 8
             && (e.loading.is_some()
