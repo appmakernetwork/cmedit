@@ -262,7 +262,16 @@ else:
             self.assertIn(setting, cfg.read_text())
         # Change to Alt+` and confirm the header and the running shell
         # switch together. No new shell is launched.
-        self.send(settings + END + UP + b"\x1b[1;3B" + HOME + DOWN + ENTER + SAVE, "A+` Terminal")
+        # The advanced section follows Notify after. Locate the key by
+        # its help text, so adding an unrelated setting cannot retarget us.
+        self.send(settings + END, "Live statistics")
+        for _ in range(20):
+            self.send(UP)
+            if s.wait_screen("Move between the editor and shell", .12):
+                break
+        self.expect("Move between the editor and shell")
+        self.send(b"\x1b[1;3B" + HOME + DOWN + ENTER + SAVE, "A+` Terminal")
+        self.assertIn("terminal-key = alt+` # mine", cfg.read_text())
         self.send(b"\x1b`", "A+` Editor")
         self.expect("completed-check")
         self.send(b"exit\r", "[exited 0]")
@@ -656,6 +665,25 @@ else:
         self.exit(b"note.txt"+ENTER)
         self.assertEqual(self.file.read_bytes(),b"new text\n")
 
+    def test_restore_confirms_only_the_version_that_was_offered(self):
+        self.file.write_text("session text\n")
+        self.start(self.file)
+        self.exit()
+        self.file.write_text("disk text\n")
+        self.s = Session(str(self.home), ["--restore"], 30, 110)
+        self.addCleanup(self.s.close)
+        self.expect("As You Left Them")
+        self.send(b"\t\r", "session text")
+        self.assertEqual(self.file.read_text(), "disk text\n")
+        self.file.write_text("external change after choosing the session\n")
+        self.send(SAVE, "Confirm Overwrite")
+        self.assertEqual(self.file.read_text(), "external change after choosing the session\n")
+        self.send(ESC)
+        self.assertTrue(self.s.until(lambda: not self.s.screen.has("Confirm Overwrite"), 2))
+        self.send(QUIT, "Unsaved Changes")
+        self.exit(b"\t\r")
+        self.assertEqual(self.file.read_text(), "external change after choosing the session\n")
+
     def test_recovered_draft_requires_a_decision_before_replacing_newer_disk_bytes(self):
         self.file.write_text("old\n")
         s = self.start(self.file)
@@ -918,8 +946,15 @@ else:
         self.send(b"created.txt\r","created.txt")
         self.assertTrue(s.until(lambda:(sub/"created.txt").is_file(),2))
         self.send(b"\x1bOQ","Rename")
-        self.send(b"other.txt\r","other.txt")
+        # F2 starts at the end of the name. Appending and replacing the
+        # whole name are distinct operations in the explorer.
+        self.send(b"2\r","created.txt2")
+        self.assertTrue(s.until(lambda:(sub/"created.txt2").is_file(),2))
+        self.assertFalse((sub/"created.txt").exists())
+        self.send(b"\x1bOQ","Rename")
+        self.send(ALL+b"other.txt\r","other.txt")
         self.assertTrue(s.until(lambda:(sub/"other.txt").is_file(),2))
+        self.assertFalse((sub/"created.txt2").exists())
         self.send(b"\x1b[3~","cannot be undone")
         self.send(ENTER)
         self.assertTrue(s.until(lambda: "cannot be undone" not in s.screen.text(),2))

@@ -241,7 +241,7 @@ impl Editor {
             return vec![];
         }
         if !as_copy && let Some(path) = self.doc().path.clone() {
-            return self.save_to(path, self.doc().stamp);
+            return self.save_to(path, self.doc().save_baseline());
         }
         if let Some(r) = &self.doc().source_document().reader {
             let value = self
@@ -518,8 +518,7 @@ impl Editor {
                             && !doc.modified()
                             && !doc.source_document().readonly
                     }) {
-                        doc.recover(snapshot);
-                        doc.from_snapshot = true;
+                        doc.restore_snapshot(snapshot);
                         count += 1;
                     }
                 }
@@ -627,7 +626,7 @@ impl Editor {
                         self.status = "Cannot export over the file this view came from".into();
                         return vec![];
                     }
-                    self.doc().stamp
+                    self.doc().save_baseline()
                 } else {
                     None
                 };

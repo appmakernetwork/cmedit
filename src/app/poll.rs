@@ -146,7 +146,7 @@ impl Poll {
         };
         let d = e.doc_mut();
         d.disk_changed = actual.is_some() && actual != d.stamp;
-        if actual == d.stamp {
+        if actual == d.save_baseline() {
             self.changed = None;
             self.ignored = None;
             return repaint;

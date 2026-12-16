@@ -167,6 +167,9 @@ pub struct Document {
     pub id: u64,
     recovered: bool,
     pub from_snapshot: bool,
+    // The on-disk version shown by "As You Left Them". Kept on the
+    // source document only, independently of the session's old stamp.
+    snapshot_disk: Option<Stamp>,
     pub path: Option<PathBuf>,
     pub label: Option<String>,
     // A virtual document never uses a filesystem path for its identity.
@@ -235,6 +238,7 @@ impl Document {
             id: 1,
             recovered: false,
             from_snapshot: false,
+            snapshot_disk: None,
             path: None,
             label: None,
             generated: Generated::None,
@@ -347,6 +351,7 @@ impl Document {
         self.source_quotes = None;
         self.recovered = false;
         self.from_snapshot = false;
+        self.snapshot_disk = None;
         if let Some(t) = &mut self.table {
             t.spelling = t.save_spelling(&self.buffer);
         }
@@ -1071,10 +1076,30 @@ impl Document {
 }
 
 impl Document {
+    pub(crate) fn save_baseline(&self) -> Option<Stamp> {
+        // A clean session restore acknowledges only the version just
+        // loaded. External changes since the offer still conflict. A
+        // deleted or detached path must not keep that permission.
+        if self.from_snapshot && self.stamp.is_some() {
+            self.source_document().snapshot_disk.or(self.stamp)
+        } else {
+            self.stamp
+        }
+    }
+    pub(crate) fn restore_snapshot(&mut self, j: crate::persistence::Journal) {
+        self.change_source(|doc| {
+            let disk = doc.stamp;
+            doc.recover(j);
+            doc.from_snapshot = true;
+            doc.snapshot_disk = disk;
+        });
+    }
     pub fn recover(&mut self, j: crate::persistence::Journal) {
         if self.is_rtf_preview() {
             return self.change_source(|d| d.recover(j));
         }
+        self.from_snapshot = false;
+        self.snapshot_disk = None;
         // Recovery installs the starting point for this editing session.
         // The first Undo must never silently discard the entire draft.
         self.undo.clear();
@@ -1211,6 +1236,7 @@ impl Document {
         self.disk_changed = false;
         self.recovered = false;
         self.from_snapshot = false;
+        self.snapshot_disk = None;
         self.last = Edit::None;
     }
 }

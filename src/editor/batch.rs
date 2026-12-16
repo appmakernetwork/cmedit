@@ -50,7 +50,7 @@ impl Editor {
             tasks.push(SaveTask {
                 id: d.id,
                 path: d.path.clone().unwrap(),
-                baseline: d.stamp,
+                baseline: d.save_baseline(),
                 format: source.format,
                 buffer: source.buffer.clone(),
                 spelling: d.table.as_ref().and_then(|t| t.save_spelling(&d.buffer)),
