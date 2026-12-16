@@ -76,7 +76,6 @@ id	reason	observed
 3290	A second identical cell frame redraws the image at viewport size. The terminal diff cache does not cache the cell raster.	expected ((1, 79, 21), 0), saw ((1, 79, 21), 1)
 3316	Rust ignores the second unsolicited refinement while 1/2 already covers this view.	expected 2, saw 1
 3513	Go To records a two-line move as a navigation stop.	expected 1, saw 2
-3534	Typing replaces the selected filename. Haskell starts with the caret at the end.	expected true, saw false
 3625	Horizontal wheel scrolling keeps the caret at its original document position.	expected true, saw false
 3663	The scrollbar extends its logical total to include the viewport and current offset.	expected Some(30), saw Some(86)
 3665	Rust centres the thumb at a track click; Haskell anchors its leading edge.	expected 149, saw 112
@@ -533,7 +532,6 @@ id	reason	observed
 8925	Refresh closes the preview when the selected file disappears.	expected true, saw false
 8926	The arrows match the layout but the hint spells out Previous instead of Prev.	expected true, saw false
 8971	Directory polling watches the explorer root and expanded nodes. A parked folder tab alone is not watched.	expected true, saw false
-8997	The background menu has Refresh but no Show Hidden Files item.	expected true, saw false
 9000	On a silent probe the folder stays closed, but its startup offer is retained for a later reply.	expected true, saw false
 9003	The newly created folder view is in front of the edited file.	expected true, saw false
 9012	The picker uses glyphs but the dropdown masks the covered tiles without painting fallback glyphs.	expected true, saw false
@@ -549,22 +547,12 @@ id	reason	observed
 9070	Moving into a child of an expanded folder does not request that directory in the active grid.	expected true, saw false
 9071	The grid has no in-flight directory visit or pending child selection for a second explorer move.	expected true, saw false
 9072	A listing refresh has no pending explorer child to select and returns focus to the grid.	expected true, saw false
-9090	Confirm sends the right snapshot but leaves the marks on the listing until it changes.	expected true, saw false
-9096	The single-directory prompt omits recursive wording. The Rust deletion operation only removes empty directories.	expected true, saw false
-9097	The multi-item prompt omits the one-folder warning. Directory deletion is non-recursive.	expected true, saw false
-9098	The multi-item prompt omits the two-folder warning. Directory deletion is non-recursive.	expected true, saw false
-9100	Completing a delete does not immediately prune recursive hits. The driver refreshes the folder and restarts its walk afterwards.	expected ["/w/proj/sub2/c.hs"], saw ["/w/proj/main.hs", "/w/proj/sub/a.hs", "/w/proj/sub/b.hs", "/w/proj/sub2/c.hs"]
-9107	Refreshing a search restarts its walk and drops the marks on recursive hits.	expected true, saw false
 9119	The synchronous install callback reveals its folder even if the explorer selection moved.	expected true, saw false
 9122	Switching back to an unpopulated folder tab does not request a listing. Normal folder opens are synchronous.	expected [true, true, true, true], saw [true, false, false, false]
 9128	Installing a nested folder expands the immediate directory only and skips intermediate ancestors.	expected ([], ["/w/proj/sub", "/w/proj/sub/deep"]), saw ([], ["/w/proj/sub/deep"])
-9133	Files are removed. Directory deletion is deliberately non-recursive and refuses the non-empty test directory.	expected true, saw false
 9232	The Rust status command disables all configured filters for this invocation, including global and system filters. The reference limits overrides to repository-defined names.	expected Some({"Mixed", "a.b", "pwn"}), saw Some({"Mixed", "a.b", "lfs", "pwn", "sys"})
 9250	In the cell grid the M badge is at the left edge of the label instead of its right edge.	expected 'M', saw ' '
 9251	In the cell grid the aggregated folder dot precedes its name.	expected '●', saw ' '
-9272	Folder deletion in Rust deliberately refuses nonempty directories. It does not traverse down to the locked child.	expected Some(PermissionDenied), saw Some(DirectoryNotEmpty)
-9275	Any existing target is refused, including a case-insensitive lookup that returns the source itself.	expected true, saw false
-9314	The isolated naming footer uses the word Enter for the accept key. The reference draws ↵.	expected true, saw false
 9505	Rust records the previous location on successful load. Haskell records it at the open request.	expected true, saw false
 9508	Moving down to the newly expanded child does not visit the child's folder from the explorer.	expected true, saw false
 9509	Closing the folder removes its navigation stop, so Back cannot reopen that folder.	expected true, saw false

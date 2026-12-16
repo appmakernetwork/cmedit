@@ -17,7 +17,7 @@ pub(crate) fn run(t: &mut Checks) {
         tmp.file("tree/locked/inside.txt", "x");
         let mode = locked.metadata().unwrap().permissions();
         fs::set_permissions(&locked, fs::Permissions::from_mode(mode.mode() & !0o100)).unwrap();
-        let result = perform(&Operation::Delete(tree), &Default::default(), |_, _| {});
+        let result = perform(&Operation::DeleteTree(tree), &Default::default(), |_, _| {});
         let kept = locked.is_dir();
         if kept {
             fs::set_permissions(&locked, mode).unwrap();

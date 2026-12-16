@@ -1,4 +1,4 @@
-//! Explorer filesystem work. Directory deletion is deliberately non-recursive.
+//! Explorer filesystem work. Recursive deletion requires a separate confirmation.
 //! New copies publish without clobbering. Explicit replacements are staged
 //! beside the destination and recheck its stamp before atomic publication.
 mod relocate;
@@ -238,6 +238,44 @@ fn copy_dir(
     stage.0.clear();
     first_error.map_or(Ok(()), Err)
 }
+fn is_case_change(src: &Path, dest: &Path, target: &fs::Metadata) -> io::Result<bool> {
+    let Some(dir) = src.parent() else {
+        return Ok(false);
+    };
+    let (Some(old), Some(new)) = (
+        src.file_name().and_then(|s| s.to_str()),
+        dest.file_name().and_then(|s| s.to_str()),
+    ) else {
+        return Ok(false);
+    };
+    if Some(dir) != dest.parent()
+        || old == new
+        || old.to_lowercase() != new.to_lowercase()
+        || target.is_symlink()
+    {
+        return Ok(false);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let here = src.symlink_metadata()?;
+        if crate::platform::file_identity(&here) != crate::platform::file_identity(target)
+            || (!here.is_dir() && here.nlink() != 1)
+        {
+            return Ok(false);
+        }
+    }
+    #[cfg(not(unix))]
+    if src.canonicalize()? != dest.canonicalize()? {
+        return Ok(false);
+    }
+    for item in dir.read_dir()? {
+        if item?.file_name() == new {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
 // lstat the directory entry itself, including a dangling link. The final
 // no-replace rename also protects against a new arrival after the check.
 fn rename_checked(
@@ -246,6 +284,13 @@ fn rename_checked(
     target: io::Result<fs::Metadata>,
 ) -> io::Result<PathBuf> {
     match target {
+        Ok(other) if is_case_change(src, dest, &other)? => {
+            // A single directory entry on a case-insensitive file system.
+            // An exact second spelling or a hard link is a real collision.
+            if dest.symlink_metadata().is_ok() {
+                return fs::rename(src, dest).map(|_| dest.to_owned());
+            }
+        }
         Ok(_) => {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
@@ -291,6 +336,13 @@ pub(crate) fn perform_reported(
             } else {
                 create_new(p)?;
             }
+            Ok(p.clone())
+        }
+        Operation::DeleteTree(p) => {
+            if p.file_name().is_none() {
+                return Err(io::Error::other("Cannot delete a root directory"));
+            }
+            remove_tree_safe(p)?;
             Ok(p.clone())
         }
         Operation::Delete(p) => {

@@ -86,7 +86,7 @@ pub(super) fn delete_report(results: &[FileResult]) -> Option<Result<String, Str
     let mut failure = None;
     let mut deleted = 0;
     for (op, result) in results {
-        let Operation::Delete(path) = op else {
+        let (Operation::Delete(path) | Operation::DeleteTree(path)) = op else {
             return None;
         };
         match result {
@@ -115,7 +115,9 @@ pub(super) fn delete_report(results: &[FileResult]) -> Option<Result<String, Str
     }
     match results {
         [] => None,
-        [(Operation::Delete(path), _)] => Some(Ok(format!("Deleted {}", name(path)))),
+        [(Operation::Delete(path) | Operation::DeleteTree(path), _)] => {
+            Some(Ok(format!("Deleted {}", name(path))))
+        }
         _ => Some(Ok(format!("Deleted {deleted} items"))),
     }
 }
@@ -406,7 +408,7 @@ pub(super) fn tick(e: &mut Editor, jobs: &mut Jobs) -> bool {
             verb = match op {
                 Operation::Move(..) => "Moved",
                 Operation::Copy(..) | Operation::Duplicate(_) => "Copied",
-                Operation::Delete(_) => "Deleted",
+                Operation::Delete(_) | Operation::DeleteTree(_) => "Deleted",
                 Operation::Rename(..) => "Renamed",
                 _ => "Created",
             };

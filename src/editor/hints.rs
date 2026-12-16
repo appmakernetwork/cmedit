@@ -205,7 +205,7 @@ fn items(e: &Editor) -> Vec<Hint> {
     if let Some(field) = e.naming() {
         items.extend([
             key(
-                "Enter",
+                "↵",
                 if field.creating() { "Create" } else { "Rename" },
                 Enter,
             ),

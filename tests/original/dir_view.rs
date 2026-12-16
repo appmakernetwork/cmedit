@@ -1151,7 +1151,12 @@ fn deletes(t: &mut Checks) {
     use std::{fs, io};
     let tmp = super::Scratch::new();
     let del = |p: &Path| {
-        crate::file_ops::perform(&Operation::Delete(p.into()), &Default::default(), |_, _| {})
+        let operation = if p.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            Operation::DeleteTree(p.into())
+        } else {
+            Operation::Delete(p.into())
+        };
+        crate::file_ops::perform(&operation, &Default::default(), |_, _| {})
     };
     #[cfg(unix)]
     {

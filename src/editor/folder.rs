@@ -328,6 +328,56 @@ impl Editor {
     fn visit_folder(&self, path: PathBuf) -> Vec<Effect> {
         vec![Effect::Folder(path, Visit::Push)]
     }
+    pub(super) fn ask_delete(
+        &mut self,
+        paths: Vec<PathBuf>,
+        dirs: std::collections::HashSet<PathBuf>,
+    ) {
+        let folders = dirs.len();
+        let mut message = if paths.len() == 1 {
+            let name = paths[0].file_name().unwrap_or_default().to_string_lossy();
+            if folders == 1 {
+                format!("Delete {name} and everything in it?")
+            } else {
+                format!("Delete {name}?")
+            }
+        } else {
+            let warning = match folders {
+                0 => String::new(),
+                1 => ", including 1 folder and everything in it".into(),
+                n => format!(", including {n} folders and everything in them"),
+            };
+            let names = paths
+                .iter()
+                .take(6)
+                .filter_map(|p| p.file_name())
+                .map(|n| n.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("\n");
+            format!("Delete {} items{warning}?\n{names}", paths.len())
+        };
+        if folders > 0 {
+            message.push_str("\nThis cannot be undone.");
+        }
+        let ops = paths
+            .into_iter()
+            .map(|p| {
+                if dirs.contains(&p) {
+                    Operation::DeleteTree(p)
+                } else {
+                    Operation::Delete(p)
+                }
+            })
+            .collect();
+        let mut dialog = Dialog::new(
+            Kind::DeleteItems(ops),
+            "Delete",
+            &message,
+            &["Delete", "Cancel"],
+        );
+        dialog.focus = 1;
+        self.dialog = Some(dialog);
+    }
     pub(super) fn folder_action(&mut self, action: Action) -> Vec<Effect> {
         use Action::*;
         if action == Forward && self.navigation.can_forward() {
@@ -449,27 +499,16 @@ impl Editor {
             Rename if !parent => f.begin_name(None),
             Rename => self.status = "Nothing selected to rename".into(),
             Delete if !clip.is_empty() => {
-                let mut dialog = Dialog::new(
-                    Kind::DeleteItems(clip.clone()),
-                    "Delete",
-                    &if clip.len() > 1 {
-                        format!(
-                            "Delete {} items?\n{}",
-                            clip.len(),
-                            clip.iter()
-                                .take(6)
-                                .filter_map(|p| p.file_name())
-                                .map(|n| n.to_string_lossy())
-                                .collect::<Vec<_>>()
-                                .join("\n")
-                        )
-                    } else {
-                        format!("Delete {name}?")
-                    },
-                    &["Delete", "Cancel"],
-                );
-                dialog.focus = 1;
-                self.dialog = Some(dialog)
+                let dirs = f
+                    .marks
+                    .iter()
+                    .copied()
+                    .chain(f.marks.is_empty().then_some(f.selected))
+                    .filter_map(|i| f.entries.get(i))
+                    .filter(|v| v.kind == FileKind::Directory)
+                    .map(|v| v.path.clone())
+                    .collect();
+                self.ask_delete(clip, dirs);
             }
             Copy(cut) if !clip.is_empty() => {
                 self.explorer.clip = Some((clip[0].clone(), cut));
@@ -806,6 +845,15 @@ impl Editor {
         add("Open Terminal &Here", "", Terminal);
         add("Go to Folder…", "Ctrl+L", Location);
         if empty {
+            add(
+                if f.hidden {
+                    "Hide Hidden Files"
+                } else {
+                    "Show Hidden Files"
+                },
+                ".",
+                Hidden,
+            );
             add(
                 "Follow Terminal Folder",
                 if self.following() { "on" } else { "off" },

@@ -435,6 +435,19 @@ impl Folder {
         } else {
             None
         };
+        // Keep the visible ranked hits and their path-anchored selection
+        // until the new generation has results to replace them.
+        let hits = if query.is_some() && self.searching() {
+            Some((
+                self.selected,
+                self.top,
+                self.marked_paths(),
+                self.anchor_path(),
+                std::mem::take(&mut self.entries),
+            ))
+        } else {
+            None
+        };
         self.close_search();
         if self.dir != dir || visit != Visit::Refresh {
             self.end_name();
@@ -530,7 +543,13 @@ impl Folder {
         self.drag = None;
         self.revision += 1;
         if let Some((field, focus, restore)) = query {
-            self.resume_search(field, focus, restore)
+            self.resume_search(field, focus, restore);
+            if let Some((selected, top, marks, anchor, hits)) = hits {
+                self.entries = hits;
+                self.selected = selected;
+                self.top = top;
+                self.restore_marks(&marks, anchor.as_deref());
+            }
         }
     }
     fn marked_paths(&self) -> BTreeSet<PathBuf> {

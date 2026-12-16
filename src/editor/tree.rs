@@ -403,10 +403,15 @@ impl Editor {
                 }
             }
             Rename => {
-                self.dialog = Some(
+                let mut d =
                     Dialog::new(Kind::RenamePath(path), "Rename", "", &["Rename", "Cancel"])
-                        .field("Name:", &name),
-                )
+                        .field("Name:", &name);
+                d.fields[0].pristine = false;
+                self.dialog = Some(d);
+            }
+            Delete if node.parent => return vec![],
+            Delete if node.entry.dir => {
+                self.ask_delete(vec![path.clone()], [path].into());
             }
             Delete => {
                 let mut d = Dialog::new(
@@ -593,11 +598,14 @@ impl Editor {
                     })
                     .collect();
             }
-            Operation::Delete(_) => {
-                self.recents.retain(|p| p != &path);
-                self.recent_positions.remove(&path);
+            Operation::Delete(_) | Operation::DeleteTree(_) => {
+                self.recents.retain(|p| !p.starts_with(&path));
+                self.recent_positions.retain(|p, _| !p.starts_with(&path));
                 for d in &mut self.docs {
-                    if d.path.as_ref() == Some(&path) {
+                    if let Some(f) = d.folder.as_mut() {
+                        f.prune_search(&path);
+                    }
+                    if d.path.as_ref().is_some_and(|p| p.starts_with(&path)) {
                         d.stamp = None;
                         d.disk_changed = false;
                     }

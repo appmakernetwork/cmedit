@@ -102,6 +102,8 @@ pub enum Operation {
     New(PathBuf, bool),
     Rename(PathBuf, PathBuf),
     Delete(PathBuf),
+    /// Only after confirming the prompt which explicitly names folder contents.
+    DeleteTree(PathBuf),
     Duplicate(PathBuf),
     Copy(PathBuf, PathBuf),
     Move(PathBuf, PathBuf),

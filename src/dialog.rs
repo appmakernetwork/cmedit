@@ -31,7 +31,7 @@ pub enum Kind {
     NewPath(PathBuf),
     RenamePath(PathBuf),
     DeletePath(PathBuf),
-    DeleteItems(Vec<PathBuf>),
+    DeleteItems(Vec<crate::browser::Operation>),
     FileClash(Vec<crate::browser::Operation>, Vec<crate::browser::Clash>),
     GoTo,
     Find,

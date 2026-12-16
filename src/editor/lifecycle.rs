@@ -557,13 +557,11 @@ impl Editor {
                 }
                 return vec![Effect::FileBatch(ops)];
             }
-            Kind::DeleteItems(paths) => {
-                return vec![Effect::FileBatch(
-                    paths
-                        .into_iter()
-                        .map(crate::browser::Operation::Delete)
-                        .collect(),
-                )];
+            Kind::DeleteItems(ops) => {
+                if let Some(f) = self.doc_mut().folder.as_mut() {
+                    f.clear_marks();
+                }
+                return vec![Effect::FileBatch(ops)];
             }
             Kind::Download(_) | Kind::Upload(_) | Kind::DropUpload(..) => {
                 return self.transfer_submit(d);

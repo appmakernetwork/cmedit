@@ -16,7 +16,7 @@ pub struct Search {
     pub focused: bool,
     pub picker: Picker,
     pub generation: u64,
-    listing: Option<Vec<Entry>>,
+    pub(super) listing: Option<Vec<Entry>>,
     pub(super) restore: Option<PathBuf>,
 }
 
@@ -89,6 +89,30 @@ impl Folder {
         }
     }
 
+    pub(crate) fn prune_search(&mut self, path: &std::path::Path) {
+        let Some(s) = &mut self.search else {
+            return;
+        };
+        if !path.starts_with(&self.dir) {
+            return;
+        }
+        if let Some(list) = &mut s.listing {
+            list.retain(|e| !e.path.starts_with(path));
+        }
+        let active = self.active_path();
+        let marked = self.marked_paths();
+        let anchor = self.anchor_path();
+        self.clear_marks();
+        self.entries.retain(|e| !e.path.starts_with(path));
+        self.selected = self
+            .entries
+            .iter()
+            .position(|e| e.path == active)
+            .unwrap_or(self.selected)
+            .min(self.entries.len().saturating_sub(1));
+        self.restore_marks(&marked, anchor.as_deref());
+        self.park_search();
+    }
     pub fn edit_search(&mut self, key: &Key) {
         let Some(s) = &mut self.search else { return };
         let field = &mut s.picker.field;
