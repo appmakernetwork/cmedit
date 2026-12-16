@@ -1,6 +1,7 @@
 //! Explorer filesystem work. Directory deletion is deliberately non-recursive.
 //! New copies publish without clobbering. Explicit replacements are staged
 //! beside the destination and recheck its stamp before atomic publication.
+mod relocate;
 use crate::{
     browser::{Entry, Operation},
     jobs::Cancellation,
@@ -135,26 +136,24 @@ fn copy_file(
     pending.0.clear();
     Ok(())
 }
+/// Recursive cleanup is confined to staging and explicitly replaced items.
+/// Ordinary Delete retains its empty-directory-only contract.
+pub fn remove_tree_safe(p: &Path) -> io::Result<()> {
+    if p.symlink_metadata()?.is_dir() {
+        fs::remove_dir_all(p)
+    } else {
+        fs::remove_file(p)
+    }
+}
 struct Staging(PathBuf);
 impl Drop for Staging {
     fn drop(&mut self) {
         if !self.0.as_os_str().is_empty() {
-            let _ = fs::remove_dir_all(&self.0);
+            let _ = remove_tree_safe(&self.0);
         }
     }
 }
-fn copy_dir(
-    src: &Path,
-    dest: &Path,
-    cancel: &Cancellation,
-    progress: &mut impl FnMut(u64, u64),
-) -> io::Result<()> {
-    let parent = dest
-        .parent()
-        .ok_or_else(|| io::Error::other("Missing destination folder"))?;
-    if parent.canonicalize()?.starts_with(src.canonicalize()?) {
-        return Err(io::Error::other("Cannot copy a folder inside itself"));
-    }
+fn stage_dir(dest: &Path) -> io::Result<Staging> {
     let builder = fs::DirBuilder::new();
     #[cfg(unix)]
     let builder = {
@@ -165,7 +164,7 @@ fn copy_dir(
     };
     let mut stage = None;
     for n in 0..100 {
-        let temp = parent.join(format!(".cmedit-part-{}-{n}.dir", std::process::id()));
+        let temp = crate::file::working_name(dest, "part", n);
         match builder.create(&temp) {
             Ok(()) => {
                 stage = Some(Staging(temp));
@@ -175,7 +174,23 @@ fn copy_dir(
             Err(err) => return Err(err),
         }
     }
-    let mut stage = stage.ok_or_else(|| io::Error::other("No free staging name"))?;
+    stage.ok_or_else(|| io::Error::other("No free staging name"))
+}
+fn copy_dir(
+    src: &Path,
+    dest: &Path,
+    cancel: &Cancellation,
+    progress: &mut impl FnMut(u64, u64),
+    strict: bool,
+) -> io::Result<()> {
+    let parent = dest
+        .parent()
+        .ok_or_else(|| io::Error::other("Missing destination folder"))?;
+    if parent.canonicalize()?.starts_with(src.canonicalize()?) {
+        return Err(io::Error::other("Cannot copy a folder inside itself"));
+    }
+    let mut stage = stage_dir(dest)?;
+    let mut first_error = None;
     let mut stack = vec![(src.to_owned(), stage.0.clone(), 0)];
     let mut count = 0;
     while let Some((from, to, depth)) = stack.pop() {
@@ -199,19 +214,29 @@ fn copy_dir(
             if kind.is_dir() {
                 fs::create_dir(&target)?;
                 stack.push((path, target, depth + 1))
-            } else if kind.is_file() {
-                copy_file(&path, &target, None, cancel, progress)?
-            } else if kind.is_symlink() {
-                crate::platform::copy_link(&path, &target)?
             } else {
-                return Err(io::Error::other("Cannot copy: not a regular file"));
+                let result = if kind.is_file() {
+                    copy_file(&path, &target, None, cancel, progress)
+                } else if kind.is_symlink() {
+                    crate::platform::copy_link(&path, &target)
+                } else {
+                    Err(io::Error::other("Cannot copy: not a regular file"))
+                };
+                if let Err(err) = result {
+                    check(cancel)?;
+                    let error = io::Error::new(err.kind(), format!("{}: {err}", path.display()));
+                    if strict || err.kind() != io::ErrorKind::PermissionDenied {
+                        return Err(error);
+                    }
+                    first_error.get_or_insert(error);
+                }
             }
         }
     }
     check(cancel)?;
     crate::platform::rename_new(&stage.0, dest)?;
     stage.0.clear();
-    Ok(())
+    first_error.map_or(Ok(()), Err)
 }
 // lstat the directory entry itself, including a dangling link. The final
 // no-replace rename also protects against a new arrival after the check.
@@ -239,8 +264,25 @@ pub(crate) fn create_new(path: &Path) -> io::Result<File> {
 pub fn perform(
     op: &Operation,
     cancel: &Cancellation,
-    mut progress: impl FnMut(u64, u64),
+    progress: impl FnMut(u64, u64),
 ) -> io::Result<PathBuf> {
+    let mut leftovers = Vec::new();
+    let done = perform_reported(op, cancel, progress, &mut leftovers)?;
+    if let Some((path, error)) = leftovers.first() {
+        return Err(io::Error::other(format!(
+            "Left behind: {} ({error})",
+            path.display()
+        )));
+    }
+    Ok(done)
+}
+pub(crate) fn perform_reported(
+    op: &Operation,
+    cancel: &Cancellation,
+    mut progress: impl FnMut(u64, u64),
+    leftovers: &mut relocate::Leftovers,
+) -> io::Result<PathBuf> {
+    use relocate::{Replacement, relocate};
     check(cancel)?;
     match op {
         Operation::New(p, folder) => {
@@ -260,18 +302,51 @@ pub fn perform(
             Ok(p.clone())
         }
         Operation::Rename(src, dest) | Operation::Move(src, dest) => {
-            rename_checked(src, dest, dest.symlink_metadata())
+            match rename_checked(src, dest, dest.symlink_metadata()) {
+                Err(e)
+                    if matches!(op, Operation::Move(..))
+                        && e.kind() == io::ErrorKind::CrossesDevices =>
+                {
+                    relocate(src, dest, true, None, cancel, &mut progress, leftovers)
+                }
+                result => result,
+            }
         }
         Operation::Replace(src, dest, stamp, true) => {
-            if dest.is_symlink()
-                || crate::file::stamp(dest)? != Some(*stamp)
-                || !src.symlink_metadata()?.is_file()
-            {
-                return Err(io::Error::other("Destination or source changed"));
+            if !src.symlink_metadata()?.is_file() {
+                return Err(io::Error::other("Source changed"));
             }
-            fs::rename(src, dest)?;
-            Ok(dest.clone())
+            relocate(
+                src,
+                dest,
+                true,
+                Some(Replacement {
+                    stamp: *stamp,
+                    folder: false,
+                }),
+                cancel,
+                &mut progress,
+                leftovers,
+            )
         }
+        Operation::ReplaceTree {
+            source,
+            dest,
+            stamp,
+            moving,
+            dest_dir,
+        } => relocate(
+            source,
+            dest,
+            *moving,
+            Some(Replacement {
+                stamp: *stamp,
+                folder: *dest_dir,
+            }),
+            cancel,
+            &mut progress,
+            leftovers,
+        ),
         Operation::Duplicate(src)
         | Operation::Copy(src, _)
         | Operation::Replace(src, _, _, false) => {
@@ -286,7 +361,7 @@ pub fn perform(
             } else if replace.is_some() {
                 return Err(io::Error::other("Can only replace regular files"));
             } else if meta.is_dir() {
-                copy_dir(src, &dest, cancel, &mut progress)?
+                copy_dir(src, &dest, cancel, &mut progress, false)?
             } else if meta.is_symlink() {
                 crate::platform::copy_link(src, &dest)?
             } else {

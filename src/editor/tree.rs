@@ -488,7 +488,9 @@ impl Editor {
         };
         // A destination may have been opened or modified while the worker
         // was running. Never let a later save silently overwrite the new file.
-        if let Operation::Replace(source, _, _, moving) = &op {
+        if let Operation::Replace(source, _, _, moving)
+        | Operation::ReplaceTree { source, moving, .. } = &op
+        {
             let mut claimed = *moving && self.docs.iter().any(|d| d.path.as_ref() == Some(source));
             for i in (0..self.docs.len()).rev() {
                 let doc = &mut self.docs[i];
@@ -514,7 +516,12 @@ impl Editor {
         match op {
             Operation::Move(old, _)
             | Operation::Rename(old, _)
-            | Operation::Replace(old, _, _, true) => {
+            | Operation::Replace(old, _, _, true)
+            | Operation::ReplaceTree {
+                source: old,
+                moving: true,
+                ..
+            } => {
                 add_dir(&old);
                 let update = |p: &mut PathBuf| {
                     if let Ok(relative) = p.strip_prefix(&old) {

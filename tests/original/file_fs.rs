@@ -39,14 +39,23 @@ fn staged(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 fn replace(src: PathBuf, dest: PathBuf, moving: bool) -> Operation {
-    // A folder has no file stamp in the UI. Still deliver the exact
-    // operation directly to the worker to exercise its independent guard.
+    // Deliver the same typed, stamp-checked operation as the dialog.
     let m = dest.symlink_metadata().unwrap();
     let stamp = Stamp {
         modified: m.modified().unwrap(),
         len: m.len(),
     };
-    Replace(src, dest, stamp, moving)
+    if m.is_dir() || src.is_dir() {
+        ReplaceTree {
+            source: src,
+            dest,
+            stamp,
+            moving,
+            dest_dir: m.is_dir(),
+        }
+    } else {
+        Replace(src, dest, stamp, moving)
+    }
 }
 fn text(path: impl AsRef<Path>, s: &str) -> bool {
     fs::read(path).is_ok_and(|v| v == s.as_bytes())
@@ -213,7 +222,7 @@ fn run_copy(ops: Vec<Operation>, cancel: bool) -> (Vec<FileResult>, (u64, u64), 
     worker.start(move |stop, _| {
         let mut last = (0, 0);
         let mut first = true;
-        let results = execute(ops, &stop, |p| {
+        let results = execute(ops, &stop, &mut vec![], |p| {
             let (n, total) = (p.done, p.total);
             last = (n, total);
             if cancel && n > 0 && first {
@@ -263,7 +272,8 @@ fn copy(t: &mut Checks, src: &Path, dst: &Path) {
     );
     let mut e = listing(dst);
     let items = paste(&mut e, vec![b], false);
-    let output = prepare(&mut e, items).map(|ops| execute(ops, &Default::default(), |_| {}));
+    let output =
+        prepare(&mut e, items).map(|ops| execute(ops, &Default::default(), &mut vec![], |_| {}));
     t.ok(
         9447,
         output.is_some_and(|v| matches!(v.as_slice(),[(_,Ok(p))] if *p==dst.join("big-copy.bin"))),
@@ -343,6 +353,7 @@ fn unreadable(t: &mut Checks, src: &Path, dst: &Path) {
             Copy(locked.join("ok.txt"), dst.join("ok2.txt")),
         ],
         &Default::default(),
+        &mut vec![],
         |_| {},
     );
     t.ok(
@@ -585,7 +596,7 @@ fn calls(t: &mut Checks) {
         root.file("tree/top.txt", "t");
         symlink(&kept, tree.join("a/out")).unwrap();
         symlink(&g, tree.join("glink")).unwrap();
-        let done = run_one(Delete(tree.clone()));
+        let done = crate::file_ops::remove_tree_safe(&tree);
         t.eq(
             9467,
             (

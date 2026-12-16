@@ -575,12 +575,6 @@ id	reason	observed
 9421	During a file drag the wheel still scrolls the grid when the pointer is over the explorer.	expected [true, true, true, true], saw [false, true, false, true]
 9422	A stationary drag at the bottom edge has no auto-scroll timer and repeating the position does not scroll.	expected (true, 2, true), saw (true, 0, true)
 9425	Kitty uploads and places the faded tile but frees the old upload in the same frame, keeping the resident count flat.	expected (true, true, true, true), saw (true, true, false, true)
-9434	Replacement is limited to regular files. The existing directory survives unchanged.	expected (true, true, true, true), saw (false, false, false, true)
-9440	Move uses a no-clobber rename without a cross-device copy fallback.	expected (true, true, true, true), saw (false, false, false, false)
-9441	Cross-device rename stops before reading the unreadable child. Both the source and destination stay intact.	expected (true, true, true, true), saw (false, true, true, true)
-9442	Copy abandons the staged tree on the first file error. No partial tree is published and the nested path is missing from the error.	expected (true, true, true), saw (false, false, true)
-9455	Directory replacement is refused before walking the source. The original survives but the unreadable child is never reported.	expected (true, true, true, true), saw (false, true, true, true)
-9467	Delete only removes empty directories. Links and their targets survive.	expected (true, true), saw (false, true)
 9505	Rust records the previous location on successful load. Haskell records it at the open request.	expected true, saw false
 9508	Moving down to the newly expanded child does not visit the child's folder from the explorer.	expected true, saw false
 9509	Closing the folder removes its navigation stop, so Back cannot reopen that folder.	expected true, saw false

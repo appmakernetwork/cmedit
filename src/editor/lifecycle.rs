@@ -531,12 +531,18 @@ impl Editor {
                         if let Some(stamp) = c.stamp
                             && let Copy(s, d) | Move(s, d) = &ops[c.index]
                         {
-                            ops[c.index] = Replace(
-                                s.clone(),
-                                d.clone(),
-                                stamp,
-                                matches!(ops[c.index], Move(..)),
-                            );
+                            let moving = matches!(ops[c.index], Move(..));
+                            ops[c.index] = if c.folder || c.source_folder {
+                                ReplaceTree {
+                                    source: s.clone(),
+                                    dest: d.clone(),
+                                    stamp,
+                                    moving,
+                                    dest_dir: c.folder,
+                                }
+                            } else {
+                                Replace(s.clone(), d.clone(), stamp, moving)
+                            };
                         }
                     }
                 } else {

@@ -106,6 +106,14 @@ pub enum Operation {
     Copy(PathBuf, PathBuf),
     Move(PathBuf, PathBuf),
     Replace(PathBuf, PathBuf, crate::document::Stamp, bool),
+    /// A replacement involving a folder must be explicitly authorised.
+    ReplaceTree {
+        source: PathBuf,
+        dest: PathBuf,
+        stamp: crate::document::Stamp,
+        moving: bool,
+        dest_dir: bool,
+    },
 }
 
 /// Snapshot the entire set of conflicts before asking. A later arrival
@@ -114,6 +122,7 @@ pub enum Operation {
 pub struct Clash {
     pub index: usize,
     pub folder: bool,
+    pub source_folder: bool,
     pub stamp: Option<crate::document::Stamp>,
     pub contains_source: bool,
     pub unsaved: bool,
@@ -121,6 +130,12 @@ pub struct Clash {
 impl Operation {
     pub(crate) fn transfer(&self) -> Option<(&Path, &Path, bool)> {
         match self {
+            Self::ReplaceTree {
+                source,
+                dest,
+                moving,
+                ..
+            } => Some((source, dest, *moving)),
             Self::Copy(s, d) | Self::Move(s, d) | Self::Replace(s, d, ..) => Some((
                 s,
                 d,

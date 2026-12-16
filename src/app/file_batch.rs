@@ -1,6 +1,6 @@
 //! Batch decisions and publication live at the IO boundary. Observe the
 //! destination before starting a job and recheck its stamp on replacement.
-use super::{Editor, Jobs, apply, file, folder};
+use super::{Editor, Jobs, apply, folder};
 use crate::browser::Operation;
 use std::{
     io,
@@ -146,18 +146,29 @@ fn collisions(e: &Editor, ops: &[Operation]) -> impl Iterator<Item = crate::brow
             .docs
             .iter()
             .any(|doc| doc.path.as_ref().is_some_and(|p| p.starts_with(d)) && doc.modified());
+        let source = p.symlink_metadata().ok();
+        let open = open_docs(e, d).next().is_some()
+            || (meta.is_dir()
+                && e.docs.iter().any(|doc| {
+                    doc.path.as_ref().is_some_and(|path| path.starts_with(d))
+                        || doc.folder.as_ref().is_some_and(|f| f.dir.starts_with(d))
+                }));
         let can_replace = !contains_source
-            && meta.is_file()
-            && p.symlink_metadata().is_ok_and(|m| m.is_file())
-            && open_docs(e, d).next().is_none();
-        let stamp = if can_replace {
-            file::stamp(d).ok().flatten()
-        } else {
-            None
-        };
+            && !open
+            && (meta.is_file() || meta.is_dir())
+            && source.as_ref().is_some_and(|m| m.is_file() || m.is_dir());
+        let stamp = meta
+            .modified()
+            .ok()
+            .filter(|_| can_replace)
+            .map(|modified| crate::document::Stamp {
+                modified,
+                len: meta.len(),
+            });
         Some(Clash {
             index,
             folder: meta.is_dir(),
+            source_folder: source.is_some_and(|m| m.is_dir()),
             stamp,
             contains_source,
             unsaved,
@@ -247,6 +258,11 @@ fn prepare(e: &mut Editor, ops: Vec<Operation>) -> Option<Vec<Operation>> {
             &["Keep Both", "Skip", "Cancel"]
         };
         let multiple = clashes.len() > 1;
+        if !c.folder && clashes.iter().any(|c| c.folder && c.stamp.is_some()) {
+            msg.push_str(
+                " Applying Replace to all will also remove entire folders and their contents.",
+            );
+        }
         let mut dialog = crate::dialog::Dialog::new(
             crate::dialog::Kind::FileClash(ops, clashes),
             "File already exists",
@@ -265,6 +281,7 @@ fn prepare(e: &mut Editor, ops: Vec<Operation>) -> Option<Vec<Operation>> {
 fn execute(
     ops: Vec<Operation>,
     stop: &crate::jobs::Cancellation,
+    leftovers: &mut Vec<(PathBuf, String)>,
     mut progress: impl FnMut(Progress),
 ) -> Vec<FileResult> {
     let mut results = vec![];
@@ -273,15 +290,20 @@ fn execute(
         // perform checks cancellation before touching the filesystem. Record
         // unstarted items too so a cancellation retains the original count.
         let moving = op.transfer().is_some_and(|v| v.2);
-        let result = crate::file_ops::perform(&op, stop, |done, total| {
-            progress(Progress {
-                moving,
-                index,
-                count,
-                done,
-                total,
-            })
-        });
+        let result = crate::file_ops::perform_reported(
+            &op,
+            stop,
+            |done, total| {
+                progress(Progress {
+                    moving,
+                    index,
+                    count,
+                    done,
+                    total,
+                })
+            },
+            leftovers,
+        );
         results.push((op, result));
     }
     results
@@ -311,7 +333,7 @@ pub(super) fn start(e: &mut Editor, jobs: &mut Jobs, ops: Vec<Operation>) {
         .and_then(|op| op.transfer()?.1.parent())
         .unwrap_or(Path::new(""))
         .to_path_buf();
-    let report = Report {
+    let mut report = Report {
         dest,
         skipped,
         ..Default::default()
@@ -332,7 +354,7 @@ pub(super) fn start(e: &mut Editor, jobs: &mut Jobs, ops: Vec<Operation>) {
     e.file_work = true;
     jobs.file.start(move |stop, tx| {
         let mut last = None::<std::time::Instant>;
-        let results = execute(ops, &stop, |progress| {
+        let results = execute(ops, &stop, &mut report.leftovers, |progress| {
             if progress.total > 1024 * 1024
                 && last.is_none_or(|then| then.elapsed().as_millis() >= 75)
             {
