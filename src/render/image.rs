@@ -54,6 +54,51 @@ fn sample(
     }
     total.map(|c| c / (255 * (nx * ny) as u32))
 }
+/// A weak identity detects in-place edits via Arc::make_mut without
+/// retaining a large source image after a tab closes. Only the visible
+/// image cells are cached, before selection and panel compositing.
+pub(super) struct Cached {
+    image: std::sync::Weak<Image>,
+    size: (usize, usize),
+    photo: Option<(crate::dialog::Rect, crate::dialog::Rect)>,
+    cells: Vec<super::Cell>,
+}
+pub(super) fn draw_cached(
+    s: &mut Screen,
+    l: Layout,
+    img: &std::sync::Arc<Image>,
+    photo: Option<&crate::document::photo::Photo>,
+    old: Option<Cached>,
+) -> Option<Cached> {
+    let size = (l.view.width, l.view.height);
+    let (w, h) = size;
+    if w.saturating_mul(h) > 65536 || l.left + w > s.cols || l.top + h > s.rows {
+        draw(s, l, img, photo);
+        return None;
+    }
+    let key = photo.map(|p| (p.source(), p.cell_fit(size, None)));
+    let image = std::sync::Arc::downgrade(img);
+    if let Some(hit) = old.filter(|r| r.image.ptr_eq(&image) && r.size == size && r.photo == key) {
+        for y in 0..h {
+            let a = (l.top + y) * s.cols + l.left;
+            s.cells[a..a + w].clone_from_slice(&hit.cells[y * w..y * w + w]);
+        }
+        return Some(hit);
+    }
+    draw(s, l, img, photo);
+    let mut cells = Vec::with_capacity(w * h);
+    for y in 0..h {
+        let a = (l.top + y) * s.cols + l.left;
+        cells.extend_from_slice(&s.cells[a..a + w]);
+    }
+    Some(Cached {
+        image,
+        size,
+        photo: key,
+        cells,
+    })
+}
+
 pub fn draw(s: &mut Screen, l: Layout, img: &Image, photo: Option<&crate::document::photo::Photo>) {
     if let Some(p) = photo {
         let r = p.cell_fit((l.view.width, l.view.height), None);

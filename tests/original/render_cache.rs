@@ -133,16 +133,21 @@ fn hits(t: &mut Checks) {
         let mut new = Screen::default();
         draw_cached(&e, &mut old, &mut cache);
         let runs = cache.cached_runs(1);
+        let first = cache.painted(1).unwrap().cells.clone();
         e.update(Char('x'));
         draw_cached(&e, &mut new, &mut cache);
-        // Preserve Haskell's pointer requirement. Rust reuses the
-        // syntax runs even though the two screens own different cells.
+        // Compare the actual rendered cells in the row cache. The final
+        // mutable screens also have to match those cells after compositing.
         assert!(runs.is_some() && runs == cache.cached_runs(1));
         let l = e.layout();
         let start = (l.top + 1) * old.cols + l.left;
         t.ok(
             8001 + i,
-            (start..start + 11).all(|j| std::ptr::eq(&old.cells[j], &new.cells[j])),
+            cache
+                .painted(1)
+                .is_some_and(|next| std::sync::Arc::ptr_eq(&first, &next.cells))
+                && old.cells[start..start + 11] == first[..11]
+                && new.cells[start..start + 11] == first[..11],
         );
     }
 }

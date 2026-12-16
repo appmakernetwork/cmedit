@@ -58,7 +58,6 @@ id	reason	observed
 3160	Replace refuses requests above 50 files before opening confirmation. Enter then leaves the panel instead of requesting a disk replacement.	expected (60, true, false), saw (0, false, false)
 3168	Rust puts the staged replacement on the undo stack. Undo reverts the replacement and returns the file to clean.	expected true, saw false
 3169	The staged edit can be undone in Rust, so its journal ceases to be live when undo restores the disk bytes.	expected true, saw false
-3290	A second identical cell frame redraws the image at viewport size. The terminal diff cache does not cache the cell raster.	expected ((1, 79, 21), 0), saw ((1, 79, 21), 1)
 3316	Rust ignores the second unsolicited refinement while 1/2 already covers this view.	expected 2, saw 1
 3762	Discovery excludes package-runner shims from its installed list, even without executing them.	expected [Some(true), Some(true), Some(true), Some(false)], saw [Some(true), Some(false), Some(false), Some(false)]
 3763	Settings checks metadata and file prefixes without executing ruff --version.	expected (true, true), saw (false, false)
@@ -108,16 +107,6 @@ id	reason	observed
 4856	The first frame has no raster at all. Rust has no 1×1 placeholder image.	expected Some((1, 1)), saw None
 4859	The worker keeps its result receiver until the consumer drains the completion, even after the worker has returned.	expected true, saw false
 6445	The bookmark is added. Rust appends its line number to the status text.	expected "Bookmark added", saw "Bookmark added at line 1"
-7975	Seeded rows differ on the mark cap, whitespace style, overlapping spans and links over caret pairs. CMEDIT_ORIGINAL_ROWS=1 prints the first differing column of each case.	expected (0, None), saw (132, Some((0, 0)))
-7981	Rust applies marker ink to tab padding and visible spaces and shows an end-of-line mark.	expected None, saw Some(1)
-7982	Rust applies marker ink to tab padding and visible spaces and shows an end-of-line mark.	expected None, saw Some(0)
-7983	Rust applies marker ink to tab padding and visible spaces and shows an end-of-line mark.	expected None, saw Some(0)
-7984	Rust applies marker ink to tab padding and visible spaces and shows an end-of-line mark.	expected None, saw Some(0)
-7985	Rust applies marker ink to tab padding and visible spaces and shows an end-of-line mark.	expected None, saw Some(6)
-8001	The row reuses its syntax run allocation without rescanning, but Rust owns independent cells on successive screens.	expected true, saw false
-8002	The row reuses its syntax run allocation without rescanning, but Rust owns independent cells on successive screens.	expected true, saw false
-8003	The row reuses its syntax run allocation without rescanning, but Rust owns independent cells on successive screens.	expected true, saw false
-8004	The row reuses its syntax run allocation without rescanning, but Rust owns independent cells on successive screens.	expected true, saw false
 8882	The reference DOCX fixture has zero member checksums. The same bytes with correct CRCs render page one.	expected Ok(true), saw Err("DOCX body could not be decoded")
 8883	Rust checks member CRCs before EPUB cover extraction. The checksum-corrected fixture produces the 60×90 cover.	expected Ok((true, Some((60, 90)))), saw Err("No embedded thumbnail")
 8884	Zero CRCs block EPUB chapter lookup. With valid checksums Rust finds the 30×60 chapter picture.	expected Ok((true, Some((30, 60)))), saw Err("No embedded thumbnail")

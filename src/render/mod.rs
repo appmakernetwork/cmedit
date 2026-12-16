@@ -121,9 +121,10 @@ fn draw_base(e: &Editor, s: &mut Screen, cache: &mut Highlight) -> Vec<tiles::Ti
             }
         }
     } else if let Some(img) = &e.doc().image {
+        let old = cache.picture.take();
         *cache = Highlight::default();
         if graphics::Placement::active(e).is_none() {
-            image::draw(s, l, img, e.doc().photo.as_deref());
+            cache.picture = image::draw_cached(s, l, img, e.doc().photo.as_deref(), old);
             if e.doc().image_drag.is_some() {
                 pages::cells(e, s)
             }
@@ -246,6 +247,34 @@ impl TextRow<'_> {
         left: usize,
         chars: impl Iterator<Item = char>,
     ) -> (usize, bool) {
+        let width = self.window.len();
+        let (x, finished, protect) = self.expand(s, y, left, chars);
+        // The logical slice may start with a continuation or end with a
+        // wide head. Never let it consume the gutter or the next column
+        // on the physical screen. Keep selection, links and diagnostics.
+        if protect && y < s.rows && left < s.cols {
+            let begin = y * s.cols + left;
+            let row = &mut s.cells[begin..begin + width.min(s.cols - left)];
+            let last = row.len().saturating_sub(1);
+            for (i, cell) in row.iter_mut().enumerate() {
+                if i == 0 && cell.ch == '\0' || i == last && width::char_width(cell.ch) == 2 {
+                    cell.ch = ' ';
+                    cell.marks = None;
+                } else if width::invisible(cell.ch) {
+                    cell.ch = '\u{fffd}';
+                }
+            }
+        }
+        (x, finished)
+    }
+    fn expand(
+        self,
+        s: &mut Screen,
+        y: usize,
+        left: usize,
+        chars: impl Iterator<Item = char>,
+    ) -> (usize, bool, bool) {
+        let mut protect = false;
         let Self {
             start: Pos {
                 line: i,
@@ -268,7 +297,32 @@ impl TextRow<'_> {
         let (offset, max) = (window.start, window.end);
         let mut active_link = None;
         let mut mark_at = None;
+        // Scanned URLs are already ordered. Explicit overlays can be
+        // unsorted and overlap, with the first covering span winning.
+        let links = if links.windows(2).all(|p| p[0].end <= p[1].start) {
+            links
+        } else {
+            let mut edges: Vec<_> = links.iter().flat_map(|l| [l.start, l.end]).collect();
+            edges.sort_unstable();
+            edges.dedup();
+            edges
+                .windows(2)
+                .filter_map(|pair| {
+                    let (start, end) = (pair[0], pair[1]);
+                    let l = links.iter().find(|l| l.start <= start && l.end >= end)?;
+                    Some(crate::link::Span {
+                        start,
+                        end,
+                        uri: l.uri.clone(),
+                    })
+                })
+                .collect()
+        };
         let mut links = links.into_iter().peekable();
+        let mut matches = matches;
+        if !matches.is_sorted_by_key(|m| m.start) {
+            matches.sort_unstable_by_key(|m| m.start);
+        }
         let mut matches = matches.into_iter().peekable();
         let mut finished = true;
         for (j, c) in chars.enumerate() {
@@ -308,8 +362,6 @@ impl TextRow<'_> {
                 && span.start <= base + p.col
             {
                 Style::Rich(span.style, span.color)
-            } else if markers && width::break_space(c) {
-                Style::Marker
             } else {
                 tokens
                     .first()
@@ -317,16 +369,29 @@ impl TextRow<'_> {
             };
             // Apply diagnostics last so a selection, find match, bracket
             // or syntax run keeps its own foreground and background.
-            let style = match crate::editor::covering(issues, p.col) {
-                Some(level) => Style::Issue(level, s.theme.paint(style)),
+            let severity = crate::editor::covering(issues, p.col);
+            let theme = s.theme;
+            let tint = |style| match severity {
+                Some(level) => Style::Issue(level, theme.paint(style)),
                 None => style,
             };
+            let is_selected = style == Style::Selected;
+            let style = tint(style);
             let screen_x = left + x.saturating_sub(offset);
             if c == '\t' {
                 let len = (x + a).min(max).saturating_sub(x.max(offset));
                 s.fill(y, screen_x, len, ' ', style);
                 if markers && x >= offset {
-                    s.put(y, screen_x, '→', style)
+                    s.put(
+                        y,
+                        screen_x,
+                        '→',
+                        if is_selected {
+                            style
+                        } else {
+                            tint(Style::Marker)
+                        },
+                    )
                 }
             } else if c.is_control() {
                 if x >= offset {
@@ -336,11 +401,15 @@ impl TextRow<'_> {
                     s.put(y, left + x + 1 - offset, width::caret(c), style)
                 }
             } else if max > offset {
-                // The visible half of a cut wide glyph keeps its selection,
-                // diagnostics and hyperlink. Only intact glyphs take marks.
-                let clipped = x < offset || x + a > max;
-                if clipped {
-                    s.put(y, screen_x, ' ', style)
+                if x < offset {
+                    protect = true;
+                    s.put(y, screen_x, ' ', style);
+                    if y < s.rows && screen_x < s.cols {
+                        s.cells[y * s.cols + screen_x].ch = '\0';
+                    }
+                } else if x + a > max {
+                    protect = true;
+                    s.put(y, screen_x, c, style)
                 } else if a == 2 {
                     s.wide(y, screen_x, c, style)
                 } else if width::combining(c) {
@@ -348,46 +417,36 @@ impl TextRow<'_> {
                     s.mark(y, screen_x, c)
                 } else if c == ' ' && markers {
                     s.put(y, screen_x, '·', style)
-                } else if width::invisible(c) {
-                    s.put(y, screen_x, '\u{fffd}', style)
                 } else {
+                    protect |= width::invisible(c);
                     s.put(y, screen_x, c, style)
                 }
-                if !clipped {
+                if x >= offset {
                     mark_at = Some(screen_x);
                 }
-                if let Some((to, _)) = active_link
-                    && p.col >= to
-                {
-                    active_link = None
-                }
-                if active_link.is_none() {
-                    while let Some(link) = links.next_if(|u| u.start <= p.col) {
-                        if link.end > p.col {
-                            active_link = Some((link.end, s.register(link.uri)));
-                            break;
-                        }
+            }
+            if let Some((to, _)) = active_link
+                && p.col >= to
+            {
+                active_link = None
+            }
+            if active_link.is_none() {
+                while let Some(link) = links.next_if(|u| u.start <= p.col) {
+                    if link.end > p.col {
+                        active_link = Some((link.end, s.register(link.uri)));
+                        break;
                     }
                 }
-                if let Some((_, index)) = active_link {
-                    s.link_cells(y, screen_x, if clipped { 1 } else { a }, index)
-                }
+            }
+            if let Some((_, index)) = active_link {
+                s.link_cells(y, screen_x, (x + a).min(max) - x.max(offset), index)
             }
             x += a;
         }
-        if finished
-            && (offset..max).contains(&x)
-            && let Some(selected) = selected_eol
-            && (markers || selected)
-        {
-            let style = if selected {
-                Style::Selected
-            } else {
-                Style::Marker
-            };
-            s.put(y, left + x - offset, if markers { '¶' } else { ' ' }, style)
+        if finished && (offset..max).contains(&x) && selected_eol == Some(true) {
+            s.put(y, left + x - offset, ' ', Style::Selected);
         }
-        (x, finished)
+        (x, finished, protect)
     }
 }
 
@@ -496,43 +555,79 @@ fn draw_text(e: &Editor, l: Layout, s: &mut Screen, cache: &mut Highlight) {
                 end.min(start + v.width + offset.saturating_sub(x) + 128),
             )
         });
-        let tokens = cache.line(&d.buffer, i);
-        let mut spans = d
-            .reader
-            .as_ref()
-            .filter(|r| !r.show_listing)
-            .map_or(&[][..], |r| r.view().spans.as_slice());
-        let base = if let Some(line) = info {
-            line.start as usize
-        } else if spans.is_empty() {
-            0
-        } else {
-            d.buffer.offset(Pos::start(i))
-        };
-        spans = &spans[spans.partition_point(|run| run.end <= base + start)..];
-        let line = TextRow {
-            start: Pos::new(i, start),
-            display: x,
-            window: offset..max,
-            tab: v.tab,
+        // Reuse the resolved logical row independently of the mutable
+        // composition surface. Selection, links with frame-local IDs and
+        // transient decorations must not end up in the cached cells.
+        let reusable = row.segment == 0
+            && d.buffer.len(i) <= crate::syntax::LINE_LIMIT
+            && d.reader.is_none()
+            && rows.saturating_mul(v.width) <= 65536
+            && left + v.width <= s.cols
+            && y < s.rows
+            && selection.is_none_or(|(a, b)| i < a.line || i > b.line)
+            && brackets.is_none_or(|(a, b)| i != a.line && i != b.line)
+            && issues.is_empty()
+            && links.is_empty()
+            && matches.is_empty();
+        let key = highlight::View {
+            theme: s.theme,
+            view: v,
+            left: offset,
+            end,
             markers,
-            selection,
-            brackets,
-            tokens,
-            spans,
-            base,
-            issues,
-            matches,
-            links,
-            selected_eol: (end == d.buffer.len(i) && !info.is_some_and(|line| line.rule))
-                .then(|| selection.is_some_and(|(a, b)| i >= a.line && i < b.line)),
         };
-        let (x, finished) = line.draw(
-            s,
-            y,
-            left,
-            d.buffer.chars_from(Pos::new(i, start)).take(end - start),
-        );
+        let begin = y * s.cols + left;
+        // Advance the lexer first. A changed source or incoming state
+        // invalidates its rendered row, including after an earlier edit.
+        if reusable {
+            cache.line(&d.buffer, i);
+        }
+        let (x, finished) =
+            if reusable && let Some(hit) = cache.painted(i).filter(|hit| hit.view == key) {
+                s.cells[begin..begin + v.width].clone_from_slice(&hit.cells);
+                hit.extent
+            } else {
+                let mut spans = d
+                    .reader
+                    .as_ref()
+                    .filter(|r| !r.show_listing)
+                    .map_or(&[][..], |r| r.view().spans.as_slice());
+                let base = if let Some(line) = info {
+                    line.start as usize
+                } else if spans.is_empty() {
+                    0
+                } else {
+                    d.buffer.offset(Pos::start(i))
+                };
+                spans = &spans[spans.partition_point(|run| run.end <= base + start)..];
+                let line = TextRow {
+                    start: Pos::new(i, start),
+                    display: x,
+                    window: offset..max,
+                    tab: v.tab,
+                    markers,
+                    selection,
+                    brackets,
+                    tokens: cache.line(&d.buffer, i),
+                    spans,
+                    base,
+                    issues,
+                    matches,
+                    links,
+                    selected_eol: (end == d.buffer.len(i) && !info.is_some_and(|line| line.rule))
+                        .then(|| selection.is_some_and(|(a, b)| i >= a.line && i < b.line)),
+                };
+                let extent = line.draw(
+                    s,
+                    y,
+                    left,
+                    d.buffer.chars_from(Pos::new(i, start)).take(end - start),
+                );
+                if reusable {
+                    cache.remember_row(i, key, &s.cells[begin..begin + v.width], extent);
+                }
+                extent
+            };
         if !finished && l.hbar {
             // Only the horizontal thumb needs the tail. Bound scanning on a
             // pathological single line and use character count as an estimate.

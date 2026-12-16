@@ -12,12 +12,30 @@ const STRIDE: usize = 64;
 const LOOKBACK: usize = 4096;
 const CHARACTER_BUDGET: usize = 256 * 1024;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct View {
+    pub theme: super::theme::Theme,
+    pub view: crate::document::Viewport,
+    pub left: usize,
+    pub end: usize,
+    pub markers: bool,
+}
+
+pub(super) struct Painted {
+    pub view: View,
+    pub cells: std::sync::Arc<[super::Cell]>,
+    pub extent: (usize, bool),
+}
+
 #[derive(Default)]
 struct Line {
     source: String,
     start: State,
     end: State,
     runs: Vec<Run>,
+    // At most one cached visual row for a visible source line, even
+    // while scrolling through thousands of wrapped fragments.
+    painted: Option<Painted>,
     // Only an exact prefix can seed a jump. A cached transition can
     // still be reused after an edit when both its inputs match.
     verified: bool,
@@ -27,6 +45,7 @@ struct Line {
 
 #[derive(Default)]
 pub(crate) struct Highlight {
+    pub(super) picture: Option<super::image::Cached>,
     lang: Lang,
     buffer: Option<Buffer>,
     checkpoints: BTreeMap<usize, State>,
@@ -169,6 +188,7 @@ impl Highlight {
     }
 
     pub fn begin(&mut self, lang: Lang, b: &Buffer, top: usize, height: usize) {
+        self.picture = None;
         if lang != self.lang {
             *self = Self {
                 lang,
@@ -268,6 +288,26 @@ impl Highlight {
         }
     }
 
+    pub(super) fn painted(&self, i: usize) -> Option<&Painted> {
+        self.visible.get(&i)?.painted.as_ref()
+    }
+
+    pub(super) fn remember_row(
+        &mut self,
+        i: usize,
+        view: View,
+        cells: &[super::Cell],
+        extent: (usize, bool),
+    ) {
+        if let Some(line) = self.visible.get_mut(&i) {
+            line.painted = Some(Painted {
+                view,
+                cells: cells.into(),
+                extent,
+            });
+        }
+    }
+
     pub fn line(&mut self, b: &Buffer, i: usize) -> &[Run] {
         if self.lang == Lang::Plain || b.len(i) > LINE_LIMIT {
             return &[];
@@ -284,6 +324,7 @@ impl Highlight {
             {
                 line.scans += 1;
             }
+            line.painted = None;
             line.source.clear();
             line.source.push_str(&source);
             line.start = self.state;

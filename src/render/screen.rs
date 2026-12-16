@@ -236,7 +236,7 @@ impl Screen {
         }
         let cell = &mut self.cells[i];
         let old = cell.marks.as_deref().unwrap_or("");
-        if old.len() < 64 {
+        if old.chars().count() < 8 {
             cell.marks = Some(format!("{old}{c}").into_boxed_str())
         }
     }

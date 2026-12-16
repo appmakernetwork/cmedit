@@ -268,7 +268,9 @@ fn case(input: &str, full: bool) -> Option<usize> {
             base: 0,
             spans: &[],
         };
-        writer.draw(&mut screen, 0, 0, line.chars().skip(start));
+        // Compare the same logical slice as expandLineCellsDirect,
+        // before the screen compositor protects its two physical edges.
+        writer.expand(&mut screen, 0, 0, line.chars().skip(start));
         (0, 0)
     };
     let expected = fields[7]
@@ -347,4 +349,15 @@ fn clipped_wide_glyph_keeps_metadata_and_cannot_leak_a_mark() {
         assert_eq!(s.cells[0], super::Cell::default());
         assert_eq!(s.cells[visible + 1], super::Cell::default());
     }
+}
+
+#[test]
+fn direct_and_complete_rows_match_reference_cells() {
+    let mut count = 0;
+    for (index, line) in include_str!("rows.tsv").lines().enumerate() {
+        if case(line, index >= 250).is_some() {
+            count += 1;
+        }
+    }
+    assert_eq!(count, 0);
 }
