@@ -411,7 +411,11 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
                     continue;
                 }
                 if let Some(r) = &e.doc().source_document().reader {
-                    let export = crate::document::Document::new(r.export(), Default::default());
+                    let format = crate::document::Format {
+                        final_newline: !r.export_terminated(),
+                        ..Default::default()
+                    };
+                    let export = crate::document::Document::new(r.export(), format);
                     match file::save(&export, &path, expected) {
                         Ok(stamp) => e.status = format!("Exported {} bytes", stamp.len),
                         Err(SaveError::Conflict(stamp)) => e.conflict(path, stamp),

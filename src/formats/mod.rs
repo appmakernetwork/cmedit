@@ -253,8 +253,13 @@ impl Reader {
     pub fn sheet(&self) -> bool {
         self.kind.sheet() && !self.show_listing
     }
+    /// The PDF text stream already includes the last page separator.
+    /// File writers must not add their usual LF on top of it.
+    pub(crate) fn export_terminated(&self) -> bool {
+        self.kind == Kind::Pdf && !self.show_listing
+    }
     pub fn export(&self) -> Buffer {
-        if self.kind == Kind::Pdf && !self.show_listing {
+        if self.export_terminated() {
             let mut out = String::new();
             for part in &self.parts {
                 out.extend(part.body.chunks());

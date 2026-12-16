@@ -362,7 +362,9 @@ pub fn convert(path: &Path, sheet: usize) -> io::Result<Conversion> {
                 reader.parts.len()
             )
         } else {
-            if let Some(layout) = &reader.parts[reader.current].formatted {
+            if reader.export_terminated() {
+                d.format.final_newline = false;
+            } else if let Some(layout) = &reader.parts[reader.current].formatted {
                 // The source's final newline describes the markup only.
                 // A plain-text conversion ends each emitted paragraph in LF.
                 d.format.final_newline = layout.count != 0;

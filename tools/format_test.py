@@ -406,7 +406,21 @@ class Formats(unittest.TestCase):
               stream+b"\nendstream endobj\n%%EOF")
         path=self.home/"book.pdf"
         path.write_bytes(data)
-        self.assertEqual(self.convert(path),"A compressed text stream.\n")
+        # One paragraph LF and one page separator. Both output paths
+        # must preserve those bytes without adding a third terminator.
+        expected = "A compressed text stream.\n\n"
+        self.assertEqual(self.convert(path), expected)
+        s = Session(str(self.home), [path.name], rows=20, cols=100)
+        self.addCleanup(s.close)
+        self.assertTrue(s.wait_screen("PDF", 2), s.screen.text())
+        s.send(b"\x1b[115;6u")
+        self.assertTrue(s.wait_screen("Export As", 2), s.screen.text())
+        s.send(b"pdf-text.txt\r")
+        self.assertTrue(s.wait_screen("Exported", 2), s.screen.text())
+        self.assertEqual((self.home/"pdf-text.txt").read_bytes(), expected.encode())
+        self.assertEqual(path.read_bytes(), data)
+        s.send(b"\x11")
+        self.assertTrue(s.wait_exit(2))
         path.write_bytes(data+b"\ntrailer <</Encrypt 8 0 R>>")
         result=subprocess.run([BINARY,str(path)],capture_output=True)
         self.assertNotEqual(result.returncode,0)
