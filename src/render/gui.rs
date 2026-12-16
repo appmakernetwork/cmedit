@@ -102,7 +102,9 @@ impl Layer {
             return None;
         }
         let changed = |i: usize| {
-            a[i] != b[i] || k.caret.is_some_and(|c| c.0 == i) || l.caret.is_some_and(|c| c.0 == i)
+            a[i] != b[i]
+                || k.caret.is_some_and(|c| c.column == i)
+                || l.caret.is_some_and(|c| c.column == i)
         };
         let i = (0..a.len()).find(|&i| changed(i))?.saturating_sub(1);
         let end = ((0..a.len()).rfind(|&i| changed(i))? + 2).min(a.len());
@@ -217,7 +219,7 @@ impl Frame<'_> {
         let caret = |row: usize, x: usize, len: usize| {
             s.cursor
                 .filter(|&(y, c)| e.focused && !modal && y == row && (x..x + len).contains(&c))
-                .map(|(_, c)| (c - x, s.overwrite))
+                .map(|(_, c)| strips::Caret::at(s, c - x))
         };
         for y in 0..s.rows {
             let role = if y == 0 && e.cols >= 8 && e.rows >= 4 {
@@ -466,7 +468,7 @@ impl Frame<'_> {
                 let caret = s
                     .cursor
                     .filter(|&(cy, cx)| e.focused && cy == y && (start..x).contains(&cx))
-                    .map(|(_, cx)| (cx - start, s.overwrite));
+                    .map(|(_, cx)| strips::Caret::at(&s, cx - start));
                 let role = if let Some(m) = &e.menu {
                     let (rect, first) = m.rect(s.rows, s.cols);
                     if y == 0 && m.bar.is_some() {

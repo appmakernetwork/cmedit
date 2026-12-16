@@ -518,12 +518,6 @@ id	reason	observed
 8898	The zero-CRC EPUB falls back to the ZIP listing. Rust displays the cover when the checksums are valid.	expected Ok("picture"), saw Ok("ZIP")
 8971	Directory polling watches the explorer root and expanded nodes. A parked folder tab alone is not watched.	expected true, saw false
 9232	The Rust status command disables all configured filters for this invocation, including global and system filters. The reference limits overrides to repository-defined names.	expected Some({"Mixed", "a.b", "pwn"}), saw Some({"Mixed", "a.b", "lfs", "pwn", "sys"})
-9877	Rust renders an available combining glyph in the pixel strip instead of sending the row to terminal cells.	expected true, saw false
-9886	The insert caret takes its foreground from the text cell. A separate pink cursor colour is not carried in the strip key.	expected true, saw false
-9887	Overwrite mode draws the cell foreground along the baseline, without the requested orange block.	expected true, saw false
-9888	Underline ink comes from the current theme and diagnostic severity. A per-cell arbitrary RGB underline is not stored.	expected true, saw false
-9920	The CJK completion uses a graphical card in Rust, so there is no cell-only occluder to report.	expected true, saw false
-9921	With the card on its own image layer, Rust does not split the underlying text placements.	expected true, saw false
 9968	The loading spinner animates on the status bar, not a popup card. The filename, definitions, About and Quick Open cards are present.	expected [true, true, true, true, true, true], saw [false, false, true, true, true, true]
 10031	Run colours are already resolved to black. The layout does not select white for automatic text on a dark paragraph fill.	expected [[255, 255, 255, 255]], saw [[0, 0, 0, 255]]
 10074	The final row is not enlarged for a vertically merged cell. Its third line overlaps the following paragraph.	expected Some(130560), saw None

@@ -482,7 +482,7 @@ impl Strips {
         if count == 0
             || cells[count..].iter().any(|c| c.ch != ' ')
             || cells[..count].iter().any(|c| c.marks.is_some())
-            || key.caret.is_some_and(|(x, _)| (start..end).contains(&x))
+            || key.caret.is_some_and(|c| (start..end).contains(&c.column))
         {
             return start;
         }

@@ -48,6 +48,7 @@ pub enum Style {
     Marker,
     Error,
     Issue(crate::lint::Severity, crate::vt::Paint),
+    Undercurl([u8; 3], crate::vt::Paint),
     Badge(crate::folder::git::State),
     Terminal(crate::vt::Paint),
     Rich(crate::formats::Emphasis, Option<[u8; 3]>),

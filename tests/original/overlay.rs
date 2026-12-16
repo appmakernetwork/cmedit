@@ -224,7 +224,11 @@ fn rows(t: &mut Checks) {
         caret: None,
     };
     let cursor = Key {
-        caret: Some((2, false)),
+        caret: Some(super::Caret {
+            column: 2,
+            block: false,
+            ink: [0xff, 0x00, 0x80],
+        }),
         ..k
     };
     let mut lookup =
@@ -282,7 +286,11 @@ fn rows(t: &mut Checks) {
     let bar = s.raster(cursor, &a);
     let block = s.raster(
         Key {
-            caret: Some((2, true)),
+            caret: Some(super::Caret {
+                column: 2,
+                block: true,
+                ink: [0xff, 0x88, 0x00],
+            }),
             ..k
         },
         &a,
@@ -291,7 +299,7 @@ fn rows(t: &mut Checks) {
     t.ok(9887, block.pixels.contains(&[255, 136, 0, 255]));
     let mut error = row("error_here", 0);
     for c in &mut error {
-        c.style = Style::Issue(crate::lint::Severity::Error, paint);
+        c.style = Style::Undercurl([0xe0, 0x20, 0x30], paint);
     }
     let curl = s.raster(k, &error);
     t.ok(9888, curl.pixels.contains(&[224, 32, 48, 255]));

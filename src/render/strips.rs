@@ -99,12 +99,27 @@ impl Role {
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Caret {
+    pub column: usize,
+    pub block: bool,
+    pub ink: [u8; 3],
+}
+impl Caret {
+    pub(super) fn at(s: &Screen, column: usize) -> Self {
+        Self {
+            column,
+            block: s.overwrite,
+            ink: s.theme.cursor(),
+        }
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Key {
     pub role: Role,
     pub theme: Theme,
     pub w: usize,
     pub h: usize,
-    pub caret: Option<(usize, bool)>,
+    pub caret: Option<Caret>,
 }
 #[derive(PartialEq, Eq)]
 struct Card {
@@ -142,6 +157,7 @@ struct Place {
     w: usize,
     h: usize,
     crop: usize,
+    source_x: usize,
     z: u8,
 }
 #[derive(Default)]
@@ -308,7 +324,14 @@ impl Strips {
             }
             let wide = row.get(x + 1).is_some_and(|n| n.ch == '\0');
             let w = if wide { 2 * cw } else { cw };
-            let (fg, bg, flags) = key.theme.raster(c.style);
+            let (mut fg, mut bg, flags) = key.theme.raster(c.style);
+            let caret = key.caret.filter(|v| v.column == x);
+            if let Some(cursor) = caret
+                && cursor.block
+            {
+                fg = bg;
+                bg = cursor.ink;
+            }
             if let Some(kind) = c.icon
                 && row.get(x + 1).is_some_and(|n| n.ch == ' ')
             {
@@ -389,10 +412,10 @@ impl Strips {
                     line(metrics.strike);
                 }
                 if flags & crate::vt::CURL != 0 {
-                    let ink = if let Style::Issue(level, _) = c.style {
-                        key.theme.diagnostic_color(level)
-                    } else {
-                        fg
+                    let ink = match c.style {
+                        Style::Issue(level, _) => key.theme.diagnostic_color(level),
+                        Style::Undercurl(color, _) => color,
+                        _ => fg,
                     };
                     undercurl(
                         &mut img,
@@ -406,14 +429,13 @@ impl Strips {
                     line(metrics.underline);
                 }
             }
-            if let Some((at, overwrite)) = key.caret
-                && at == x
+            if let Some(cursor) = caret
+                && !cursor.block
             {
-                let top = if overwrite { ch.saturating_sub(2) } else { 0 };
-                for y in top..ch {
+                let [r, g, b] = cursor.ink;
+                for y in 0..ch {
                     let i = y * img.width + x * cw;
-                    let left = if overwrite { w } else { w.min(2) };
-                    img.pixels[i..i + left].fill([fg[0], fg[1], fg[2], 255]);
+                    img.pixels[i..i + w.min(2)].fill([r, g, b, 255]);
                 }
             }
         }
@@ -427,6 +449,11 @@ impl Strips {
         tx: &mut Transport,
         out: &mut String,
     ) -> Option<u32> {
+        // Cell-aligned rows can preserve combining clusters using the
+        // terminal shaper. At fractional offsets the raster still owns them.
+        if aligned && key.role.mono() && cells.iter().any(|c| c.marks.is_some()) {
+            return None;
+        }
         if let Some(cached) = self
             .rows
             .iter_mut()
@@ -513,7 +540,7 @@ impl Strips {
             let caret = s
                 .cursor
                 .filter(|&(cy, cx)| (y..y + n).contains(&cy) && (x0..x1).contains(&cx))
-                .map(|(cy, cx)| ((cy - y) * cols + cx - x0, s.overwrite));
+                .map(|(cy, cx)| Caret::at(s, (cy - y) * cols + cx - x0));
             let key = Key {
                 role: Role::Menu,
                 w: cw,
@@ -535,10 +562,10 @@ impl Strips {
             } else {
                 let mut img = empty(cols * cw, n * ch);
                 for (j, row) in card.cells.chunks_exact(cols).enumerate() {
-                    let caret = key
-                        .caret
-                        .filter(|&(i, _)| i / cols == j)
-                        .map(|(i, ow)| (i % cols, ow));
+                    let caret = key.caret.filter(|c| c.column / cols == j).map(|c| Caret {
+                        column: c.column % cols,
+                        ..c
+                    });
                     let band = self.raster(Key { caret, ..key }, row);
                     let at = j * band.pixels.len();
                     img.pixels[at..at + band.pixels.len()].copy_from_slice(&band.pixels);
@@ -554,6 +581,7 @@ impl Strips {
                 id
             };
             plan.push(Place {
+                source_x: 0,
                 id,
                 slot: 200_000 + index as u32,
                 x: x0 * cw,
@@ -650,7 +678,7 @@ impl Strips {
                 let caret = s
                     .cursor
                     .filter(|&(cy, cx)| !modal && cy == y && cx >= x && cx < x + len)
-                    .map(|(_, cx)| (cx - x, s.overwrite));
+                    .map(|(_, cx)| Caret::at(s, cx - x));
                 let key = Key {
                     role,
                     theme: s.theme,
@@ -669,6 +697,7 @@ impl Strips {
                 if let Some(id) = self.resident(key, cells, aligned, tx, out) {
                     caret_covered |= caret.is_some();
                     next.push(Place {
+                        source_x: 0,
                         id,
                         slot: if role == Role::Grid {
                             1 + (y * 1024 + x) as u32
@@ -868,6 +897,7 @@ impl Strips {
                 )
             {
                 next.push(Place {
+                    source_x: 0,
                     id,
                     slot: 300_000,
                     x: l.left * cw + used,
@@ -885,6 +915,7 @@ impl Strips {
                 let w = row.key.metrics.width;
                 let id = self.prose_id(row.key, tx, out);
                 next.push(Place {
+                    source_x: 0,
                     id,
                     slot: i as u32 + 1,
                     x: row.x,
@@ -898,12 +929,66 @@ impl Strips {
         }
         if draw && modal {
             let popup = super::popup_sheet(e, s);
-            let start = next.len();
-            self.cards(&popup, cw, ch, &mut next, tx, out);
-            caret_covered |= popup.cursor.is_some() && next.len() > start;
-            if raised {
-                for p in &mut next[start..] {
-                    p.z = 12;
+            let fallback = e
+                .completion
+                .as_ref()
+                .and_then(|completion| e.completion_rect(completion))
+                .filter(|_| {
+                    popup.cells.iter().any(|c| {
+                        c.ch != super::CLEAR
+                            && c.ch != '\0'
+                            && (self.faces.select(0, c.ch).1 == 0 || c.marks.is_some())
+                    })
+                });
+            if let Some(r) = fallback {
+                self.missing = true;
+                let clip = crate::dialog::Rect {
+                    x: r.x * cw,
+                    y: r.y * ch,
+                    w: r.w * cw,
+                    h: r.h * ch,
+                };
+                // Clip the existing image placements only. The cell popup
+                // stays readable and closing it reuses every original upload.
+                for p in std::mem::take(&mut next) {
+                    let rect = crate::dialog::Rect {
+                        x: p.x,
+                        y: p.y,
+                        w: p.w,
+                        h: p.h,
+                    };
+                    let covered = super::tiles::cover(rect, [Some(clip), None, None]);
+                    if covered.is_none() {
+                        next.push(p);
+                        continue;
+                    }
+                    for (i, part) in super::tiles::fragments(rect, covered)
+                        .into_iter()
+                        .enumerate()
+                    {
+                        if part.w == 0 || part.h == 0 {
+                            continue;
+                        }
+                        next.push(Place {
+                            slot: 10_000_000 + 4 * p.slot + i as u32,
+                            x: part.x,
+                            y: part.y,
+                            w: part.w,
+                            h: part.h,
+                            source_x: p.source_x + part.x - p.x,
+                            crop: p.crop + part.y - p.y,
+                            ..p
+                        });
+                    }
+                }
+            } else {
+                let start = next.len();
+                self.cards(&popup, cw, ch, &mut next, tx, out);
+                caret_covered |= popup.cursor.is_some() && next.len() > start;
+                if raised {
+                    for p in &mut next[start..] {
+                        p.z = 12;
+                    }
                 }
             }
         }
@@ -916,11 +1001,12 @@ impl Strips {
             if reset || !self.placed.contains(p) {
                 let _ = write!(
                     out,
-                    "\x1b7\x1b[{};{}H\x1b_Ga=p,q=2,C=1,i={},p={},x=0,y={},w={},h={},X={},Y={},z={}\x1b\\\x1b8",
+                    "\x1b7\x1b[{};{}H\x1b_Ga=p,q=2,C=1,i={},p={},x={},y={},w={},h={},X={},Y={},z={}\x1b\\\x1b8",
                     p.y / ch + 1,
                     p.x / cw + 1,
                     p.id,
                     p.slot,
+                    p.source_x,
                     p.crop,
                     p.w,
                     p.h,

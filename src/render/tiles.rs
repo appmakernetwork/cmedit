@@ -285,7 +285,7 @@ fn thumbnail(src: &Arc<Image>, w: usize, h: usize) -> Arc<Image> {
 // A cell popup occupies a rectangle of its own. Neither an overlaid
 // icon nor the cell-only fallback may paint on top of it. When more than
 // one popup covers the same tile use the bounds of their intersections.
-fn cover(r: Rect, overlays: [Option<Rect>; 3]) -> Option<Rect> {
+pub(super) fn cover(r: Rect, overlays: [Option<Rect>; 3]) -> Option<Rect> {
     overlays
         .into_iter()
         .flatten()
@@ -307,7 +307,7 @@ fn cover(r: Rect, overlays: [Option<Rect>; 3]) -> Option<Rect> {
             }
         })
 }
-fn fragments(r: Rect, covered: Option<Rect>) -> [Rect; 4] {
+pub(super) fn fragments(r: Rect, covered: Option<Rect>) -> [Rect; 4] {
     let Some(c) = covered else {
         return [r, Rect::default(), Rect::default(), Rect::default()];
     };

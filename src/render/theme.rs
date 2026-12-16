@@ -200,7 +200,7 @@ impl Theme {
                 flags: BOLD,
                 ..p.panel
             },
-            Issue(_, base) => flagged(base, vt::CURL),
+            Issue(_, base) | Undercurl(_, base) => flagged(base, vt::CURL),
             Badge(state) => flagged(
                 ink(match state {
                     State::Untracked => p.info,
@@ -244,10 +244,10 @@ impl Theme {
         }
     }
     pub(super) fn emit(&self, style: Style, undercurl: bool, out: &mut std::string::String) {
-        let color = if let Style::Issue(level, _) = style {
-            self.diagnostic(level).fg
-        } else {
-            0
+        let color = match style {
+            Style::Issue(level, _) => self.diagnostic(level).fg,
+            Style::Undercurl([r, g, b], _) => u32::from_be_bytes([1, r, g, b]),
+            _ => 0,
         };
         self.paint(style).sgr_with(out, undercurl, color)
     }
