@@ -174,11 +174,19 @@ impl Tab {
             .rows
             .iter()
             .filter(|b| b.output.is_some() && b.prompt >= self.vt.first());
-        let b = if back {
+        let target = if back {
             iter.find(|b| b.prompt < start)
         } else {
             iter.rev().find(|b| b.prompt > start)
-        }?;
+        };
+        let Some(b) = target else {
+            if back {
+                return Some("No earlier command in the scrollback".into());
+            }
+            self.blocks.jump = None;
+            self.offset = 0;
+            return Some("The latest command".into());
+        };
         self.offset = self.vt.live_top().saturating_sub(b.prompt);
         self.blocks.jump = Some(b.prompt);
         Some(b.label())

@@ -450,8 +450,6 @@ id	reason	observed
 7761	The trailing comma is included in the hit area even though it is removed from the parsed file name.	expected true, saw false
 7762	Rust recognizes a.ts(3,4) but does not treat a single bare x as a file.	expected true, saw false
 7798	The terminal scrollbar does not show failed command markers.	expected true, saw false
-7799	Next Command stops at the final marked command without returning to live output.	expected 0, saw 55
-7819	Pipe documents have independent IDs but duplicate labels are not numbered.	expected true, saw false
 7821	Send Selection needs a selection in Rust. It sends nothing for a bare current line.	expected [[112, 114, 105, 110, 116, 40, 49, 41, 13]], saw []
 7822	Without a selection, Send leaves the cursor on the current line.	expected true, saw false
 7823	Send uses terminal paste semantics without adding a final Enter.	expected [[112, 114, 105, 110, 116, 40, 49, 41, 13, 112, 114, 105, 110, 116, 40, 50, 41, 13]], saw [[112, 114, 105, 110, 116, 40, 49, 41, 13, 112, 114, 105, 110, 116, 40, 50, 41]]

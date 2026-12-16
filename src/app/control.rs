@@ -8,6 +8,28 @@ use crate::{
     file,
 };
 
+// Distinct labels keep simultaneous pipe documents recognisable without
+// changing their detected file types or assigning a filesystem path.
+fn pipe_label(e: &Editor, name: &str, text: &str) -> String {
+    let title = crate::control::doc_title(name, text);
+    let used: std::collections::HashSet<_> =
+        e.docs.iter().filter_map(|d| d.label.as_deref()).collect();
+    if !used.contains(title.as_str()) {
+        return title;
+    }
+    let (base, ext) = title
+        .rsplit_once('.')
+        .expect("doc_title supplies an extension");
+    let mut n = 2;
+    loop {
+        let candidate = format!("{base} ({n}).{ext}");
+        if !used.contains(candidate.as_str()) {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
 pub(super) fn open(e: &mut Editor, r: Request) -> Result<Option<u64>, String> {
     match r.content {
         Content::Open(path, line) => {
@@ -43,7 +65,7 @@ pub(super) fn open(e: &mut Editor, r: Request) -> Result<Option<u64>, String> {
                 },
             );
             doc.readonly = true;
-            doc.label = Some(crate::control::doc_title(&name, &text));
+            doc.label = Some(pipe_label(e, &name, &text));
             let _ = doc.open_table();
             e.dismiss_for_open();
             e.loaded(doc)
