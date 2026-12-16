@@ -77,10 +77,8 @@ id	reason	observed
 2915	Beyond the last field Rust uses the actual end of the record. Haskell adds a delimiter to the column offset.	expected true, saw false
 2916	Rust maps physical columns after a quoted newline using the byte offset within the record. Haskell scans serialized field widths from column zero.	expected true, saw false
 3160	Replace refuses requests above 50 files before opening confirmation. Enter then leaves the panel instead of requesting a disk replacement.	expected (60, true, false), saw (0, false, false)
-3166	A staged CSV opens in table mode immediately in Rust.	expected true, saw false
 3168	Rust puts the staged replacement on the undo stack. Undo reverts the replacement and returns the file to clean.	expected true, saw false
 3169	The staged edit can be undone in Rust, so its journal ceases to be live when undo restores the disk bytes.	expected true, saw false
-3176	Rust keeps the dirty document open and shows Save All errors on the status line without the expected dialog.	expected true, saw false
 3290	A second identical cell frame redraws the image at viewport size. The terminal diff cache does not cache the cell raster.	expected ((1, 79, 21), 0), saw ((1, 79, 21), 1)
 3316	Rust ignores the second unsolicited refinement while 1/2 already covers this view.	expected 2, saw 1
 3513	Go To records a two-line move as a navigation stop.	expected 1, saw 2
@@ -98,7 +96,6 @@ id	reason	observed
 3778	Rust currently exposes 47 Settings rows, six more than the reference.	expected 41, saw 47
 3815	A completed result for an inactive file is discarded when the active document changes.	expected true, saw false
 3820	While tool detection is pending the row reads Checking availability….	expected true, saw false
-3879	Rust reports how many documents it skipped; Haskell includes “cannot write” in the explanation.	expected true, saw false
 3897	Rust normalizes embedded CR and CRLF when building the journal buffer.	expected Some((true, true, true, true, Pos { line: 412, col: 7 }, true)), saw Some((true, true, true, true, Pos { line: 412, col: 7 }, false))
 3908	The abbreviated header lacks required fields, so Rust rejects it before reading the body.	expected Some("hi"), saw None
 3909	Rust rejects the incomplete header even with a recognized EOL.	expected Some(Cr), saw None

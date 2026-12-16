@@ -516,6 +516,42 @@ fn saved_quote_positions_are_independent_of_live_line_counts_and_row_sizes() {
 }
 
 #[test]
+fn failed_save_all_cancels_quit_and_respects_new_dialogs() {
+    use cmedit_rs::{dialog::Kind, editor::Effect};
+    for concurrent in [false, true] {
+        let mut e = editor("saving.csv", "a,b");
+        keys(&mut e, "X\r");
+        let Effect::Batch(tasks) = e.save_all(true).pop().unwrap() else {
+            panic!()
+        };
+        if concurrent {
+            e.dialog = Some(cmedit_rs::dialog::Dialog::new(
+                Kind::GoTo,
+                "Go To",
+                "",
+                &["Go"],
+            ));
+        }
+        let errors = tasks
+            .into_iter()
+            .map(|t| (t, Err("disk full".into())))
+            .collect();
+        assert!(e.batch_done(errors).is_empty());
+        assert!(e.saving.is_none() && e.doc().modified());
+        assert!(e.status.contains("saving.csv: disk full"));
+        let d = e.dialog.as_ref().unwrap();
+        if concurrent {
+            assert_eq!(d.kind, Kind::GoTo);
+        } else {
+            assert_eq!(d.kind, Kind::Message);
+            assert!(d.message.contains("saving.csv: disk full"));
+            assert!(e.update(Key::Enter).is_empty());
+            assert!(e.dialog.is_none() && e.doc().modified());
+        }
+    }
+}
+
+#[test]
 fn asynchronous_save_uses_the_quotes_and_multiline_rows_of_its_snapshot() {
     use cmedit_rs::{document::Stamp, editor::Effect};
     let mut e = editor("saving.tsv", "\"1\n2\"\ts\n\"A\"\t\"B\"");

@@ -497,7 +497,9 @@ pub(super) fn receive(e: &mut Editor, event: Event) {
             let original = e.active;
             for mut plan in plans {
                 if let Some(d) = plan.disk.take() {
-                    e.loaded(d)
+                    // Review newly staged replacements in the same plain
+                    // text that was searched. Keep existing table views.
+                    e.install(d, false)
                 }
                 if let Some(d) = e
                     .docs

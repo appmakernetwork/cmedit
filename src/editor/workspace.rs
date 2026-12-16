@@ -55,9 +55,14 @@ impl Editor {
         let n = p.replaceable_files(which).count();
         if n == 0 {
             p.note = if which.is_some() && skipped > 0 {
-                "Cannot replace in a document — this format is read-only".into()
+                "Cannot replace in a document — CMeDit cannot write this format".into()
+            } else if skipped > 0 {
+                format!(
+                    "Nothing to replace{} — CMeDit cannot write these formats",
+                    skip_note(skipped)
+                )
             } else {
-                format!("Nothing to replace{}", skip_note(skipped))
+                "Nothing to replace".into()
             };
             return vec![];
         }
@@ -507,6 +512,7 @@ mod tests {
         e.panel.add(doc);
         assert!(e.stage(None, false).is_empty());
         assert!(e.panel.note.contains("1 document skipped"));
+        assert!(e.panel.note.contains("cannot write"));
         assert!(e.stage(Some(0), true).is_empty());
         assert!(e.panel.note.contains("Cannot replace"));
         for i in 0..10 {
