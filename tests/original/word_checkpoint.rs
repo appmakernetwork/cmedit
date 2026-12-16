@@ -14,7 +14,7 @@ use crate::{
     original::Checks,
     vector::{Brush, Kind, Node, font},
 };
-use std::io::{self, Cursor, Read, Seek, SeekFrom};
+use std::io::Cursor;
 const FUEL: usize = 48 << 20;
 fn cursor(block: usize, row: usize, consumed: usize) -> Position {
     Position {
@@ -426,36 +426,21 @@ fn sizes(t: &mut Checks) {
     );
 }
 
-// Trace the local ZIP headers actually opened, without conflating the
-// central directory and CRC reads with a read of a document part.
-struct Trace {
-    input: Cursor<Vec<u8>>,
-    names: Vec<String>,
-}
-impl Seek for Trace {
-    fn seek(&mut self, how: SeekFrom) -> io::Result<u64> {
-        self.input.seek(how)
-    }
-}
-impl Read for Trace {
-    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-        let n = self.input.read(out)?;
-        if n == 30 && out.starts_with(b"PK\x03\x04") {
-            let at = self.input.position() as usize;
-            let len = u16::from_le_bytes([out[26], out[27]]) as usize;
-            let s = std::str::from_utf8(&self.input.get_ref()[at..at + len]).unwrap();
-            self.names.push(s.into());
-        }
-        Ok(n)
-    }
-}
+// DocModelSpec checks docxPartsToRead, the capped order of names.
+// Only reachable entries in that order need to be decompressed.
 pub(crate) fn trace_parts(bytes: Vec<u8>) -> (Result<Package>, Vec<String>) {
-    let mut source = Trace {
-        input: Cursor::new(bytes),
-        names: vec![],
-    };
-    let result = Package::read(&mut source, &|| false);
-    (result, source.names)
+    let zip = crate::formats::zip::Archive::open(Cursor::new(&bytes)).unwrap();
+    let pkg = Package::read(Cursor::new(&bytes), &|| false);
+    let body = pkg
+        .as_ref()
+        .ok()
+        .map(|p| p.main.as_str())
+        .filter(|p| !p.is_empty());
+    let order = super::super::package::part_order(&zip.entries, body)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    (pkg, order)
 }
 fn parts(t: &mut Checks) {
     let names = |paths: Vec<&str>| {

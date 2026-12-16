@@ -1,5 +1,5 @@
 //! DocxParseSpec's package, relationship, GUID and part-order cases.
-//! The part-order checks observe the reader's actual local-header reads.
+//! The part-order checks use the bounded part index used by the reader.
 use super::super::{
     model::Inline,
     original_word_checkpoint::trace_parts,
@@ -109,8 +109,7 @@ fn relationships(t: &mut Checks) {
             Some(("/word/styles.xml", "styles")),
         ],
     );
-    // External links are filtered at ingest in Rust. Check both that no
-    // internal lookup succeeds and whether the external URL survives.
+    // Preserve metadata while forbidding external member lookups.
     let rs = &pkg.rels[DOC];
     t.eq(
         10303,
@@ -122,6 +121,7 @@ fn relationships(t: &mut Checks) {
     );
     let names: Vec<_> = pkg
         .parts()
+        .map(|r| (r.kind.as_str(), r.path.as_str()))
         .filter(|(kind, _)| *kind == "image")
         .map(|(_, path)| (pkg.bytes(path).is_some() || path.starts_with("http://")).then_some(path))
         .collect();
@@ -285,7 +285,14 @@ fn parts(t: &mut Checks) {
             files.push((own, &empty))
         }
         files.extend(filler.iter().map(|n| (n.as_str(), "<w:hdr/>")));
-        trace_parts(archive(&files))
+        let bytes = archive(&files);
+        if include {
+            let zip = Archive::open(Cursor::new(&bytes)).unwrap();
+            let by_name = part_order(&zip.entries, None);
+            assert_eq!(&by_name[..3], &[ROOT, main, own]);
+            assert_eq!(by_name.len(), PARTS);
+        }
+        trace_parts(bytes)
     };
     let (a, aa) = read(true);
     let (b, bb) = read(false);

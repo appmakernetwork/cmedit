@@ -114,7 +114,7 @@ pub fn document(pkg: &Package, resolve: &Resolver<'_>, stop: &dyn Fn() -> bool) 
         cx.model.warn("No visible DOCX paragraphs");
     }
     let mut parts: Vec<_> = pkg
-        .parts()
+        .story_parts()
         .filter(|(kind, _)| matches!(*kind, "header" | "footer" | "footnotes" | "endnotes"))
         .collect();
     parts.sort_unstable();

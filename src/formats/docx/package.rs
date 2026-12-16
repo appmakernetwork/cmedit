@@ -23,18 +23,22 @@ fn rel_name(base: &str) -> String {
 struct Rel {
     kind: String,
     path: String,
+    local: bool,
+    order: usize,
 }
 type Links = HashMap<String, Rel>;
 fn links(text: &str, base: &str) -> Links {
+    let mut result = relationships(text, base);
+    result.retain(|_, r| r.local);
+    result
+}
+fn relationships(text: &str, base: &str) -> Links {
     let mut result = Links::new();
     for event in xml::parse(text) {
         let xml::Event::Start(t) = event else {
             continue;
         };
-        if t.name != "Relationship"
-            || t.attr("TargetMode")
-                .is_some_and(|s| !s.eq_ignore_ascii_case("Internal"))
-        {
+        if t.name != "Relationship" {
             continue;
         }
         let (Some(id), Some(kind), Some(target)) = (t.attr("Id"), t.attr("Type"), t.attr("Target"))
@@ -44,12 +48,30 @@ fn links(text: &str, base: &str) -> Links {
         if id.len() > 512 || kind.len() > 512 || target.len() > 4096 {
             continue;
         }
-        let Some(path) = resolve(base, &target) else {
-            continue;
+        // Keep relation metadata in source order. Only a resolved
+        // internal member may participate in a read or a link lookup.
+        let external = t
+            .attr("TargetMode")
+            .is_some_and(|m| !m.eq_ignore_ascii_case("Internal"));
+        let member = if external {
+            None
+        } else {
+            resolve(base, &target)
         };
+        let local = member.is_some();
+        let path = member.unwrap_or_else(|| {
+            if external {
+                target.into_owned()
+            } else {
+                String::new()
+            }
+        });
+        let order = result.len();
         result.entry(id.into_owned()).or_insert(Rel {
             kind: kind.rsplit('/').next().unwrap_or("").into(),
             path,
+            local,
+            order,
         });
         if result.len() >= 4096 {
             break;
@@ -160,6 +182,112 @@ pub fn main_part<R: Read + Seek>(zip: &mut Archive<R>) -> Option<String> {
     })
 }
 
+/// Rank XML names before expanding any part. Pick the first directory
+/// entries within each priority tier, then sort just the bounded selection.
+/// Media remain lazy and only an internal relationship can request them.
+pub(super) fn part_order<'a>(
+    entries: &'a [crate::formats::zip::Entry],
+    body: Option<&str>,
+) -> Vec<&'a str> {
+    let norm = |s: &str| s.trim_start_matches('/').to_ascii_lowercase();
+    let main = body.map(norm).unwrap_or_default();
+    let own = rel_name(&main);
+    let mut rels = HashSet::new();
+    for e in entries.iter().filter(|e| e.name.len() <= 4096) {
+        if e.name
+            .get(e.name.len().saturating_sub(5)..)
+            .is_some_and(|s| s.eq_ignore_ascii_case(".rels"))
+        {
+            rels.insert(norm(&e.name));
+        }
+    }
+    let mut selected = std::collections::BinaryHeap::new();
+    for (i, entry) in entries.iter().enumerate() {
+        if entry.directory || entry.name.len() > 4096 {
+            continue;
+        }
+        let name = norm(&entry.name);
+        let base = name.rsplit('/').next().unwrap_or("");
+        if !matches!(name.rsplit('.').next(), Some("rels" | "xml"))
+            || name.starts_with("customxml/")
+            || ["/media/", "/embeddings/", "/fonts/", "/customxml/"]
+                .iter()
+                .any(|s| name.contains(s))
+        {
+            continue;
+        }
+        let auxiliary = [
+            "styles",
+            "numbering",
+            "settings",
+            "fonttable",
+            "theme",
+            "footnotes",
+            "endnotes",
+            "header",
+            "footer",
+            "comments",
+            "websettings",
+            "people",
+            "glossary",
+            "item",
+            "customizations",
+            "vbadata",
+            "keymapcustomizations",
+            "app.xml",
+            "core.xml",
+            "custom.xml",
+        ]
+        .iter()
+        .any(|prefix| base.starts_with(prefix));
+        let rank = if name == "[content_types].xml" {
+            0
+        } else if name == "_rels/.rels" {
+            1
+        } else if name == main {
+            2
+        } else if base == "document.xml" {
+            3
+        } else if !auxiliary
+            && name.ends_with(".xml")
+            && name.matches('/').count() <= 1
+            && !name.starts_with("docprops/")
+            && rels.contains(&rel_name(&name))
+        {
+            4
+        } else if name == own {
+            5
+        } else if base == "document.xml.rels" {
+            6
+        } else if !auxiliary && name.ends_with(".xml.rels") {
+            7
+        } else if matches!(
+            base,
+            "styles.xml" | "settings.xml" | "numbering.xml" | "fonttable.xml"
+        ) || base.starts_with("theme")
+        {
+            8
+        } else if base.starts_with("footnotes") || base.starts_with("endnotes") {
+            9
+        } else if base.starts_with("header") || base.starts_with("footer") {
+            10
+        } else if name.starts_with("docprops/") {
+            11
+        } else {
+            12
+        };
+        selected.push((rank, i));
+        if selected.len() > PARTS {
+            selected.pop();
+        }
+    }
+    let mut chosen = selected.into_vec();
+    chosen.sort_by_cached_key(|&(tier, i)| (tier, norm(&entries[i].name)));
+    chosen
+        .into_iter()
+        .map(|(_, i)| entries[i].name.as_str())
+        .collect()
+}
 #[derive(Default)]
 pub struct Package {
     pub main: String,
@@ -189,10 +317,17 @@ impl Package {
         // OPC part names may include the root slash. Keep the original
         // spelling for ZIP reads and prefer a literal spelling when an
         // archive also contains the slash-prefixed form.
+        let order = part_order(&zip.entries, Some(&main));
+        let chosen: HashSet<_> = order.into_iter().collect();
         let mut index = HashMap::new();
         for entry in zip.entries.iter().filter(|e| e.name.len() <= 4096) {
             let name = entry.name.trim_start_matches('/');
             let key = name.to_ascii_lowercase();
+            if (key.ends_with(".xml") || key.ends_with(".rels"))
+                && !chosen.contains(entry.name.as_str())
+            {
+                continue;
+            }
             let value = (entry.name.clone(), entry.size);
             if entry.name == name {
                 index.insert(key, value);
@@ -263,9 +398,9 @@ impl Package {
             }
             parts += 1;
             remaining -= raw.len();
-            let mut related = links(&raw, name.trim_start_matches('/'));
+            let mut related = relationships(&raw, name.trim_start_matches('/'));
             let mut paths = vec![];
-            for r in related.values_mut() {
+            for r in related.values_mut().filter(|r| r.local) {
                 if let Some((actual, _)) = index.get(&r.path.to_ascii_lowercase()) {
                     r.path.clone_from(actual);
                     if matches!(
@@ -346,15 +481,15 @@ impl Package {
         Ok(package)
     }
     pub fn link(&self, base: &str, id: &str) -> Option<&str> {
-        let path = &self.rels.get(base)?.get(id)?.path;
-        self.files.contains_key(path).then_some(path)
+        let r = self.rels.get(base)?.get(id)?;
+        (r.local && self.files.contains_key(&r.path)).then_some(r.path.as_str())
     }
     pub fn part(&self, kind: &str) -> Option<&str> {
         self.rels
             .get(&self.main)
             .and_then(|rels| {
                 rels.iter()
-                    .filter(|(_, r)| r.kind == kind && self.files.contains_key(&r.path))
+                    .filter(|(_, r)| r.local && r.kind == kind && self.files.contains_key(&r.path))
                     .min_by_key(|(id, _)| *id)
                     .map(|(_, r)| r.path.as_str())
             })
@@ -377,11 +512,19 @@ impl Package {
     pub fn tree(&self, kind: &str) -> Option<node::Element<'_>> {
         node::tree(self.xml(self.part(kind)?)?)
     }
-    pub fn parts(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.rels
+    fn parts(&self) -> impl Iterator<Item = &Rel> {
+        let mut records = self
+            .rels
             .get(&self.main)
             .into_iter()
             .flat_map(|x| x.values())
+            .collect::<Vec<_>>();
+        records.sort_unstable_by_key(|r| r.order);
+        records.into_iter()
+    }
+    pub fn story_parts(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.parts()
+            .filter(|r| r.local && self.files.contains_key(&r.path))
             .map(|r| (r.kind.as_str(), r.path.as_str()))
     }
 }
