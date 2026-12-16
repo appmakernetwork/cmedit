@@ -135,7 +135,7 @@ fn prepare(
 pub(super) fn finish(e: &mut Editor, result: Result) -> Vec<Effect> {
     e.picture_busy = false;
     match result {
-        Err(err) => e.error(format!("Picture: {err}")),
+        Err(err) => e.report_error("Picture", format!("Picture: {err}")),
         Ok(None) => e.status = "Picture copied to the clipboard".into(),
         Ok(Some(p)) => {
             if e.doc().id != p.id || e.doc().picture.as_ref().is_some_and(|s| s.state != p.state) {
@@ -149,7 +149,9 @@ pub(super) fn finish(e: &mut Editor, result: Result) -> Vec<Effect> {
             match file::publish(p.pending, &p.path, p.expected) {
                 Ok(()) => return e.picture_saved(p.path, p.stamp, p.kind),
                 Err(SaveError::Conflict(actual)) => e.confirm_picture(p.path, actual, false),
-                Err(SaveError::Io(err)) => e.error(format!("Could not save picture: {err}")),
+                Err(SaveError::Io(err)) => {
+                    e.report_error("Save failed", format!("Could not save picture: {err}"))
+                }
             }
         }
     }

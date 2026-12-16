@@ -3,7 +3,6 @@
 use super::{After, Editor, Effect};
 use crate::{
     buffer::Buffer,
-    dialog::{Dialog, Kind},
     document::{Format, Stamp},
 };
 use std::path::PathBuf;
@@ -82,12 +81,7 @@ impl Editor {
         }
         self.status = format!("Saved {saved} file{}", if saved == 1 { "" } else { "s" });
         if let Some(err) = error {
-            // A background failure must not dismiss a dialog the user
-            // opened while the writes were in flight.
-            if self.dialog.is_none() {
-                self.dialog = Some(Dialog::new(Kind::Message, "Save failed", &err, &["OK"]));
-            }
-            self.error(format!("Save failed: {err}"));
+            self.report_error("Save failed", format!("Save failed: {err}"));
             return vec![];
         }
         if newer {

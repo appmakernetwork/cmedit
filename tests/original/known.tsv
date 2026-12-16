@@ -227,7 +227,6 @@ id	reason	observed
 4994	The shared 2^40-leaf scene reaches the work limit promptly. Rust charges repeated references against its byte ceiling instead of counting the shared body once.	expected (true, true, true), saw (true, true, false)
 4995	The small shared and expanded trees cost the same to draw. The retained-byte estimator also charges both trees the same storage.	expected (true, true), saw (true, false)
 4996	Fifty references to one image incur fifty pixel allocations in the estimate even when the underlying Arc is shared.	expected (true, true), saw (false, true)
-5003	The colour and pixel modes and strip overlay switch correctly, but the colour message omits “(half-block)”.	expected (Colour, "Page view: colour (half-block)", Auto, true), saw (Colour, "Page view: colour", Auto, true)
 5043	Layout updates trust the supplied page prefix. A repeated checkpoint passes the page-count guard.	expected 4, saw 6
 5044	A repeated start in a longer prefix neither ends pagination nor produces a warning.	expected true, saw false
 5053	A jump past the current prefix queues the correct goal but stays on page 1 instead of advancing to page 3.	expected 3, saw 1
@@ -251,7 +250,6 @@ id	reason	observed
 5114	The CJK run requests Liberation Sans. Rust does not prefer Noto Sans CJK over the run's literal family.	expected Some("NotoSansCJK-Regular.ttc"), saw Some("LiberationSans-Regular.ttf")
 5115	The run's weight reaches the resolver but there is no bold per-character CJK fallback.	expected true, saw false
 5120	The script detector names Arabic but groups Devanagari, Thai, Khmer, Myanmar and Tibetan together as complex-script.	expected [Some("Arabic"), Some("Devanagari"), Some("Thai"), Some("Khmer"), Some("Myanmar"), Some("Tibetan")], saw [Some("Arabic"), Some("complex-script"), Some("complex-script"), Some("complex-script"), Some("complex-script"), Some("complex-script")]
-5126	Alt+T opens pages but replaces the Hebrew shaping explanation with the generic page-view message.	expected true, saw false
 5129	A failed pagination always falls back to reading view, including when page mode was explicitly selected.	expected true, saw false
 5130	An empty pending model with text in the reflow leaves the page view open.	expected true, saw false
 5131	Reading positions preserve text coordinates, not the manually selected page view or its pending page number.	expected true, saw false
@@ -334,7 +332,6 @@ id	reason	observed
 5684	The reduced text toolbar has no direct blue swatch.	expected [30, 136, 229, 255], saw [230, 40, 47, 255]
 5687	The colour well opens the dialog instead of recalling a custom swatch.	expected true, saw false
 5692	Middle press does not start a pan while editing a zoomed picture.	expected true, saw false
-5703	Rust shows the write error in the status bar, not a message dialog. The picture remains dirty.	expected true, saw false
 5716	The generic clipboard failure message does not name xclip.	expected true, saw false
 5734	A prepared output remains cancellable until publication. Rust never reports a too-late stage between those two steps.	expected true, saw false
 5763	A fresh press after a lost release continues the old drag.	expected true, saw false

@@ -100,12 +100,8 @@ impl Editor {
             self.status = note;
         }
         doc.install_pages(&self.config, self.caps.pixels().is_some());
-        if let Some(script) = doc
-            .reader
-            .as_ref()
-            .and_then(|r| r.pages.as_ref()?.docx()?.script())
-        {
-            self.status = format!("{script} shaping unavailable in pages · Alt+T toggles view")
+        if let Some(warning) = doc.page_warning() {
+            self.status = warning;
         }
         if let Some(view) = doc.vector.as_mut().filter(|v| v.pages.is_none()) {
             view.visible = self.config.svg_picture
@@ -328,10 +324,15 @@ impl Editor {
         effects
     }
     pub fn open_error(&mut self, s: String) {
+        self.report_error("Open failed", s)
+    }
+    /// A background failure must not dismiss a dialog the user opened
+    /// while the operation was in flight.
+    pub(crate) fn report_error(&mut self, title: &str, message: String) {
         if self.dialog.is_none() {
-            self.dialog = Some(Dialog::new(Kind::Message, "Open failed", &s, &["OK"]));
+            self.dialog = Some(Dialog::new(Kind::Message, title, &message, &["OK"]));
         }
-        self.error(s)
+        self.error(message)
     }
     pub fn error(&mut self, s: String) {
         self.status = s;

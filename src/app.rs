@@ -186,7 +186,7 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
         match effect {
             Effect::PictureOut(path) => {
                 if let Err(err) = picture::start(e, path, &mut jobs.picture) {
-                    e.error(format!("Picture: {err}"))
+                    e.report_error("Picture", format!("Picture: {err}"))
                 }
             }
             Effect::Raster(work) => {

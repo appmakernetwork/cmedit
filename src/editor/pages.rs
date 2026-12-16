@@ -25,6 +25,12 @@ impl Pages {
     }
 }
 impl Document {
+    pub(super) fn page_warning(&self) -> Option<String> {
+        let script = self.reader.as_ref()?.pages.as_ref()?.docx()?.script()?;
+        Some(format!(
+            "{script} shaping unavailable in pages · Alt+T toggles view"
+        ))
+    }
     pub fn pages(&self) -> Option<&Pages> {
         self.vector
             .as_ref()?
@@ -235,7 +241,11 @@ impl Editor {
             } else if visible && p.source.docx().is_some() && p.reflow_at != Some(from_text) {
                 d.page_goal(Goal::Line(from_text))
             }
-            self.status = if visible { "Page view" } else { "Reading view" }.into();
+            self.status = if visible {
+                d.page_warning().unwrap_or_else(|| "Page view".into())
+            } else {
+                "Reading view".into()
+            };
             self.ensure_visible();
             if to_text.is_some() {
                 // The last page may clamp to an earlier top row. An
@@ -370,7 +380,11 @@ impl Editor {
                 let pixels = self.image_protocol().is_some();
                 let v = self.doc_mut().vector.as_mut().unwrap();
                 v.mode = v.mode.next(pixels);
-                self.status = format!("Page view: {}", v.mode.label(pixels));
+                self.status = if v.mode == crate::formats::image::Mode::Colour {
+                    "Page view: colour (half-block)".into()
+                } else {
+                    format!("Page view: {}", v.mode.label(pixels))
+                };
             }
             Key::Char('w' | 'W') => {
                 let v = self.doc_mut().vector.as_mut().unwrap();
