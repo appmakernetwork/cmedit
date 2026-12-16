@@ -7,6 +7,7 @@ pub enum Protocol {
 }
 /// Maximum number of samples in a still image sent to the terminal.
 /// Kitty's placement can span more pixels than its uploaded raster.
+pub(crate) const VECTOR_PIXELS: usize = 1_200_000;
 pub(crate) const STILL_PIXELS: usize = 2 * 1024 * 1024;
 
 /// The sixteen ANSI slots are reported independently. Keep the same

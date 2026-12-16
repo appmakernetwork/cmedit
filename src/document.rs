@@ -1006,7 +1006,15 @@ impl Document {
         if let Some(i) = self.undo.iter().rposition(|s| s.reload.is_some()) {
             self.undo.drain(..=i);
         }
+        let old = self.revision;
         self.begin(Edit::Other);
+        if let Some(v) = self.vector.as_mut() {
+            // Reload already invalidated the view. Keep the source edit
+            // counter stable across the epoch change while the document
+            // revision remains monotonic for search, lint and undo.
+            v.reloads = v.reloads.wrapping_add(self.revision.wrapping_sub(old));
+            v.revision = self.revision;
+        }
         self.undo.back_mut().unwrap().reload = Some(self.format);
         self.buffer = d.buffer;
         self.format = d.format;

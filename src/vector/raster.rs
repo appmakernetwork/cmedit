@@ -22,7 +22,16 @@ pub struct Output {
 }
 impl Output {
     pub(crate) fn warning(&self) -> Option<&'static str> {
-        (self.exhausted || self.skipped > 0).then_some("Partial picture — rendering limit")
+        if self.skipped > 0 {
+            Some(if self.exhausted {
+                "Partial picture — image not drawn, rendering limit"
+            } else {
+                "Partial picture — image not drawn"
+            })
+        } else {
+            self.exhausted
+                .then_some("Partial picture — rendering limit")
+        }
     }
 }
 
@@ -547,7 +556,8 @@ impl Context<'_> {
         let count = w * h;
         if count > self.room {
             self.skipped += 1;
-            return true;
+            self.fuel = self.fuel.saturating_sub(count as u64);
+            return self.fuel > 0;
         }
         self.room -= count;
         self.fuel = self.fuel.saturating_sub(count as u64);

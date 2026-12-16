@@ -117,9 +117,7 @@ id	reason	observed
 4237	The shared top edge in row 3 is quantized to eight sampling levels in the vertical direction.	expected true, saw false
 4239	Knockout replaces the whole pixel even where the child only half covers the underlying red shape.	expected true, saw false
 4240	The largest finite f32 miter limit overflows the stroke bounds padding. The reversal is culled even with a valid path.	expected true, saw false
-4248	A group refused for lack of room increments skipped but spends only a command, so 600 refusals do not exhaust the work limit.	expected (true, true), saw (true, false)
 4249	Both refuse 20 MP. The Rust layer allowance excludes its RGBA8 canvas and is capped at 192 MiB. The reference counts a float canvas and caps at 512 MiB.	expected (true, [16777216, 48000000, 536870912]), saw (true, [16817216, 36000000, 265326592])
-4253	One skipped command is reported. The driver gives the generic partial-picture warning instead of a specific image-not-drawn note.	expected (1, true), saw (1, false)
 4257	The mesh exhausts its work budget. The driver reports a partial picture without the reference's incomplete wording.	expected (true, true, true), saw (true, true, false)
 4260	A zero-area source rectangle yields a non-finite fit matrix instead of falling back to translation.	expected [Matrix(0.5, 0.0, 0.0, 0.5, 0.0, 25.0), Matrix(1.0, 0.0, 0.0, 1.0, -10.0, -10.0)], saw [Matrix(0.5, 0.0, 0.0, 0.5, 0.0, 25.0), Matrix(NaN, NaN, NaN, NaN, NaN, NaN)]
 4267	Non-finite and huge points can leave partial ink. The renderer skips individual edges and does not count three rejected commands.	expected (0.0, 3), saw (28.007843137254902, 0)
@@ -174,45 +172,14 @@ id	reason	observed
 4758	A final matrix containing just two entries makes the Rust filter parser discard the chain. The reference substitutes an identity matrix there.	expected ([20, 20, 20, 20], true), saw ([], false)
 4763	The unfiltered fill remains wrapped in a group and the unsupported-filter warning omits feTurbulence.	expected (0, 1, true), saw (1, 1, false)
 4764	The fallback draws the element but the generic unsupported-input warning does not name BackgroundImage.	expected (1, true), saw (1, false)
-4781	The vector driver has installed the scene but has not rendered its cell surface in the same update.	expected true, saw false
-4782	Small SVGs still queue a separate cell raster job.	expected true, saw false
 4819	The SVG viewport uses floating-point coordinates in the 48-by-48 source scene. The 2^24 integer grid is absent.	expected (16777216, 16777216), saw (48, 48)
 4820	The aspect ratio is preserved in 200-by-100 source units without scaling the longer side to 2^24.	expected (16777216, 8388608), saw (200, 100)
 4821	At a 1000:1 aspect ratio the floating-point short axis remains one source unit.	expected true, saw false
-4824	Zoom queues a new cell raster and keeps the earlier surface until the worker finishes.	expected true, saw false
-4830	Dragging an SVG pans the current view. It does not zoom into the selected rectangle.	expected true, saw false
 4843	The SVG parser requests the family list and probes individual fallbacks only on demand. There is no eager query for each generic family.	expected [true, true, true], saw [false, false, false]
 4850	Bundled fonts supply the text without a missing-font note.	expected true, saw false
 4856	The first frame has no raster at all. Rust has no 1×1 placeholder image.	expected Some((1, 1)), saw None
 4859	The worker keeps its result receiver until the consumer drains the completion, even after the worker has returned.	expected true, saw false
-4863	Reload advances both the viewport epoch and the document revision. The original restarts the revision at the previous value.	expected (true, true), saw (true, false)
-4865	After reload the driver's revision check advances the epoch a second time. The stale scene is dropped, but the requested ticket has changed.	expected Some(Request { doc: 1, revision: 1, epoch: 1, raster: None, strip: None, ahead: None }), saw Some(Request { doc: 1, revision: 1, epoch: 2, raster: None, strip: None, ahead: None })
 4867	The Rust still-image ceiling is 2 Mi pixels, so the entire 1600×800 Kitty payload exceeds the reference 1,200,000-pixel ceiling.	expected Some((true, true, true)), saw Some((false, true, true))
-4870	Sixel is unavailable for a 400×120 grid at 8×16. The reference reduces both its placement and its raster.	expected true, saw false
-4872	After the document path changes to a CSV name, Alt+T no longer leaves the active SVG picture.	expected true, saw false
-4873	Switching away clears pixel uploads but leaves the scenes for all four SVG tabs, with no two-entry LRU.	expected [false, true, false, true], saw [true, true, true, true]
-4874	All three inactive scenes remain. The SVG driver has no cost-based retention policy for inactive documents.	expected [true, true, false], saw [true, true, true]
-4875	The two older SVGs remain cached even when the most recent one alone exceeds the reference budget.	expected [true, false, false], saw [true, true, true]
-4876	Cycling through five SVGs retains scenes for all four inactive tabs.	expected true, saw false
-4884	Rust stores a scene produced without a system font provider without a fontless or pending-discovery marker.	expected true, saw false
-4885	Completing the text-font job does not invalidate a previously installed SVG scene.	expected true, saw false
-4886	A late SVG parse is accepted without a retry when the text-face job has already finished.	expected true, saw false
-4889	Rust queues the raster immediately and supplies no partial synchronous preview for the 2,500 overlapping fills.	expected (true, true, true), saw (true, false, true)
-4947	The copy hint asks for a selection on the page. It does not mention reflow.	expected true, saw false
-4954	The page and percentage are present, separated with spaces instead of the expected middle dot.	expected true, saw false
-4965	The page's first half-block surface is an asynchronous job and is absent immediately after installing the scene.	expected true, saw false
-4969	The oversized page is evicted and not retried. Rust only prefetches forward, omitting page 2.	expected ([4, 2], [], None), saw ([4], [], None)
-4973	The driver only prefetches the next page and never asks for the previous page.	expected [4, 2], saw [4]
-4974	Only the forward neighbour enters the cache after page 3.	expected 2, saw 1
-4976	After a failed forward prefetch there is no second request for the preceding page.	expected ([4, 2], None), saw ([4], None)
-4977	Prefetch failures are discarded, so turning to the affected page cannot display the original error.	expected true, saw false
-4978	A failed prefetch is requested again as the active page.	expected true, saw false
-4980	The renderer drops the old placement as soon as the target changes, even while the replacement raster is pending.	expected true, saw false
-4986	A page produced without system fonts is installed with no pending retry after text fonts arrive.	expected (true, true), saw (true, false)
-4987	The page cache accepts prefetched scenes produced without a system font provider.	expected true, saw false
-4991	The raster exposes one partial-picture warning without the detail about the skipped image.	expected (1, true), saw (1, false)
-4992	The worker reports a partial picture to the status line without identifying the image that was not drawn.	expected true, saw false
-4993	The page status reports page, zoom and tool without the skipped-image note.	expected true, saw false
 5113	Word resolves the Latin run family and makes no separate class-based CJK request.	expected true, saw false
 5114	The CJK run requests Liberation Sans. Rust does not prefer Noto Sans CJK over the run's literal family.	expected Some("NotoSansCJK-Regular.ttc"), saw Some("LiberationSans-Regular.ttf")
 5115	The run's weight reaches the resolver but there is no bold per-character CJK fallback.	expected true, saw false

@@ -110,6 +110,8 @@ impl Document {
         p.offset = Default::default();
         p.cache.clear();
         p.prefetched = None;
+        p.previous_tried = false;
+        p.failures.clear();
         self.revision = self.revision.wrapping_add(1);
         v.invalidate(self.revision);
     }
@@ -163,6 +165,8 @@ impl Document {
             p.sheet = None;
             p.cache.clear();
             p.prefetched = None;
+            p.previous_tried = false;
+            p.failures.clear();
             v.epoch = v.epoch.wrapping_add(1);
             v.scene = None;
             v.pixels = None;
@@ -263,7 +267,12 @@ impl Editor {
                 let rev = d.revision;
                 d.vector.as_mut().unwrap().switch_page(next, rev)
             }
-            self.status.clear()
+            self.status = d
+                .vector
+                .as_ref()
+                .and_then(|v| v.error)
+                .map(|reason| format!("Could not draw page: {reason}"))
+                .unwrap_or_default();
         }
     }
     /// Preserve a live pan and any selected text as the top edge crosses
@@ -451,7 +460,7 @@ impl Editor {
             }
             Key::Ctrl('c') => {
                 if p.selection.text.is_empty() {
-                    self.status = "Select text on the page first".into()
+                    self.status = "Select text on the page or use Alt+T for reflow".into()
                 } else {
                     self.clipboard = p.selection.text.clone();
                     self.status = "Copied".into();

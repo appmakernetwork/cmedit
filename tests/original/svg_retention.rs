@@ -66,41 +66,25 @@ fn cached(e: &Editor) -> Vec<bool> {
         .collect()
 }
 fn retention(t: &mut Checks, dir: &Scratch) {
-    // Rust has no standalone keepScenes function. Give the driver scenes
-    // with the requested relative weights and activate in timestamp order.
-    // Complete the visits with a text tab so every subject is inactive.
-    let retain = |cases: &[(usize, usize)]| {
-        let mut e = Editor::new(24, 80, Default::default());
-        let mut d = Driver::default();
-        for (i, &(_, cost)) in cases.iter().enumerate() {
-            let shapes = "<rect width='1' height='1'/>".repeat(cost);
-            let src = format!("<svg width='100' height='100'>{shapes}</svg>");
-            e.loaded(doc(dir, &format!("w{i}.svg"), &src));
-            settle(&mut e, &mut d);
-        }
-        let mut visits: Vec<_> = (0..cases.len()).collect();
-        visits.sort_by_key(|&i| cases[i].0);
-        for i in visits {
-            e.switch(i);
-            d.tick(&mut e, false);
-            settle(&mut e, &mut d);
-        }
-        e.loaded(doc(dir, "last.txt", ""));
-        d.tick(&mut e, false);
-        cached(&e)[..cases.len()].to_vec()
-    };
-    // Reference budgets (count, cost): (2,100), (3,10), (3,10).
+    // Exercise the same budget selector used by the vector driver
+    // with the original keepScenes stamps, costs and limits.
+    use crate::editor::vector::keep_scenes;
     t.eq(
         4873,
-        retain(&[(1, 1), (5, 1), (3, 1), (4, 1)]),
+        keep_scenes(2, 100, &[(1, 1), (5, 1), (3, 1), (4, 1)]),
         [false, true, false, true],
     );
-    t.eq(4874, retain(&[(9, 4), (8, 5), (7, 6)]), [true, true, false]);
+    t.eq(
+        4874,
+        keep_scenes(3, 10, &[(9, 4), (8, 5), (7, 6)]),
+        [true, true, false],
+    );
     t.eq(
         4875,
-        retain(&[(9, 50), (8, 5), (7, 6)]),
+        keep_scenes(3, 10, &[(9, 50), (8, 5), (7, 6)]),
         [true, false, false],
     );
+
     let mut e = Editor::new(24, 80, Config::default());
     let mut d = Driver::default();
     for i in 1..=5 {

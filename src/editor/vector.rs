@@ -12,18 +12,72 @@ use crate::{
         view::{Grid, View, Zoom},
     },
 };
+/// Input is in document order. Higher stamps denote more recent visits.
+/// Keep the newest item even when it alone exceeds the inactive budget.
+pub(crate) fn keep_scenes(count: usize, bytes: usize, entries: &[(usize, usize)]) -> Vec<bool> {
+    let mut order: Vec<_> = (0..entries.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(entries[i].0));
+    let mut keep = vec![false; entries.len()];
+    let (mut used, mut n) = (0usize, 0usize);
+    for i in order {
+        if n >= count {
+            break;
+        }
+        let add = used.saturating_add(entries[i].1);
+        if n != 0 && add > bytes {
+            continue;
+        }
+        keep[i] = true;
+        n += 1;
+        used = add;
+    }
+    keep
+}
 impl Editor {
+    pub(crate) fn trim_vector_scenes(&mut self) {
+        let recent: Vec<_> = self
+            .navigation
+            .others(self.docs.len(), self.active)
+            .filter_map(|i| {
+                let v = self.docs[i].vector.as_ref()?;
+                (v.pages.is_none() && v.scene.is_some()).then_some((i, v.scene_bytes))
+            })
+            .collect();
+        let costs: Vec<_> = recent
+            .iter()
+            .enumerate()
+            .map(|(order, (_, bytes))| (recent.len() - order, *bytes))
+            .collect();
+        for ((i, _), keep) in recent.into_iter().zip(keep_scenes(2, 96 << 20, &costs)) {
+            let v = self.docs[i].vector.as_mut().unwrap();
+            v.pixels = None;
+            if !keep {
+                v.invalidate(v.revision);
+            }
+        }
+    }
     pub fn vector_grid(&self) -> Grid {
         let v = self.layout().view;
         let (cw, ch) = self
             .image_protocol()
             .map_or((8, 16), |(_, cw, ch)| (cw, ch));
-        Grid {
-            w: v.width,
-            h: v.height,
-            cw,
-            ch,
-        }
+        // Sixel has no display-scale command. Shrink a large SVG
+        // viewport to an integral number of cells before rendering.
+        let (w, h) = if self.doc().showing_vector()
+            && self.doc().pages().is_none()
+            && self
+                .image_protocol()
+                .is_some_and(|(p, ..)| p == crate::caps::Protocol::Sixel)
+        {
+            crate::formats::image::fit_samples(
+                v.width,
+                v.height,
+                crate::caps::STILL_PIXELS / (cw * ch).max(1),
+            )
+        } else {
+            (v.width, v.height)
+        };
+        Grid { w, h, cw, ch }
     }
     pub(crate) fn overlay_image(&self) -> Option<&Image> {
         self.overlay_raster().map(|(image, _)| image)
@@ -42,7 +96,12 @@ impl Editor {
             }
             let surface = view.pixels.as_ref()?;
             let want = view.geometry(self.vector_grid())?.target(true);
-            return (surface.target == want).then_some((&surface.image, &surface.packed));
+            let replacing_page = view.pages.is_some()
+                && view.error.is_none()
+                && view.refused != Some(want)
+                && surface.epoch == view.epoch;
+            return (surface.target == want || replacing_page)
+                .then_some((&surface.image, &surface.packed));
         }
         Some((self.doc().image.as_deref()?, &Packed::Untried))
     }
@@ -73,7 +132,9 @@ impl Editor {
         self.status.clear();
     }
     pub(super) fn vector_key(&mut self, key: &Key) -> Option<Vec<Effect>> {
-        if matches!(key, Key::Alt('t' | 'T')) && self.doc().is_svg() {
+        if matches!(key, Key::Alt('t' | 'T'))
+            && (self.doc().is_svg() || self.doc().showing_vector() && self.doc().pages().is_none())
+        {
             self.toggle_svg();
             return Some(vec![]);
         }
@@ -114,11 +175,33 @@ impl Editor {
                     center,
                 )
             }
-            Key::Mouse(m) if m.pressed && m.button == Button::Left => {
-                if let Some((x, y)) = view.drag.replace((m.x, m.y))
-                    && m.drag
+            Key::Mouse(m) if m.button == Button::Left => {
+                if m.pressed {
+                    if !m.drag {
+                        view.drag = Some((m.x, m.y));
+                    } else if m.mods.ctrl
+                        && let Some((x, y)) = view.drag.replace((m.x, m.y))
+                    {
+                        view.pan(grid, x as f32 - m.x as f32, y as f32 - m.y as f32);
+                    }
+                } else if let Some((x, y)) = view.drag.take()
+                    && !m.mods.ctrl
+                    && x.abs_diff(m.x) > 1
+                    && y.abs_diff(m.y) > 1
                 {
-                    view.pan(grid, x as f32 - m.x as f32, y as f32 - m.y as f32);
+                    let center = Point::new(
+                        ((x + m.x + 1) as f32 * 0.5 - l.left as f32) * grid.cw as f32,
+                        ((y + m.y + 1) as f32 * 0.5 - l.top as f32) * grid.ch as f32,
+                    );
+                    let by = (grid.w as f32 / (x.abs_diff(m.x) + 1) as f32)
+                        .min(grid.h as f32 / (y.abs_diff(m.y) + 1) as f32);
+                    let mid = grid.center();
+                    view.zoom_at(grid, by, center);
+                    view.pan(
+                        grid,
+                        (center.x - mid.x) / grid.cw as f32,
+                        (center.y - mid.y) / grid.ch as f32,
+                    );
                 }
             }
             Key::Mouse(m) if matches!(m.button, Button::Back | Button::Forward) => return None,
@@ -148,6 +231,8 @@ impl Editor {
                 return Some(vec![]);
             }
         }
+        let mut serial = view.cells.as_ref().map_or(0, |s| s.serial);
+        view.quick_cells(grid, &mut serial);
         self.status.clear();
         Some(vec![])
     }

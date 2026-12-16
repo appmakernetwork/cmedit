@@ -85,6 +85,8 @@ pub struct Pages {
     pub offset: super::strip::Offset,
     pub sheet: Option<Box<super::strip::Sheet>>,
     pub prefetched: Option<usize>,
+    pub(crate) previous_tried: bool,
+    pub(crate) failures: BTreeMap<usize, &'static str>,
     pub select: bool,
     pub gesture: Gesture,
     pub hover: bool,
@@ -115,6 +117,8 @@ impl Pages {
             offset: Default::default(),
             sheet: None,
             prefetched: None,
+            previous_tried: false,
+            failures: Default::default(),
             select,
             gesture: Gesture::None,
             hover: false,
@@ -186,6 +190,8 @@ impl View {
             return;
         }
         let incoming = p.cache.remove(&next);
+        let failure = p.failures.remove(&next);
+        p.failures.retain(|i, _| i.abs_diff(next) <= 1);
         if let Some(scene) = self.scene.take()
             && p.current_bytes <= 80 * 1024 * 1024
         {
@@ -200,13 +206,16 @@ impl View {
             );
         }
         self.epoch = self.epoch.wrapping_add(1);
-        self.error = None;
+        self.error = failure;
+        self.preview = false;
+        self.drawing_warning = None;
         self.refused = None;
         self.cells = None;
         self.pixels = None;
         p.index = next;
         p.offset = Default::default();
         p.prefetched = None;
+        p.previous_tried = false;
         p.current_bytes = 0;
         p.clear();
         p.trim();
@@ -243,10 +252,11 @@ impl View {
         };
         let extra = if !pixels { " thumbnail" } else { "" };
         format!(
-            "Page {}/{}{suffix}   {fit}{percent:.0}%   {drag}   {}{extra} ",
+            "Page {}/{}{suffix} · {fit}{percent:.0}%   {drag}   {}{extra} {}",
             p.index + 1,
             p.source.count(),
-            p.source.name()
+            p.source.name(),
+            self.drawing_warning.unwrap_or_default()
         )
     }
     pub fn page_rects(&self, grid: Grid) -> Vec<(usize, Rect)> {

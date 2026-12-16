@@ -27,6 +27,7 @@ struct Request {
     raster: Option<Target>,
     strip: Option<strip::Plan>,
     ahead: Option<usize>,
+    fonts: bool,
 }
 enum Product {
     Scene(Scene, usize),
@@ -82,13 +83,14 @@ fn request(e: &Editor) -> Option<Request> {
     }
     let mut req = Request {
         doc: d.id,
-        revision: d.revision,
+        revision: d.revision.wrapping_sub(v.reloads),
         epoch: v.epoch,
         raster: None,
         strip: None,
         ahead: None,
+        fonts: e.faces.primary.is_some(),
     };
-    if d.revision != v.revision {
+    if d.revision != v.revision || v.waiting_fonts && req.fonts {
         return Some(req);
     }
     if v.error.is_some() && d.pages().is_some() {
@@ -115,7 +117,7 @@ fn request(e: &Editor) -> Option<Request> {
         let slot = if pixels { &v.pixels } else { &v.cells };
         if slot
             .as_ref()
-            .is_none_or(|s| s.target != t || s.epoch != v.epoch)
+            .is_none_or(|s| s.target != t || s.epoch != v.epoch || !pixels && v.preview)
             && v.refused != Some(t)
         {
             req.raster = Some(t);
@@ -123,13 +125,22 @@ fn request(e: &Editor) -> Option<Request> {
         }
     }
     if let Some(p) = d.pages() {
-        let next = p.index + 1;
-        if next <= p.last()
-            && !p.cache.contains_key(&next)
-            && p.prefetched != Some(next)
-            && p.current_bytes < 64 * 1024 * 1024
+        if p.current_bytes >= 64 << 20 {
+            return None;
+        }
+        for i in [p.index.checked_add(1), p.index.checked_sub(1)]
+            .into_iter()
+            .flatten()
         {
-            req.ahead = Some(next);
+            if i > p.last()
+                || p.cache.contains_key(&i)
+                || p.failures.contains_key(&i)
+                || p.prefetched == Some(i)
+                || i < p.index && p.previous_tried
+            {
+                continue;
+            }
+            req.ahead = Some(i);
             return Some(req);
         }
     }
@@ -145,6 +156,14 @@ impl Driver {
     }
     fn start(&mut self, req: Request, e: &Editor, pack: bool) {
         self.active = Some(req);
+        let limit = if e
+            .image_protocol()
+            .is_some_and(|(p, ..)| p == crate::caps::Protocol::Kitty)
+        {
+            crate::caps::VECTOR_PIXELS
+        } else {
+            crate::caps::STILL_PIXELS
+        };
         let doc = e.doc();
         if let Some(plan) = req.strip {
             let v = doc.vector.as_ref().unwrap();
@@ -199,7 +218,7 @@ impl Driver {
                 }
             });
         } else if let Some(t) = req.raster {
-            let t = t.sampled();
+            let t = t.sampled(limit);
             let scene = doc.vector.as_ref().unwrap().scene.as_ref().unwrap().clone();
             self.jobs.start(move |stop, tx| {
                 let result =
@@ -235,7 +254,7 @@ impl Driver {
                                 return None;
                             }
                             let target = v.geometry(grid)?.target(pixels);
-                            let t = target.sampled();
+                            let t = target.sampled(limit);
                             let output = vector::render(
                                 &scene,
                                 t.width,
@@ -299,17 +318,39 @@ impl Driver {
         }
     }
     fn accept(&mut self, e: &mut Editor, req: Request, result: Result<Product, &'static str>) {
+        let grid = e.vector_grid();
         let v = e.doc_mut().vector.as_mut().unwrap();
         if let Some(i) = req.ahead {
             let p = v.pages.as_mut().unwrap();
-            p.prefetched = Some(i);
+            if i > p.index {
+                p.prefetched = Some(i);
+            } else {
+                p.previous_tried = true;
+            }
+            if let Err(msg) = result {
+                p.failures.insert(i, msg);
+                return;
+            }
             if let Ok(Product::Ahead(mut cached)) = result {
+                if req.fonts && cached.scene.missing_fonts {
+                    return;
+                }
                 for surface in [&mut cached.cells, &mut cached.pixels]
                     .into_iter()
                     .flatten()
                 {
                     self.serial = self.serial.wrapping_add(1);
                     surface.serial = self.serial;
+                }
+                // Preserve the preferred forward neighbour if both
+                // directions together would evict it from the byte budget.
+                if i < p.index
+                    && p.cache
+                        .values()
+                        .fold(cached.bytes, |n, c| n.saturating_add(c.bytes))
+                        > 96 << 20
+                {
+                    return;
                 }
                 p.cache.insert(i, *cached);
                 p.trim();
@@ -346,13 +387,22 @@ impl Driver {
                     e.status = "Partial page — rendering limit".into()
                 }
             }
-            Ok(Product::Scene(scene, bytes)) => {
+            Ok(Product::Scene(mut scene, bytes)) => {
+                v.scene_bytes = bytes;
+                v.waiting_fonts =
+                    !req.fonts && v.pages.as_ref().is_none_or(|p| p.source.docx().is_none());
+                v.drawing_warning = None;
+                v.error = None;
+                if v.waiting_fonts && v.pages.is_none() && scene.warnings.len() < 32 {
+                    scene.warnings.push("System font discovery pending".into());
+                }
                 if let Some(p) = &mut v.pages {
                     p.current_bytes = bytes
                 }
                 let note = scene.warnings.first().cloned();
                 v.scene = Some(Arc::new(scene));
                 v.pixels = None;
+                v.quick_cells(grid, &mut self.serial);
                 if v.pages.as_ref().is_some_and(|p| !p.pending.is_empty()) {
                     e.finish_box(false)
                 } else if let Some(note) = note {
@@ -361,6 +411,7 @@ impl Driver {
             }
             Ok(Product::Surface(result, packed)) => {
                 let warning = result.warning();
+                v.drawing_warning = warning;
                 self.serial = self.serial.wrapping_add(1);
                 let target = req.raster.unwrap();
                 let mut s = Surface {
@@ -373,6 +424,7 @@ impl Driver {
                 if target.pixels {
                     v.pixels = Some(s)
                 } else {
+                    v.preview = false;
                     s.image.mode = v.mode;
                     v.cells = Some(s)
                 }
@@ -408,6 +460,9 @@ impl Driver {
         self.vector_tick(e, !local && e.caps.kitty_zlib()) || paginated
     }
     fn vector_tick(&mut self, e: &mut Editor, pack: bool) -> bool {
+        if self.last_doc != Some(e.active) {
+            e.trim_vector_scenes();
+        }
         if let Some(last) = self.last_doc.replace(e.active)
             && last != e.active
             && let Some(view) = e.docs.get_mut(last).and_then(|d| d.vector.as_mut())
@@ -416,16 +471,27 @@ impl Driver {
             if let Some(p) = &mut view.pages {
                 p.sheet = None;
                 p.cache.clear();
-                p.prefetched = None
+                p.prefetched = None;
+                p.previous_tried = false;
+                p.failures.clear();
             }
         }
+        let fonts = e.faces.primary.is_some();
         let d = e.doc_mut();
         if let Some(v) = d.vector.as_mut()
             && v.visible
-            && v.revision != d.revision
+            && (v.revision != d.revision || v.waiting_fonts && fonts)
         {
             let old = v.cells.take();
             v.invalidate(d.revision);
+            if let Some(p) = &mut v.pages {
+                p.clear();
+                p.sheet = None;
+                p.cache.clear();
+                p.prefetched = None;
+                p.previous_tried = false;
+                p.failures.clear();
+            }
             v.cells = old;
         }
         let want = request(e);

@@ -26,7 +26,10 @@ impl Editor {
         }
         // A Kitty image can use a smaller upload without changing the
         // cell geometry used to hit-test it. Sixel is always 1:1.
-        (width * height <= crate::caps::STILL_PIXELS || self.can_graphics()).then_some((p, w, h))
+        (width * height <= crate::caps::STILL_PIXELS
+            || self.can_graphics()
+            || self.doc().showing_vector() && self.doc().pages().is_none())
+        .then_some((p, w, h))
     }
     pub(crate) fn overlay_protocol(&self, img: &Image) -> Option<(Protocol, usize, usize)> {
         if self.loading.is_some() {

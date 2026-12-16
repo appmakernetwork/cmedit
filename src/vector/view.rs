@@ -22,12 +22,11 @@ pub struct Target {
 impl Target {
     /// Allocate and render only the transmitted pixels. Keep the logical
     /// target unchanged for pointer projection, selection and page caching.
-    pub(crate) fn sampled(self) -> Self {
+    pub(crate) fn sampled(self, limit: usize) -> Self {
         if !self.pixels {
             return self;
         }
-        let (width, height) =
-            crate::formats::image::fit_samples(self.width, self.height, crate::caps::STILL_PIXELS);
+        let (width, height) = crate::formats::image::fit_samples(self.width, self.height, limit);
         if (width, height) == (self.width, self.height) {
             return self;
         }
@@ -56,8 +55,13 @@ pub struct View {
     pub compressed: bool,
     pub epoch: u64,
     pub revision: u64,
+    pub(crate) reloads: u64,
     pub scene: Option<Arc<Scene>>,
     pub error: Option<&'static str>,
+    pub(crate) drawing_warning: Option<&'static str>,
+    pub(crate) waiting_fonts: bool,
+    pub(crate) scene_bytes: usize,
+    pub(crate) preview: bool,
     pub cells: Option<Surface>,
     pub pixels: Option<Surface>,
     pub refused: Option<Target>,
@@ -74,8 +78,13 @@ impl View {
             compressed,
             epoch: 0,
             revision: 0,
+            reloads: 0,
             scene: None,
             error: None,
+            drawing_warning: None,
+            waiting_fonts: false,
+            scene_bytes: 0,
+            preview: false,
             cells: None,
             pixels: None,
             refused: None,
@@ -89,10 +98,93 @@ impl View {
         self.epoch = self.epoch.wrapping_add(1);
         self.revision = revision;
         self.scene = None;
+        self.drawing_warning = None;
+        self.waiting_fonts = false;
+        self.scene_bytes = 0;
+        self.preview = false;
         self.cells = None;
         self.pixels = None;
         self.refused = None;
         self.error = None
+    }
+    /// Offer a bounded cell preview immediately for small drawings.
+    /// Never expand a dash pattern, filter, font or image in the UI loop.
+    pub(crate) fn quick_cells(&mut self, grid: Grid, serial: &mut u64) {
+        use super::{Brush, Kind, Node};
+        fn simple(nodes: &[Node], left: &mut usize, depth: u8) -> bool {
+            depth < 24
+                && nodes.iter().all(|n| {
+                    if *left == 0 {
+                        return false;
+                    }
+                    *left -= 1;
+                    let path = match &n.op {
+                        Kind::Group(g) if g.mask.is_none() && g.filters.is_empty() => {
+                            return g.clip.as_ref().is_none_or(|c| simple(c, left, depth + 1))
+                                && simple(&g.children, left, depth + 1);
+                        }
+                        Kind::Fill(path, Brush::Solid(_), _) => path,
+                        Kind::Stroke(path, Brush::Solid(_), pen) if pen.dash.is_empty() => path,
+                        _ => return false,
+                    };
+                    if path.0.len() > *left {
+                        return false;
+                    }
+                    *left -= path.0.len();
+                    true
+                })
+        }
+        if self.pages.as_ref().is_some_and(|p| p.width) || grid.w == 0 || grid.h == 0 {
+            return;
+        }
+        let Some(scene) = &self.scene else {
+            return;
+        };
+        let Some(g) = self.geometry(grid) else {
+            return;
+        };
+        let target = g.target(false);
+        if target.width.saturating_mul(target.height) > 32_768
+            || self
+                .cells
+                .as_ref()
+                .is_some_and(|s| s.epoch == self.epoch && s.target == target)
+            || !simple(
+                &scene.nodes,
+                &mut if self.pages.is_some() {
+                    100_000
+                } else {
+                    20_000
+                },
+                0,
+            )
+        {
+            return;
+        }
+        let Ok(mut result) = super::render_limited(
+            scene,
+            target.width,
+            target.height,
+            target.transform,
+            [0; 4],
+            &|| false,
+            600_000,
+        ) else {
+            return;
+        };
+        result.image.mode = self.mode;
+        // A document preview may need a full text or image pass.
+        self.preview = result.exhausted || self.pages.is_some();
+        if !self.preview {
+            *serial = serial.wrapping_add(1);
+        }
+        self.cells = Some(Surface {
+            target,
+            image: result.image,
+            serial: *serial,
+            epoch: self.epoch,
+            packed: crate::formats::deflate::Packed::Untried,
+        });
     }
     pub fn reset(&mut self, zoom: Zoom) {
         self.zoom = zoom;

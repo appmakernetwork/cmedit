@@ -137,6 +137,7 @@ impl Pdf {
             .into_iter()
             .filter_map(|g| g.finish(page_data.to_scene))
             .collect();
+        sc.missing_fonts = e.fonts.missing;
         sc.warnings = std::mem::take(&mut e.notes);
         Ok(sc)
     }

@@ -228,6 +228,7 @@ impl PageGlyph {
 }
 #[derive(Debug, Default, Clone)]
 pub struct Scene {
+    pub missing_fonts: bool,
     pub glyphs: Arc<[PageGlyph]>,
     pub width: f32,
     pub height: f32,
@@ -240,6 +241,7 @@ impl Scene {
             width,
             height,
             glyphs: Arc::new([]),
+            missing_fonts: false,
             nodes: nodes.into(),
             warnings: vec![],
         }

@@ -51,7 +51,7 @@ mod table;
 mod terminal;
 mod transfer;
 mod tree;
-mod vector;
+pub(crate) mod vector;
 mod workspace;
 pub use crate::browser::FileAction;
 pub use find::Search;

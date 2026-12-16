@@ -62,6 +62,7 @@ pub struct Book<'a> {
     keys: HashMap<(String, bool, bool), u8>,
     bytes: usize,
     substitute: bool,
+    pub(crate) missing: bool,
 }
 impl<'a> Book<'a> {
     pub fn new(resolve: &'a Resolver<'a>) -> Self {
@@ -71,6 +72,7 @@ impl<'a> Book<'a> {
             keys: HashMap::new(),
             bytes: 0,
             substitute: true,
+            missing: false,
         }
     }
     pub(crate) fn word(resolve: &'a Resolver<'a>) -> Self {
@@ -98,6 +100,7 @@ impl<'a> Book<'a> {
             return 0;
         }
         let face = (self.resolve)(name, bold, italic).unwrap_or_else(|| {
+            self.missing = true;
             if self.substitute {
                 bundled(name)
             } else {
