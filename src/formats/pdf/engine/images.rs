@@ -48,6 +48,34 @@ fn dimensions(file: &Pdf, d: &Value) -> Option<(usize, usize)> {
     let h = file.field(d, "Height").int()?;
     (w > 0 && h > 0 && w <= 65536 && h <= 65536 && w <= 16 * 1024 * 1024 / h).then_some((w, h))
 }
+fn expand(key: &str, value: &mut Value) {
+    if let Value::Array(a) = value {
+        for v in Arc::make_mut(a)
+            .iter_mut()
+            .take(if key == "Filter" { 9 } else { 1 })
+        {
+            if matches!(v, Value::Name(_)) {
+                expand(key, v);
+            }
+        }
+        return;
+    }
+    let replacement = match (key, value.name()) {
+        ("Filter", "AHx") => "ASCIIHexDecode",
+        ("Filter", "A85") => "ASCII85Decode",
+        ("Filter", "Fl") => "FlateDecode",
+        ("Filter", "LZW") => "LZWDecode",
+        ("Filter", "CCF") => "CCITTFaxDecode",
+        ("Filter", "DCT") => "DCTDecode",
+        ("Filter", "RL") => "RunLengthDecode",
+        ("ColorSpace", "RGB") => "DeviceRGB",
+        ("ColorSpace", "CMYK") => "DeviceCMYK",
+        ("ColorSpace", "G") => "DeviceGray",
+        ("ColorSpace", "I") => "Indexed",
+        _ => return,
+    };
+    *value = Value::Name(replacement.into());
+}
 fn inline<'a>(lex: &mut Lexer<'a>, left: &mut usize) -> Option<(Value, &'a [u8])> {
     let mut d = Dict::new();
     loop {
@@ -76,7 +104,9 @@ fn inline<'a>(lex: &mut Lexer<'a>, left: &mut usize) -> Option<(Value, &'a [u8])
             full.into()
         };
         let value = lex.next()?;
-        d.insert(key, lex.value(value, left, 0, false)?);
+        let mut item = lex.value(value, left, 0, false)?;
+        expand(&key, &mut item);
+        d.insert(key, item);
     }
     let d = Value::Dict(Arc::new(d));
     let bytes = lex.bytes;
@@ -144,7 +174,21 @@ impl Engine<'_> {
     ) -> Result<(Image, (usize, usize))> {
         let file = self.file;
         let (mut w, mut h) = dimensions(file, d).ok_or("Invalid PDF image size")?;
-        if w * h > self.pixels {
+        let (codec, params) = stream::filters(file, d)
+            .last()
+            .copied()
+            .unwrap_or(("", &Value::Null));
+        if matches!(codec, "CCITTFaxDecode" | "CCF") {
+            let height = h;
+            h = h.min(self.pixels / w);
+            if let Some(rows) = params.get("Rows").int().filter(|&n| n > 0) {
+                h = h.min(rows);
+            }
+            if h < height {
+                self.warn("Partial CCITT image");
+            }
+        }
+        if h == 0 || w * h > self.pixels {
             return Err("PDF image limit");
         }
         let mut space = if stencil {
@@ -158,10 +202,6 @@ impl Engine<'_> {
             file.field(d, "BitsPerComponent").int().unwrap_or(8)
         };
         let mut data = stream::decode(file, d, raw, &mut self.streams, true, self.stop)?;
-        let (codec, params) = stream::filters(file, d)
-            .last()
-            .copied()
-            .unwrap_or(("", &Value::Null));
         match codec {
             "DCTDecode" | "DCT" => {
                 let convert = file.field(params, "ColorTransform").num().map(|v| v != 0.);
@@ -188,12 +228,13 @@ impl Engine<'_> {
             _ => (),
         }
         if !matches!(bpc, 1 | 2 | 4 | 8 | 16) {
-            return Err("Unsupported PDF sample depth");
+            return Err("Invalid PDF sample depth");
         }
         let n = space.channels();
         let stride = (w * bpc * n).div_ceil(8);
-        if stride * h > data.len() {
-            return Err("Truncated PDF image");
+        let truncated = stride * h > data.len();
+        if truncated {
+            self.warn("Truncated PDF image. Missing samples shown as zero");
         }
         self.pixels = self.pixels.checked_sub(w * h).ok_or("PDF image limit")?;
         let max = ((1u32 << bpc) - 1) as f32;
@@ -217,6 +258,7 @@ impl Engine<'_> {
         // samples. A colour key, explicit mask or matte must be applied
         // at source resolution before any averaging takes place.
         if direct
+            && !truncated
             && let Some(f) = frame
             && d.get("Mask").id().is_none()
             && d.get("SMask").id().is_none()
@@ -248,7 +290,19 @@ impl Engine<'_> {
             return Err("PDF colour function limit");
         }
         let mut samples = [0.; 16];
-        for row in data.chunks_exact(stride).take(h) {
+        // Retain only one row of padding on incomplete streams. Their
+        // declared dimensions have already been charged to the pixel cap.
+        let mut padded = Vec::new();
+        for y in 0..h {
+            let from = y * stride;
+            let row = if let Some(r) = data.get(from..from + stride) {
+                r
+            } else {
+                padded.clear();
+                padded.extend_from_slice(data.get(from..).unwrap_or_default());
+                padded.resize(stride, 0);
+                &padded
+            };
             if (self.stop)() {
                 return Err("Cancelled");
             }
@@ -319,6 +373,31 @@ impl Engine<'_> {
                             .collect::<Vec<_>>(),
                     )
                 });
+                // Preserve a fine stencil edge when its resolution is
+                // higher than the underlying colour image.
+                if mask.width >= img.width
+                    && mask.height >= img.height
+                    && (mask.width > img.width || mask.height > img.height)
+                {
+                    let n = mask.width * mask.height;
+                    self.pixels = self
+                        .pixels
+                        .checked_sub(n - img.pixels.len())
+                        .ok_or("PDF image mask limit")?;
+                    let mut samples = Vec::with_capacity(n);
+                    for y in 0..mask.height {
+                        if (self.stop)() {
+                            return Err("Cancelled");
+                        }
+                        let base = (2 * y + 1) * img.height / (2 * mask.height) * img.width;
+                        samples.extend((0..mask.width).map(|x| {
+                            img.pixels[base + (2 * x + 1) * img.width / (2 * mask.width)]
+                        }));
+                    }
+                    img.width = mask.width;
+                    img.height = mask.height;
+                    img.pixels = samples;
+                }
                 for (y, row) in img.pixels.chunks_exact_mut(img.width).enumerate() {
                     if (self.stop)() {
                         return Err("Cancelled");
@@ -343,7 +422,8 @@ impl Engine<'_> {
                 self.warn("Unsupported PDF image mask")
             }
         }
-        Ok((img, original))
+        let size = (original.0.max(img.width), original.1.max(img.height));
+        Ok((img, size))
     }
     fn picture(
         &mut self,

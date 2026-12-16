@@ -95,6 +95,11 @@ pub(super) fn decode(data: &[u8], params: &Value, width: usize, height: usize) -
     let k = params.get("K").num().unwrap_or(0.) as i32;
     let black = params.get("BlackIs1").flag();
     let align = params.get("EncodedByteAlign").flag();
+    let height = params
+        .get("Rows")
+        .int()
+        .filter(|&n| n > 0)
+        .map_or(height, |n| height.min(n));
     let columns = params.get("Columns").int().unwrap_or(width);
     if columns != width
         || width == 0

@@ -106,6 +106,17 @@ impl Space {
             v.at(0).name()
         };
         let child = |s: &Value, b: &mut usize| Self::parse(file, res, s, b, depth + 1);
+        let device = |key: &str, default: Self, budget: &mut usize| {
+            let alias = file.field(file.field(res, "ColorSpace"), key);
+            if matches!(alias, Value::Null) {
+                return default;
+            }
+            // A device alternate inside its own default must not reapply
+            // the override. The default must retain the component count.
+            Self::parse(file, &Value::Null, alias, budget, depth + 1)
+                .filter(|s| s.channels() == default.channels())
+                .unwrap_or(default)
+        };
         let d = file.resolve(v.at(1));
         let white = || {
             file.field(d, "WhitePoint")
@@ -113,9 +124,9 @@ impl Space {
                 .unwrap_or([0.9505, 1., 1.089])
         };
         Some(match name {
-            "DeviceGray" | "G" => Self::Gray,
-            "DeviceRGB" | "RGB" => Self::Rgb,
-            "DeviceCMYK" | "CMYK" => Self::Cmyk,
+            "DeviceGray" | "G" => device("DefaultGray", Self::Gray, budget),
+            "DeviceRGB" | "RGB" => device("DefaultRGB", Self::Rgb, budget),
+            "DeviceCMYK" | "CMYK" => device("DefaultCMYK", Self::Cmyk, budget),
             "Pattern" => Self::Pattern(Box::new(child(d, budget).unwrap_or(Self::Gray))),
             "CalGray" => Self::CalGray(file.field(d, "Gamma").num().unwrap_or(1.)),
             "Lab" => Self::Lab(
@@ -131,13 +142,13 @@ impl Space {
                     .unwrap_or([1., 0., 0., 0., 1., 0., 0., 0., 1.]),
                 file.field(d, "Gamma").nums().unwrap_or([1.; 3]),
             ),
-            "ICCBased" => child(d.get("Alternate"), budget).unwrap_or_else(|| {
-                match file.field(d, "N").int() {
+            "ICCBased" => child(d.get("Alternate"), budget)
+                .filter(|s| file.field(d, "N").int().is_none_or(|n| s.channels() == n))
+                .unwrap_or_else(|| match file.field(d, "N").int() {
                     Some(1) => Self::Gray,
                     Some(4) => Self::Cmyk,
                     _ => Self::Rgb,
-                }
-            }),
+                }),
             "Indexed" | "I" => {
                 let base = child(d, budget)?;
                 let high = file.resolve(v.at(2)).int()?.min(255);

@@ -155,16 +155,25 @@ impl Function {
             _ => 1,
         }
     }
-    pub fn eval(&self, input: &[f32]) -> Components {
-        let mut x = [0f32; 16];
+    pub fn channels(&self) -> usize {
+        match &self.kind {
+            Kind::Channels(fs) => fs.iter().map(Self::channels).sum::<usize>().min(16),
+            Kind::Exponential(lo, hi, _) => lo.len().max(hi.len()).max(1),
+            Kind::Stitch(fs, ..) => fs.first().map_or(0, Self::channels),
+            _ => self.range.len() / 2,
+        }
+    }
+    pub fn eval<T: Copy + Into<f64>>(&self, input: &[T]) -> Components {
+        let mut x = [0f64; 16];
         let mut out = [0f32; 16];
         for (i, &v) in input.iter().take(16).enumerate() {
             let (a, b) = interval(&self.domain, i, (f32::MIN, f32::MAX));
-            x[i] = v.clamp(a.min(b), a.max(b))
+            let v = v.into();
+            x[i] = if v.is_nan() { 0. } else { v }.clamp(a.min(b) as f64, a.max(b) as f64)
         }
         match &self.kind {
             Kind::Exponential(lo, hi, n) => {
-                let t = x[0].powf(*n);
+                let t = x[0].powf(*n as f64);
                 for (i, c) in out
                     .iter_mut()
                     .enumerate()
@@ -172,19 +181,31 @@ impl Function {
                 {
                     let a = lo.get(i).copied().unwrap_or(0.);
                     let b = hi.get(i).copied().unwrap_or(1.);
-                    *c = a + (b - a) * t
+                    *c = (a as f64 + (b as f64 - a as f64) * t) as f32
                 }
             }
             Kind::Stitch(fs, bounds, encode) => {
-                let k = bounds.partition_point(|&v| v <= x[0]);
+                let k = bounds.partition_point(|&v| v as f64 <= x[0]);
                 let (a, b) = interval(&self.domain, 0, (0., 1.));
                 let lo = if k == 0 { a } else { bounds[k - 1] };
                 let hi = bounds.get(k).copied().unwrap_or(b);
-                out = fs[k].eval(&[interp(x[0], (lo, hi), interval(encode, k, (0., 1.)))])
+                let (from, to) = interval(encode, k, (0., 1.));
+                let t = if lo == hi {
+                    0.
+                } else {
+                    (x[0] - lo as f64) / (hi as f64 - lo as f64)
+                };
+                out = fs[k].eval(&[from as f64 + (to as f64 - from as f64) * t]);
             }
             Kind::Channels(fs) => {
-                for (i, f) in fs.iter().take(16).enumerate() {
-                    out[i] = f.eval(input)[0]
+                let mut n = 0;
+                for f in fs {
+                    let take = f.channels().min(16 - n);
+                    out[n..n + take].copy_from_slice(&f.eval(input)[..take]);
+                    n += take;
+                    if n == 16 {
+                        break;
+                    }
                 }
             }
             Kind::Sampled {
@@ -200,7 +221,7 @@ impl Function {
                 for (i, &n) in sizes.iter().enumerate() {
                     let limit = (n - 1) as f32;
                     let p = interp(
-                        x[i],
+                        x[i] as f32,
                         interval(&self.domain, i, (0., 1.)),
                         interval(encode, i, (0., limit)),
                     )
@@ -235,7 +256,7 @@ impl Function {
             Kind::Calculator(code) => {
                 let mut stack = Stack::default();
                 for &n in &x[..input.len().min(16)] {
-                    let _ = stack.push(Item::Num(n));
+                    let _ = stack.push(Item::Num(n as f32));
                 }
                 if stack.exec(code).is_some() {
                     let count = (self.range.len() / 2).min(stack.n);
@@ -243,6 +264,11 @@ impl Function {
                         *value = stack.num().unwrap_or(0.)
                     }
                 }
+            }
+        }
+        for v in &mut out {
+            if !v.is_finite() {
+                *v = 0.;
             }
         }
         for (v, pair) in out.iter_mut().zip(self.range.as_chunks::<2>().0) {
@@ -271,9 +297,64 @@ fn instructions(lex: &mut Lexer<'_>, left: &mut usize, depth: usize) -> Option<V
             b"false" => Instruction::Num(0.),
             s if s.len() <= 32 => {
                 let op = std::str::from_utf8(s).ok()?;
-                op.parse()
-                    .map(Instruction::Num)
-                    .unwrap_or_else(|_| Instruction::Op(op.into()))
+                if let Ok(n) = op.parse::<f32>() {
+                    if !n.is_finite() {
+                        return None;
+                    }
+                    Instruction::Num(n)
+                } else if let Some((radix, digits)) = op.split_once('#') {
+                    let radix = radix.parse().ok()?;
+                    if !(2..=36).contains(&radix) {
+                        return None;
+                    }
+                    Instruction::Num(u32::from_str_radix(digits, radix).ok()? as f32)
+                } else if matches!(
+                    op,
+                    "pop"
+                        | "dup"
+                        | "exch"
+                        | "copy"
+                        | "index"
+                        | "roll"
+                        | "if"
+                        | "ifelse"
+                        | "abs"
+                        | "ceiling"
+                        | "floor"
+                        | "round"
+                        | "truncate"
+                        | "cvi"
+                        | "cvr"
+                        | "neg"
+                        | "sqrt"
+                        | "log"
+                        | "ln"
+                        | "sin"
+                        | "cos"
+                        | "not"
+                        | "add"
+                        | "sub"
+                        | "mul"
+                        | "div"
+                        | "idiv"
+                        | "mod"
+                        | "exp"
+                        | "atan"
+                        | "and"
+                        | "or"
+                        | "xor"
+                        | "bitshift"
+                        | "eq"
+                        | "ne"
+                        | "gt"
+                        | "ge"
+                        | "lt"
+                        | "le"
+                ) {
+                    Instruction::Op(op.into())
+                } else {
+                    return None;
+                }
             }
             _ => return None,
         })

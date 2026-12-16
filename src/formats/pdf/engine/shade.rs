@@ -23,7 +23,7 @@ impl Engine<'_> {
         let values: Vec<_> = args.iter().take(16).filter_map(Value::num).collect();
         let palette = if values.is_empty() {
             match *space {
-                Space::Cmyk => [0, 0, 0, 255],
+                Space::Cmyk => space.pixel(&[0., 0., 0., 1.]),
                 Space::Tint(..) => space.pixel(&[1.; 16]),
                 _ => space.pixel(&[]),
             }

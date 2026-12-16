@@ -63,12 +63,24 @@ pub(super) fn decode<'a>(
             {
                 break;
             }
+            "CCITTFaxDecode" | "CCF" => {
+                let w = file.field(params, "Columns").int().unwrap_or(1728);
+                let rows = file
+                    .field(params, "Rows")
+                    .int()
+                    .or_else(|| file.field(dict, "Height").int())
+                    .unwrap_or(0);
+                if w == 0 || rows == 0 || w.div_ceil(8) > limit / rows {
+                    Err(LARGE)
+                } else {
+                    super::fax::decode(&data, params, w, rows).ok_or("Invalid CCITT stream")
+                }
+            }
             _ => Err("Unsupported PDF stream filter"),
         };
-        let Ok(stage) = stage else {
+        let stage = stage.inspect_err(|_| {
             *budget = budget.saturating_sub(limit.min(data.len().saturating_mul(16).max(65536)));
-            return Err("Invalid or unsupported PDF stream");
-        };
+        })?;
         total = total.max(stage.len());
         data = Cow::Owned(
             if matches!(key, "FlateDecode" | "Fl" | "LZWDecode" | "LZW") {

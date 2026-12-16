@@ -134,6 +134,12 @@ impl<'a> Lexer<'a> {
                     if k == b">>" {
                         break;
                     }
+                    // Some producers leave a single unmatched '>' after
+                    // the preceding value. A lone delimiter is never a key.
+                    if k == b">" && !dict.is_empty() {
+                        *budget = budget.checked_sub(1)?;
+                        continue;
+                    }
                     if !k.starts_with(b"/") || dict.len() >= 16384 {
                         return None;
                     }

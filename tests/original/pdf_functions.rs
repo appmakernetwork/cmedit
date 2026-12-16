@@ -70,7 +70,7 @@ pub(crate) fn run(t: &mut Checks) {
     t.ok(4452, get(17).is_none());
     let actual = read(&pdf, &value("[11 0 R 10 0 R]")).map(|f| {
         let count = match &f.kind {
-            Kind::Channels(parts) => parts.len(),
+            Kind::Channels(_) => f.channels(),
             _ => 0,
         };
         (count, f.eval(&[0.5])[..3].to_vec())
