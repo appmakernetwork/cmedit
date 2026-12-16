@@ -135,21 +135,46 @@ impl Font {
         }
     }
 
-    pub fn face(mono: bool, sans: bool) -> Self {
+    fn source(mono: bool, sans: bool) -> &'static font::BundledFace {
         #[cfg(test)]
-        FACE_REQUESTS.set(FACE_REQUESTS.get() + 1);
-        #[cfg(test)]
-        if let Some(f) = original_label::face() {
-            return Self::new(f);
+        if let Some(slot) = original_label::slot() {
+            return slot;
         }
-        let family = if sans {
+        font::bundled_face(if sans {
             "sans-serif"
         } else if mono {
             "monospace"
         } else {
             "fine"
-        };
-        Self::new(font::bundled(family))
+        })
+    }
+    pub(crate) fn request_labels() {
+        for (mono, sans) in [(false, false), (true, false), (false, true)] {
+            let _ = Self::try_face(mono, sans);
+        }
+    }
+    pub(crate) fn ready(style: super::Style) -> Result<(), &'static str> {
+        #[cfg(test)]
+        if original_label::face().is_some() {
+            return Ok(());
+        }
+        Self::source(style.mono, style.sans).ready()
+    }
+    pub fn face(mono: bool, sans: bool) -> Self {
+        Self::try_face(mono, sans).expect("built-in TrueType font")
+    }
+    pub(crate) fn try_face(mono: bool, sans: bool) -> Option<Self> {
+        #[cfg(test)]
+        FACE_REQUESTS.set(FACE_REQUESTS.get() + 1);
+        #[cfg(test)]
+        if let Some(f) = original_label::face() {
+            return Some(Self::new(f));
+        }
+        Self::source(mono, sans).load().map(Self::new)
+    }
+    pub fn ascent(&self) -> f32 {
+        let a = self.face.metrics.ascent;
+        if a > 0.3 && a < 2. { a } else { 0.8 }
     }
     pub fn new(face: Arc<Face>) -> Self {
         Self {

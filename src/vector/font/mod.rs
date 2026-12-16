@@ -9,6 +9,7 @@ mod type1;
 #[cfg(test)]
 pub(crate) const MAX_FACES: usize = book::MAX_FACES;
 pub use book::{Book, Resolver, bundled};
+pub(crate) use book::{BundledFace, bundled_face};
 mod glyf;
 mod gpos;
 pub mod hint;

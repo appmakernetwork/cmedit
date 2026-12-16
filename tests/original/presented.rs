@@ -63,7 +63,14 @@ pub(crate) fn label(x: f32, y: f32, text: &str, size: f32) -> Arc<Shape> {
         Style {
             color: RED,
             size,
-            width: size,
+            width: if tool == Tool::Number {
+                size / 4.
+            } else {
+                size
+            },
+            bold: true,
+            sans: true,
+            outline: 1,
             ..Default::default()
         },
         P::new(x, y),
@@ -164,20 +171,21 @@ pub(super) fn run(t: &mut Checks) {
     caps(t);
 }
 pub(crate) fn missing() -> (bool, bool) {
-    // No application-supplied font. Rust always has its embedded fallback.
-    let base = solid(80, 60, [140; 4]);
-    let text = vec![label(30., 24., "AB", 14.)];
-    let badge = vec![label(60., 44., "7", 8.)];
-    let a = baked(
-        &base,
-        &text,
-        &heal_at(tip(4., 0.55), &[P::new(34., 26.)], None),
-    );
-    let b = baked(&base, &badge, &cloned(3., 60., 44., -20., 0.));
-    let far = cloned(2., 5., 5., 0., 2.);
-    let c = baked(&base, &text, &far);
-    let d = baked(&base, &badge, &far);
-    (a.is_err() && b.is_err(), c == Ok(vec![]) && d == Ok(vec![]))
+    original_label::unavailable(false, || {
+        let base = solid(80, 60, [140; 4]);
+        let text = vec![label(30., 24., "AB", 14.)];
+        let badge = vec![label(60., 44., "7", 8.)];
+        let a = baked(
+            &base,
+            &text,
+            &heal_at(tip(4., 0.55), &[P::new(34., 26.)], None),
+        );
+        let b = baked(&base, &badge, &cloned(3., 60., 44., -20., 0.));
+        let far = cloned(2., 5., 5., 0., 2.);
+        let c = baked(&base, &text, &far);
+        let d = baked(&base, &badge, &far);
+        (a.is_err() && b.is_err(), c == Ok(vec![]) && d == Ok(vec![]))
+    })
 }
 fn half(t: &mut Checks) {
     let base = solid(40, 30, [150; 4]);
@@ -202,8 +210,12 @@ fn half(t: &mut Checks) {
             equivalent(&base, &text, &c, &[0], &oracle).is_some()
         }),
     );
-    let hit = baked(&base, &text, &c);
-    let far = baked(&base, &text, &cloned(2., 3., 3., 0., 2.));
+    let (hit, far) = original_label::unavailable(false, || {
+        (
+            baked(&base, &text, &c),
+            baked(&base, &text, &cloned(2., 3., 3., 0., 2.)),
+        )
+    });
     t.ok(6148, hit.is_err() && far == Ok(vec![]));
 }
 

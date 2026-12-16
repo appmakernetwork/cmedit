@@ -87,8 +87,10 @@ fn font(t: &mut Checks) {
     let (hit, far) = missing();
     let mut e = text('s');
     let pixels = image(&e).pixels.clone();
-    paint(&mut e, 34, 26, 34, 26);
-    land(&mut e);
+    original_label::unavailable(false, || {
+        paint(&mut e, 34, 26, 34, 26);
+        land(&mut e);
+    });
     t.ok(
         6128,
         hit && e.status.contains("font is not loaded")
@@ -96,8 +98,10 @@ fn font(t: &mut Checks) {
             && image(&e).pixels == pixels,
     );
     let mut e = text('s');
-    paint(&mut e, 5, 5, 5, 5);
-    land(&mut e);
+    original_label::unavailable(false, || {
+        paint(&mut e, 5, 5, 5, 5);
+        land(&mut e);
+    });
     t.ok(
         6129,
         far && pic(&e).layers.len() == 1 && e.status.contains("Clone applied"),

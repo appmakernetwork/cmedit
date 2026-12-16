@@ -205,6 +205,11 @@ fn visit(
     stop: Stop<'_>,
     mut f: impl FnMut(usize, usize, Pixel),
 ) -> Result<(), &'static str> {
+    if matches!(layer.tool, Tool::Text | Tool::Number)
+        && crate::picture::font::Font::ready(layer.style).is_err()
+    {
+        return Ok(());
+    }
     let rows = (512 * 1024 / rect.w).max(1);
     for y in (rect.y..rect.y + rect.h).step_by(rows) {
         check(stop)?;
@@ -216,6 +221,52 @@ fn visit(
         Canvas::clipped(dims, clip, &mut f).shape(layer, None)
     }
     Ok(())
+}
+
+// Without outlines, use a conservative box near the anchor. The brush
+// may still operate elsewhere. Include intersections with lower labels
+// when baking other drawings, even if the brush missed the label itself.
+fn unavailable_bounds(layer: &Shape, (w, h): (usize, usize)) -> Option<Rect> {
+    if !matches!(layer.tool, Tool::Text | Tool::Number)
+        || layer.text.is_empty()
+        || crate::picture::font::Font::ready(layer.style).is_ok()
+    {
+        return None;
+    }
+    let p = layer.a();
+    let (l, t, r, b) = if layer.tool == Tool::Number {
+        let radius = layer.badge_radius(1.);
+        let x = (1.15_f32).max(layer.text.len() as f32 * 0.75) * radius;
+        (x, radius * 1.15, x, radius * 1.15)
+    } else {
+        let size = layer.style.size.max(1.);
+        let width = layer
+            .text
+            .split('\n')
+            .map(|l| l.chars().count())
+            .max()
+            .unwrap_or(0);
+        let right = (2. * width as f32 + 0.5) * size;
+        let left = if layer.style.align == 0 {
+            size * 0.5
+        } else {
+            right
+        };
+        (
+            left,
+            size * 0.5,
+            right,
+            (1.6 * layer.text.split('\n').count() as f32 + 0.5) * size,
+        )
+    };
+    let x = ((p.x - l).floor() as usize).min(w);
+    let y = ((p.y - t).floor() as usize).min(h);
+    Some(Rect {
+        x,
+        y,
+        w: ((p.x + r).ceil() as usize).min(w).saturating_sub(x),
+        h: ((p.y + b).ceil() as usize).min(h).saturating_sub(y),
+    })
 }
 
 /// Scan top down. A lower layer that overlaps ink we bake must join it,
@@ -233,6 +284,27 @@ pub(super) fn baked(
     let mut ink = Vec::<u64>::new();
     let mut clip = write;
     for (i, layer) in layers.iter().enumerate().rev() {
+        if let Some(r) = unavailable_bounds(layer, dims) {
+            let left = clip.x.max(r.x);
+            let right = (clip.x + clip.w).min(r.x + r.w);
+            let top = clip.y.max(r.y);
+            let bottom = (clip.y + clip.h).min(r.y + r.h);
+            if left < right {
+                for y in top..bottom {
+                    check(stop)?;
+                    if (left..right).any(|x| {
+                        let index = y * w + x;
+                        write.contains(x, y)
+                            || (!ink.is_empty() && ink[index / 64] & (1 << (index % 64)) != 0)
+                    }) {
+                        return Err(
+                            "The text font is not loaded. Cannot merge this label into the picture",
+                        );
+                    }
+                }
+            }
+            continue;
+        }
         let mut hit = false;
         visit(dims, layer, clip, stop, |x, y, _| {
             let pos = y * w + x;

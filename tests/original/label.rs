@@ -9,6 +9,30 @@ struct Trace {
 }
 thread_local! {
     static ACTIVE:RefCell<Option<Trace>>=const{RefCell::new(None)};
+    static SLOT:std::cell::Cell<Option<&'static super::font::BundledFace>>=const{std::cell::Cell::new(None)};
+}
+pub(super) fn slot() -> Option<&'static super::font::BundledFace> {
+    SLOT.get()
+}
+/// A cold font and one whose bytes fail the real TrueType parser.
+pub(crate) fn unavailable<T>(loading: bool, f: impl FnOnce() -> T) -> T {
+    use super::font::BundledFace;
+    static COLD: BundledFace = BundledFace::new(include_bytes!("../data/font/simple.ttf"));
+    static BAD: BundledFace = BundledFace::new(&[]);
+    struct Restore(Option<&'static BundledFace>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SLOT.set(self.0);
+        }
+    }
+    let source = if loading {
+        &COLD
+    } else {
+        assert!(BAD.load().is_none());
+        &BAD
+    };
+    let _restore = Restore(SLOT.replace(Some(source)));
+    f()
 }
 pub(super) fn face() -> Option<Arc<Face>> {
     ACTIVE.with_borrow(|x| x.as_ref().map(|t| t.face.clone()))

@@ -295,6 +295,7 @@ impl Editor {
         }
         self.status = match action {
             Edit => {
+                crate::picture::font::Font::request_labels();
                 p.editing = true;
                 p.generation += 1;
                 img.mode = Mode::Auto;
@@ -787,6 +788,12 @@ impl Editor {
                     p.text_column = None;
                     p.overlay += 1;
                 }
+                return Some(vec![]);
+            }
+            if matches!(tool, Tool::Text | Tool::Number)
+                && let Err(reason) = crate::picture::font::Font::ready(p.style)
+            {
+                self.status = reason.into();
                 return Some(vec![]);
             }
             p.place_text();

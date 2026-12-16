@@ -8,7 +8,41 @@ use std::{
 pub(super) const MAX_FACES: usize = 32;
 pub type Resolver<'a> = dyn Fn(&str, bool, bool) -> Option<Arc<Face>> + 'a;
 pub fn bundled(family: &str) -> Arc<Face> {
-    static FACES: [OnceLock<Arc<Face>>; 3] = [const { OnceLock::new() }; 3];
+    bundled_face(family).load().expect("built-in TrueType font")
+}
+
+/// A cold face, a failed decode and a usable face are different states
+/// for pointer tools. Querying readiness never starts a decode.
+pub(crate) struct BundledFace {
+    data: &'static [u8],
+    loaded: OnceLock<Option<Arc<Face>>>,
+}
+impl BundledFace {
+    pub(crate) const fn new(data: &'static [u8]) -> Self {
+        Self {
+            data,
+            loaded: OnceLock::new(),
+        }
+    }
+    pub(crate) fn load(&self) -> Option<Arc<Face>> {
+        self.loaded
+            .get_or_init(|| Face::parse(self.data.into(), 0).map(Arc::new))
+            .clone()
+    }
+    pub(crate) fn ready(&self) -> Result<(), &'static str> {
+        match self.loaded.get() {
+            None => Err("Text font is still loading"),
+            Some(None) => Err("No font available for picture labels"),
+            Some(Some(_)) => Ok(()),
+        }
+    }
+}
+pub(crate) fn bundled_face(family: &str) -> &'static BundledFace {
+    static FACES: [BundledFace; 3] = [
+        BundledFace::new(include_bytes!("../../../assets/CMeDitFine-Regular.ttf")),
+        BundledFace::new(include_bytes!("../../../assets/CMeDitMono-Regular.ttf")),
+        BundledFace::new(include_bytes!("../../../assets/CMeDitSans-Regular.ttf")),
+    ];
     let name = family.to_ascii_lowercase();
     let i = if name.contains("mono") || name.contains("courier") {
         1
@@ -20,16 +54,7 @@ pub fn bundled(family: &str) -> Arc<Face> {
     } else {
         2
     };
-    FACES[i]
-        .get_or_init(|| {
-            let data: &[u8] = match i {
-                0 => include_bytes!("../../../assets/CMeDitFine-Regular.ttf"),
-                1 => include_bytes!("../../../assets/CMeDitMono-Regular.ttf"),
-                _ => include_bytes!("../../../assets/CMeDitSans-Regular.ttf"),
-            };
-            Arc::new(Face::parse(data.into(), 0).expect("built-in TrueType font"))
-        })
-        .clone()
+    &FACES[i]
 }
 pub struct Book<'a> {
     resolve: &'a Resolver<'a>,

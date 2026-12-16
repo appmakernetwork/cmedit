@@ -159,11 +159,13 @@ impl<'a> Canvas<'a> {
         }
     }
     fn label(&mut self, s: &Shape, origin: Point, caret: Option<usize>) {
-        let font = Font::face(s.style.mono, s.style.sans);
+        let Some(font) = Font::try_face(s.style.mono, s.style.sans) else {
+            return;
+        };
         let size = (s.style.size * self.scale.y).clamp(2., 1024.);
         let mut index = 0;
         let color = s.style.color;
-        let mut y = origin.y + size * 0.83;
+        let mut y = origin.y + size * font.ascent();
         let width = s.justify_width(size);
         let mut lines = s.text.split('\n').peekable();
         while let Some(text) = lines.next() {

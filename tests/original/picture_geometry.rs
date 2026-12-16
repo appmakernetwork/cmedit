@@ -99,8 +99,7 @@ fn geometry(t: &mut Checks) {
     );
 }
 fn fonts(t: &mut Checks) {
-    // Rust links the three annotation faces. Even with no discovered
-    // system face the text tool can draw from the embedded programs.
+    use crate::picture::font::original_label::unavailable;
     let mut e = png();
     FACE_REQUESTS.set(0);
     crate::render::Renderer::default().frame(&e);
@@ -110,22 +109,26 @@ fn fonts(t: &mut Checks) {
     let after = FACE_REQUESTS.take();
     t.eq(5653, (before > 0, after > 0), (false, true));
     let mut e = editing();
-    e.faces = Default::default();
-    e.update(Key::Char('t'));
-    point(&mut e, 10, 10, true, false);
+    unavailable(false, || {
+        e.update(Key::Char('t'));
+        point(&mut e, 10, 10, true, false);
+    });
     t.ok(5677, pic(&e).draft.is_none() && e.status.contains("font"));
     let mut n = editing();
-    n.faces = Default::default();
-    n.update(Key::Char('n'));
-    point(&mut n, 10, 10, true, false);
-    point(&mut n, 10, 10, false, false);
+    unavailable(false, || {
+        n.update(Key::Char('n'));
+        point(&mut n, 10, 10, true, false);
+        point(&mut n, 10, 10, false, false);
+    });
     t.ok(
         5786,
         pic(&n).layers.is_empty() && n.status.contains("No font"),
     );
     let mut n = editing();
-    n.update(Key::Char('n'));
-    point(&mut n, 10, 10, true, false);
+    unavailable(true, || {
+        n.update(Key::Char('n'));
+        point(&mut n, 10, 10, true, false);
+    });
     t.ok(
         5787,
         pic(&n).layers.is_empty() && n.status.contains("still loading"),

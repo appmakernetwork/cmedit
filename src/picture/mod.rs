@@ -211,7 +211,9 @@ impl Shape {
         }
     }
     pub fn text_width(&self, line: &str, size: f32) -> f32 {
-        let f = font::Font::face(self.style.mono, self.style.sans);
+        let Some(f) = font::Font::try_face(self.style.mono, self.style.sans) else {
+            return line.chars().count() as f32 * size;
+        };
         let mut prev = None;
         line.chars()
             .map(|c| {
