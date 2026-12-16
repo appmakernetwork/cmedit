@@ -1,8 +1,11 @@
 //! Original JPEG pixel fingerprints, EXIF orientation and scan limits.
 use super::{Checks, Scratch, images::fingerprint};
-use crate::formats::image::{
-    self, Image, jpeg_dimensions as dims, jpeg_samples, jpeg_scaled, read,
-};
+use crate::formats::image::{self, Image, jpeg_dimensions as dims, jpeg_samples, jpeg_scaled};
+// Spec.decodeImage is the display decoder. The raw JPEG and document
+// interfaces below still have their stricter error contracts.
+fn read(bytes: &[u8]) -> Result<Image, &'static str> {
+    image::read_for_view(bytes, &|| false).map(|v| v.image)
+}
 
 macro_rules! jpeg {
     ($name:ident) => {
@@ -339,6 +342,47 @@ fn shared(n: u8) -> Vec<u8> {
     out.extend([255, 217]);
     out
 }
+#[test]
+fn jpeg_recovery_preserves_safety_and_matches_the_reference_raster() {
+    // RGBA hash from the standalone Haskell decoder, independently of
+    // the selector-count comparison between these two inputs.
+    for n in [4, 255] {
+        let bytes = shared(n);
+        assert!(image::read(&bytes).is_err());
+        let result = image::read_for_view(&bytes, &|| false).unwrap();
+        assert!(result.warning.is_some());
+        assert_eq!(fingerprint(&result.image), 0x8d08dafc3f812faf);
+        assert!(image::read_for_view(&bytes[..bytes.len() - 2], &|| false).is_err());
+    }
+    let empty = blank(32, 16);
+    assert!(jpeg_scaled(&empty, 1, &|| false).is_err());
+    assert!(jpeg_samples(&empty, None).is_err());
+    assert!(image::read_for_view(&empty, &|| true).is_err());
+    let decoded = image::read_for_view(&empty, &|| false).unwrap();
+    assert!(decoded.warning.is_some());
+    assert!(
+        decoded
+            .image
+            .pixels
+            .iter()
+            .all(|&p| p == [128, 128, 128, 255])
+    );
+    let src = Scratch::new();
+    let path = src.file("incomplete.jpg", &empty);
+    let doc = crate::file::open_checked(&path, false, true, None).unwrap();
+    assert_eq!(doc.image_warning, decoded.warning);
+    let valid = image::read_for_view(BASE, &|| false).unwrap();
+    assert!(valid.warning.is_none());
+    assert_eq!(valid.image.pixels, image::read(BASE).unwrap().pixels);
+    let mut ambiguous = BASE.to_vec();
+    let sos = offset(BASE, 0xda);
+    ambiguous.truncate(
+        sos + 2 + u16::from_be_bytes(BASE[sos + 2..sos + 4].try_into().unwrap()) as usize,
+    );
+    ambiguous.extend([255, 217]);
+    assert!(image::read_for_view(&ambiguous, &|| false).is_err());
+}
+
 fn limits(t: &mut Checks) {
     let big = blank(6400, 6400);
     let img = read(&big);

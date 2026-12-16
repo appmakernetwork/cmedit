@@ -443,13 +443,18 @@ fn open_for(
             .map(|full| (full, crate::document::photo::opening(full)))
             .filter(|&(_, den)| den > 1);
         let mut warning = None;
-        let loaded = if signature.starts_with(image::png::MAGIC) {
-            image::read_for_view(&bytes, &cancelled).map(|v| {
+        let loaded = if signature.starts_with(image::png::MAGIC)
+            || signature.starts_with(&[255, 216, 255])
+        {
+            let result = if let Some((_, den)) = large {
+                image::jpeg_view(&bytes, den, &cancelled)
+            } else {
+                image::read_for_view(&bytes, &cancelled)
+            };
+            result.map(|v| {
                 warning = v.warning;
                 vec![(v.image, 0)]
             })
-        } else if let Some((_, den)) = large {
-            image::jpeg_scaled(&bytes, den, &cancelled).map(|img| vec![(img, 0)])
         } else {
             image::read_frames_with(&bytes, &cancelled)
         };
@@ -460,6 +465,11 @@ fn open_for(
                 d.image_warning = warning;
                 if let Some((full, den)) = large {
                     d.track_photo(full, den).map_err(io::Error::other)?;
+                    if warning.is_some()
+                        && let Some(p) = &mut d.photo
+                    {
+                        p.failed = true;
+                    }
                 }
                 d.readonly = true;
                 d.path = Some(path);

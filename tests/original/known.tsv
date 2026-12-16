@@ -1,9 +1,1 @@
 id	reason	observed
-693	The original blank baseline JPEG contains no entropy data. Rust rejects it before returning a reduced image.	expected Ok((3200, 3200)), saw Err("Invalid JPEG Huffman code")
-694	The original blank baseline JPEG contains no entropy data. Rust rejects it before returning a reduced image.	expected Ok([[128, 128, 128, 255], [128, 128, 128, 255]]), saw Err("Invalid JPEG Huffman code")
-696	The original blank baseline JPEG contains no entropy data. Rust rejects it before returning a reduced image.	expected Ok((12000, 32)), saw Err("Invalid JPEG Huffman code")
-701	Rust refuses a malformed 255-selector scan at its header, earlier than the four-selector version.	expected Err("Invalid JPEG Huffman code"), saw Err("Invalid JPEG scan header")
-702	Rust rejects the synthetic repeated-ID entropy stream.	expected Ok(()), saw Err("Invalid JPEG Huffman code")
-703	The synthetic scan has no entropy data. Rust rejects it before the scan count or work limit is reached.	expected Some("scans"), saw Some("Invalid JPEG Huffman code")
-704	The synthetic scan has no entropy data. Rust rejects it before the scan count or work limit is reached.	expected Ok(()), saw Err("Invalid JPEG Huffman code")
-705	The synthetic scan has no entropy data. Rust rejects it before the scan count or work limit is reached.	expected Some("work limit"), saw Some("Invalid JPEG Huffman code")

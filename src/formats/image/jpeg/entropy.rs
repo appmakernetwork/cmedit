@@ -4,6 +4,7 @@ use super::{Result, ZZ, take};
 
 pub(super) struct Bits<'a> {
     pub data: &'a [u8],
+    pub recover: bool,
     reservoir: u64,
     left: u8,
 }
@@ -11,11 +12,27 @@ impl<'a> Bits<'a> {
     pub fn new(data: &'a [u8]) -> Self {
         Self {
             data,
+            recover: false,
             reservoir: 0,
             left: 0,
         }
     }
     pub fn finish(self) -> Result<&'a [u8]> {
+        if self.recover {
+            // The coefficient walk may finish before the end of damaged
+            // entropy data. Ignore only a bounded tail inside this scan.
+            // Require a real marker, never resynchronise past another one.
+            let mut tail = self.data;
+            for _ in 0..=65536 {
+                tail = match tail {
+                    [255, 0xda | 0xd9, ..] => return Ok(tail),
+                    [255, 0, rest @ ..] => rest,
+                    [255, ..] | [] => break,
+                    [_, rest @ ..] => rest,
+                };
+            }
+            return Err("Missing JPEG scan boundary");
+        }
         if self.left >= 8 {
             return Err("Extra JPEG scan data");
         }
@@ -74,6 +91,11 @@ impl<'a> Bits<'a> {
             };
             self.left += 8;
             self.reservoir |= (byte as u64) << (64 - self.left);
+        }
+        if self.recover && self.left < 16 && matches!(self.data, [255, 0xda | 0xd9, ..]) {
+            // The unused low bits are zero. Never read through the
+            // following marker, including when refilling a final block.
+            self.left = 64;
         }
     }
     #[inline(always)]
@@ -149,6 +171,12 @@ pub(super) struct Huff {
     prefix: Option<Box<[Prefix; 1 << LOOK]>>,
 }
 impl Huff {
+    pub fn single(&self) -> bool {
+        self.symbols.len() == 1
+    }
+    pub fn zero_only(&self) -> bool {
+        self.symbols == [0]
+    }
     pub fn parse(data: &mut &[u8]) -> Result<Self> {
         let counts: [u8; 16] = take(data, 16)?.try_into().unwrap();
         let mut h = Self {
@@ -246,6 +274,15 @@ impl Huff {
                 b.discard(i as u8 + 1);
                 return Self::magnitude(b, self.symbols[self.offset[i] + index as usize]);
             }
+        }
+        if b.recover && b.left >= 16 && self.single() {
+            // Match the reference canonical walk: an unmatched code
+            // consumes sixteen bits and contributes no coefficient.
+            b.discard(16);
+            return Ok(Code {
+                symbol: 0,
+                value: 0,
+            });
         }
         Err("Invalid JPEG Huffman code")
     }

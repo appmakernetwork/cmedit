@@ -5,7 +5,9 @@ mod encode;
 mod entropy;
 mod pipeline;
 mod plane;
+mod recovery;
 mod reduced;
+pub(crate) use recovery::view;
 mod restart;
 mod tables;
 pub(super) use encode::write;
@@ -89,19 +91,21 @@ struct Component {
 #[derive(Clone, Copy)]
 enum Target<'a> {
     Display(&'a (dyn Fn() -> bool + Sync)),
+    Recover(&'a (dyn Fn() -> bool + Sync)),
     Stored(&'a dyn Fn() -> bool),
     Samples(&'a dyn Fn() -> bool),
 }
 impl Target<'_> {
     fn stop(&self) -> &dyn Fn() -> bool {
         match self {
-            Self::Display(f) => *f,
+            Self::Display(f) | Self::Recover(f) => *f,
             Self::Stored(f) | Self::Samples(f) => *f,
         }
     }
 }
 #[derive(Clone, Copy)]
 struct Scan<'a> {
+    recover: bool,
     order: &'a [(usize, &'a Huff, &'a Huff)],
     band: Band,
     cols: usize,
@@ -206,14 +210,30 @@ impl Frame {
         target: Target<'_>,
     ) -> Result<()> {
         let stop = target.stop();
+        let recover = matches!(target, Target::Recover(_));
         if header.len() < 6
-            || !(1..=4).contains(&header[0])
+            || header[0] == 0
+            || (!recover && header[0] > 4)
             || header.len() != 4 + header[0] as usize * 2
         {
             return Err("Invalid JPEG scan header");
         }
-        let n = header[0] as usize;
-        let p = &header[1 + 2 * n..];
+        let declared = header[0] as usize;
+        let n = declared.min(4);
+        let p = &header[1 + 2 * declared..];
+        // A repeated selector list may be longer than the frame. Ignore
+        // only redundant repeats and never expand more than four planes.
+        let selectors = header[1..1 + 2 * declared].as_chunks::<2>().0;
+        if selectors[n..]
+            .iter()
+            .any(|pair| !selectors[..n].contains(pair))
+        {
+            return Err("Invalid JPEG scan header");
+        }
+        let empty = matches!(*data, [0xff, 0xda | 0xd9, ..]);
+        if empty && !recover {
+            return Err("Unexpected JPEG marker in scan");
+        }
         let band = Band {
             first: p[0] as usize,
             last: p[1] as usize,
@@ -234,7 +254,7 @@ impl Frame {
         // Several cameras write identical component IDs in the SOF and
         // SOS. Match each selector to the first unused component of that ID.
         let mut taken = [false; 4];
-        for info in header[1..1 + 2 * n].as_chunks::<2>().0.iter() {
+        for info in &selectors[..n] {
             let id = self
                 .parts
                 .iter()
@@ -247,8 +267,28 @@ impl Frame {
                 return Err("Invalid JPEG Huffman selector");
             }
             let c = &mut self.parts[id];
+            let dc_table = &tables.dc[dc];
+            let ac_table = &tables.ac[ac];
+            // Only a one-symbol table has an unambiguous symbol in
+            // missing data. Keep ambiguous, absent and restart-coded
+            // scans on the strict path.
+            if recover
+                && (tables.restart != 0
+                    || band.first == 0 && !dc_table.single()
+                    || band.last > 0 && !ac_table.single())
+            {
+                return Err("Invalid JPEG Huffman code");
+            }
+            let no_op = empty
+                && self.progressive
+                && band.first > 0
+                && band.high == 0
+                && ac_table.zero_only();
             for level in &mut c.progression[band.first..=band.last] {
                 if *level != if band.high == 0 { 255 } else { band.high } {
+                    if no_op && *level == band.low {
+                        continue;
+                    }
                     return Err("Overlapping JPEG scan");
                 }
                 *level = band.low;
@@ -284,6 +324,7 @@ impl Frame {
         // Single-scan sequential images need no image-sized coefficient
         // allocation. Decode, IDCT and retire one MCU row at a time.
         let info = Scan {
+            recover,
             order: &scan,
             band,
             cols,
@@ -301,7 +342,10 @@ impl Frame {
                 self.streamed = Some(image);
                 return Ok(());
             }
-            if let Some(image) = pipeline::stream(self, meta, &scan, tables.restart, data, stop)? {
+            if !recover
+                && let Some(image) =
+                    pipeline::stream(self, meta, &scan, tables.restart, data, stop)?
+            {
                 self.streamed = Some(image);
                 return Ok(());
             }
@@ -331,6 +375,7 @@ impl Frame {
         stop: &dyn Fn() -> bool,
     ) -> Result<()> {
         let Scan {
+            recover,
             order,
             band,
             cols,
@@ -342,6 +387,7 @@ impl Frame {
         let mut pred = [0; 4];
         let mut eob = 0;
         let mut bits = Bits::new(data);
+        bits.recover = recover;
         for i in 0..cols * rows {
             if i % 512 == 0 && stop() {
                 return Err("Image decoding cancelled");
@@ -453,7 +499,8 @@ pub(crate) fn metadata(bytes: &[u8]) -> Result<(usize, usize, u8)> {
 fn parse_as(bytes: &[u8], den: usize, target: Target<'_>) -> Result<(Frame, Metadata)> {
     let stop = target.stop();
     let raw = matches!(target, Target::Samples(_));
-    let upright = matches!(target, Target::Display(_));
+    let recover = matches!(target, Target::Recover(_));
+    let upright = matches!(target, Target::Display(_) | Target::Recover(_));
     if bytes.len() > MAX_FILE {
         return Err("Image exceeds 64 MiB");
     }
@@ -493,7 +540,11 @@ fn parse_as(bytes: &[u8], den: usize, target: Target<'_>) -> Result<(Frame, Meta
         let mut body = take(&mut data, len)?;
         match marker {
             0xc0..=0xc2 if frame.is_none() => {
-                frame = Some(Frame::new(body, marker == 0xc2, den, raw)?)
+                let parsed = Frame::new(body, marker == 0xc2, den, raw)?;
+                if recover {
+                    recovery::preflight(&parsed, data, stop)?;
+                }
+                frame = Some(parsed);
             }
             0xc4 => {
                 while !body.is_empty() {
@@ -533,7 +584,7 @@ fn parse_as(bytes: &[u8], den: usize, target: Target<'_>) -> Result<(Frame, Meta
             0xdd if len == 2 => tables.restart = word(body),
             0xda => {
                 scans += 1;
-                if scans > 128 {
+                if scans > if recover { recovery::SCANS } else { 128 } {
                     return Err("Too many JPEG scans");
                 }
                 frame

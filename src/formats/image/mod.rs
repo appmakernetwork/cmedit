@@ -9,7 +9,9 @@ mod jpeg;
 pub(crate) use jpeg::original_pdf_jpeg;
 #[cfg(test)]
 pub(crate) use jpeg::{DEFAULT_QUALITY, metadata, write_quality};
-pub(crate) use jpeg::{camera_preview, document_samples as jpeg_document_samples};
+pub(crate) use jpeg::{
+    camera_preview, document_samples as jpeg_document_samples, view as jpeg_view,
+};
 mod jxl;
 pub use jpeg::{
     dimensions as jpeg_dimensions, fit_scale as jpeg_fit_scale,
@@ -307,6 +309,12 @@ pub fn read_for_view(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync)) -> Result<V
     }
     if bytes.starts_with(png::MAGIC) {
         png::view(bytes, stop)
+    } else if bytes.starts_with(&[255, 216, 255]) {
+        jpeg_view(
+            bytes,
+            jpeg_dimensions(bytes).map_or(1, jpeg_fit_scale),
+            stop,
+        )
     } else {
         read_with(bytes, stop).map(|image| Viewed {
             image,
