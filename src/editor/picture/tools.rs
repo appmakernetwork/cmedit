@@ -106,13 +106,15 @@ impl Editor {
         }
         // Prefer all five actions to a seven-cell colour value when
         // the full tool names only just fit.
-        if ((75..84).contains(&width) || (116..126).contains(&width))
+        let compact = ((75..84).contains(&width) || (116..126).contains(&width))
             && p.selected.is_none()
-            && p.text.is_none()
-        {
-            add(" # ", Color);
-        } else {
-            add(&format!("{} ", p.style.hex()), Color);
+            && p.text.is_none();
+        let custom = !crate::picture::palette::SWATCHES.contains(&p.style.color);
+        match (compact, custom) {
+            (true, true) => add("‹#›", Color),
+            (true, false) => add(" # ", Color),
+            (false, true) => add(&format!("‹{}› ", p.style.hex()), Color),
+            (false, false) => add(&format!("{} ", p.style.hex()), Color),
         }
         let text = matches!(p.tool, Tool::Text | Tool::Number);
         let size = if text { p.style.size as usize } else { p.brush };

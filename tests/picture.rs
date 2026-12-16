@@ -266,9 +266,15 @@ fn picture_toolbar_stays_inside_the_view_at_every_width() {
     e.caps.receive("[6;16;8t");
     e.update(Key::Char('e'));
     e.update(Key::Tab);
+    e.doc_mut().picture.as_mut().unwrap().style.color = [16, 192, 176, 255];
     for columns in 9..=188 {
         e.resize(24, columns);
         let bar = e.picture_bar();
+        if columns == 120 || columns == 161 {
+            assert!(bar.iter().any(|(_, label, a)| *a == Action::Color
+                && label.starts_with("‹#")
+                && label.ends_with('›')));
+        }
         let (x, label, action) = bar.last().unwrap();
         assert_eq!(*action, Action::Done);
         assert_eq!(x + width::cells(label), e.layout().view.width);
