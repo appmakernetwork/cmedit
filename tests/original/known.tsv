@@ -1,12 +1,4 @@
 id	reason	observed
-329	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok((2, 2)), saw Err("Bad PNG checksum")
-330	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok([255, 0, 0, 255]), saw Err("Bad PNG checksum")
-331	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok([0, 255, 0, 255]), saw Err("Bad PNG checksum")
-332	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok([0, 0, 255, 255]), saw Err("Bad PNG checksum")
-333	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok([255, 255, 0, 255]), saw Err("Bad PNG checksum")
-488	Rust commits to the streaming reader and rejects a missing palette. The original unchecked PNG also has an invalid CRC.	expected [None, None], saw [Some(Err("Bad PNG checksum")), Some(Err("PNG palette image without PLTE"))]
-489	Whole-file PNG validation requires valid checksums and PLTE before image data.	expected true, saw false
-490	The PNG reader reports a missing first header directly. It does not retry with the whole file.	expected [None, None], saw [Some(Err("Missing PNG header")), Some(Err("Missing PNG header"))]
 693	The original blank baseline JPEG contains no entropy data. Rust rejects it before returning a reduced image.	expected Ok((3200, 3200)), saw Err("Invalid JPEG Huffman code")
 694	The original blank baseline JPEG contains no entropy data. Rust rejects it before returning a reduced image.	expected Ok([[128, 128, 128, 255], [128, 128, 128, 255]]), saw Err("Invalid JPEG Huffman code")
 696	The original blank baseline JPEG contains no entropy data. Rust rejects it before returning a reduced image.	expected Ok((12000, 32)), saw Err("Invalid JPEG Huffman code")

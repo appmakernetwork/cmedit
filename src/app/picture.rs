@@ -37,6 +37,11 @@ fn check(e: &Editor, path: &Path) -> io::Result<()> {
     {
         return Err(io::Error::other("Already open in another tab"));
     }
+    if e.doc().image_warning.is_some() && e.doc().path.as_deref() == Some(path) {
+        return Err(io::Error::other(
+            "Cannot replace the source with recovered pixels — choose another file",
+        ));
+    }
     if e.doc().reduced_source() && e.doc().path.as_deref() == Some(path) {
         return Err(io::Error::other(
             "Cannot replace the source from a reduced preview — choose another file",
@@ -199,6 +204,31 @@ mod tests {
             assert!(finish(&mut e, Output::Clipboard(result)).is_empty());
             assert!(!e.status.is_empty() && e.dialog.is_none() && !e.picture_busy);
         }
+    }
+
+    #[test]
+    fn missing_png_checksums_are_visible_and_force_a_different_destination() {
+        use crate::input::Key;
+        let temp = crate::original::Scratch::new();
+        let data = include_bytes!("../../tests/fixtures/images/rgb.png");
+        let path = temp.file("image.png", data).canonicalize().unwrap();
+        assert!(crate::formats::image::read(data).is_err());
+        let doc = file::open_checked(&path, false, true, None).unwrap();
+        assert!(doc.image_warning.is_some());
+        let mut e = Editor::new(24, 80, Config::default());
+        e.caps.receive("_Gi=31;OK");
+        e.caps.receive("[6;16;8t");
+        e.loaded(doc);
+        assert!(e.status.contains("Unverified PNG"));
+        assert!(check(&e, &path).is_err());
+        assert!(check(&e, &path.with_file_name("another.png")).is_ok());
+        e.update(Key::Char('e'));
+        assert!(e.editing_picture(), "{}", e.status);
+        e.update(Key::Ctrl('s'));
+        let dlg = e.dialog.as_ref().unwrap();
+        assert_eq!(dlg.kind, Kind::PictureSaveAs);
+        assert!(dlg.message.contains("preserve"));
+        assert_eq!(fs::read(path).unwrap(), data);
     }
 
     #[test]

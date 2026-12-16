@@ -294,6 +294,26 @@ pub fn jpeg_preview_scale(full: (usize, usize), target: (usize, usize)) -> usize
         .unwrap_or(1)
         .max(jpeg_fit_scale(full))
 }
+/// A display result carries any integrity warning with its pixels. Never
+/// use recovered pixels to overwrite the file that produced them.
+#[derive(Debug)]
+pub struct Viewed {
+    pub image: Image,
+    pub warning: Option<&'static str>,
+}
+pub fn read_for_view(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync)) -> Result<Viewed> {
+    if bytes.len() > input_limit(bytes) {
+        return Err("Image exceeds encoded size limit");
+    }
+    if bytes.starts_with(png::MAGIC) {
+        png::view(bytes, stop)
+    } else {
+        read_with(bytes, stop).map(|image| Viewed {
+            image,
+            warning: None,
+        })
+    }
+}
 pub fn read(bytes: &[u8]) -> Result<Image> {
     read_with(bytes, &|| false)
 }

@@ -37,7 +37,7 @@ pub(super) fn run(t: &mut Checks) {
     ];
     for (i, bytes) in pics.into_iter().enumerate() {
         t.ok([312, 313, 314, 317][i], recognized(bytes));
-        let im = read(bytes);
+        let im = image::read_for_view(bytes, &|| false).map(|v| v.image);
         let id = 319 + 5 * i;
         t.eq(id, im.as_ref().map(size), Ok((2, 2)));
         for (j, p) in [RED, GREEN, BLUE, YELLOW].into_iter().enumerate() {

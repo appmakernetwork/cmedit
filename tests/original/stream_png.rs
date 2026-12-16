@@ -94,12 +94,17 @@ pub(crate) fn run(t: &mut Checks) {
     let tmp = Scratch::new();
     let stream = |b: &[u8]| {
         let file = File::open(tmp.file("stream.png", b)).unwrap();
-        png::try_stream(&b[..8], b.len() as u64, 0, file, &|| false).map(|r| r.map(pixels))
+        png::try_stream(&b[..8], b.len() as u64, 0, file, &|| false)
+            .map(|r| r.map(|v| pixels(v.image)))
     };
     let original = fixtures(false);
     let good = fixtures(true);
     for (i, b) in original[..3].iter().enumerate() {
-        t.eq(485 + i, stream(b), Some(image::read(b).map(pixels)));
+        t.eq(
+            485 + i,
+            stream(b),
+            Some(image::read_for_view(b, &|| false).map(|v| pixels(v.image))),
+        );
         let control = stream(&good[i]).unwrap();
         if i < 2 {
             let (w, h, data) = control.unwrap();
@@ -129,6 +134,6 @@ pub(crate) fn run(t: &mut Checks) {
         ]
     };
     t.eq(488, fallback(3), [None, None]);
-    t.ok(489, image::read(&original[3]).is_ok());
+    t.ok(489, image::read_for_view(&original[3], &|| false).is_ok());
     t.eq(490, fallback(4), [None, None]);
 }

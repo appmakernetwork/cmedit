@@ -763,6 +763,7 @@ pub(super) fn zlib_segments(
     parts: Segments<'_>,
     size: usize,
     stop: &dyn Fn() -> bool,
+    missing_crcs: bool,
     mut emit: impl FnMut(&[u8]) -> Result<()>,
 ) -> Result<()> {
     let mut input = Bits {
@@ -793,7 +794,7 @@ pub(super) fn zlib_segments(
     for _ in 0..4 {
         expected = (expected << 8) | input.get(8)? as u32;
     }
-    if checksum != expected
+    if checksum != expected && !(missing_crcs && expected == 0)
         || input.available > 0
         || !input.tail().is_empty()
         || input.next_segment()
@@ -1072,29 +1073,50 @@ mod segment_tests {
         for part in [1, 3, 11, 2049, 81920] {
             let slices: Vec<_> = z.chunks(part).collect();
             let mut n = 0;
-            zlib_segments(Segments::Slices(&slices), bytes.len(), &|| false, |b| {
-                assert!(b.len() <= 131072);
-                assert_eq!(b, &bytes[n..n + b.len()]);
-                n += b.len();
-                Ok(())
-            })
+            zlib_segments(
+                Segments::Slices(&slices),
+                bytes.len(),
+                &|| false,
+                false,
+                |b| {
+                    assert!(b.len() <= 131072);
+                    assert_eq!(b, &bytes[n..n + b.len()]);
+                    n += b.len();
+                    Ok(())
+                },
+            )
             .unwrap();
             assert_eq!(n, bytes.len());
         }
         for limit in [bytes.len() - 1, bytes.len() + 1] {
-            assert!(zlib_segments(Segments::Slices(&[&z]), limit, &|| false, |_| Ok(())).is_err());
+            assert!(
+                zlib_segments(Segments::Slices(&[&z]), limit, &|| false, false, |_| Ok(()))
+                    .is_err()
+            );
         }
         let stop = std::cell::Cell::new(false);
         assert_eq!(
-            zlib_segments(Segments::Slices(&[&z]), bytes.len(), &|| stop.get(), |_| {
-                stop.set(true);
-                Ok(())
-            }),
+            zlib_segments(
+                Segments::Slices(&[&z]),
+                bytes.len(),
+                &|| stop.get(),
+                false,
+                |_| {
+                    stop.set(true);
+                    Ok(())
+                }
+            ),
             Err("Image decoding cancelled")
         );
         *z.last_mut().unwrap() ^= 1;
         assert_eq!(
-            zlib_segments(Segments::Slices(&[&z]), bytes.len(), &|| false, |_| Ok(())),
+            zlib_segments(
+                Segments::Slices(&[&z]),
+                bytes.len(),
+                &|| false,
+                false,
+                |_| Ok(())
+            ),
             Err("Bad zlib checksum")
         );
     }

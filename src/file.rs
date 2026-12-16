@@ -424,11 +424,16 @@ fn open_for(
         ) {
             let raster = raster.map_err(io::Error::other)?;
             let mut d = Document::default();
-            d.load_frames(vec![(raster, 0)]);
+            d.load_frames(vec![(raster.image, 0)]);
+            d.image_warning = raster.warning;
             d.readonly = true;
             d.path = Some(path);
             d.stamp = Some(stamp_of(&m)?);
             return Ok(d);
+        }
+        // A streaming probe may already have consumed the header.
+        if signature.starts_with(image::png::MAGIC) && m.len() >= 8 * 1024 * 1024 {
+            input.rewind()?;
         }
         let mut bytes = vec![];
         Checked(&mut input, stop)
@@ -437,7 +442,13 @@ fn open_for(
         let large = image::jpeg_dimensions(&bytes)
             .map(|full| (full, crate::document::photo::opening(full)))
             .filter(|&(_, den)| den > 1);
-        let loaded = if let Some((_, den)) = large {
+        let mut warning = None;
+        let loaded = if signature.starts_with(image::png::MAGIC) {
+            image::read_for_view(&bytes, &cancelled).map(|v| {
+                warning = v.warning;
+                vec![(v.image, 0)]
+            })
+        } else if let Some((_, den)) = large {
             image::jpeg_scaled(&bytes, den, &cancelled).map(|img| vec![(img, 0)])
         } else {
             image::read_frames_with(&bytes, &cancelled)
@@ -446,6 +457,7 @@ fn open_for(
             Ok(frames) => {
                 let mut d = Document::default();
                 d.load_frames(frames);
+                d.image_warning = warning;
                 if let Some((full, den)) = large {
                     d.track_photo(full, den).map_err(io::Error::other)?;
                 }

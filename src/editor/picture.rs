@@ -959,7 +959,13 @@ impl Editor {
             .clone()
             .unwrap_or_else(|| PathBuf::from("picture.png"));
         let enc = Encoding::for_name(&path);
-        if as_copy || enc.is_none() || readonly || d.path.is_none() || reduced {
+        if as_copy
+            || enc.is_none()
+            || readonly
+            || d.path.is_none()
+            || reduced
+            || d.image_warning.is_some()
+        {
             let stem = path.file_stem().unwrap_or_default().to_string_lossy();
             let suffix = if p.modified() { "edited" } else { "copy" };
             let ext = if enc == Some(Encoding::Jpeg) {
@@ -971,7 +977,9 @@ impl Editor {
             let mut dlg = Dialog::new(
                 Kind::PictureSaveAs,
                 "Save Picture As",
-                if reduced {
+                if d.image_warning.is_some() {
+                    "Recovered image. Save a copy to preserve the source."
+                } else if reduced {
                     "Only preview pixels are available. Save as a different .png or .jpg."
                 } else {
                     "Choose .png or .jpg"
@@ -1035,6 +1043,7 @@ impl Editor {
         d.path = Some(path);
         d.stamp = Some(stamp);
         d.disk_changed = false;
+        d.image_warning = None;
         d.picture.get_or_insert_with(Default::default).saved();
         if let Some(img) = d.image.as_mut() {
             Arc::make_mut(img).kind = kind

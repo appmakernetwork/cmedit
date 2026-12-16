@@ -1,4 +1,5 @@
-use super::{Image, Result, raster_area};
+use super::{Image, Result, Viewed, raster_area};
+pub(crate) const UNVERIFIED: &str = "Unverified PNG — checksums missing";
 use crate::formats::inflate::{Segments, crc32_checked, zlib_segments};
 #[cfg(target_arch = "x86_64")]
 mod filters;
@@ -116,22 +117,23 @@ fn process_rows(
     parts: Segments<'_>,
     size: usize,
     stop: &(dyn Fn() -> bool + Sync),
+    missing_crcs: bool,
     mut consume: impl FnMut(&[u8]) -> Result<()>,
 ) -> Result<()> {
     use std::{sync::mpsc, thread};
     if size < 512 * 1024 || !thread::available_parallelism().is_ok_and(|v| v.get() > 1) {
-        return zlib_segments(parts, size, stop, consume);
+        return zlib_segments(parts, size, stop, missing_crcs, consume);
     }
     let source = std::sync::Mutex::new(Some(parts));
     thread::scope(|scope| {
         let (tx, rx) = mpsc::sync_channel(2);
         let parts = || source.lock().unwrap().take().unwrap();
         let Ok(worker) = thread::Builder::new().spawn_scoped(scope, move || {
-            zlib_segments(parts(), size, stop, |block| {
+            zlib_segments(parts(), size, stop, missing_crcs, |block| {
                 tx.send(block.to_vec()).map_err(|_| "PNG consumer stopped")
             })
         }) else {
-            return zlib_segments(parts(), size, stop, consume);
+            return zlib_segments(parts(), size, stop, missing_crcs, consume);
         };
         for part in rx {
             consume(&part)?;
@@ -168,7 +170,10 @@ pub(crate) fn chunk(i: usize, kind: &[u8; 4], len: usize, started: bool) -> Resu
     }
 }
 pub fn read(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync)) -> Result<Image> {
-    read_passes(bytes, stop, false)
+    read_passes(bytes, stop, false, false).map(|v| v.image)
+}
+pub(crate) fn view(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync)) -> Result<Viewed> {
+    read_passes(bytes, stop, false, true)
 }
 pub(crate) fn interlaced_size(bytes: &[u8]) -> Option<(usize, usize)> {
     let head = bytes
@@ -181,9 +186,14 @@ pub(crate) fn interlaced_size(bytes: &[u8]) -> Option<(usize, usize)> {
 /// checksums, row lengths and the complete compressed stream.
 pub(crate) fn first_pass(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync)) -> Result<Image> {
     interlaced_size(bytes).ok_or("Expected an interlaced PNG")?;
-    read_passes(bytes, stop, true)
+    read_passes(bytes, stop, true, false).map(|v| v.image)
 }
-fn read_passes(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync), coarse: bool) -> Result<Image> {
+fn read_passes(
+    bytes: &[u8],
+    stop: &(dyn Fn() -> bool + Sync),
+    coarse: bool,
+    viewing: bool,
+) -> Result<Viewed> {
     let mut chunks = &bytes[8..];
     let mut header = None;
     let mut palette = &[][..];
@@ -196,6 +206,7 @@ fn read_passes(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync), coarse: bool) -> 
         && !crate::formats::inflate::fast_crc()
         && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 3);
     let mut ended = false;
+    let mut missing_crcs = false;
     for i in 0..100_000 {
         if stop() {
             return Err("Image decoding cancelled");
@@ -210,13 +221,26 @@ fn read_passes(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync), coarse: bool) -> 
         let kind = chunks[4..8].try_into().unwrap();
         let body = &chunks[8..8 + len];
         let packet = &chunks[4..12 + len];
-        if overlap && kind == b"IDAT" && len >= 4096 {
+        if i == 0 && viewing && packet.ends_with(&[0; 4]) {
+            missing_crcs = true;
+        }
+        if missing_crcs {
+            if !packet.ends_with(&[0; 4]) {
+                return Err("Bad PNG checksum");
+            }
+        } else if overlap && kind == b"IDAT" && len >= 4096 {
             deferred.push(packet);
         } else {
             validate(packet, stop)?;
         }
         chunks = &chunks[len + 12..];
-        match chunk(i, kind, len, !compressed.is_empty())? {
+        // Only the whole-file display path can resolve a late indexed
+        // palette. Check its shape and checksum just like an early one.
+        let late = viewing
+            && kind == b"PLTE"
+            && palette.is_empty()
+            && header.is_some_and(|h: &[u8]| h[9] == 3);
+        match chunk(i, kind, len, !compressed.is_empty() && !late)? {
             Chunk::Header => header = Some(body),
             Chunk::Palette => palette = body,
             Chunk::Alpha => alpha = body,
@@ -240,7 +264,12 @@ fn read_passes(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync), coarse: bool) -> 
             Segments::Slices(&compressed),
             cancel,
             coarse,
+            missing_crcs,
         )
+        .map(|image| Viewed {
+            image,
+            warning: missing_crcs.then_some(UNVERIFIED),
+        })
     };
     if deferred.is_empty() {
         return render(stop);
@@ -279,8 +308,17 @@ pub(crate) fn decode(
     alpha: &[u8],
     compressed: Segments<'_>,
     stop: &(dyn Fn() -> bool + Sync),
+    missing_crcs: bool,
 ) -> Result<Image> {
-    decode_passes(header, palette, alpha, compressed, stop, false)
+    decode_passes(
+        header,
+        palette,
+        alpha,
+        compressed,
+        stop,
+        false,
+        missing_crcs,
+    )
 }
 fn decode_passes(
     header: &[u8],
@@ -289,6 +327,7 @@ fn decode_passes(
     compressed: Segments<'_>,
     stop: &(dyn Fn() -> bool + Sync),
     coarse: bool,
+    missing_crcs: bool,
 ) -> Result<Image> {
     if header.len() != 13 || palette.len() > 768 || alpha.len() > 256 {
         return Err("Invalid PNG header");
@@ -356,7 +395,7 @@ fn decode_passes(
         .peekable();
     let mut previous = Vec::new();
     let mut current = Vec::new();
-    process_rows(compressed, size, stop, |mut block| {
+    process_rows(compressed, size, stop, missing_crcs, |mut block| {
         while !block.is_empty() {
             let &(x0, y, dx, n, first) = rows.peek().ok_or("Excess PNG data")?;
             let len = stride(n) + 1;
@@ -546,6 +585,7 @@ mod tests {
                 &[44, 15],
                 Segments::Slices(&[&bytes]),
                 &|| false,
+                false,
             )
         };
         assert!(read(&[]).is_err());
@@ -563,9 +603,13 @@ mod tests {
         let mut encoder = Zlib::default();
         let mut bytes = encoder.feed(&raw);
         bytes.extend(encoder.finish());
-        let result = process_rows(Segments::Slices(&[&bytes]), raw.len(), &|| false, |_| {
-            Err("bad row")
-        });
+        let result = process_rows(
+            Segments::Slices(&[&bytes]),
+            raw.len(),
+            &|| false,
+            false,
+            |_| Err("bad row"),
+        );
         assert_eq!(result, Err("bad row"));
     }
     #[test]

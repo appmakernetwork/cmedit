@@ -3,7 +3,7 @@
 //! to coexist with the raster. Validate every chunk, including the last one.
 use crate::formats::{
     image::{
-        Image,
+        Viewed,
         png::{self, Chunk},
     },
     inflate::{Segments, crc_update},
@@ -17,6 +17,8 @@ struct Input<'a, R> {
     index: usize,
     left: usize,
     crc: u32,
+    viewing: bool,
+    missing_crcs: bool,
 }
 impl<R: Read> Input<'_, R> {
     fn get<const N: usize>(&mut self) -> Result<[u8; N]> {
@@ -53,7 +55,11 @@ impl<R: Read> Input<'_, R> {
         while self.left != 0 {
             self.block()?;
         }
-        if !self.crc != u32::from_be_bytes(self.get()?) {
+        let expected = u32::from_be_bytes(self.get()?);
+        if self.index == 1 && self.viewing && expected == 0 {
+            self.missing_crcs = true;
+        }
+        if expected != if self.missing_crcs { 0 } else { !self.crc } {
             return Err("Bad PNG checksum");
         }
         Ok(())
@@ -80,23 +86,43 @@ impl<R: Read> Input<'_, R> {
         }
     }
 }
-/// None leaves the file untouched for the ordinary in-memory loader.
+/// None asks the caller to rewind and try the bounded in-memory reader.
+/// The streaming path cannot resolve out-of-order headers or palettes.
 pub(super) fn try_stream<R: Read + Send>(
     signature: &[u8],
     size: u64,
     min_size: u64,
     source: R,
     stop: &(dyn Fn() -> bool + Sync),
-) -> Option<Result<Image>> {
-    (signature.starts_with(png::MAGIC) && size >= min_size).then(|| read(source, stop))
+) -> Option<Result<Viewed>> {
+    if !signature.starts_with(png::MAGIC) || size < min_size {
+        return None;
+    }
+    match stream(source, stop, true) {
+        Err("Missing PNG header" | "PNG palette image without PLTE") => None,
+        result => Some(result),
+    }
 }
-fn read<R: Read + Send>(source: R, stop: &(dyn Fn() -> bool + Sync)) -> Result<Image> {
+#[cfg(test)]
+fn read<R: Read + Send>(
+    source: R,
+    stop: &(dyn Fn() -> bool + Sync),
+) -> Result<crate::formats::image::Image> {
+    stream(source, stop, false).map(|v| v.image)
+}
+fn stream<R: Read + Send>(
+    source: R,
+    stop: &(dyn Fn() -> bool + Sync),
+    viewing: bool,
+) -> Result<Viewed> {
     let mut stream = Input {
         file: BufReader::new(source),
         stop,
         index: 0,
         left: 0,
         crc: 0,
+        viewing,
+        missing_crcs: false,
     };
     if stream.get::<8>()? != png::MAGIC {
         return Err("Invalid PNG signature");
@@ -113,6 +139,7 @@ fn read<R: Read + Send>(source: R, stop: &(dyn Fn() -> bool + Sync)) -> Result<I
         }
         stream.finish()?;
     }
+    let missing = stream.missing_crcs;
     let parts = std::iter::from_fn(move || stream.data().transpose()).fuse();
     png::decode(
         &header,
@@ -120,7 +147,12 @@ fn read<R: Read + Send>(source: R, stop: &(dyn Fn() -> bool + Sync)) -> Result<I
         &alpha,
         Segments::Stream(Box::new(parts)),
         stop,
+        missing,
     )
+    .map(|image| Viewed {
+        image,
+        warning: missing.then_some(png::UNVERIFIED),
+    })
 }
 
 #[cfg(test)]

@@ -698,6 +698,9 @@ impl Editor {
 }
 
 fn photo_status(d: &Document) -> String {
+    if let Some(note) = d.image_warning {
+        return format!("{note} · Save a copy only");
+    }
     let Some(img) = d.image.as_ref() else {
         return String::new();
     };
