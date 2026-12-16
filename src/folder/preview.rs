@@ -19,6 +19,8 @@ pub struct Look {
 pub struct Preview {
     #[cfg(test)]
     pub(crate) pdf_source: Option<std::sync::Weak<str>>,
+    /// The file may have changed since its directory was listed.
+    pub modified: Option<[i32; 5]>,
     pub card: bool,
     pub runs: Vec<Vec<crate::syntax::Run>>,
     pub image: Option<Arc<Image>>,
@@ -85,14 +87,25 @@ impl Request {
 }
 pub fn shown(e: &Editor) -> Option<&Preview> {
     let (key, content) = e.doc().folder.as_ref()?.look.as_ref()?.result.as_ref()?;
-    (Request::current(e) == Some(*key)).then_some(content)
+    let request = Request::current(e)?;
+    let same = (
+        request.document,
+        request.session,
+        request.revision,
+        request.index,
+        request.page,
+    ) == (key.document, key.session, key.revision, key.index, key.page);
+    let fits = content.image.as_ref().is_some_and(|image| {
+        !content.card && image.width <= request.pixels.0 && image.height <= request.pixels.1
+    });
+    (same && (request == *key || fits)).then_some(content)
 }
 pub fn body(l: Layout) -> Rect {
     Rect {
         x: l.left + 1,
-        y: l.top + 2,
+        y: l.top + 3,
         w: l.view.width.saturating_sub(2),
-        h: l.view.height.saturating_sub(3),
+        h: l.view.height.saturating_sub(4),
     }
 }
 pub fn center(r: Rect, cell: (usize, usize), img: &Image) -> Rect {

@@ -548,10 +548,12 @@ fn headers(t: &mut Checks) {
     e.update(SPACE);
     t.eq(8808, title(&e), "p.jpg · 2.0 KB · Image");
     t.eq(8809, title(&opened("src")), "src · Folder");
-    let response = || Preview::picture(blank(1, 1, "JPEG"), "JPEG · 4000 × 3000".into());
+    let response = || Preview {
+        modified: Some([2026, 1, 2, 3, 4]),
+        ..Preview::picture(blank(1, 1, "JPEG"), "JPEG · 4000 × 3000".into())
+    };
     let expected = "p.jpg · 2.0 KB · 2026-01-02 03:04 · JPEG · 4000 × 3000";
-    // The Rust panel gets metadata from the listing. Before its refresh,
-    // a preview cannot supply a more recent timestamp on its own.
+    // Preview metadata supersedes the listing, including a stale timestamp.
     let i = folder(&e).selected;
     answer(&mut e, response());
     t.eq(8807, title(&e), expected);

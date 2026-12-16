@@ -422,6 +422,7 @@ impl Folder {
         self.selected = index.unwrap_or_default()
     }
     pub fn install(&mut self, dir: PathBuf, mut entries: Vec<Entry>, visit: Visit) {
+        let preview = self.dir == dir && visit == Visit::Refresh && self.look.is_some();
         let query = if self.dir == dir && visit == Visit::Refresh {
             self.search.as_ref().map(|s| {
                 (
@@ -551,6 +552,7 @@ impl Folder {
                 self.restore_marks(&marks, anchor.as_deref());
             }
         }
+        self.look = (preview && self.active().is_some()).then(Default::default);
     }
     fn marked_paths(&self) -> BTreeSet<PathBuf> {
         self.marks
@@ -580,7 +582,6 @@ impl Folder {
         if self.searching() {
             return;
         }
-        self.look = None;
         let path = self.active_path();
         let marks = self.marked_paths();
         let anchor = self.anchor_path();

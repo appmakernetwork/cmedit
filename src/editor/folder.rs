@@ -422,7 +422,10 @@ impl Editor {
         if f.details && matches!(action, Zoom(_)) {
             return vec![];
         }
-        if action != Look {
+        if !matches!(
+            action,
+            Look | Details | Layout(_) | Sort(_) | Reverse | DirsFirst | Refresh | Zoom(_)
+        ) {
             f.look = None;
         }
         if matches!(action, New(_)) {

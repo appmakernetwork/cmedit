@@ -39,7 +39,9 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, f: &Folder) {
     if !file.dir() && !file.search_hit {
         parts.push(size(file.bytes))
     }
-    if file.mtime > 0 {
+    if let Some([y, m, d, h, n]) = answer.and_then(|p| p.modified) {
+        parts.push(format!("{y:04}-{m:02}-{d:02} {h:02}:{n:02}"));
+    } else if file.mtime > 0 {
         parts.push(file.date(None))
     }
     let facts = answer.map_or("", |a| &a.facts);
@@ -59,7 +61,7 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, f: &Folder) {
     if w >= 4 {
         s.string(header, x + w - 4, "[×]", Style::Hot)
     }
-    if l.view.height < 3 {
+    if l.view.height < 4 {
         return;
     }
     let footer = b.y + b.h;
@@ -96,7 +98,15 @@ pub(super) fn draw(e: &Editor, l: Layout, s: &mut Screen, f: &Folder) {
                 b.y,
                 b.x,
                 b.w,
-                &format!("{} · {}", file.name, v.facts),
+                &format!(
+                    "{} · {}",
+                    file.name,
+                    if v.facts.is_empty() {
+                        "picture"
+                    } else {
+                        v.facts.as_str()
+                    }
+                ),
                 Style::Notice,
             )
         }

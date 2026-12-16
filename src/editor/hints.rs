@@ -257,9 +257,9 @@ fn items(e: &Editor) -> Vec<Hint> {
                 key("Space", "Close", Char(' ')),
                 key("Enter", "Open", Enter),
                 if f.details {
-                    nav("↑", "Previous", Nav::Up)
+                    nav("↑", "Prev", Nav::Up)
                 } else {
-                    nav("←", "Previous", Nav::Left)
+                    nav("←", "Prev", Nav::Left)
                 },
                 if f.details {
                     nav("↓", "Next", Nav::Down)

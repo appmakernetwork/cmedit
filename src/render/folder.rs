@@ -125,9 +125,6 @@ pub(super) fn draw(
     if l.view.height < 2 {
         return;
     }
-    if f.look.is_some() {
-        return super::preview::draw(e, l, s, f);
-    }
     let (dirs, files) = f.counts;
     let mut counts = format!(
         " {dirs} folder{}, {files} file{}   {}   {} {}",
@@ -173,7 +170,13 @@ pub(super) fn draw(
     {
         counts = format!(" {}   {}", badge.summary(), badge.explanation());
     }
-    s.clip(2, x, w, &counts, Style::ActiveNumber);
+    s.clip(l.top + 1, x, w, &counts, Style::ActiveNumber);
+    if f.look.is_some() {
+        if l.view.height >= 3 {
+            super::preview::draw(e, l, s, f);
+        }
+        return;
+    }
     let (cols, folder_column) = if !g.details {
         (vec![], None)
     } else if f.searching() {

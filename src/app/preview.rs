@@ -34,7 +34,9 @@ const MIB: usize = 1024 * 1024;
 const SIDE: usize = 96;
 #[derive(Default)]
 pub(super) struct Driver {
-    worker: Worker<Preview>,
+    worker: Worker<(Preview, Option<Arc<Pdf>>)>,
+    // Lease only the active PDF, never one catalog per cached bitmap.
+    pdf: Option<Arc<Pdf>>,
     current: Option<Request>,
     cache: VecDeque<(Request, Arc<Preview>)>,
 }
@@ -57,6 +59,12 @@ impl Driver {
             }) {
                 self.cache.clear()
             }
+            if !self.current.zip(next).is_some_and(|(a, b)| {
+                (a.document, a.revision, a.session, a.index)
+                    == (b.document, b.revision, b.session, b.index)
+            }) {
+                self.pdf = None;
+            }
             self.current = next;
             let Some(req) = next else { return false };
             if let Some((_, v)) = self.cache.iter().find(|(k, _)| *k == req) {
@@ -65,6 +73,7 @@ impl Driver {
             let entry = e.doc().folder.as_ref().unwrap().active().unwrap();
             let path = entry.path.clone();
             let kind = entry.kind;
+            let mut pdf = self.pdf.clone();
             self.worker.start(move |stop, send| {
                 let opts = Options {
                     pixels: req.pixels,
@@ -73,20 +82,30 @@ impl Driver {
                     thumb: false,
                     stop: &stop,
                 };
-                let answer = opts.load(&path, kind).unwrap_or_else(|why| Preview {
-                    lines: vec![format!("Cannot preview this file: {why}")],
-                    ..Default::default()
-                });
+                let mut answer = opts
+                    .load_cached(&path, kind, 64 * MIB, &mut pdf)
+                    .unwrap_or_else(|why| Preview {
+                        lines: vec![format!("Cannot preview this file: {why}")],
+                        ..Default::default()
+                    });
                 if !stop.stopped() {
-                    let _ = send.send(answer);
+                    answer.modified = path
+                        .symlink_metadata()
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|span| crate::platform::local_parts(span.as_secs()))
+                        .filter(|parts| parts[0] != 0);
+                    let _ = send.send((answer, pdf));
                 }
             });
         }
         if let Some(req) = next
-            && let Some(value) = self.worker.receive()
+            && let Some((value, pdf)) = self.worker.receive()
         {
             let value = Arc::new(value);
             if req.publish(e, value.clone()) {
+                self.pdf = pdf;
                 self.cache.push_front((req, value));
                 let mut bytes = 0;
                 self.cache.truncate(4);
@@ -366,7 +385,37 @@ impl Options<'_> {
     fn load(&self, path: &Path, kind: Kind) -> Result<Preview> {
         self.load_bounded(path, kind, 64 * MIB)
     }
+    fn pdf_page(&self, pdf: &Pdf) -> Result<Preview> {
+        let stop = || self.stop.stopped();
+        let scene = pdf.preview(self.page, &resolve, &stop, self.thumb)?;
+        let mut answer = Preview::picture(
+            self.scene(&scene, true)?,
+            format!(
+                "PDF · {} page{}",
+                pdf.len(),
+                if pdf.len() == 1 { "" } else { "s" }
+            ),
+        );
+        #[cfg(test)]
+        {
+            answer.pdf_source = pdf.source_lease();
+        }
+        answer.pages = pdf.len();
+        Ok(answer)
+    }
     fn load_bounded(&self, path: &Path, kind: Kind, max_bytes: usize) -> Result<Preview> {
+        self.load_cached(path, kind, max_bytes, &mut None)
+    }
+    fn load_cached(
+        &self,
+        path: &Path,
+        kind: Kind,
+        max_bytes: usize,
+        retained: &mut Option<Arc<Pdf>>,
+    ) -> Result<Preview> {
+        if let Some(pdf) = retained {
+            return self.pdf_page(pdf);
+        }
         if matches!(kind, Kind::Parent | Kind::Directory) {
             let icon = if kind == Kind::Parent {
                 Icon::FolderUp
@@ -430,22 +479,11 @@ impl Options<'_> {
             return self.picture(path, &data);
         }
         if pdf {
-            let stop = || self.stop.stopped();
-            let pdf = Pdf::open_checked(data, &stop)?;
-            let scene = pdf.preview(self.page, &resolve, &stop, self.thumb)?;
-            let mut answer = Preview::picture(
-                self.scene(&scene, true)?,
-                format!(
-                    "PDF · {} page{}",
-                    pdf.len(),
-                    if pdf.len() == 1 { "" } else { "s" }
-                ),
-            );
-            #[cfg(test)]
-            {
-                answer.pdf_source = pdf.source_lease();
+            let pdf = Arc::new(Pdf::open_checked(data, &|| self.stop.stopped())?);
+            let answer = self.pdf_page(&pdf)?;
+            if !self.thumb {
+                *retained = Some(pdf);
             }
-            answer.pages = pdf.len();
             return Ok(answer);
         }
         if doc {
