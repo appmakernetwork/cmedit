@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 enum Frame {
     Image(u64, usize, u32),
     About(u8),
+    Drag((u64, usize, isize)),
 }
 impl Frame {
     fn active(e: &Editor) -> Option<Self> {
@@ -16,6 +17,9 @@ impl Frame {
             let n = d.about_frame(e.rows)?;
             return (n < crate::dialog::ABOUT_LAST && e.cols >= 8).then_some(Self::About(n));
         }
+        if let Some(edge) = e.folder_drag_edge() {
+            return Some(Self::Drag(edge));
+        }
         let (doc, frame, delay) = e.image_timer()?;
         Some(Self::Image(doc, frame, delay))
     }
@@ -23,6 +27,7 @@ impl Frame {
         Duration::from_millis(match self {
             Self::Image(_, _, delay) => delay.into(),
             Self::About(_) => 33,
+            Self::Drag(_) => 100,
         })
     }
 }
@@ -57,6 +62,7 @@ impl Timer {
             self.armed = None;
             return match key {
                 Frame::Image(doc, frame, delay) => e.tick_image((doc, frame, delay)),
+                Frame::Drag(edge) => e.tick_folder_drag(edge),
                 Frame::About(frame) => e.dialog.as_mut().is_some_and(|d| d.advance_about(frame)),
             };
         }

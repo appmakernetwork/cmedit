@@ -48,12 +48,14 @@ fn release(e: &mut Editor, pt: Point) -> Vec<Operation> {
     point(e, pt, false, false, NONE)
 }
 fn active(e: &Editor) -> bool {
-    folder(e).drag.is_some_and(|(_, at, _)| at.is_some())
+    folder(e).drag.is_some_and(|d| d.at.is_some())
 }
 fn target(e: &Editor) -> Option<&Path> {
     let f = folder(e);
-    let (_, i, _) = f.drag?;
-    f.entries.get(i?).map(|v| v.path.as_path())
+    let crate::folder::DropTarget::Tile(i) = f.drop_target()? else {
+        return None;
+    };
+    f.entries.get(i).map(|v| v.path.as_path())
 }
 fn style(e: &Editor, (x, y): Point) -> Style {
     screen(e).cells[y * e.cols + x].style
@@ -373,10 +375,11 @@ fn sides(t: &mut Checks) {
     let edge = (5, g.y + g.rows * g.h - 1);
     motion(&mut e, edge);
     let old = folder(&e).active_path();
-    // Rust has no independent drag timer. Give its drag handler the
-    // stationary pointer at the two subsequent opportunities to scroll.
+    // Drive two scheduled edge ticks with no additional pointer motion.
     for _ in 0..2 {
-        motion(&mut e, edge);
+        if let Some(k) = e.folder_drag_edge() {
+            e.tick_folder_drag(k);
+        }
     }
     t.eq(
         9422,

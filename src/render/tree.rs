@@ -22,8 +22,13 @@ fn rows(
                 .iter()
                 .find(|d| d.path.as_ref() == Some(&row.entry.path))
         });
-        let style = if focused && selected {
+        let target = panel.and_then(|e| e.doc().folder.as_ref()?.drop_target())
+            == Some(crate::folder::DropTarget::Explorer(tree.top + j));
+        let cut = panel.is_some_and(|e| e.explorer.is_cut(&row.entry.path));
+        let style = if (focused && selected) || target {
             Style::Focus
+        } else if cut {
+            Style::Gutter
         } else if tree.target != Target::Explorer {
             Style::Panel
         } else if row.entry.dir {

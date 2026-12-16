@@ -445,7 +445,7 @@ impl Tiles {
                 image + badge.map_or(0, Badge::id) * 1_000_000 + if cut { 100_000 } else { 0 };
             let selected = i == f.selected
                 || f.marks.contains(&i)
-                || f.drag.is_some_and(|(_, target, _)| target == Some(i));
+                || f.drop_target() == Some(crate::folder::DropTarget::Tile(i));
             let tile = Tile {
                 label: false,
                 badge,
@@ -502,7 +502,7 @@ impl Tiles {
         out: &mut String,
     ) {
         let mut needed = BTreeMap::new();
-        // Keep only already uploaded alternates of labels still in view,
+        // Keep only already uploaded alternates of tiles still in view,
         // never more than 4 MiB of extra terminal-side pixels. A change to
         // the listing, cell geometry or theme invalidates both variants.
         let mut room = 4 * 1024 * 1024;
@@ -510,8 +510,14 @@ impl Tiles {
             for t in pictures.iter().filter(|t| t.protocol == Protocol::Kitty) {
                 let key = t.upload_key();
                 needed.insert(t.image, key);
-                if t.label {
-                    let alt = (t.image ^ 1) & !4;
+                let alternate = if t.label {
+                    t.image ^ 2
+                } else if t.cut {
+                    t.image - 100_000
+                } else {
+                    t.image + 100_000
+                };
+                for alt in std::iter::once(alternate).chain(t.label.then_some((t.image ^ 1) & !4)) {
                     let bytes = key.size.0 * key.size.1 * 4;
                     if bytes <= room && self.uploaded.get(&alt) == Some(&key) {
                         needed.insert(alt, key);

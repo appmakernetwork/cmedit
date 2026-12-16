@@ -4,6 +4,7 @@ use super::{
     mouse::{Drag, track_target},
     view_thumb,
 };
+use crate::folder::{DropTarget, FileDrag};
 use crate::{
     browser::Operation,
     dialog::{Dialog, Kind, Rect},
@@ -670,7 +671,9 @@ impl Editor {
             }
         }
         let action = match key {
-            Key::Mouse(m) if m.y == 0 || m.y + 2 >= self.rows => return Some(self.mouse(*m)),
+            Key::Mouse(m) if f.drag.is_none() && (m.y == 0 || m.y + 2 >= self.rows) => {
+                return Some(self.mouse(*m));
+            }
             Key::Mouse(m) => return Some(self.folder_mouse(*m, g)),
             Key::Nav(Nav::Left, m) if m.alt => Back,
             Key::Nav(Nav::Right, m) if m.alt => Forward,
@@ -867,6 +870,80 @@ impl Editor {
         }
         self.menu = Some(Menu::popup(items, x, y))
     }
+    pub(crate) fn folder_drag_edge(&self) -> Option<(u64, usize, isize)> {
+        if self.menu.is_some() || self.dialog.is_some() || self.explorer.focused {
+            return None;
+        }
+        let (x, y) = self.doc().folder.as_ref()?.drag?.at?;
+        let l = self.layout();
+        let (first, end, top, max) = if x < l.sidebar {
+            let tree = self.explorer.panel.as_ref()?;
+            (
+                l.top + 1,
+                l.top + l.body_height(),
+                tree.top,
+                tree.rows
+                    .len()
+                    .saturating_sub(l.body_height().saturating_sub(1)),
+            )
+        } else {
+            let g = self.grid()?;
+            let f = self.doc().folder.as_ref()?;
+            (g.y, g.y + g.h * g.rows, f.top, g.max_top(f.entries.len()))
+        };
+        let delta = if y == first && top > 0 {
+            -1
+        } else if y + 1 >= end && y < l.top + l.body_height() && top < max {
+            1
+        } else {
+            return None;
+        };
+        Some((self.doc().id, x, delta))
+    }
+    pub(crate) fn tick_folder_drag(&mut self, k: (u64, usize, isize)) -> bool {
+        self.folder_drag_edge() == Some(k) && self.scroll_folder_drag(k.1, k.2)
+    }
+    fn scroll_folder_drag(&mut self, x: usize, delta: isize) -> bool {
+        let l = self.layout();
+        let Some(g) = self.grid() else {
+            return false;
+        };
+        let Some(f) = self.docs[self.active].folder.as_mut() else {
+            return false;
+        };
+        let Some(drag) = f.drag else {
+            return false;
+        };
+        if x < l.sidebar
+            && let Some(tree) = &mut self.explorer.panel
+        {
+            tree.top = tree.top.saturating_add_signed(delta * 3).min(
+                tree.rows
+                    .len()
+                    .saturating_sub(l.body_height().saturating_sub(1)),
+            );
+        } else {
+            f.scroll_by(g, delta);
+        }
+        if let Some((x, y)) = drag.at {
+            self.folder_mouse(
+                Mouse {
+                    x,
+                    y,
+                    button: Button::Left,
+                    pressed: true,
+                    drag: true,
+                    clicks: 1,
+                    mods: crate::input::Mods {
+                        ctrl: drag.copy,
+                        ..Default::default()
+                    },
+                },
+                g,
+            );
+        }
+        true
+    }
     fn folder_mouse(&mut self, m: Mouse, g: Grid) -> Vec<Effect> {
         use Action::*;
         let l = self.layout();
@@ -891,47 +968,73 @@ impl Editor {
             f.cancel_reveal();
         }
         let hit = g.at(f.top, f.entries.len(), m.x, m.y);
-        let crumb = if m.x < l.sidebar && m.y >= 2 {
-            self.explorer
-                .panel
-                .as_ref()
-                .and_then(|tree| tree.rows.get(tree.top + m.y - 2))
-                .filter(|n| n.entry.dir)
-                .map(|n| n.entry.path.clone())
-        } else if let Hit::Crumb(index) = control {
-            Some(crumbs[index].2.clone())
-        } else {
-            None
-        };
-        if !m.pressed {
-            if let Some((i, Some(_), copy)) = f.drag.take() {
-                let destination = crumb.or_else(|| {
-                    hit.filter(|&j| j != i && f.entries[j].dir())
-                        .map(|j| f.entries[j].path.clone())
-                });
-                if let Some(dest) = destination {
-                    let paths = f.paths();
-                    return self.place_files(paths, dest, !copy && !m.mods.ctrl);
-                }
+        if let Some(mut drag) = f.drag
+            && (!m.pressed || m.drag || matches!(m.button, Button::WheelUp | Button::WheelDown))
+        {
+            if matches!(m.button, Button::WheelUp | Button::WheelDown) {
+                self.scroll_folder_drag(m.x, if m.button == Button::WheelUp { -1 } else { 1 });
+                return vec![];
             }
+            if !m.pressed
+                && (hit == Some(drag.pressed) || (drag.at.is_none() && (m.x, m.y) == drag.from))
+            {
+                if drag.collapse {
+                    f.clear_marks();
+                }
+                f.drag = None;
+                self.status.clear();
+                return vec![];
+            }
+            if drag.at.is_none() && drag.from == (m.x, m.y) {
+                return vec![];
+            }
+            drag.at = Some((m.x, m.y));
+            drag.copy = m.mods.ctrl;
+            let dest = if m.x < l.sidebar.saturating_sub(1)
+                && m.y > l.top
+                && m.y < l.top + l.body_height()
+            {
+                self.explorer.panel.as_ref().and_then(|tree| {
+                    let i = tree.top + m.y - l.top - 1;
+                    tree.rows
+                        .get(i)
+                        .filter(|n| n.entry.dir)
+                        .map(|n| (DropTarget::Explorer(i), n.entry.path.clone()))
+                })
+            } else if let Hit::Crumb(index) = control {
+                Some((DropTarget::Crumb(index), crumbs[index].2.clone()))
+            } else {
+                hit.filter(|&j| f.entries[j].dir())
+                    .map(|j| (DropTarget::Tile(j), f.entries[j].path.clone()))
+            }
+            .filter(|(_, p)| f.accepts_drop(p, drag.copy));
+            if !m.pressed {
+                f.drag = None;
+                if let Some((_, dest)) = dest {
+                    let paths = f.paths();
+                    return self.place_files(paths, dest, !drag.copy);
+                }
+                self.status = "Drag cancelled".into();
+                return vec![];
+            }
+            drag.target = dest.as_ref().map(|d| d.0);
+            self.status = dest.map_or_else(String::new, |(_, p)| {
+                let what = if f.marks.len() > 1 {
+                    format!("{} items", f.marks.len())
+                } else {
+                    format!("“{}”", f.entries[drag.pressed].name)
+                };
+                format!(
+                    "{} {what} to “{}”{}",
+                    if drag.copy { "Copy" } else { "Move" },
+                    p.file_name().unwrap_or(p.as_os_str()).to_string_lossy(),
+                    if drag.copy { "" } else { " (Ctrl to copy)" }
+                )
+            });
+            f.drag = Some(drag);
             return vec![];
         }
-        if m.drag {
-            if let Some((_, active, copy)) = f.drag.as_mut() {
-                *active = Some(hit.unwrap_or(usize::MAX));
-                *copy |= m.mods.ctrl;
-                let dest = crumb.or_else(|| {
-                    hit.filter(|&i| f.entries[i].dir())
-                        .map(|i| f.entries[i].path.clone())
-                });
-                self.status = dest.map_or_else(String::new, |p| {
-                    format!(
-                        "{} to {}",
-                        if *copy { "Copy" } else { "Move" },
-                        p.file_name().unwrap_or_default().to_string_lossy()
-                    )
-                })
-            }
+        if m.drag || !m.pressed {
             return vec![];
         }
         match m.button {
@@ -1006,7 +1109,14 @@ impl Editor {
                     if m.clicks == 2 && !m.mods.ctrl && !m.mods.shift {
                         return self.folder_action(Open);
                     }
-                    f.drag = (f.entries[i].kind != FileKind::Parent).then_some((i, None, false))
+                    f.drag = (f.entries[i].kind != FileKind::Parent).then_some(FileDrag {
+                        pressed: i,
+                        from: (m.x, m.y),
+                        at: None,
+                        copy: false,
+                        target: None,
+                        collapse: !m.mods.shift && !m.mods.ctrl && f.marks.contains(&i),
+                    })
                 } else {
                     f.clear_marks()
                 }

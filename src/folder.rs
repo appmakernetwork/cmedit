@@ -242,11 +242,26 @@ impl Grid {
         let i = (r + top) * self.cols + c;
         (c < self.cols && r < self.rows && i < n).then_some(i)
     }
-    fn max_top(self, count: usize) -> usize {
+    pub(crate) fn max_top(self, count: usize) -> usize {
         count.div_ceil(self.cols).saturating_sub(self.rows)
     }
 }
 pub(crate) const MAX_ENTRIES: usize = 20_000;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropTarget {
+    Tile(usize),
+    Crumb(usize),
+    Explorer(usize),
+}
+#[derive(Clone, Copy, Debug)]
+pub struct FileDrag {
+    pub pressed: usize,
+    pub from: (usize, usize),
+    pub at: Option<(usize, usize)>,
+    pub copy: bool,
+    pub collapse: bool,
+    pub target: Option<DropTarget>,
+}
 #[derive(Debug)]
 pub struct Folder {
     pub truncated: bool,
@@ -284,7 +299,7 @@ pub struct Folder {
     pub back: VecDeque<(PathBuf, PathBuf)>,
     pub forward: VecDeque<(PathBuf, PathBuf)>,
     pub empty_menu: bool,
-    pub drag: Option<(usize, Option<usize>, bool)>,
+    pub drag: Option<FileDrag>,
     pub total: u64,
     pub counts: (usize, usize),
     pub revision: u64,
@@ -354,6 +369,27 @@ impl Folder {
     pub fn active_path(&self) -> PathBuf {
         self.active()
             .map_or_else(|| self.dir.clone(), |t| t.path.clone())
+    }
+    pub fn drop_target(&self) -> Option<DropTarget> {
+        self.drag?.target
+    }
+    pub(crate) fn accepts_drop(&self, path: &Path, copy: bool) -> bool {
+        let mut can_move = false;
+        for i in self
+            .marks
+            .iter()
+            .copied()
+            .chain(self.marks.is_empty().then_some(self.selected))
+        {
+            let Some(src) = self.entries.get(i) else {
+                return false;
+            };
+            if path.starts_with(&src.path) {
+                return false;
+            }
+            can_move |= src.path.parent() != Some(path);
+        }
+        copy || can_move
     }
     pub fn paths(&self) -> Vec<PathBuf> {
         if self.naming.as_ref().is_some_and(naming::Naming::creating) {

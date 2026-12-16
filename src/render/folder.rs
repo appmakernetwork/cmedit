@@ -37,14 +37,9 @@ pub(super) fn draw(
                 crate::menu::Action::CrumbNotice(p) => Some(p.as_path()),
                 _ => None,
             });
-        let drop = e
-            .terminal
-            .pointer
-            .filter(|&(_, y)| y == l.top && matches!(f.drag, Some((_, Some(_), _))))
-            .map(|(x, _)| hd.hit(x, &crumbs));
         for (i, (cx, name, path)) in crumbs.iter().enumerate() {
             let last = i + 1 == crumbs.len();
-            let style = if drop == Some(crate::folder::header::Hit::Crumb(i)) {
+            let style = if f.drop_target() == Some(crate::folder::DropTarget::Crumb(i)) {
                 Style::Find
             } else if last {
                 Style::MenuStrong
@@ -213,7 +208,7 @@ pub(super) fn draw(
         let badge = f.git.badge(file).filter(|_| e.config.folder_git);
         let selected = i == f.selected
             || f.marks.contains(&i)
-            || f.drag.is_some_and(|(_, target, _)| target == Some(i));
+            || f.drop_target() == Some(crate::folder::DropTarget::Tile(i));
         let style = if selected {
             if e.explorer.focused {
                 Style::Selected
