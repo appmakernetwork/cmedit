@@ -10,9 +10,7 @@ fn packet(data: &[u8], chunk: usize) -> Vec<Key> {
     for b in data.chunks(chunk) {
         out.extend(decoder.feed(b, false))
     }
-    if decoder.waiting() {
-        out.extend(decoder.feed(&[], true))
-    }
+    out.extend(decoder.finish());
     out
 }
 

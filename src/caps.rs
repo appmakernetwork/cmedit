@@ -94,20 +94,12 @@ impl Caps {
     }
     pub fn receive(&mut self, reply: &str) {
         let s = reply.trim_end_matches(['\x1b', '\\', '\x07']);
-        if let Some(spec) = s.strip_prefix("]4;") {
-            // Some terminals combine several index/colour pairs in one OSC.
-            let mut fields = spec.split(';');
-            let mut ansi = self.colors.ansi;
-            while let Some(index) = fields.next() {
-                let Some(value) = fields.next() else { return };
-                if index.bytes().all(|b| b.is_ascii_digit())
-                    && let Ok(i @ 0..16) = index.parse::<usize>()
-                    && let Some(rgb) = osc_color(value)
-                {
-                    ansi[i] = rgb;
+        if let Some(changes) = s.strip_prefix("]4;").and_then(palette_changes) {
+            for (slot, color) in self.colors.ansi.iter_mut().zip(changes) {
+                if let Some(rgb) = color {
+                    *slot = rgb;
                 }
             }
-            self.colors.ansi = ansi;
         }
         if let Some(bg) = s.strip_prefix("]11;").and_then(osc_color) {
             self.colors.background = Some(bg);
@@ -246,6 +238,24 @@ pub(crate) fn kitty_reply(s: &str) -> Option<(u8, bool)> {
         return None;
     };
     Some((id, msg == "OK"))
+}
+
+/// Some terminals combine several OSC 4 index/colour pairs. An odd
+/// number of fields is incomplete. Unknown slots in a valid batch are
+/// harmless, but an entirely unusable packet is not a capability reply.
+pub(crate) fn palette_changes(spec: &str) -> Option<[Option<[u8; 3]>; 16]> {
+    let mut changes = [None; 16];
+    let mut fields = spec.split(';');
+    while let Some(index) = fields.next() {
+        let value = fields.next()?;
+        if index.bytes().all(|b| b.is_ascii_digit())
+            && let Ok(i @ 0..16) = index.parse::<usize>()
+            && let Some(rgb) = osc_color(value)
+        {
+            changes[i] = Some(rgb);
+        }
+    }
+    changes.iter().any(Option::is_some).then_some(changes)
 }
 
 /// Decode an OSC colour value without retaining any of its escape sequence.

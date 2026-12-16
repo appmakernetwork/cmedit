@@ -166,6 +166,30 @@ impl Decoder {
         })
     }
 
+    /// Finish a dead input stream. A read timeout is never enough to
+    /// terminate bracketed paste: the next chunk could contain commands.
+    pub fn finish(&mut self) -> Vec<Key> {
+        let mut events = self.feed(&[], true);
+        if let Some(paste) = self.paste.as_mut() {
+            let take = self.pending.len().min(CLIPBOARD_LIMIT - paste.len());
+            paste.extend_from_slice(&self.pending[..take]);
+            self.truncated |= take < self.pending.len();
+            self.pending.clear();
+            events.push(self.take_paste());
+        }
+        events
+    }
+    fn take_paste(&mut self) -> Key {
+        let bytes = self.paste.take().unwrap();
+        let s = String::from_utf8(bytes)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+        if std::mem::take(&mut self.truncated) {
+            Key::Truncated(s)
+        } else {
+            Key::Paste(s)
+        }
+    }
+
     /// Drain every complete event in this batch, keeping only incomplete tails.
     pub fn feed(&mut self, data: &[u8], timeout: bool) -> Vec<Key> {
         let mut events = Vec::new();
@@ -184,14 +208,7 @@ impl Decoder {
                     break;
                 }
                 pos += PASTE_END.len();
-                let bytes = self.paste.take().unwrap();
-                let s = String::from_utf8(bytes)
-                    .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
-                events.push(if std::mem::take(&mut self.truncated) {
-                    Key::Truncated(s)
-                } else {
-                    Key::Paste(s)
-                });
+                events.push(self.take_paste());
                 continue;
             }
             if let Some(discard) = self.control.discard {
@@ -298,7 +315,15 @@ impl Control {
             let end = start + n;
             let payload_end = end - if b[end - 1] == 7 { 1 } else { 2 };
             let key = if payload_end <= limit {
-                Key::Reply(String::from_utf8_lossy(&b[1..end]).into_owned())
+                let reply = String::from_utf8_lossy(&b[1..end]);
+                if let Some(spec) = reply.strip_prefix("]4;")
+                    && crate::caps::palette_changes(spec.trim_end_matches(['\x1b', '\\', '\x07']))
+                        .is_none()
+                {
+                    Key::Unknown
+                } else {
+                    Key::Reply(reply.into_owned())
+                }
             } else {
                 Key::Unknown
             };
@@ -500,6 +525,20 @@ mod tests {
     use super::*;
     fn parse(b: &[u8]) -> Key {
         Decoder::default().feed(b, true).remove(0)
+    }
+    #[test]
+    fn slow_paste_waits_for_its_terminator_or_real_eof() {
+        let mut d = Decoder::default();
+        assert!(d.feed(b"\x1b[200~abc\x1b[", false).is_empty());
+        assert!(d.feed(&[], true).is_empty());
+        assert_eq!(d.delay_ms(false), None);
+        assert_eq!(
+            d.feed(b"201~x", false),
+            [Key::Paste("abc".into()), Key::Char('x')]
+        );
+        assert!(d.feed(b"\x1b[200~abc\x1b[20", false).is_empty());
+        assert_eq!(d.finish(), [Key::Paste("abc\x1b[20".into())]);
+        assert!(d.finish().is_empty());
     }
     #[test]
     fn reference_sequences() {

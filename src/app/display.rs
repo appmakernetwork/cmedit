@@ -35,6 +35,7 @@ pub(super) enum Batch {
 pub(super) struct Reader {
     decoder: Decoder,
     deadline: Option<Instant>,
+    eof: bool,
 }
 
 impl Reader {
@@ -64,6 +65,16 @@ impl Reader {
             .delay_ms(transferring)
             .map(|ms| now + Duration::from_millis(ms));
         Batch::Keys(keys)
+    }
+    fn finish(&mut self) -> Batch {
+        self.eof = true;
+        self.deadline = None;
+        let keys = self.decoder.finish();
+        if keys.is_empty() {
+            Batch::End
+        } else {
+            Batch::Keys(keys)
+        }
     }
     fn idle(&mut self, now: Instant) -> Batch {
         if self.deadline.is_some_and(|end| now >= end) {
@@ -191,11 +202,14 @@ impl Display {
     ) -> io::Result<Batch> {
         match self {
             Self::Tty(term, _) => {
+                if reader.eof {
+                    return Ok(Batch::End);
+                }
                 // On expiry poll once without blocking. A continuation
                 // may already be queued after a slow frame.
                 let wait = reader.timeout(timeout, Instant::now());
                 Ok(match pty::wait(term, data, wait, shells.streams())? {
-                    Input::Eof => Batch::End,
+                    Input::Eof => reader.finish(),
                     Input::Timeout | Input::Child => reader.idle(Instant::now()),
                     Input::Bytes(n) => reader.bytes(&data[..n], transferring, Instant::now()),
                 })
@@ -229,6 +243,13 @@ impl Display {
 mod tests {
     use super::*;
 
+    #[test]
+    fn eof_drains_an_unterminated_paste_once() {
+        let mut r = Reader::default();
+        r.bytes(b"\x1b[200~tail", false, Instant::now());
+        assert!(matches!(r.finish(),Batch::Keys(v) if v==[Key::Paste("tail".into())]));
+        assert!(r.eof && matches!(r.finish(), Batch::End));
+    }
     #[test]
     fn repaint_budgets_do_not_expire_or_extend_the_escape_timer() {
         let mut r = Reader::default();
