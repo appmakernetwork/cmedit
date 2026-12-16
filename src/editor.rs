@@ -508,7 +508,13 @@ impl Editor {
             return self.dialog_key(key);
         }
         if self.menu.is_some() {
-            return self.menu_key(key);
+            let effects = self.menu_key(key);
+            if self.menu.is_none()
+                && let Some(f) = self.doc_mut().folder.as_mut()
+            {
+                f.drop_pending = false;
+            }
+            return effects;
         }
         if let Key::Mouse(m) = key
             && self.explorer.modal.is_none()

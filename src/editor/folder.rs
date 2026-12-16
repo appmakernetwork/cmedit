@@ -224,7 +224,50 @@ impl Editor {
             tree.reveal(&entry.path)
         }
     }
-    pub fn folder_ready(&mut self, dir: PathBuf, entries: Vec<Entry>, visit: Visit) {
+    pub(crate) fn missing_folder(
+        &mut self,
+        path: &std::path::Path,
+        visit: &Visit,
+    ) -> Option<PathBuf> {
+        let folder = self.doc_mut().folder.as_mut()?;
+        let history = match visit {
+            Visit::Back => &mut folder.back,
+            Visit::Forward => &mut folder.forward,
+            _ => return None,
+        };
+        if history.front()?.0 != path {
+            return None;
+        }
+        history.pop_front();
+        history.front().map(|(dir, _)| dir.clone())
+    }
+    pub fn folder_ready(&mut self, dir: PathBuf, entries: Vec<Entry>, mut visit: Visit) {
+        // An asynchronous refresh is addressed to the directory that
+        // requested it. Never turn a different active tab into its target.
+        if matches!(visit, Visit::Open | Visit::Refresh) {
+            let shown = |d: &Document| d.folder.as_ref().is_some_and(|f| f.dir == dir);
+            let found = if shown(self.doc()) {
+                Some(self.active)
+            } else {
+                self.docs.iter().position(shown)
+            };
+            match (&visit, found) {
+                (Visit::Open, Some(i)) => {
+                    self.switch(i);
+                    visit = Visit::Refresh;
+                }
+                (Visit::Refresh, None) => return,
+                (Visit::Refresh, Some(i)) if i != self.active => {
+                    self.docs[i]
+                        .folder
+                        .as_mut()
+                        .unwrap()
+                        .install(dir, entries, Visit::Refresh);
+                    return;
+                }
+                _ => (),
+            }
+        }
         self.folder_hover = None;
         if visit == Visit::Open {
             let mut d = Document::default();
@@ -247,19 +290,24 @@ impl Editor {
                 .into_owned(),
         );
         let naming = f.naming.is_some();
+        let renaming = f.naming.as_ref().is_some_and(|n| !n.creating());
         let refresh = visit == Visit::Refresh;
         f.install(dir.clone(), entries, visit);
         let vanished = naming && f.naming.is_none();
         let h = self.layout().body_height().saturating_sub(1);
-        if let Some(tree) = self.explorer.panel.as_mut() {
-            tree.reveal(&dir);
-            tree.scroll(h.max(1))
+        if !refresh {
+            if let Some(tree) = self.explorer.panel.as_mut() {
+                tree.reveal(&dir);
+                tree.scroll(h.max(1))
+            }
+            self.explorer.focused = false;
         }
-        self.explorer.focused = false;
         self.ensure_visible();
         self.status = if vanished {
             if refresh {
                 "File is no longer there — nothing was renamed".into()
+            } else if renaming {
+                "Not renamed — left the folder".into()
             } else {
                 "Name edit cancelled".into()
             }
@@ -303,6 +351,10 @@ impl Editor {
                     .and_then(|p| p.parent())
                     .map_or_else(|| self.root.clone(), PathBuf::from)
             };
+            if self.doc().folder.as_ref().is_some_and(|f| f.dir == path) {
+                self.explorer.focused = false;
+                return vec![];
+            }
             return vec![Effect::Folder(path, Visit::Open)];
         }
         let Some(f) = self.docs[self.active].folder.as_mut() else {
@@ -750,12 +802,8 @@ impl Editor {
         add("Go to Folder…", "Ctrl+L", Location);
         if empty {
             add(
-                if self.following() {
-                    "Follow Terminal Folder: on"
-                } else {
-                    "Follow Terminal Folder: off"
-                },
-                "",
+                "Follow Terminal Folder",
+                if self.following() { "on" } else { "off" },
                 Follow,
             );
             for (label, order) in [

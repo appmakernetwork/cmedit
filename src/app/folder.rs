@@ -43,24 +43,66 @@ pub(super) fn listing(dir: &Path, stop: &dyn Fn() -> bool) -> io::Result<Vec<Ent
     Ok(list)
 }
 pub fn open(e: &mut Editor, path: PathBuf, mut visit: Visit) {
-    let path = super::expand(&path);
-    let path = match path.canonicalize() {
-        Ok(p) => p,
-        Err(err) => {
-            e.status = format!("{}: {err}", path.display());
-            return;
+    let mut requested = super::expand(&path);
+    let mut skipped = false;
+    loop {
+        let path = match requested.canonicalize() {
+            Ok(p) => p,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                let message = format!("{} no longer exists", requested.display());
+                if let Some(next) = e.missing_folder(&requested, &visit) {
+                    requested = next;
+                    skipped = true;
+                    continue;
+                }
+                if visit == Visit::Push && e.doc().folder.is_some() {
+                    // A folder can disappear between displaying its tile
+                    // and opening it. Keep the attempted location visible
+                    // with no stale entries. Back still returns to the source.
+                    e.folder_ready(requested, Vec::new(), visit);
+                }
+                e.status = message;
+                return;
+            }
+            Err(err) => {
+                e.status = format!("{}: {err}", requested.display());
+                return;
+            }
+        };
+        let dir = if path.is_dir() {
+            path
+        } else {
+            visit = Visit::Select(path.clone());
+            path.parent().unwrap_or(&path).to_owned()
+        };
+        let revision = e.doc().folder.as_ref().map(|f| f.revision);
+        match listing(&dir, &|| false) {
+            Err(err) => e.error(format!("{}: {err}", dir.display())),
+            Ok(entries) => {
+                if let Some(generation) = revision.filter(|_| visit == Visit::Refresh) {
+                    install_refresh(e, dir, entries, generation);
+                } else {
+                    install(e, dir, entries, visit);
+                }
+                if skipped {
+                    e.status = "Skipped a folder that no longer exists".into();
+                }
+            }
         }
-    };
-    let dir = if path.is_dir() {
-        path
-    } else {
-        visit = Visit::Select(path.clone());
-        path.parent().unwrap_or(&path).to_owned()
-    };
-    match listing(&dir, &|| false) {
-        Err(err) => e.error(format!("{}: {err}", dir.display())),
-        Ok(entries) => install(e, dir, entries, visit),
+        return;
     }
+}
+
+/// Check the listing before updating either the folder or the explorer
+/// cache. A fresh synchronous listing invalidates all earlier requests.
+fn install_refresh(e: &mut Editor, dir: PathBuf, entries: Vec<Entry>, generation: u64) {
+    let Some(folder) = e.doc().folder.as_ref().filter(|f| f.dir == dir) else {
+        return;
+    };
+    if generation < folder.revision {
+        return;
+    }
+    install(e, dir, entries, Visit::Refresh);
 }
 pub(super) fn install(e: &mut Editor, dir: PathBuf, entries: Vec<Entry>, visit: Visit) {
     if let Some(tree) = e.explorer.panel.as_mut()

@@ -13,6 +13,8 @@ pub enum Action {
     Terminal(crate::terminal::Action),
     Folder(crate::folder::Action),
     Subfolder(std::path::PathBuf),
+    /// A loading or empty breadcrumb popup, with no directory to visit.
+    CrumbNotice(std::path::PathBuf),
     File(crate::browser::FileAction),
     Graphics,
     Prose,

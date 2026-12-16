@@ -83,11 +83,11 @@ fn listings(t: &mut Checks) {
     // even when every listing has the same number and size of entries.
     let deliver = |e: &mut Editor, path: &str, seq| {
         let name = format!("gen{seq}.txt");
-        install(
+        super::install_refresh(
             e,
             path.into(),
             vec![Entry::new(Path::new(path).join(&name), false, 1, 0)],
-            Visit::Refresh,
+            seq,
         );
         folder(e).dir == Path::new(path) && names(folder(e)).contains(&name.as_str())
     };

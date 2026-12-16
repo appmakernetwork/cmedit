@@ -155,7 +155,12 @@ impl Editor {
             && !self.doc().modified()
             && self.doc().buffer.is_empty()
         {
-            doc.id = self.docs[0].id;
+            if doc.folder.is_some() {
+                doc.id = self.next_id;
+                self.next_id += 1;
+            } else {
+                doc.id = self.docs[0].id;
+            }
             self.docs[0] = doc;
         } else {
             self.doc_mut().commit_table_edit();

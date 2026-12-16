@@ -117,7 +117,11 @@ impl Editor {
             // without removing the corresponding editor menu command.
             Action::Key(k) => return self.dispatch(k, false),
             Action::Folder(a) => return self.folder_action(a),
+            Action::CrumbNotice(_) => (),
             Action::Subfolder(path) => {
+                if self.doc().folder.as_ref().is_some_and(|f| f.dir == path) {
+                    return vec![];
+                }
                 return vec![Effect::Folder(path, crate::folder::Visit::Push)];
             }
             Action::File(a) => return self.file_action(a),
@@ -213,9 +217,11 @@ impl Editor {
                 return self.update(key);
             }
             Key::Nav(nav @ (Nav::Left | Nav::Right), _) => {
-                if let Action::Subfolder(p) = &m.items[0].action
-                    && let Some(parent) = p.parent()
-                {
+                if let Some(parent) = match &m.items[0].action {
+                    Action::Subfolder(p) => p.parent(),
+                    Action::CrumbNotice(p) => Some(p.as_path()),
+                    _ => None,
+                } {
                     if let Some(effects) = self.next_crumb(parent, nav == Nav::Right) {
                         return effects;
                     }

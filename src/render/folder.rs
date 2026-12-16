@@ -32,12 +32,10 @@ pub(super) fn draw(
             .menu
             .as_ref()
             .and_then(|menu| menu.items.first())
-            .and_then(|item| {
-                if let crate::menu::Action::Subfolder(p) = &item.action {
-                    p.parent()
-                } else {
-                    None
-                }
+            .and_then(|item| match &item.action {
+                crate::menu::Action::Subfolder(p) => p.parent(),
+                crate::menu::Action::CrumbNotice(p) => Some(p.as_path()),
+                _ => None,
             });
         let drop = e
             .terminal

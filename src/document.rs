@@ -284,6 +284,12 @@ impl Document {
         self.image.is_none() && matches!(self.generated, Generated::None) && self.modified()
     }
     pub fn name(&self) -> String {
+        if let Some(folder) = &self.folder {
+            return format!(
+                "{}/",
+                folder.dir.file_name().unwrap_or_default().to_string_lossy()
+            );
+        }
         self.path.as_ref().and_then(|p| p.file_name()).map_or_else(
             || self.label.clone().unwrap_or_else(|| "untitled".into()),
             |s| s.to_string_lossy().into_owned(),

@@ -36,7 +36,7 @@ impl Editor {
                 f.location = None;
                 self.status.clear();
             }
-            Key::Ctrl('q' | 'w' | 'o' | 'n') | Key::Alt(_) | Key::Function(10, _) => {
+            Key::Ctrl('q' | 'w' | 'o' | 'n') | Key::Alt(_) | Key::Function(5 | 10, _) => {
                 f.location = None;
                 return None;
             }
@@ -63,9 +63,14 @@ impl Editor {
                 self.status.clone_from(&field.note);
             }
             Key::Enter => go = true,
-            Key::Tab if field.field.text == "~" && self.home.is_some() => {
+            Key::Tab
+                if field.field.text == ".."
+                    || field.field.text == "."
+                    || field.field.text == "~" && self.home.is_some() =>
+            {
+                let path = format!("{}{}", field.field.text, std::path::MAIN_SEPARATOR);
                 field.clear();
-                field.set(format!("~{}", std::path::MAIN_SEPARATOR));
+                field.set(path);
                 self.status.clear();
             }
             Key::Tab | Key::BackTab | Key::Nav(Nav::Up | Nav::Down, _) => {
@@ -161,15 +166,27 @@ impl Editor {
     }
     pub fn path_error(&mut self, message: String) {
         if let Some(f) = self.doc_mut().folder.as_mut() {
-            f.drop_pending = false;
+            let crumb = std::mem::take(&mut f.drop_pending);
             if let Some(p) = f.location.as_mut() {
                 p.clear();
                 p.note.clone_from(&message)
             }
+            if crumb {
+                self.menu = None;
+            }
         }
         self.status = message;
     }
+    fn crumb_column(&self, dir: &std::path::Path) -> usize {
+        let l = self.layout();
+        self.doc()
+            .folder
+            .as_ref()
+            .and_then(|f| f.crumbs(l).into_iter().find(|(_, _, p)| p == dir))
+            .map_or(l.left, |(x, label, _)| x + width::cells(&label) + 1)
+    }
     pub(super) fn crumb_list(&mut self, dir: PathBuf) -> Vec<Effect> {
+        let x = self.crumb_column(&dir);
         let Some(f) = self.doc_mut().folder.as_mut() else {
             return vec![];
         };
@@ -180,23 +197,26 @@ impl Editor {
             .ok()
             .and_then(|rest| rest.iter().next())
             .map(|n| dir.join(n));
-        vec![Effect::Inspect(Request::Children {
-            dir,
-            hidden: f.hidden,
-            keep,
-        })]
+        let hidden = f.hidden;
+        self.menu = Some(Menu::popup(
+            vec![Item::new(
+                "Reading…",
+                "",
+                MenuAction::CrumbNotice(dir.clone()),
+            )],
+            x,
+            2,
+        ));
+        vec![Effect::Inspect(Request::Children { dir, hidden, keep })]
     }
     pub fn crumb_items(&mut self, dir: PathBuf, values: Vec<PathBuf>) {
-        let l = self.layout();
+        let x = self.crumb_column(&dir);
         let Some(f) = self.doc_mut().folder.as_mut() else {
             return;
         };
-        f.drop_pending = false;
-        let x = f
-            .crumbs(l)
-            .into_iter()
-            .find(|(_, _, p)| p == &dir)
-            .map_or(l.left, |(x, label, _)| x + width::cells(&label) + 1);
+        if !std::mem::take(&mut f.drop_pending) {
+            return;
+        }
         let mut selected = 0;
         let mut items = vec![];
         for p in values {
@@ -204,16 +224,18 @@ impl Editor {
                 selected = items.len();
             }
             let mut item = Item::new("", "", MenuAction::Subfolder(p.clone()));
-            item.label = p
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
+            item.label = crate::folder::details::ellipsize(
+                &p.file_name().unwrap_or_default().to_string_lossy(),
+                48,
+            );
             items.push(item)
         }
         if items.is_empty() {
-            self.status = "No subfolders".into();
-            return;
+            items.push(Item::new(
+                "No folders inside",
+                "",
+                MenuAction::CrumbNotice(dir),
+            ));
         }
         let mut menu = Menu::popup(items, x, 2);
         menu.selected = selected;
