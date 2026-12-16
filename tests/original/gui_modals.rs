@@ -54,10 +54,12 @@ fn dialogs(t: &mut Checks) {
         "/tmp".into(),
         vec![
             browser::Entry {
+                bytes: 0,
                 path: "/tmp/Design".into(),
                 dir: true,
             },
             browser::Entry {
+                bytes: 0,
                 path: "/tmp/test.py".into(),
                 dir: false,
             },

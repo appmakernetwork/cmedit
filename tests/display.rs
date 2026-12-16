@@ -478,6 +478,7 @@ fn zoom_keeps_full_height_explorer_and_scrollbar_hit_targets() {
         "/files".into(),
         (0..30)
             .map(|i| Entry {
+                bytes: 0,
                 path: format!("/files/item{i:02}").into(),
                 dir: false,
             })

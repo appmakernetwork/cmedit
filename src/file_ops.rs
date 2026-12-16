@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub fn listing(path: &Path) -> io::Result<Vec<Entry>> {
+pub fn listing(path: &Path, target: crate::browser::Target) -> io::Result<Vec<Entry>> {
     let mut entries = Vec::new();
     for entry in fs::read_dir(path)?.take(20_000).flatten() {
         let Ok(t) = entry.file_type() else { continue };
@@ -19,6 +19,11 @@ pub fn listing(path: &Path) -> io::Result<Vec<Entry>> {
             entries.push(Entry {
                 path: entry.path(),
                 dir: t.is_dir(),
+                bytes: if t.is_file() && target == crate::browser::Target::Explorer {
+                    entry.metadata().map_or(0, |m| m.len())
+                } else {
+                    0
+                },
             })
         }
     }

@@ -33,8 +33,26 @@ fn rows(s: &mut Screen, tree: &Tree, region: crate::dialog::Rect, focused: bool,
             format!("  {}", row.entry.name())
         };
         let at = x + indent;
-        s.clip(y + j, at, w.saturating_sub(indent), &line, style);
-        if graphics && indent + 2 < w {
+        // The explorer reserves its last cell for disk status. Clip
+        // names, icons and their hyperlinks before the same boundary.
+        let panel = tree.target == Target::Explorer;
+        let mut available = w.saturating_sub(indent + usize::from(panel));
+        if panel && !row.entry.dir && row.entry.bytes >= 1 << 20 {
+            let size = crate::browser::short_size(row.entry.bytes);
+            if available >= size.len() + 5 {
+                let tone = if focused && selected {
+                    style
+                } else if row.entry.bytes > crate::file::MAX_OPEN {
+                    Style::Error
+                } else {
+                    Style::Dim
+                };
+                s.string(y + j, at + available - size.len(), &size, tone);
+                available -= size.len() + 1;
+            }
+        }
+        s.clip(y + j, at, available, &line, style);
+        if graphics && available > 2 {
             let kind = if row.parent {
                 Icon::FolderUp
             } else {
@@ -50,12 +68,7 @@ fn rows(s: &mut Screen, tree: &Tree, region: crate::dialog::Rect, focused: bool,
         }
         if let Some(uri) = crate::link::file_uri(&row.entry.path) {
             let id = s.register(uri);
-            s.link_cells(
-                y + j,
-                x + indent,
-                width::cells(&line).min(w.saturating_sub(indent)),
-                id,
-            )
+            s.link_cells(y + j, x + indent, width::cells(&line).min(available), id)
         }
     }
 }
@@ -107,11 +120,22 @@ pub(super) fn panel(s: &mut Screen, e: &Editor, l: Layout) {
         .take(l.body_height() - 1)
         .enumerate()
     {
-        if e.docs
+        if let Some(doc) = e
+            .docs
             .iter()
-            .any(|d| d.from_snapshot && d.path.as_ref() == Some(&row.entry.path))
+            .find(|d| d.path.as_ref() == Some(&row.entry.path))
         {
-            s.put(l.top + j + 1, 1, '◆', Style::Key)
+            if doc.from_snapshot {
+                s.put(l.top + j + 1, 1, '◆', Style::Key)
+            }
+            if doc.disk_changed {
+                let style = if e.explorer.focused && tree.top + j == tree.selected {
+                    Style::Focus
+                } else {
+                    Style::Key
+                };
+                s.put(l.top + j + 1, right - 1, '◆', style)
+            }
         }
     }
     if e.explorer.focused {

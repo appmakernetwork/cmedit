@@ -641,6 +641,7 @@ fn pointers(t: &mut Checks) {
         Target::Explorer,
         "/w".into(),
         vec![Entry {
+            bytes: 0,
             path: "/w/a.txt".into(),
             dir: false,
         }],

@@ -18,6 +18,26 @@ pub enum Target {
 pub struct Entry {
     pub path: PathBuf,
     pub dir: bool,
+    /// Regular-file size from the directory listing. Zero if unavailable.
+    pub bytes: u64,
+}
+
+/// Compact label for the right edge of an explorer row. The folder's
+/// details view has room for full units and uses its own formatter.
+pub fn short_size(bytes: u64) -> String {
+    let (shift, suffix) = match bytes {
+        0..1024 => return bytes.to_string(),
+        1024..1_048_576 => return format!("{}K", bytes >> 10),
+        1_048_576..1_073_741_824 => (20, 'M'),
+        _ => (30, 'G'),
+    };
+    let whole = bytes >> shift;
+    if whole < 10 {
+        let tenth = ((bytes * 10) >> shift) % 10;
+        format!("{whole}.{tenth}{suffix}")
+    } else {
+        format!("{whole}{suffix}")
+    }
 }
 
 impl Entry {
@@ -165,6 +185,7 @@ impl Tree {
         {
             self.rows.push(Node {
                 entry: Entry {
+                    bytes: 0,
                     path: p.into(),
                     dir: true,
                 },
@@ -256,9 +277,21 @@ mod tests {
     use super::*;
     fn entry(path: &str, dir: bool) -> Entry {
         Entry {
+            bytes: 0,
             path: path.into(),
             dir,
         }
+    }
+    #[test]
+    fn compact_sizes_truncate_without_overflow() {
+        assert_eq!(short_size(1023), "1023");
+        assert_eq!(short_size(1024), "1K");
+        assert_eq!(short_size((1 << 20) - 1), "1023K");
+        assert_eq!(short_size(1 << 20), "1.0M");
+        assert_eq!(short_size((10 << 20) - 1), "9.9M");
+        assert_eq!(short_size(10 << 20), "10M");
+        assert_eq!(short_size(5 << 28), "1.2G");
+        assert_eq!(short_size(u64::MAX), "17179869183G");
     }
     #[test]
     fn refresh_keeps_expansion_and_selection() {

@@ -304,10 +304,12 @@ fn overlays(t: &mut Checks) {
         "/w".into(),
         vec![
             Entry {
+                bytes: 0,
                 path: "/w/a.py".into(),
                 dir: false,
             },
             Entry {
+                bytes: 0,
                 path: "/w/sub".into(),
                 dir: true,
             },

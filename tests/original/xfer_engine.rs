@@ -148,6 +148,7 @@ fn work(t: &mut Checks) {
         Target::Explorer,
         ROOT.into(),
         vec![Entry {
+            bytes: 0,
             path: "/w/proj/README.md".into(),
             dir: false,
         }],

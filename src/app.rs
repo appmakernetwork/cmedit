@@ -135,7 +135,7 @@ pub fn load(e: &mut Editor, path: &Path) {
 }
 
 fn list(e: &mut Editor, target: crate::browser::Target, path: PathBuf, reset: bool) {
-    match crate::file_ops::listing(&path) {
+    match crate::file_ops::listing(&path, target) {
         Ok(entries) => {
             e.listed(target, path, entries, reset);
             if reset && target == crate::browser::Target::Explorer {

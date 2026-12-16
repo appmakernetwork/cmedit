@@ -573,6 +573,7 @@ fn drags(t: &mut Checks) {
         "/t".into(),
         ["/t/a.png", "/t/b.txt"]
             .map(|name| crate::browser::Entry {
+                bytes: 0,
                 path: name.into(),
                 dir: false,
             })
@@ -697,6 +698,7 @@ fn chrome(t: &mut Checks) {
         crate::browser::Target::Explorer,
         "/t".into(),
         vec![crate::browser::Entry {
+            bytes: 0,
             path: "/t/a.png".into(),
             dir: false,
         }],

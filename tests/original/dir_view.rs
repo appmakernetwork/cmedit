@@ -804,6 +804,7 @@ pub(crate) fn explorer(mut e: Editor) -> Editor {
     let listing = files()
         .into_iter()
         .map(|f| Entry {
+            bytes: f.bytes,
             dir: f.dir(),
             path: f.path,
         })
@@ -1062,6 +1063,7 @@ fn sync(t: &mut Checks) {
                 .map(|s| File {
                     path: Path::new(DOCS).join(s),
                     dir: false,
+                    bytes: 0,
                 })
                 .to_vec(),
             false,

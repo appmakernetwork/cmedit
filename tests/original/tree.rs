@@ -15,6 +15,7 @@ use std::path::Path;
 fn entries() -> Vec<Entry> {
     [("/w/a.txt", false), ("/w/sub", true), ("/w/b.txt", false)]
         .map(|(p, dir)| Entry {
+            bytes: 0,
             path: p.into(),
             dir,
         })
@@ -198,6 +199,7 @@ fn expand(e: &mut Editor) -> Vec<Effect> {
         Explorer,
         "/w/sub".into(),
         vec![Entry {
+            bytes: 0,
             path: "/w/sub/inner.txt".into(),
             dir: false,
         }],
@@ -256,6 +258,7 @@ pub(super) fn run(t: &mut Checks) {
     t.eq(259, paths, [Path::new("/w"), Path::new("/w/sub")]);
     let mut more = entries();
     more.push(Entry {
+        bytes: 0,
         path: "/w/new.txt".into(),
         dir: false,
     });
@@ -304,6 +307,7 @@ pub(super) fn run(t: &mut Checks) {
 }
 fn type_ahead(t: &mut Checks) {
     let items = ["alpha", "beta", "apple", "cherry", "avocado", "berry"].map(|name| Entry {
+        bytes: 0,
         path: Path::new("/t").join(name),
         dir: false,
     });
@@ -339,10 +343,12 @@ fn files(t: &mut Checks) {
             "/w".into(),
             vec![
                 Entry {
+                    bytes: 0,
                     path: "/w/adir".into(),
                     dir: true,
                 },
                 Entry {
+                    bytes: 0,
                     path: "/w/file.txt".into(),
                     dir: false,
                 },
@@ -520,7 +526,7 @@ fn file_marks(t: &mut Checks) {
         .into_iter()
         .enumerate()
     {
-        t.eq(302 + i, crate::folder::details::size(n), want);
+        t.eq(302 + i, crate::browser::short_size(n), want);
     }
     let tmp = Scratch::new();
     let path = tmp.file("huge.bin", []);
@@ -534,7 +540,7 @@ fn file_marks(t: &mut Checks) {
     e.listed(
         Explorer,
         tmp.0.clone(),
-        vec![Entry { path, dir: false }],
+        crate::file_ops::listing(&tmp.0, Explorer).unwrap(),
         true,
     );
     let s = screen(&e);

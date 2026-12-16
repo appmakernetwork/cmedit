@@ -101,6 +101,7 @@ pub(crate) fn run(t: &mut Checks) {
             crate::browser::Target::Explorer,
             tmp.0.clone(),
             vec![crate::browser::Entry {
+                bytes: 0,
                 path: py.clone(),
                 dir: false,
             }],

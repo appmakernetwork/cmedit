@@ -199,6 +199,7 @@ fn in_explorer(r: &Scratch) -> Editor {
         Target::Explorer,
         dir.clone(),
         vec![browser::Entry {
+            bytes: 0,
             path: dir.join("a.txt"),
             dir: false,
         }],

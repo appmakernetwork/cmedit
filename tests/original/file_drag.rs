@@ -334,6 +334,7 @@ fn sides(t: &mut Checks) {
             let paths = files
                 .iter()
                 .map(|item| browser::Entry {
+                    bytes: 0,
                     path: item.path.clone(),
                     dir: false,
                 })

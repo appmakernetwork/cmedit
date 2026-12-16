@@ -126,6 +126,7 @@ fn listings(t: &mut Checks) {
     let reveal = |moved: bool, other: bool, visit| {
         let mut e = gfx(40, 120);
         let items = [docs, src, Path::new("/w/proj/tests")].map(|p| browser::Entry {
+            bytes: 0,
             path: p.into(),
             dir: true,
         });

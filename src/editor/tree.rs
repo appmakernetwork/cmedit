@@ -307,7 +307,9 @@ impl Editor {
         if !node.parent {
             add("Cu&t", "Ctrl+X", Cut);
             add("&Copy", "Ctrl+C", Copy);
-            add("D&uplicate", "", Duplicate);
+            if !node.entry.dir {
+                add("D&uplicate", "", Duplicate);
+            }
         }
         if self.explorer.clip.is_some() {
             add(
@@ -415,7 +417,9 @@ impl Editor {
                 d.focus = 1;
                 self.dialog = Some(d)
             }
-            Duplicate => return vec![Effect::FileOp(Operation::Duplicate(path))],
+            Duplicate if !node.entry.dir && !node.parent => {
+                return vec![Effect::FileOp(Operation::Duplicate(path))];
+            }
             CopyPath | Relative => {
                 let p = if action == Relative {
                     path.strip_prefix(&tree.root).unwrap_or(&path)

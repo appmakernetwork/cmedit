@@ -5,13 +5,7 @@ id	reason	observed
 150	The Rust theme hint explains automatic background detection.	expected true, saw false
 151	Settings places Theme under Display instead of Appearance.	expected true, saw false
 171	F10 focuses the menu bar. The stat runs when File actually opens (including Alt+F).	expected Some("a.txt"), saw None
-236	Rust also offers Duplicate on a directory in the explorer context menu.	expected true, saw false
-253	The explorer marks snapshots but leaves the stale-on-disk column blank.	expected '◆', saw ' '
 266	The Rust poller checks the active document. An inactive file is checked only after switching to it.	expected true, saw false
-302	The Rust file size formatter adds a B suffix.	expected "512", saw "512 B"
-303	Rust shows KB and a decimal instead of compact K.	expected "3K", saw "3.0 KB"
-304	Rust shows MB and a decimal instead of compact M.	expected "52M", saw "52.0 MB"
-306	The explorer listing carries paths and kinds without a size column.	expected true, saw false
 329	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok((2, 2)), saw Err("Bad PNG checksum")
 330	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok([255, 0, 0, 255]), saw Err("Bad PNG checksum")
 331	Spec.mkPNG deliberately supplies zero CRC and Adler fields. The Rust decoder rejects the checksum before producing pixels.	expected Ok([0, 255, 0, 255]), saw Err("Bad PNG checksum")

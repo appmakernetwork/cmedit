@@ -266,10 +266,12 @@ fn command_frames(t: &mut Checks) {
         "/tmp/proj".into(),
         vec![
             Entry {
+                bytes: 0,
                 path: "/tmp/proj/Main.hs".into(),
                 dir: false,
             },
             Entry {
+                bytes: 0,
                 path: "/tmp/proj/src".into(),
                 dir: true,
             },

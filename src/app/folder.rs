@@ -73,6 +73,7 @@ pub(super) fn install(e: &mut Editor, dir: PathBuf, entries: Vec<Entry>, visit: 
                 .map(|t| crate::browser::Entry {
                     path: t.path.clone(),
                     dir: t.dir(),
+                    bytes: t.bytes,
                 })
                 .collect(),
         )
