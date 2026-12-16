@@ -422,6 +422,7 @@ struct Step {
     layers: Vec<Arc<Shape>>,
     expected: Option<Box<[std::sync::Weak<Shape>]>>,
     animation: Option<Box<crate::document::Animation>>,
+    photo: Option<crate::document::photo::Photo>,
 }
 impl Step {
     fn bytes(&self) -> usize {
@@ -594,6 +595,7 @@ impl Picture {
             change,
             expected: None,
             animation: None,
+            photo: None,
             layers: self.layers.clone(),
         };
         self.future.clear();
@@ -617,6 +619,105 @@ impl Picture {
     }
     fn undo_prepared(&mut self, img: &mut Image, redo: bool, prepared: Option<Image>) -> String {
         self.apply_history(img, redo, prepared, None)
+    }
+    /// Promote each distinct drawing exactly once. A long undo trail can
+    /// share thousands of handles to the same immutable shape.
+    pub(crate) fn refine_vectors(&mut self, old: usize, new: usize, dims: (usize, usize)) {
+        let scale = old as f32 / new as f32;
+        let point = |p: &mut Point| {
+            p.x *= scale;
+            p.y *= scale;
+        };
+        let resize = |shape: &mut Shape| {
+            shape.points.iter_mut().for_each(point);
+            shape.style.width *= scale;
+            shape.style.size *= scale;
+        };
+        let mut seen = std::collections::HashMap::new();
+        for layer in self.layers.iter_mut().chain(
+            self.history
+                .iter_mut()
+                .chain(&mut self.future)
+                .flat_map(|s| s.layers.iter_mut()),
+        ) {
+            *layer = seen
+                .entry(Arc::as_ptr(layer))
+                .or_insert_with(|| {
+                    let mut copy = (**layer).clone();
+                    resize(&mut copy);
+                    Arc::new(copy)
+                })
+                .clone();
+        }
+        if let Some(draft) = &mut self.draft {
+            resize(draft);
+        }
+        for p in [
+            &mut self.pointer,
+            &mut self.source,
+            &mut self.source_offset,
+            &mut self.hover,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            point(p);
+        }
+        if self.crop_dims.is_some() {
+            self.crop_dims = Some(dims);
+        }
+        self.stroke_den = new;
+        self.generation += 1;
+        self.overlay += 1;
+    }
+    pub(crate) fn swap_photo(
+        &mut self,
+        photo: &mut Option<Box<crate::document::photo::Photo>>,
+        undo: bool,
+    ) {
+        let step = if undo {
+            self.future.last_mut()
+        } else {
+            self.history.back_mut()
+        };
+        if let (Some(p), Some(old)) = (photo.as_deref_mut(), step.and_then(|s| s.photo.as_mut())) {
+            std::mem::swap(p, old);
+        }
+    }
+    pub(crate) fn update_photo(
+        &mut self,
+        photo: &mut Option<Box<crate::document::photo::Photo>>,
+        work: Work,
+        dims: (usize, usize),
+    ) {
+        if let Work::Patch(redo) | Work::History(redo, _) = work {
+            self.swap_photo(photo, !redo);
+        } else if let (Some(p), Some(step)) = (photo.as_deref_mut(), self.history.back_mut()) {
+            step.photo = Some(*p);
+            match work {
+                Work::Resize(..) => {
+                    let mut next = crate::document::photo::Photo::new(dims, 1);
+                    next.failed = p.failed;
+                    *p = next;
+                }
+                Work::Crop(_) => {
+                    let full = |old: usize, n: usize| {
+                        if n == old.div_ceil(p.den) {
+                            old
+                        } else {
+                            n * p.den
+                        }
+                    };
+                    p.full = (full(p.full.0, dims.0), full(p.full.1, dims.1));
+                    p.crop = None;
+                }
+                Work::Rotate(Turn::Left | Turn::Right) => {
+                    p.full = (p.full.1, p.full.0);
+                    p.crop = None;
+                }
+                _ => {}
+            }
+        }
     }
     pub(crate) fn swap_animation(
         &mut self,

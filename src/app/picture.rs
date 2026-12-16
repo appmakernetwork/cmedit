@@ -37,6 +37,11 @@ fn check(e: &Editor, path: &Path) -> io::Result<()> {
     {
         return Err(io::Error::other("Already open in another tab"));
     }
+    if e.doc().photo.as_ref().is_some_and(|p| p.failed) && e.doc().path.as_deref() == Some(path) {
+        return Err(io::Error::other(
+            "Cannot replace the source from a reduced preview — choose another file",
+        ));
+    }
     if e.config.readonly && e.doc().path.as_deref() == Some(path) {
         return Err(io::Error::other("Read-only — choose a different file"));
     }

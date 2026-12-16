@@ -269,8 +269,14 @@ impl Editor {
             return vec![];
         }
         let d = self.doc_mut();
-        if action == Edit && d.photo.take().is_some() {
+        if action == Edit
+            && let Some(photo) = &mut d.photo
+        {
             Arc::make_mut(d.image.as_mut().unwrap()).fit(0);
+            photo.crop = None;
+            if photo.den == 1 && !photo.failed {
+                d.photo = None;
+            }
         }
         let den = d.photo.as_ref().map_or(1, |photo| photo.den);
         let img = Arc::make_mut(d.image.as_mut().unwrap());
@@ -292,7 +298,11 @@ impl Editor {
                 p.editing = true;
                 p.generation += 1;
                 img.mode = Mode::Auto;
-                "Edit: drag to draw, right-click for tools".into()
+                if d.photo.as_ref().is_some_and(|p| p.failed) {
+                    format!("Editing a 1/{den} preview — save to a new file")
+                } else {
+                    "Edit: drag to draw, right-click for tools".into()
+                }
             }
             Done => {
                 p.place_text();
@@ -326,6 +336,7 @@ impl Editor {
                 let message = p.undo(img, redo);
                 if p.state != state {
                     p.swap_animation(&mut d.animation, !redo);
+                    p.swap_photo(&mut d.photo, !redo);
                 }
                 message
             }
@@ -696,6 +707,10 @@ impl Editor {
         } else {
             1.
         };
+        if tool.retouch() && self.doc().photo.as_ref().is_some_and(|p| p.annotating) {
+            self.status = "Picture detail is still being read — wait before retouching".into();
+            return Some(vec![]);
+        }
         let doc = self.doc_mut();
         let img = doc.image.as_ref()?;
         let dims = (img.width, img.height);
@@ -934,7 +949,8 @@ impl Editor {
             .clone()
             .unwrap_or_else(|| PathBuf::from("picture.png"));
         let enc = Encoding::for_name(&path);
-        if as_copy || enc.is_none() || readonly || d.path.is_none() {
+        let reduced = d.photo.as_ref().is_some_and(|p| p.failed);
+        if as_copy || enc.is_none() || readonly || d.path.is_none() || reduced {
             let stem = path.file_stem().unwrap_or_default().to_string_lossy();
             let suffix = if p.modified() { "edited" } else { "copy" };
             let ext = if enc == Some(Encoding::Jpeg) {
@@ -946,7 +962,11 @@ impl Editor {
             let mut dlg = Dialog::new(
                 Kind::PictureSaveAs,
                 "Save Picture As",
-                "Choose .png or .jpg",
+                if reduced {
+                    "Only preview pixels are available. Save as a different .png or .jpg."
+                } else {
+                    "Choose .png or .jpg"
+                },
                 &["Save", "Cancel"],
             )
             .field("Path:", &seed.to_string_lossy());
@@ -1152,6 +1172,16 @@ impl Editor {
 
 impl Editor {
     fn begin_raster(&mut self, work: Work) -> Vec<Effect> {
+        if self.doc().photo.as_ref().is_some_and(|p| p.annotating) {
+            if work == Work::Stroke
+                && let Some(edit) = &mut self.doc_mut().picture
+            {
+                edit.strokes.clear();
+                edit.cancel();
+            }
+            self.error("Picture detail is still being read — please try again".into());
+            return vec![];
+        }
         self.picture_busy = true;
         self.raster = Some(work);
         let waiting = self
@@ -1251,6 +1281,7 @@ impl Editor {
         let state = p.state;
         let result = p.land(img, product);
         if p.state != state {
+            p.update_photo(&mut d.photo, work, (img.width, img.height));
             p.swap_animation(
                 &mut d.animation,
                 matches!(work, Work::History(false, _) | Work::Patch(false)),

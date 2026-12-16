@@ -40,14 +40,12 @@ impl Editor {
         let p = self.doc().photo.as_ref()?;
         if self.loading.is_some()
             || self.picture_busy
-            || self
-                .doc()
-                .picture
-                .as_ref()
-                .is_some_and(|edit| edit.pinned())
+            || self.doc().picture.as_ref().is_some_and(|edit| {
+                edit.written || edit.pinned() && (!p.annotating || edit.dragging)
+            })
             || p.failed
             || p.den <= p.finest()
-            || p.refinements >= 2 && p.pending.is_none()
+            || p.refinements >= 2 && p.pending.is_none() && !p.annotating
         {
             return None;
         }
@@ -63,11 +61,26 @@ impl Editor {
         if p.den <= p.finest() {
             return false;
         }
+        if p.failed && !p.invalid_dimensions {
+            return false;
+        }
+        if p.annotating && !p.failed {
+            if action == Action::Edit {
+                return false;
+            }
+            self.error("Picture detail is still being read — please try again".into());
+            return true;
+        }
         if p.failed {
             self.status = "Cannot use the full picture — Revert to reload the file".into();
         } else {
             p.pending = Some(action);
-            self.status = "Picture detail is still being read — Esc cancels".into();
+            self.status = if action == Action::Edit {
+                "Picture detail is still being read — choose a drawing tool or Esc to cancel"
+            } else {
+                "Picture detail is still being read — Esc cancels"
+            }
+            .into();
         }
         true
     }
@@ -96,7 +109,9 @@ impl Editor {
                 im
             }
             other => {
+                p.invalid_dimensions = other.is_ok();
                 p.failed = true;
+                p.annotating = false;
                 self.status = other
                     .err()
                     .unwrap_or_else(|| "Image dimensions changed — Revert to reload".into());
@@ -107,9 +122,17 @@ impl Editor {
         img.zoom = old.zoom;
         img.x = old.x;
         img.y = old.y;
+        let promoted = p.annotating;
+        if promoted && let Some(edit) = &mut doc.picture {
+            edit.refine_vectors(p.den, den, (img.width, img.height));
+            p.annotating = false;
+        }
         *old = img.into();
         p.den = den;
         p.refinements += 1;
+        if promoted {
+            self.status = "Full picture ready".into();
+        }
         if let Some(a) = action {
             self.status.clear();
             return self.picture_action(a);
@@ -273,6 +296,40 @@ mod tests {
             e.dialog.as_ref().unwrap().kind,
             crate::dialog::Kind::PictureSaveAs
         );
+    }
+    #[test]
+    fn early_annotations_and_their_undo_stack_promote_together() {
+        use crate::picture::{Point, Shape, Style, Tool};
+        let mut e = reduced();
+        e.caps.receive("[6;16;8t");
+        e.caps.receive("_Gi=31;OK");
+        e.update(Key::Char('e'));
+        e.update(Key::Char('r'));
+        assert!(e.editing_picture());
+        let p = e.doc_mut().picture.as_mut().unwrap();
+        for x in [8., 20.] {
+            p.place(Shape::new(
+                Tool::Pen,
+                Style::default().decoded(2),
+                Point::new(x, 10.),
+            ));
+        }
+        assert!(e.update(Key::Ctrl('s')).is_empty());
+        assert_eq!(e.photo_want(), Some(1));
+        e.refined(1, Ok(raster(1)));
+        let first = e.doc().picture.as_ref().unwrap().layers[0].clone();
+        assert_eq!((first.a(), first.style.width), (Point::new(16., 20.), 3.));
+        e.update(Key::Ctrl('z'));
+        assert!(Arc::ptr_eq(
+            &first,
+            &e.doc().picture.as_ref().unwrap().layers[0]
+        ));
+        e.update(Key::Ctrl('y'));
+        assert_eq!(
+            e.doc().picture.as_ref().unwrap().layers[1].a(),
+            Point::new(40., 20.)
+        );
+        assert_eq!(e.photo_want(), None);
     }
     #[test]
     fn invalid_or_changed_raster_cannot_start_an_edit() {

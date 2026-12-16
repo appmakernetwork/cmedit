@@ -98,8 +98,19 @@ impl Mark {
             );
         }
     }
+    fn damage(self, p: Placement) -> Option<crate::dialog::Rect> {
+        let (x, y, w, h) = self.clipped(p)?;
+        let (cw, ch) = (p.cell_w, p.cell_h);
+        let (dx, dy) = (x / cw, y / ch);
+        Some(crate::dialog::Rect {
+            x: dx,
+            y: dy,
+            w: (x + w).div_ceil(cw) - dx,
+            h: (y + h).div_ceil(ch) - dy,
+        })
+    }
     fn patch(
-        self,
+        r: crate::dialog::Rect,
         p: Placement,
         img: &Image,
         edit: &Picture,
@@ -107,18 +118,15 @@ impl Mark {
         draw: &[Option<Self>; 3],
         out: &mut String,
     ) {
-        let Some((x, y, w, h)) = self.clipped(p) else {
-            return;
-        };
         let (cw, ch) = (p.cell_w, p.cell_h);
-        let (dx, dy) = (x / cw, y / ch);
+        let (dx, dy) = (r.x, r.y);
         let sub = Placement {
             x: p.x + dx,
             y: p.y + dy,
             pan_x: p.pan_x + dx,
             pan_y: p.pan_y + dy,
-            w: (x + w).div_ceil(cw) - dx,
-            h: (y + h).div_ceil(ch) - dy,
+            w: r.w,
+            h: r.h,
             ..p
         };
         let mut surface = sub.composite(img, edit, false, live);
@@ -325,11 +333,26 @@ impl Sprites {
                     mark.place(p, out)
                 }
             } else {
-                if let Some(old) = prior {
-                    old.patch(p, img, edit, live, &wanted, out)
-                }
-                if let Some(mark) = next {
-                    mark.patch(p, img, edit, live, &wanted, out)
+                let before = prior.and_then(|m| m.damage(p));
+                let after = next.and_then(|m| m.damage(p));
+                if let (Some(a), Some(b)) = (before, after)
+                    && a.x <= b.x + b.w
+                    && b.x <= a.x + a.w
+                    && a.y <= b.y + b.h
+                    && b.y <= a.y + a.h
+                {
+                    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+                    let rect = crate::dialog::Rect {
+                        x,
+                        y,
+                        w: (a.x + a.w).max(b.x + b.w) - x,
+                        h: (a.y + a.h).max(b.y + b.h) - y,
+                    };
+                    Mark::patch(rect, p, img, edit, live, &wanted, out);
+                } else {
+                    for rect in before.into_iter().chain(after) {
+                        Mark::patch(rect, p, img, edit, live, &wanted, out);
+                    }
                 }
             }
         }

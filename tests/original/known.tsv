@@ -296,20 +296,11 @@ id	reason	observed
 5653	Entering image mode does not request an annotation face. Rust uses built-in faces on demand.	expected (false, true), saw (false, false)
 5677	Rust can start text without any discovered face because the annotation font is bundled.	expected true, saw false
 5734	A prepared output remains cancellable until publication. Rust never reports a too-late stage between those two steps.	expected true, saw false
-5766	Rust waits for the full JPEG before accepting the first annotation.	expected true, saw false
-5767	No unsaved annotation exists while Rust waits for a full-size image.	expected true, saw false
-5768	Rust defers entering edit mode, so quit has no pending save to refuse.	expected true, saw false
-5769	The unedited half-size JPEG can quit immediately.	expected true, saw false
-5770	Closing the half-size JPEG has no unsaved annotation to prompt for.	expected true, saw false
 5786	The bundled font lets Rust place a number even with no external font available.	expected true, saw false
 5787	There is no pending-font state for the badge tool. Its built-in face is immediately available.	expected true, saw false
-5979	Rust refuses editing after a failed JPEG refinement. There is no fallback for cropping a stuck reduced preview.	expected true, saw false
-6084	Rust refuses to enter Edit on this half-sized JPEG after refinement fails.	expected true, saw false
-6085	If a half-size JPEG is already being edited the worker resizes the pixels but retains the earlier photo dimensions and scale.	expected ((60, 45), ((60, 45), (1, 1))), saw ((60, 45), ((80, 60), (2, 2)))
 6128	Rust has a built-in font and draws and retouches text without an application-supplied face.	expected true, saw false
 6131	With the synthetic test face Rust finds no painted glyph under the dab above the text origin, so the label stays editable.	expected (0, true), saw (1, false)
 6148	The embedded fallback face allows the overlapping half-sized text edit.	expected true, saw false
-6167	Sixel redraws the old and new marker rectangles independently even when the rectangles touch.	expected (2, true, true, 2, true), saw (2, false, false, 2, true)
 6445	The bookmark is added. Rust appends its line number to the status text.	expected "Bookmark added", saw "Bookmark added at line 1"
 6494	The panel checks the current job state and closes idle tabs directly. There is no separate PTY busy query on Close.	expected true, saw false
 6523	Tab numbers use spaces where Haskell places colons.	expected true, saw false

@@ -65,6 +65,7 @@ impl Placement {
             .doc()
             .photo
             .as_ref()
+            .filter(|_| !e.doc().picture.as_ref().is_some_and(|p| p.pinned()))
             .map(|p| p.placement((cw, ch), (cell_w, cell_h)));
         let (w, h) = photo.map_or((cw.min(g.width), ch.min(g.height)), |p| {
             (p.area.w, p.area.h)

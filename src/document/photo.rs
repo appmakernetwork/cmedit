@@ -34,6 +34,10 @@ pub(crate) struct Photo {
     pub refinements: u8,
     pub failed: bool,
     pub pending: Option<Action>,
+    /// A tool was selected while the full JPEG was being read. Vector edits
+    /// may proceed, but no operation can bake or export the preview.
+    pub annotating: bool,
+    pub invalid_dimensions: bool,
 }
 
 fn entire((w, h): Size) -> Rect {
@@ -53,6 +57,8 @@ impl Photo {
             refinements: 0,
             failed: false,
             pending: None,
+            annotating: false,
+            invalid_dimensions: false,
         }
     }
     pub fn finest(&self) -> usize {
@@ -117,7 +123,7 @@ impl Photo {
         }
     }
     pub fn need(&self, view: Size, cell: Option<Size>) -> usize {
-        if self.pending.is_some() {
+        if self.pending.is_some() || self.annotating {
             return self.finest();
         }
         // Measure the requested payload before shrinking it to the current

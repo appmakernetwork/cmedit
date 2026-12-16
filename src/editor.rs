@@ -480,6 +480,19 @@ impl Editor {
             .doc()
             .photo
             .as_ref()
+            .is_some_and(|p| p.pending == Some(crate::picture::Action::Edit))
+            && (matches!(key,Key::Char(c) if crate::picture::Tool::key(c).is_some())
+                || matches!(key,Key::Mouse(m) if m.button==crate::input::Button::Left && m.pressed && !m.drag && m.y>=self.layout().top && m.x>=self.layout().left))
+        {
+            let p = self.doc_mut().photo.as_mut().unwrap();
+            p.pending = None;
+            p.annotating = true;
+            self.picture_action(crate::picture::Action::Edit);
+        }
+        if self
+            .doc()
+            .photo
+            .as_ref()
             .is_some_and(|p| p.pending.is_some())
         {
             if matches!(key, Key::Esc | Key::Ctrl('q')) {

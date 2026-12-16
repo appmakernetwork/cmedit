@@ -114,7 +114,10 @@ impl Editor {
                 let _ = self.doc_mut().track_photo(dims, 1);
             }
         }
-        if self.doc().photo.is_some() && self.photo_key(key) {
+        if self.doc().photo.is_some()
+            && !self.doc().picture.as_ref().is_some_and(|p| p.pinned())
+            && self.photo_key(key)
+        {
             return Some(vec![]);
         }
         let l = self.layout();
