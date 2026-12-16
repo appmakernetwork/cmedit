@@ -309,17 +309,26 @@ fn tokens(t: &mut Checks) {
     own.send(Output::Clipboard(Ok(true))).unwrap();
     driver::finish(&mut e, reader.cancellable(&mut jobs.picture).unwrap());
     t.ok(5742, !e.picture_busy && e.status.contains("copied"));
-    // A fully encoded file is the last point at which the Rust loop
-    // can receive Esc before synchronous publication.
+    // The original explicitly delivers imageOutCancelLate for this
+    // request. Claim the worker token at the same boundary. An encoded
+    // temp file alone is still cancellable, as checked in cancel().
     let mut e = annotated();
-    let path = dir.0.join("late.png");
-    let done = wake(&mut jobs);
-    let fx = save_as(&mut e, &path);
-    started(&mut e, fx, &mut jobs);
-    done.recv_timeout(Duration::from_secs(10)).unwrap();
+    let fx = save_as(&mut e, &dir.0.join("late.png"));
+    let (token, reply) = capture(&mut e, &mut jobs, fx);
+    assert!(token.begin_commit());
     let esc = e.update(Key::Esc);
     apply(&mut e, esc, &mut jobs);
-    t.ok(5734, e.picture_busy && e.status.contains("too late"));
+    t.ok(
+        5734,
+        e.picture_busy
+            && e.status.contains("too late")
+            && !token.stopped()
+            && reply
+                .send(Output::File(Err(io::Error::other("late write error"))))
+                .is_ok(),
+    );
+    driver::finish(&mut e, jobs.picture.receive().unwrap());
+    assert!(!e.picture_busy);
 }
 
 // Request identity here is the channel held by Jobs. Keep a sender from

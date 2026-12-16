@@ -55,6 +55,9 @@ impl Editor {
     }
     /// Editing or exporting a normal JPEG must never use a thumbnail.
     pub(super) fn defer_picture(&mut self, action: Action) -> bool {
+        if self.doc().picture.as_ref().is_some_and(|edit| edit.written) {
+            return false;
+        }
         let Some(p) = &mut self.doc_mut().photo else {
             return false;
         };
@@ -278,6 +281,24 @@ mod tests {
         assert_eq!(e.photo_want(), None);
         e.refined(1, Ok(raster(1)));
         assert_eq!(e.doc().image.as_ref().unwrap().width, 600);
+    }
+    #[test]
+    fn save_as_preserves_annotation_scale_and_frees_the_saved_copy_for_writes() {
+        let mut e = reduced();
+        e.doc_mut().photo.as_mut().unwrap().failed = true;
+        assert!(e.doc().reduced_source());
+        e.picture_saved(
+            "/tmp/copy.jpg".into(),
+            crate::document::Stamp {
+                modified: std::time::UNIX_EPOCH,
+                len: 100,
+            },
+            "JPEG",
+        );
+        assert_eq!(e.doc().photo.as_ref().unwrap().den, 2);
+        assert!(!e.doc().reduced_source());
+        assert!(!e.defer_picture(Action::Save));
+        assert_eq!(e.photo_want(), None);
     }
     #[test]
     fn never_export_a_preview_or_publish_a_cancelled_result() {

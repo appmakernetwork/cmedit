@@ -3,16 +3,26 @@
 //! releases its captured inputs immediately.
 use std::sync::{
     Arc, Condvar, Mutex,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicU8, Ordering},
     mpsc::{self, Receiver, SyncSender, TryRecvError},
 };
 use std::thread::{self, JoinHandle};
 
+const RUNNING: u8 = 0;
+const CANCELLED: u8 = 1;
+const COMMITTING: u8 = 2;
 #[derive(Clone, Default)]
-pub struct Cancellation(Arc<AtomicBool>);
+pub struct Cancellation(Arc<AtomicU8>);
 impl Cancellation {
     pub fn stopped(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.0.load(Ordering::Acquire) == CANCELLED
+    }
+    /// Output is ready for publication. Exactly one of this operation and
+    /// a concurrent user cancellation can acquire the job.
+    pub(crate) fn begin_commit(&self) -> bool {
+        self.0
+            .compare_exchange(RUNNING, COMMITTING, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
     }
 }
 
@@ -51,12 +61,25 @@ impl<T> Worker<T> {
     /// Ask a running job to stop while retaining its cleanup acknowledgement.
     pub fn request_stop(&self) {
         if let Some(stop) = &self.stop {
-            stop.0.store(true, Ordering::Release)
+            stop.0.store(CANCELLED, Ordering::Release)
         }
+    }
+    /// Leave the receiver and acknowledgement intact after a handoff.
+    pub(crate) fn cancel_before_commit(&mut self) -> bool {
+        if let Some(stop) = &self.stop
+            && stop
+                .0
+                .compare_exchange(RUNNING, CANCELLED, Ordering::AcqRel, Ordering::Acquire)
+                == Err(COMMITTING)
+        {
+            return false;
+        }
+        self.cancel();
+        true
     }
     pub fn cancel(&mut self) {
         if let Some(c) = self.stop.take() {
-            c.0.store(true, Ordering::Release)
+            c.0.store(CANCELLED, Ordering::Release)
         }
         self.result = None;
         self.slot.0.lock().unwrap().task = None;
@@ -100,7 +123,7 @@ impl<T: Send + 'static> Worker<T> {
         }
         let (tx, rx) = mpsc::sync_channel(4);
         self.result = Some(rx);
-        let stop = Cancellation(Arc::new(AtomicBool::new(false)));
+        let stop = Cancellation::default();
         self.stop = Some(stop.clone());
         let notify = self.notify.clone();
         self.slot.0.lock().unwrap().task = Some(Box::new(move || {
@@ -127,6 +150,26 @@ impl<T> Drop for Worker<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancellation_and_publication_are_mutually_exclusive() {
+        for cancel_first in [true, false] {
+            let mut worker = Worker::<u8>::default();
+            let (tx, rx) = mpsc::channel();
+            worker.start(move |token, reply| tx.send((token, reply)).unwrap());
+            let (token, reply) = rx.recv().unwrap();
+            if cancel_first {
+                assert!(worker.cancel_before_commit());
+                assert!(!token.begin_commit());
+                assert!(reply.send(1).is_err());
+            } else {
+                assert!(token.begin_commit());
+                assert!(!worker.cancel_before_commit());
+                assert!(!token.stopped());
+                reply.send(2).unwrap();
+                assert_eq!(worker.receive(), Some(2));
+            }
+        }
+    }
     #[test]
     fn wake_occurs_after_result_publication() {
         let mut worker = Worker::default();

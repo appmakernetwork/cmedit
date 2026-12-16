@@ -290,6 +290,12 @@ impl Photo {
 }
 
 impl Document {
+    /// Keep the decode scale for annotations and undo even after Save As.
+    /// Only the original source needs protection from a reduced write.
+    pub(crate) fn reduced_source(&self) -> bool {
+        self.photo.as_ref().is_some_and(|p| p.failed || p.den > 1)
+            && !self.picture.as_ref().is_some_and(|edit| edit.written)
+    }
     pub(crate) fn track_photo(&mut self, full: Size, den: usize) -> Result<(), &'static str> {
         if self.image.as_ref().is_none_or(|img| {
             (img.width, img.height) != (full.0.div_ceil(den), full.1.div_ceil(den))

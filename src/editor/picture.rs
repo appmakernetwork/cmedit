@@ -259,7 +259,9 @@ impl Editor {
             return vec![];
         }
         if self.image_protocol().is_none() {
-            self.status = "Editing needs a terminal that displays pictures in pixels and reports its cell size".into();
+            self.status =
+                "Editing needs a terminal that shows pictures in pixels and reports its cell size"
+                    .into();
             return vec![];
         }
         if action == Edit && self.defer_picture(action) {
@@ -943,6 +945,7 @@ impl Editor {
         }
         let readonly = self.config.readonly;
         let d = self.doc_mut();
+        let reduced = d.reduced_source();
         let Some(img) = d.image.as_ref() else {
             return vec![];
         };
@@ -956,7 +959,6 @@ impl Editor {
             .clone()
             .unwrap_or_else(|| PathBuf::from("picture.png"));
         let enc = Encoding::for_name(&path);
-        let reduced = d.photo.as_ref().is_some_and(|p| p.failed);
         if as_copy || enc.is_none() || readonly || d.path.is_none() || reduced {
             let stem = path.file_stem().unwrap_or_default().to_string_lossy();
             let suffix = if p.modified() { "edited" } else { "copy" };
@@ -1039,6 +1041,8 @@ impl Editor {
         }
         let scale = d.photo.as_mut().map_or_else(String::new, |p| {
             p.pending = None;
+            p.failed = false;
+            p.annotating = false;
             if p.den > 1 {
                 format!(" at 1/{} scale", p.den)
             } else {
@@ -1238,6 +1242,9 @@ impl Editor {
     pub(crate) fn raster_plan(&mut self, work: Work) -> Option<Plan> {
         let d = self.doc_mut();
         Some(d.picture.as_mut()?.plan(d.id, d.image.clone()?, work))
+    }
+    pub(crate) fn raster_active(&self) -> bool {
+        self.raster.is_some()
     }
     pub(crate) fn cancel_raster(&mut self) {
         self.picture_busy = false;

@@ -37,7 +37,7 @@ fn check(e: &Editor, path: &Path) -> io::Result<()> {
     {
         return Err(io::Error::other("Already open in another tab"));
     }
-    if e.doc().photo.as_ref().is_some_and(|p| p.failed) && e.doc().path.as_deref() == Some(path) {
+    if e.doc().reduced_source() && e.doc().path.as_deref() == Some(path) {
         return Err(io::Error::other(
             "Cannot replace the source from a reduced preview — choose another file",
         ));
@@ -102,7 +102,9 @@ pub(super) fn start(
                 let mut bytes = vec![];
                 let result = Encoding::Png
                     .write(img, &mut bytes, || stop.stopped())
-                    .map(|_| !stop.stopped() && crate::platform::copy_png(&bytes));
+                    // Unlike a neighbouring file, a clipboard write can't
+                    // be discarded once handed to the OS helper.
+                    .map(|_| stop.begin_commit() && crate::platform::copy_png(&bytes));
                 Output::Clipboard(result)
             }
         };

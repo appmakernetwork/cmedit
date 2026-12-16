@@ -221,11 +221,13 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
                 }
             }
             Effect::CancelPicture => {
-                jobs.raster.cancel();
-                e.cancel_raster();
-                jobs.picture.cancel();
-                e.picture_busy = false;
-                e.error("Cancelled".into())
+                if !e.raster_active() && !jobs.picture.cancel_before_commit() {
+                    e.status = "Finishing picture output — too late to cancel".into();
+                } else {
+                    jobs.raster.cancel();
+                    e.cancel_raster();
+                    e.error("Cancelled".into());
+                }
             }
             Effect::DropOffer(paths, dir) => {
                 if paths.iter().all(|p| !Path::new(p).exists()) {
