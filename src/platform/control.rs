@@ -2,6 +2,7 @@
 //! A length prefix does not cause an allocation until data actually arrives.
 use crate::control::{self, CLOSED, Content, ERROR, HEADER, Item, MAX_TEXT, OK, Request};
 use std::{
+    collections::VecDeque,
     env,
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
@@ -15,35 +16,58 @@ use std::{
 };
 const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CLIENTS: usize = 64;
+const MAX_REQUESTS: usize = 128;
 const MAX_PENDING: usize = 64 * 1024 * 1024;
 const CHUNK: usize = 64 * 1024;
 const BATCH: usize = 2 * 1024 * 1024;
 unsafe extern "C" {
     fn geteuid() -> u32;
 }
-fn private(path: &Path, fix: bool) -> io::Result<()> {
+fn base(path: &Path, fix: bool) -> io::Result<()> {
     // SAFETY: geteuid returns the effective user ID without arguments.
-    private_as(path, fix, unsafe { geteuid() })
+    base_as(path, fix, unsafe { geteuid() })
 }
-fn private_as(path: &Path, fix: bool, uid: u32) -> io::Result<()> {
+fn private(path: &Path) -> io::Result<()> {
+    base(path, false)?;
+    if path.symlink_metadata()?.mode() & 0o077 != 0 {
+        return Err(io::Error::other("Expected a private shell directory"));
+    }
+    Ok(())
+}
+fn base_as(path: &Path, fix: bool, uid: u32) -> io::Result<()> {
     if !path.is_absolute() {
         return Err(io::Error::other("Expected absolute runtime path"));
     }
-    if fix {
+    if fix && !path.try_exists()? {
         fs::DirBuilder::new()
             .mode(0o700)
             .recursive(true)
             .create(path)?;
     }
     let m = path.symlink_metadata()?;
-    if !m.is_dir() || m.uid() != uid {
+    if !m.is_dir() {
+        return Err(io::Error::other(format!(
+            "{} is not a directory",
+            path.display()
+        )));
+    }
+    if m.uid() != uid {
         return Err(io::Error::other("Unsafe runtime directory"));
     }
-    if m.mode() & 0o077 != 0 {
+    // This is the parent of our random 0700 directory. Never grant
+    // access to others, and leave a non-writable shared parent alone.
+    if m.mode() & 0o022 != 0 {
         if !fix {
             return Err(io::Error::other("Public runtime directory"));
         }
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        // Set permissions on the same directory we validated. A path
+        // replacement must not make us chmod a different target.
+        let dir = File::open(path)?;
+        let opened = dir.metadata()?;
+        if (m.dev(), m.ino()) != (opened.dev(), opened.ino()) {
+            return Err(io::Error::other("Runtime directory changed"));
+        }
+        dir.set_permissions(fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
 }
@@ -72,7 +96,7 @@ impl Directory {
         let path = base.join(format!("cmedit-{}", random(8)?));
         fs::DirBuilder::new().mode(0o700).create(&path)?;
         let dir = Self(path);
-        private(&dir.0, false)?;
+        private(&dir.0)?;
         symlink(env::current_exe()?, dir.0.join("cmedit"))?;
         for name in SUBDIRS {
             fs::DirBuilder::new().mode(0o700).create(dir.0.join(name))?
@@ -90,12 +114,30 @@ impl Directory {
             return Err(io::Error::other("Expected a local shell hook name"));
         }
         let path = self.0.join(file);
+        let mut parent = self.0.clone();
+        for c in Path::new(file)
+            .parent()
+            .into_iter()
+            .flat_map(Path::components)
+        {
+            parent.push(c);
+            base(&parent, true)?;
+        }
+        // Never open the old target. Atomic rename also replaces a planted
+        // final symlink without touching anything outside the private tree.
+        let temp = self.0.join(format!(".hook-{}", random(8)?));
         let mut f = OpenOptions::new()
             .write(true)
             .mode(0o600)
             .create_new(true)
-            .open(&path)?;
-        f.write_all(contents.as_bytes())?;
+            .open(&temp)?;
+        if let Err(e) = f
+            .write_all(contents.as_bytes())
+            .and_then(|_| fs::rename(&temp, &path))
+        {
+            let _ = fs::remove_file(temp);
+            return Err(e);
+        }
         Ok(path)
     }
 }
@@ -151,7 +193,17 @@ impl Peer {
         Ok(None)
     }
 }
+fn held(req: &Request) -> usize {
+    match &req.content {
+        Content::Text(title, text) => title.len() + text.len(),
+        Content::Open(path, _) => path.as_os_str().len(),
+    }
+}
+
 pub struct Server {
+    // Completed, already acknowledged requests have a separate limit
+    // from incomplete frames. Only --wait keeps a connection open.
+    queue: VecDeque<(Request, Option<Peer>)>,
     listener: UnixListener,
     peers: Vec<Peer>,
     dir: Directory,
@@ -216,13 +268,14 @@ impl Server {
     pub fn open(cache: Option<PathBuf>) -> io::Result<Self> {
         let dir = env::var_os("XDG_RUNTIME_DIR")
             .map(PathBuf::from)
-            .filter(|base| private(base, false).is_ok())
-            .or_else(|| cache.filter(|base| private(base, true).is_ok()))
+            .filter(|base| self::base(base, false).is_ok())
+            .or_else(|| cache.filter(|base| self::base(base, true).is_ok()))
             .ok_or_else(|| io::Error::other("No private runtime directory"))?;
         let dir = Directory::create(&dir)?;
         let path = dir.0.join("ctl");
         let listener = listen(&path)?;
         Ok(Self {
+            queue: VecDeque::new(),
             listener,
             dir,
             peers: vec![],
@@ -247,7 +300,54 @@ impl Server {
         }
     }
     pub fn pending(&self) -> bool {
-        self.more
+        self.more || !self.queue.is_empty()
+    }
+    pub(crate) fn queued(&self) -> usize {
+        self.queue.len()
+    }
+    fn defer(&mut self, i: usize, req: Request) {
+        let mut peer = self.peers.swap_remove(i);
+        let bytes = self.queue.iter().map(|(r, _)| held(r)).sum::<usize>();
+        if self.queued() >= MAX_REQUESTS || bytes + held(&req) > MAX_PENDING {
+            peer.reply(ERROR, "Editor request queue full");
+            return;
+        }
+        peer.data = Vec::new();
+        let waiting = peer.reply(OK, "") && req.wait;
+        self.queue.push_back((req, waiting.then_some(peer)));
+    }
+    pub fn dispatch(
+        &mut self,
+        busy: bool,
+        open: impl FnOnce(Request) -> Result<Option<u64>, String>,
+    ) -> bool {
+        if !busy && let Some((req, waiter)) = self.queue.pop_front() {
+            let reply = open(req);
+            if let Some(mut peer) = waiter {
+                match reply {
+                    Ok(Some(id)) => {
+                        peer.wait = Some(id);
+                        self.peers.push(peer);
+                    }
+                    Ok(None) => {
+                        peer.reply(CLOSED, "");
+                    }
+                    Err(e) => {
+                        peer.reply(ERROR, &e);
+                    }
+                }
+            }
+            return true;
+        }
+        if let Some((i, req)) = self.receive() {
+            if busy {
+                self.defer(i, req);
+            } else {
+                self.respond(i, open(req));
+            }
+            return true;
+        }
+        false
     }
     pub fn sweep(&mut self, exists: impl Fn(u64) -> bool) -> bool {
         let mut closed = false;
@@ -266,11 +366,17 @@ impl Server {
         closed && !self.peers.iter().any(|p| p.wait.is_some())
     }
     pub fn receive(&mut self) -> Option<(usize, Request)> {
+        let waiters = self.queue.iter().filter(|(_, p)| p.is_some()).count();
         for _ in 0..128 {
-            let Ok((stream, _)) = self.listener.accept() else {
+            let Ok((mut stream, _)) = self.listener.accept() else {
                 break;
             };
-            if self.peers.len() < MAX_CLIENTS && stream.set_nonblocking(true).is_ok() {
+            if stream.set_nonblocking(true).is_err() {
+                continue;
+            }
+            if self.peers.len() + waiters >= MAX_CLIENTS {
+                let _ = stream.write_all(&control::response(ERROR, "Too many control clients"));
+            } else {
                 self.peers.push(Peer {
                     stream,
                     since: Instant::now(),
@@ -433,3 +539,71 @@ pub fn client() -> Result<bool, String> {
 #[cfg(all(test, target_os = "linux"))]
 #[path = "../../tests/original/shell.rs"]
 pub(crate) mod original_shell;
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use original_shell::{connect, local, response};
+
+    #[test]
+    fn deferred_wait_client_gets_exactly_one_ack_and_an_id_bound_close() {
+        let (mut server, mut client) = local();
+        let req = Request {
+            wait: true,
+            content: Content::Open("/w/a".into(), None),
+        };
+        client.write_all(&req.encode().unwrap()).unwrap();
+        assert!(server.dispatch(true, |_| unreachable!()));
+        assert!(response(&mut client, OK));
+        assert!(server.dispatch(false, |request| {
+            assert_eq!(request, req);
+            Ok(Some(42))
+        }));
+        assert!(!server.sweep(|id| id == 42));
+        assert_eq!(
+            client.read(&mut [0]).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        server.sweep(|_| false);
+        assert!(response(&mut client, CLOSED));
+    }
+
+    #[test]
+    fn partial_frames_hold_slots_and_are_rejected_before_the_decoded_queue() {
+        let (mut server, first) = local();
+        let mut clients = vec![first];
+        let body = Request {
+            wait: false,
+            content: Content::Open("/w/q".into(), None),
+        }
+        .encode()
+        .unwrap();
+        for i in 0..MAX_CLIENTS {
+            if i != 0 {
+                clients.push(connect(&server));
+            }
+            clients[i].write_all(&body[..body.len() - 1]).unwrap();
+            assert!(!server.dispatch(true, |_| unreachable!()));
+        }
+        let mut extra = connect(&server);
+        extra.write_all(&body).unwrap();
+        assert!(!server.dispatch(true, |_| unreachable!()));
+        assert!(
+            super::response(&mut extra, OK).is_err_and(|s| s.contains("Too many control clients"))
+        );
+        assert_eq!(server.peers.len(), MAX_CLIENTS);
+        assert_eq!(server.queued(), 0);
+    }
+
+    #[test]
+    fn hook_parent_symlink_is_never_followed() {
+        let (server, _c) = local();
+        let dir = &server.dir;
+        let other = dir.0.join("fish");
+        let alias = dir.0.join("alias");
+        symlink(&other, &alias).unwrap();
+        assert!(dir.write("alias/rc", "test").is_err());
+        assert!(!other.join("rc").exists());
+        fs::remove_file(alias).unwrap();
+    }
+}

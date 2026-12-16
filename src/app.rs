@@ -578,7 +578,7 @@ pub fn run_display(
         }
         let mut timeout = if jobs.transfer.fast()
             || e.loading.is_some()
-            || jobs.shells.pending() && e.saving.is_none()
+            || jobs.shells.pending() && e.saving.is_none() && !e.picture_busy
         {
             1
         } else if jobs.walk.running()

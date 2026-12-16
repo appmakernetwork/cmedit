@@ -251,18 +251,16 @@ fn socket(t: &mut Checks) {
         next.write_all(&req(Text("".into(), "x\n".into()), false))
             .unwrap();
         driver.pump(&mut e);
-        let pending = e.doc().id == id && no_data(&mut next);
+        let queued = |d: &super::Shells| d.server.as_ref().unwrap().queued();
+        let pending = e.doc().id == id && queued(&driver) == 2 && response(&mut next, OK);
         e.loading = None;
         driver.pump(&mut e);
         let opened = e.doc().path.as_ref() == Some(&path);
-        t.ok(
-            7867,
-            pending && opened && (ack || response(&mut first, OK)) && no_data(&mut next),
-        );
+        t.ok(7867, pending && opened && queued(&driver) == 1);
         driver.pump(&mut e);
         t.ok(
             7870,
-            response(&mut next, OK)
+            queued(&driver) == 0
                 && e.doc().readonly
                 && e.doc().label.is_some()
                 && e.doc().buffer.text() == "x",
@@ -279,19 +277,19 @@ fn socket(t: &mut Checks) {
         d.pump(&mut e);
         t.ok(
             if busy { 7910 } else { 7865 },
-            e.doc().id == id && no_data(&mut c),
+            e.doc().id == id && d.server.as_ref().unwrap().queued() == 1 && response(&mut c, OK),
         );
         d.pump(&mut e);
         t.ok(
             if busy { 7911 } else { 7868 },
-            e.doc().id == id && no_data(&mut c),
+            e.doc().id == id && d.server.as_ref().unwrap().queued() == 1,
         );
         e.picture_busy = false;
         e.loading = None;
         d.pump(&mut e);
         t.ok(
             if busy { 7912 } else { 7869 },
-            e.doc().path.as_ref() == Some(&path) && response(&mut c, OK),
+            e.doc().path.as_ref() == Some(&path) && d.server.as_ref().unwrap().queued() == 0,
         );
     }
     let (mut d, mut c, mut e) = base();
@@ -299,7 +297,10 @@ fn socket(t: &mut Checks) {
     e.picture_busy = true;
     c.write_all(&req(text(), false)).unwrap();
     d.pump(&mut e);
-    t.ok(7913, e.doc().id == id && no_data(&mut c));
+    t.ok(
+        7913,
+        e.doc().id == id && response(&mut c, OK) && d.server.as_ref().unwrap().queued() == 1,
+    );
 }
 #[cfg(target_os = "linux")]
 fn writer(t: &mut Checks) {

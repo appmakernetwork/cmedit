@@ -284,6 +284,7 @@ pub(crate) fn local() -> (super::Server, UnixStream) {
     c.set_nonblocking(true).unwrap();
     (
         super::Server {
+            queue: Default::default(),
             listener,
             dir,
             peers: vec![],
@@ -346,7 +347,7 @@ fn frames(t: &mut Checks) {
     t.ok(7925, cap < 4 * 1024 * 1024);
 }
 fn modes(t: &mut Checks) {
-    use super::private;
+    use super::{base, private};
     use std::os::unix::fs::{MetadataExt, symlink};
     let tmp = Scratch::new();
     let d = tmp.0.join("loose");
@@ -354,53 +355,50 @@ fn modes(t: &mut Checks) {
     let mode = |p: &Path| fs::metadata(p).unwrap().mode() & 0o777;
     let set = |m| fs::set_permissions(&d, fs::Permissions::from_mode(m)).unwrap();
     set(0o700);
-    t.ok(7926, private(&d, false).is_ok());
+    t.ok(7926, private(&d).is_ok());
     let other = fs::metadata(&d).unwrap().uid().wrapping_add(1);
-    t.ok(7928, super::private_as(&d, false, other).is_err());
+    t.ok(7928, super::base_as(&d, false, other).is_err());
     t.ok(
         7934,
-        super::private_as(&d, true, other).is_err() && mode(&d) == 0o700,
+        super::base_as(&d, true, other).is_err() && mode(&d) == 0o700,
     );
     set(0o777);
     t.ok(
         7936,
-        super::private_as(&d, true, other).is_err() && mode(&d) == 0o777,
+        super::base_as(&d, true, other).is_err() && mode(&d) == 0o777,
     );
     set(0o750);
-    t.ok(7927, private(&d, false).is_err());
+    t.ok(7927, private(&d).is_err());
     let link = tmp.0.join("link");
     symlink(&d, &link).unwrap();
     set(0o700);
-    t.ok(7929, private(&link, false).is_err());
+    t.ok(7929, private(&link).is_err());
     let file = tmp.file("plain", b"");
-    t.ok(7930, private(&file, false).is_err());
+    t.ok(7930, private(&file).is_err());
     set(0o755);
-    t.ok(7931, private(&d, false).is_ok());
+    t.ok(7931, base(&d, false).is_ok());
     set(0o1777);
-    t.ok(7932, private(&d, false).is_err());
+    t.ok(7932, base(&d, false).is_err());
     set(0o775);
-    t.ok(7933, private(&d, false).is_err());
-    t.ok(7935, private(&d, true).is_ok() && mode(&d) == 0o700);
+    t.ok(7933, base(&d, false).is_err());
+    t.ok(7935, base(&d, true).is_ok() && mode(&d) == 0o700);
     set(0o775);
-    t.ok(7937, private(&link, true).is_err() && mode(&d) == 0o775);
+    t.ok(7937, base(&link, true).is_err() && mode(&d) == 0o775);
     set(0o755);
-    t.ok(7938, private(&d, true).is_ok() && mode(&d) == 0o755);
+    t.ok(7938, base(&d, true).is_ok() && mode(&d) == 0o755);
     set(0o775);
-    t.ok(
-        7939,
-        private(&d, true).is_ok() && private(&d, false).is_ok(),
-    );
+    t.ok(7939, base(&d, true).is_ok() && base(&d, false).is_ok());
     t.eq(7940, mode(&d), 0o700);
     let p = tmp.0.join("fresh");
-    t.ok(7941, private(&p, true).is_ok() && mode(&p) == 0o700);
+    t.ok(7941, base(&p, true).is_ok() && mode(&p) == 0o700);
     t.ok(
         7942,
-        private(&file, true).is_err_and(|e| e.to_string().contains("is not a directory")),
+        base(&file, true).is_err_and(|e| e.to_string().contains("is not a directory")),
     );
     let dir = Directory::create(&tmp.0).unwrap();
     t.ok(
         7945,
-        private(&dir.0, false).is_ok()
+        private(&dir.0).is_ok()
             && mode(&dir.0) == 0o700
             && fs::metadata(&dir.0).unwrap().uid() == fs::metadata(&tmp.0).unwrap().uid(),
     );
@@ -419,9 +417,8 @@ fn modes(t: &mut Checks) {
     t.ok(7949, !tmp.0.join("x").exists());
 }
 
-// The Rust driver keeps incomplete frames in the server until a document
-// is free. Exercise its budget with actual frame headers, peer buffers,
-// Unix sockets and response codes. No connection leaves the test directory.
+// Use disposable sockets for both the wire reader and the queue of
+// decoded requests. Only the latter holds an acknowledged request.
 pub(crate) fn connect(server: &super::Server) -> UnixStream {
     let c = UnixStream::connect(server.dir.0.join("ctl")).unwrap();
     c.set_nonblocking(true).unwrap();
@@ -444,72 +441,66 @@ fn queue(t: &mut Checks) {
     };
     {
         let (mut s, first) = local();
-        let mut peers = vec![first];
-        // Leave requests one byte short so every peer keeps its slot.
         let b = path("/w/q");
-        for i in 0..128 {
-            if i > 0 {
-                peers.push(connect(&s));
+        let mut client = first;
+        for n in 0..128 {
+            if n > 0 {
+                client = connect(&s);
             }
-            peers[i].write_all(&b[..b.len() - 1]).unwrap();
-            assert!(s.receive().is_none());
+            client.write_all(&b).unwrap();
+            assert!(s.dispatch(true, |_| unreachable!()));
+            assert!(response(&mut client, crate::control::OK));
         }
         let mut next = connect(&s);
         next.write_all(&b).unwrap();
-        assert!(s.receive().is_none());
-        t.ok(7871, refused(&mut next));
+        assert!(s.dispatch(true, |_| unreachable!()));
+        t.ok(7871, s.queued() == 128 && refused(&mut next));
     }
     let (mut server, unused) = local();
     drop(unused);
     assert!(server.receive().is_none());
-    let mut frame = Request {
-        content: Content::Text(String::new(), "x".repeat(MAX_TEXT)),
-        wait: false,
-    }
-    .encode()
-    .unwrap();
-    frame.pop(); // the unreceived wait flag keeps it pending
+    // The Haskell cases exercise the queue *after* the frame reader.
+    // Stage a decoded 16 MiB request and use the real reply path.
     let stage = |s: &mut super::Server| {
-        let (mut c, stream) = UnixStream::pair().unwrap();
+        let (c, stream) = UnixStream::pair().unwrap();
         stream.set_nonblocking(true).unwrap();
         c.set_nonblocking(true).unwrap();
-        let held = s.peers.iter().map(|peer| peer.data.len()).sum::<usize>();
-        // Only inject the prefix that fits. Deliver the crossing bytes
-        // through read(2), where the real driver enforces the cap.
-        let n = frame.len().min(MAX_PENDING.saturating_sub(held));
+        let i = s.peers.len();
         s.peers.push(Peer {
             stream,
-            data: frame[..n].to_vec(),
+            data: Vec::new(),
             since: std::time::Instant::now(),
             wait: None,
         });
-        c.write_all(&frame[n..]).unwrap();
-        assert!(s.receive().is_none());
+        s.defer(
+            i,
+            Request {
+                content: Content::Text(String::new(), "x".repeat(MAX_TEXT)),
+                wait: false,
+            },
+        );
         c
     };
-    let mut clients = vec![];
     for _ in 0..3 {
-        clients.push(stage(&mut server));
+        assert!(response(&mut stage(&mut server), crate::control::OK));
     }
-    assert_eq!(server.peers.len(), 3);
+    assert_eq!(server.queued(), 3);
     let mut small = connect(&server);
     small.write_all(&path("/w/small")).unwrap();
-    let accepted = server.receive();
-    if let Some((i, _)) = &accepted {
-        server.respond(*i, Ok(None));
-    }
+    assert!(server.dispatch(true, |_| unreachable!()));
     t.ok(
         7876,
-        accepted.is_some() && response(&mut small, crate::control::OK),
+        server.queued() == 4 && response(&mut small, crate::control::OK),
     );
-    clients.push(stage(&mut server));
-    t.eq(7872, server.peers.len(), 4);
+    server.queue.pop_back();
+    assert!(response(&mut stage(&mut server), crate::control::OK));
+    t.eq(7872, server.queued(), 4);
     let mut last = stage(&mut server);
     t.ok(7873, refused(&mut last));
-    t.eq(7874, server.peers.len(), 4);
+    t.eq(7874, server.queued(), 4);
     t.eq(
         7875,
-        (server.peers[0].data.len(), MAX_PENDING),
+        (super::held(&server.queue[0].0), MAX_PENDING),
         (16 * 1024 * 1024, 64 * 1024 * 1024),
     );
 }

@@ -133,21 +133,12 @@ id	reason	observed
 7832	Open Output is writable. It offers an ordinary save flow even when the text has no path.	expected true, saw false
 7839	Hovering over a plain file name shows a hint but only OSC 8 links are underlined.	expected true, saw false
 7840	Hover advertises any path-shaped token before testing for a real file. Existence is checked on open.	expected true, saw false
-7866	The server defers acknowledgment until the document is free and it accepts the open.	expected true, saw false
-7871	When all client slots are occupied, Rust closes the excess connection without sending an error frame.	expected true, saw false
-7872	Four 16 MiB texts plus their framing exceed the 64 MiB pending-wire limit, leaving three peers.	expected 4, saw 3
-7874	Three peers remain after refusal because the fourth frame had already exceeded the pending-wire limit.	expected 4, saw 3
-7875	The pending budget includes the 14 received bytes of frame metadata as well as the text.	expected (16777216, 67108864), saw (16777230, 67108864)
 7886	The primary screen shows gutter marks but no scrollbar marks for failed commands.	expected true, saw false
 7891	The terminal scrollbar still lacks failure marks on returning to the primary screen.	expected true, saw false
 7896	An invalid UTF-8 file URI is refused instead of opening a replacement-character path.	expected Some("/tmp/a�b"), saw None
 7900	With no matching file the Problems scan reports no problems instead of distinguishing unresolved paths.	expected true, saw false
 7904	CSV edits advance the Rust document revision. The reference leaves this counter unchanged. Both produce the same edited text.	expected (true, true, "b,ZZZZ\na,2\nc,3", true), saw (true, true, "b,ZZZZ\na,2\nc,3", false)
 7919	The bounded Rust diagnostic parser reads 5,000 lines. Two errors appear after line 8,000 in this fixture.	expected 3, saw 1
-7931	The socket base check requires a private directory. The Haskell base check permits 0755.	expected true, saw false
-7938	The Rust cache helper also narrows an owner-controlled 0755 directory.	expected true, saw false
-7942	A regular file is refused but the operating-system error does not say it is not a directory.	expected true, saw false
-7947	The private writer refuses to replace a planted symlink. The victim remains untouched. The reference replaces the symlink.	expected true, saw false
 7975	Seeded rows differ on the mark cap, whitespace style, overlapping spans and links over caret pairs. CMEDIT_ORIGINAL_ROWS=1 prints the first differing column of each case.	expected (0, None), saw (132, Some((0, 0)))
 7981	Rust applies marker ink to tab padding and visible spaces and shows an end-of-line mark.	expected None, saw Some(1)
 7982	Rust applies marker ink to tab padding and visible spaces and shows an end-of-line mark.	expected None, saw Some(0)

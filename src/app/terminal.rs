@@ -688,15 +688,8 @@ impl Shells {
                 }
                 repaint = true
             }
-            if !e.picture_busy
-                && e.saving.is_none()
-                && e.loading.is_none()
-                && let Some((i, req)) = server.receive()
-            {
-                let result = super::control::open(e, req);
-                server.respond(i, result);
-                repaint = true
-            }
+            let busy = e.picture_busy || e.saving.is_some() || e.loading.is_some();
+            repaint |= server.dispatch(busy, |req| super::control::open(e, req));
         }
         if self.live.is_empty() {
             self.waiting.clear();

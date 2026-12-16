@@ -18,10 +18,13 @@ impl Server {
     pub fn sweep(&mut self, _: impl Fn(u64) -> bool) -> bool {
         false
     }
-    pub fn receive(&mut self) -> Option<(usize, crate::control::Request)> {
-        None
+    pub fn dispatch(
+        &mut self,
+        _: bool,
+        _: impl FnOnce(crate::control::Request) -> Result<Option<u64>, String>,
+    ) -> bool {
+        false
     }
-    pub fn respond(&mut self, _: usize, _: Result<Option<u64>, String>) {}
 }
 pub fn random(_: usize) -> io::Result<String> {
     Err(io::ErrorKind::Unsupported.into())
