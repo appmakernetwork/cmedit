@@ -16,6 +16,19 @@ pub fn picos(t: SystemTime) -> i128 {
         Err(e) => -(e.duration().as_nanos() as i128) * 1000,
     }
 }
+pub(crate) fn disk_time(picos: i128) -> Option<SystemTime> {
+    let nanos = (picos / 1000).unsigned_abs();
+    let d = std::time::Duration::new(
+        (nanos / 1_000_000_000).try_into().ok()?,
+        (nanos % 1_000_000_000) as u32,
+    );
+    if picos < 0 {
+        UNIX_EPOCH.checked_sub(d)
+    } else {
+        UNIX_EPOCH.checked_add(d)
+    }
+}
+
 pub fn path_key(path: &Path) -> String {
     let hash = path
         .to_string_lossy()
@@ -155,8 +168,11 @@ impl Journal {
         if lines.next()? != "cmedit-journal 1" {
             return None;
         }
-        let (mut path, mut mtime, mut eol, mut bom, mut final_newline, mut readonly, mut cursor) =
-            (None, None, None, None, None, None, None);
+        // v1 writers may omit individual optional fields. Require the
+        // magic, separator and a valid value for every field supplied.
+        let (mut path, mut mtime) = (None, None);
+        let (mut eol, mut bom, mut final_newline, mut readonly, mut cursor) =
+            (Eol::Lf, false, true, false, Pos::default());
         let boolean = |s: &str| match s {
             "yes" => Some(true),
             "no" => Some(false),
@@ -172,44 +188,48 @@ impl Journal {
                     }
                     path = Some(p);
                 }
-                "mtime" => mtime = Some(value.parse().ok()?),
+                "mtime" => {
+                    let n = value.parse().ok()?;
+                    disk_time(n)?;
+                    mtime = Some(n)
+                }
                 "eol" => {
-                    eol = Some(match value {
+                    eol = match value {
                         "lf" => Eol::Lf,
                         "crlf" => Eol::CrLf,
                         "cr" => Eol::Cr,
                         _ => return None,
-                    })
+                    }
                 }
                 "bom" => {
-                    bom = Some(match value {
+                    bom = match value {
                         "utf8" => true,
                         "none" => false,
                         _ => return None,
-                    })
+                    }
                 }
-                "final-newline" => final_newline = boolean(value),
-                "read-only" => readonly = boolean(value),
+                "final-newline" => final_newline = boolean(value)?,
+                "read-only" => readonly = boolean(value)?,
                 "cursor" => {
                     let (l, c) = value.split_once(':')?;
-                    cursor = Some(Pos::new(l.parse().ok()?, c.parse().ok()?));
+                    cursor = Pos::new(l.parse().ok()?, c.parse().ok()?);
                 }
                 _ => {}
             }
         }
-        let buffer = Buffer::new(body);
+        let buffer = Buffer::from_journal(body);
         Some(Self {
             path,
             mtime,
             format: Format {
-                eol: eol?,
-                bom: bom?,
-                final_newline: final_newline?,
+                eol,
+                bom,
+                final_newline,
             },
-            readonly: readonly?,
+            readonly,
             // Keep the serialized position intact. Document::recover clamps
             // it against the installed buffer before using it as a caret.
-            cursor: cursor?,
+            cursor,
             buffer,
         })
     }
@@ -277,7 +297,6 @@ impl Session {
                 session.files.push(f)
             }
         }
-        session.active = session.active.min(session.files.len().saturating_sub(1));
         Some(session)
     }
 }

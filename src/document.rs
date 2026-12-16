@@ -286,7 +286,14 @@ impl Document {
     /// include private command lines. Only a user-named file belongs in
     /// session storage. Ordinary unnamed edits still get crash recovery.
     pub(crate) fn journalable(&self) -> bool {
-        self.image.is_none() && matches!(self.generated, Generated::None) && self.modified()
+        self.can_journal_text() && self.modified()
+    }
+    pub(crate) fn can_journal_text(&self) -> bool {
+        self.image.is_none()
+            && self.pager.is_none()
+            && self.folder.is_none()
+            && self.source_document().reader.is_none()
+            && matches!(self.generated, Generated::None)
     }
     pub fn name(&self) -> String {
         if let Some(folder) = &self.folder {
@@ -1062,7 +1069,24 @@ impl Document {
         if self.is_rtf_preview() {
             return self.change_source(|d| d.recover(j));
         }
-        self.begin(Edit::Other);
+        // Recovery installs the starting point for this editing session.
+        // The first Undo must never silently discard the entire draft.
+        self.undo.clear();
+        self.redo.clear();
+        self.last = Edit::None;
+        self.source_quotes = None;
+        self.revision += 1;
+        if self.path.is_some() && self.path == j.path {
+            let old = self.stamp;
+            self.disk_changed = old.map(|s| crate::persistence::picos(s.modified)) != j.mtime;
+            self.stamp = j
+                .mtime
+                .and_then(crate::persistence::disk_time)
+                .map(|modified| Stamp {
+                    modified,
+                    len: old.map_or(0, |s| s.len),
+                });
+        }
         self.buffer = j.buffer;
         self.cursor = self.buffer.clamp(j.cursor);
         self.anchor = None;

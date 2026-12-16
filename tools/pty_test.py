@@ -656,6 +656,37 @@ else:
         self.exit(b"note.txt"+ENTER)
         self.assertEqual(self.file.read_bytes(),b"new text\n")
 
+    def test_recovered_draft_requires_a_decision_before_replacing_newer_disk_bytes(self):
+        self.file.write_text("old\n")
+        s = self.start(self.file)
+        self.send(b"draft ", "draft old")
+        os.kill(s.pid, signal.SIGTERM)
+        self.assertTrue(s.wait_exit())
+        self.file.write_text("newer disk version\n")
+        self.start(self.file)
+        self.expect("changed on disk")
+        self.send(ENTER, "draft old")
+        self.send(SAVE, "Confirm Overwrite")
+        self.assertEqual(self.file.read_text(), "newer disk version\n")
+        self.send(ESC)
+        self.assertTrue(self.s.until(lambda: not self.s.screen.has("Confirm Overwrite"),2))
+        self.send(QUIT, "Unsaved Changes")
+        self.exit(b"\t\r")
+        self.assertEqual(self.file.read_text(), "newer disk version\n")
+
+    def test_live_stats_and_status_clicks(self):
+        cfg = self.home/".config/cmedit-rs"
+        cfg.mkdir(parents=True, exist_ok=True)
+        (cfg/"config").write_text("debug-stats = on\n")
+        self.start(self.file)
+        self.expect("ms ")
+        self.assertRegex(self.s.screen.text(), r"f [\d.]+/\d+ms (?:\d+MB )?j\d+")
+        y, row = next((i, row) for i, row in enumerate(self.s.screen.text().splitlines()) if "Ln 1," in row)
+        self.send(click(row.index("Ln 1,"), y), "Go to Line")
+        self.send(ESC)
+        self.assertTrue(self.s.until(lambda: not self.s.screen.has("Go to Line"),2))
+        self.exit()
+
     def test_stale_save(self):
         self.file.write_text("old")
         self.start(self.file)

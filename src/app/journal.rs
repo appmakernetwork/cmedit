@@ -1,7 +1,7 @@
 //! Prepare snapshots off the UI thread. Only the driver publishes a completed
 //! temporary file, after checking the document is still dirty and still owns
 //! that journal. Saves, discards and clean shutdown cannot race a late rename.
-use super::store::{cache_dir, private_dir, read_limited};
+use super::store::{cache_dir, private_dir, read_bytes};
 use crate::{
     dialog::{Dialog, Kind},
     document::{Document, Format},
@@ -69,6 +69,26 @@ struct Lease {
     source: Option<PathBuf>,
 }
 
+/// Only the text payload permits damaged UTF-8. In particular a
+/// replacement character must never redirect a recovery write target.
+fn read_journal(path: &Path, max: u64) -> io::Result<String> {
+    let data = read_bytes(path, max)?;
+    match String::from_utf8(data) {
+        Ok(s) => Ok(s),
+        Err(err) => {
+            let end = err.utf8_error().valid_up_to();
+            let data = err.into_bytes();
+            if !data[..end].windows(4).any(|w| w == b"\n--\n") {
+                return Err(io::Error::other("Invalid journal header"));
+            }
+            let text = String::from_utf8_lossy(&data).into_owned();
+            if text.len() as u64 > max {
+                return Err(io::Error::other("Journal body too large"));
+            }
+            Ok(text)
+        }
+    }
+}
 struct Offer {
     lease: Lease,
     data: Journal,
@@ -138,7 +158,7 @@ impl Journals {
                 continue;
             }
             let Ok(handle) = lock(&path) else { continue };
-            let Ok(text) = read_limited(&path, budget) else {
+            let Ok(text) = read_journal(&path, budget) else {
                 continue;
             };
             budget -= text.len() as u64;
@@ -162,13 +182,20 @@ impl Journals {
         let label = self
             .offers
             .iter()
-            .take(6)
+            .take(8)
             .map(|o| {
-                o.data
-                    .path
-                    .as_deref()
-                    .and_then(Path::file_name)
-                    .map_or_else(|| "untitled".into(), |p| p.to_string_lossy().into_owned())
+                let Some(path) = o.data.path.as_deref() else {
+                    return "untitled".to_owned();
+                };
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                match file::stamp(path) {
+                    Ok(None) if o.data.mtime.is_some() => format!("{name} — missing on disk"),
+                    Ok(Some(s)) if Some(picos(s.modified)) != o.data.mtime => {
+                        format!("{name} — changed on disk")
+                    }
+                    Err(_) => format!("{name} — cannot verify on disk"),
+                    _ => name.into_owned(),
+                }
             })
             .collect::<Vec<_>>()
             .join("\n");
@@ -195,35 +222,37 @@ impl Journals {
             if let Some(path) = &data.path
                 && !data.readonly
                 && !e.config.readonly
-                && let Ok(Some(disk)) = file::stamp(path)
-                && Some(picos(disk.modified)) == data.mtime
+                && file::canonical(path).is_ok_and(|p| p == *path)
+                && let Ok(disk) = file::stamp(path)
             {
                 if !e.docs.iter().any(|d| d.path.as_ref() == Some(path)) {
-                    super::load(e, path)
+                    super::load(e, path);
                 }
+                // Preserve any live edits and specialized views. Recover
+                // those drafts separately, without a write-back target.
                 index = e.docs.iter().position(|d| {
                     d.path.as_ref() == Some(path)
+                        && d.can_journal_text()
                         && !d.source_document().readonly
                         && !d.modified()
-                        && d.stamp == Some(disk)
+                        && d.stamp == disk
                 });
-            } else if let Some(path) = &data.path
-                && data.mtime.is_none()
-                && file::stamp(path).is_ok_and(|s| s.is_none())
-                && !data.readonly
-                && !e.config.readonly
-            {
-                super::load(e, path);
-                index = e
-                    .docs
-                    .iter()
-                    .position(|d| d.path.as_ref() == Some(path) && !d.modified());
             }
-            // A moved or changed disk file is never a silent write-back target.
             if let Some(i) = index {
-                e.switch(i)
+                e.switch(i);
             } else {
-                e.loaded(Document::default())
+                e.loaded(Document::default());
+                if data.path.is_none()
+                    && let Some(id) = lease
+                        .path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .and_then(|s| s.strip_prefix("untitled-"))
+                        .and_then(|s| s.strip_suffix(".cmj"))
+                        .and_then(|s| s.parse().ok())
+                {
+                    e.adopt_untitled_id(id);
+                }
             }
             let d = e.doc_mut();
             d.recover(data);

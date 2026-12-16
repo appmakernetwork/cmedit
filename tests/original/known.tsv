@@ -62,27 +62,6 @@ id	reason	observed
 3765	Package-runner wrappers show as unavailable rather than installed with an unchecked version.	expected true, saw false
 3815	A completed result for an inactive file is discarded when the active document changes.	expected true, saw false
 3820	While tool detection is pending the row reads Checking availability….	expected true, saw false
-3897	Rust normalizes embedded CR and CRLF when building the journal buffer.	expected Some((true, true, true, true, Pos { line: 412, col: 7 }, true)), saw Some((true, true, true, true, Pos { line: 412, col: 7 }, false))
-3908	The abbreviated header lacks required fields, so Rust rejects it before reading the body.	expected Some("hi"), saw None
-3909	Rust rejects the incomplete header even with a recognized EOL.	expected Some(Cr), saw None
-3910	Omitted final-newline and other required fields do not receive defaults.	expected Some(true), saw None
-3911	The sparse untitled header is rejected as incomplete.	expected Some(None), saw None
-3912	The state reader requires valid UTF-8 and a complete header.	expected Some("a��b"), saw None
-3929	Recovery detaches a changed file from its path without a changed-file warning.	expected true, saw false
-3930	Recovery detaches a missing file without a missing-file warning.	expected true, saw false
-3932	A newly created file also recovers untitled without a change warning.	expected true, saw false
-3937	The recovery prompt omits changed and missing file caveats.	expected true, saw false
-3938	Rust adopts untitled-7.cmj under a new document ID and keeps the old filename on the lease.	expected Some(7), saw Some(1)
-3952	An artificially dirty ZIP listing is eligible for a journal in Rust.	expected true, saw false
-3978	Recovery lists the filename without a changed-on-disk warning.	expected true, saw false
-3981	Rust recovers changed files into an untitled buffer to avoid overwriting newer data.	expected true, saw false
-3986	An untitled recovery carries no original modification time.	expected Some(500000000000000), saw None
-3987	An untitled recovery does not carry the changed-on-disk marker.	expected true, saw false
-3997	Recovering a changed CSV as untitled text loses table mode.	expected true, saw false
-3999	The recovery has no CSV grid to mark dirty.	expected true, saw false
-4004	The changed CSV recovers as plain text, so there is no grid to mark saved.	expected true, saw false
-4018	Rust clamps an out-of-range active index at parse time. Haskell clamps it during restore.	expected 99, saw 0
-4119	Installing a snapshot keeps the current file's disk timestamp. Rust marks the document as restored separately.	expected Some(1000), saw Some(5000)
 4165	With adjustment on the width is correct. With it off a 0.1 px line centred at y=10.5 misses all eight subpixel rows.	expected [true, true], saw [true, false]
 4192	The tile stores only the step width. Ink beyond the five-unit step is clipped instead of overlapping the next tile.	expected true, saw false
 4208	A separate 8-bit layer rounds antialiased edges before applying opacity. Folding the opacity directly into the leaf yields different bytes.	expected true, saw false

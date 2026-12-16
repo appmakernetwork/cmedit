@@ -93,6 +93,14 @@ impl Editor {
         }
         self.status = "Manual — Ctrl+F searches it, Ctrl+W closes it".into();
     }
+    pub(crate) fn adopt_untitled_id(&mut self, id: u64) {
+        // Never reuse a live or previously issued id. Jobs and leases
+        // retain these identities independently of tab order.
+        if id >= self.next_id && id <= i64::MAX as u64 {
+            self.doc_mut().id = id;
+            self.next_id = id + 1;
+        }
+    }
     pub fn loaded(&mut self, doc: Document) {
         self.install(doc, true)
     }
@@ -506,7 +514,7 @@ impl Editor {
                 for snapshot in std::mem::take(&mut self.snapshots) {
                     if let Some(doc) = self.docs.iter_mut().find(|doc| {
                         doc.path == snapshot.path
-                            && doc.pager.is_none()
+                            && doc.can_journal_text()
                             && !doc.modified()
                             && !doc.source_document().readonly
                     }) {

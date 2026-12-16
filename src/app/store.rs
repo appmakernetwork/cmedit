@@ -60,14 +60,16 @@ pub fn atomic(path: &Path, data: &[u8]) -> io::Result<()> {
 }
 
 pub fn read_limited(path: &Path, max: u64) -> io::Result<String> {
+    String::from_utf8(read_bytes(path, max)?)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
+}
+pub(super) fn read_bytes(path: &Path, max: u64) -> io::Result<Vec<u8>> {
     let m = path.symlink_metadata()?;
     if !m.is_file() || m.len() > max {
         return Err(io::Error::other("Oversized or non-regular state file"));
     }
-    let mut text = String::new();
-    fs::File::open(path)?
-        .take(max + 1)
-        .read_to_string(&mut text)?;
+    let mut text = Vec::new();
+    fs::File::open(path)?.take(max + 1).read_to_end(&mut text)?;
     if text.len() as u64 > max {
         return Err(io::Error::other("State file grew"));
     }
@@ -302,7 +304,7 @@ impl Store {
                 d.update_desired(v);
                 d.ensure_visible(v);
             }
-            if i == session.active {
+            if i == session.active.min(session.files.len().saturating_sub(1)) {
                 active = Some(e.active)
             }
         }

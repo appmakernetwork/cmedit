@@ -107,6 +107,12 @@ impl Buffer {
     pub fn new(text: &str) -> Self {
         Self(Rope::new(&normalize(text)), Default::default())
     }
+    /// Journals already contain the in-memory LF separators. A literal
+    /// CR in a line is user data, even immediately before a separator.
+    pub(crate) fn from_journal(text: &str) -> Self {
+        Self(Rope::new(text), Default::default())
+    }
+
     pub fn from_file(text: &str) -> (Self, bool) {
         let text = normalize(text);
         match text.strip_suffix('\n') {
