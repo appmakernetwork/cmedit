@@ -128,8 +128,7 @@ impl Session {
         }
         Ok(())
     }
-    fn regular(&mut self, item: &SendFile, fid: &str, zip: bool) -> Result<()> {
-        let mut file = File::open(&item.path)?;
+    fn regular(&mut self, mut file: File, item: &SendFile, fid: &str, zip: bool) -> Result<()> {
         let total = item.meta.len();
         if file.metadata()?.len() != total {
             return Err(err("Source changed during transfer"));
@@ -179,8 +178,19 @@ impl Session {
             if i == 0 {
                 first = base(&full).unwrap_or("").to_owned()
             }
-            self.enumerate(path, &full, &mut list, &mut budget, 0)?
+            // Follow only a selected top-level link. Its resolved regular
+            // target is opened without following a later replacement link.
+            let resolved;
+            let source = if path.is_symlink() {
+                resolved = path.canonicalize()?;
+                &resolved
+            } else {
+                path
+            };
+            self.enumerate(source, &full, &mut list, &mut budget, 0)?
         }
+        let mut skipped = 0;
+        let mut failure = None;
         for (i, item) in list.iter().enumerate() {
             self.check()?;
             let fid = format!("f{i}");
@@ -190,6 +200,28 @@ impl Session {
                 list.len(),
                 base(&item.name).unwrap_or("")
             ))?;
+            // A terminal may create the file as soon as its header is
+            // accepted. Open first, keeping the descriptor through delivery.
+            let input = if item.kind == Kind::Regular {
+                match crate::platform::open_regular(&item.path).and_then(|f| {
+                    let m = f.metadata()?;
+                    if m.len() != item.meta.len() || m.modified()? != item.meta.modified()? {
+                        return Err(err("Source changed during transfer"));
+                    }
+                    Ok(f)
+                }) {
+                    Ok(f) => Some(f),
+                    Err(e) => {
+                        failure.get_or_insert_with(|| {
+                            format!("Cannot read {}: {e}", item.path.display())
+                        });
+                        skipped += 1;
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
             let mut msg = self.packet("file");
             msg.name = item.name.clone();
             msg.file = fid.clone();
@@ -216,7 +248,7 @@ impl Session {
                             reply.status
                         )));
                     }
-                    self.regular(item, &fid, zip)?
+                    self.regular(input.expect("opened regular file"), item, &fid, zip)?
                 }
                 Kind::Symlink => {
                     let target = fs::read_link(&item.path)?;
@@ -237,6 +269,9 @@ impl Session {
                     _ => return Err(err(format!("Download failed: {}", r.status))),
                 }
             }
+        }
+        if let Some(reason) = failure {
+            return Err(err(format!("{reason}. Skipped {skipped} files")));
         }
         Ok(if paths.len() == 1 {
             format!("Downloaded {first} to {dest}")

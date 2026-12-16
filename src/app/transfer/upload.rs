@@ -11,6 +11,13 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, UNIX_EPOCH},
 };
+#[derive(Default)]
+struct Listing {
+    records: Vec<Message>,
+    skipped: usize,
+    first_error: Option<String>,
+}
+
 const ZIP_LIMIT: u64 = 8 * 1024 * 1024;
 
 fn free(path: &Path) -> Result<PathBuf> {
@@ -29,7 +36,7 @@ fn below(root: &Path, dir: &Path) -> Result<()> {
 }
 
 impl Session {
-    fn listing(&mut self, names: &[String]) -> Result<Vec<Message>> {
+    fn listing(&mut self, names: &[String]) -> Result<Listing> {
         if names.is_empty() || names.len() > crate::transfer::MAX_UPLOAD_PATHS {
             return Err(err("Bad number of upload paths"));
         }
@@ -46,36 +53,44 @@ impl Session {
             self.send(m)?
         }
         self.confirm()?;
-        let mut records = Vec::new();
+        let mut listing = Listing::default();
         let mut bytes = 0usize;
         loop {
             let m = self.read()?;
             if m.action == "status" && m.file.is_empty() && m.code() == "OK" {
                 break;
             }
+            // Include invalid and rejected entries in the listing budget.
+            bytes += m.name.len() + m.status.len() + m.parent.len() + m.data.len();
+            if listing.records.len() + listing.skipped >= MAX_ENTRIES || bytes > MAX_NAMES {
+                return Err(err("Listing exceeds transfer limits"));
+            }
             if m.action != "file" {
                 if m.action == "status"
                     && let Some(name) = m.file.parse::<usize>().ok().and_then(|i| names.get(i))
                 {
-                    return Err(err(format!("Cannot list {name}: {}", m.status)));
+                    listing
+                        .first_error
+                        .get_or_insert_with(|| format!("Cannot list {name}: {}", m.status));
+                    listing.skipped += 1;
+                    continue;
                 }
                 return Err(err(format!("Cannot list files: {}", m.status)));
             }
-            bytes += m.name.len() + m.status.len() + m.parent.len() + m.data.len();
-            if records.len() >= MAX_ENTRIES || bytes > MAX_NAMES {
-                return Err(err("Listing exceeds transfer limits"));
-            }
             if !m.data.is_empty()
-                || m.name.len() > 4096
                 || m.status.is_empty()
                 || m.status.len() > 256
                 || !m.file.parse::<usize>().is_ok_and(|i| i < names.len())
             {
                 return Err(err("Invalid file listing"));
             }
-            records.push(m);
+            if m.name.len() > 4096 {
+                listing.skipped += 1;
+                continue;
+            }
+            listing.records.push(m);
         }
-        Ok(records)
+        Ok(listing)
     }
     fn receive_one(
         &mut self,
@@ -165,8 +180,8 @@ impl Session {
         let mut seen = HashSet::new();
         let mut dirs = HashMap::<String, (PathBuf, usize)>::new();
         let mut files = Vec::new();
-        let mut skipped = 0;
-        for entry in listing {
+        let mut skipped = listing.skipped;
+        for entry in listing.records {
             self.check()?;
             let Some(name) = base(&entry.name) else {
                 skipped += 1;
@@ -211,6 +226,9 @@ impl Session {
         let mut msg = format!("Uploaded {} files", files.len());
         if skipped > 0 {
             msg.push_str(&format!(", skipped {skipped}"))
+        }
+        if let Some(failure) = listing.first_error {
+            return Err(err(format!("{msg}. {failure}")));
         }
         Ok(msg)
     }
