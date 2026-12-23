@@ -30,13 +30,22 @@ WALLPAPERS = [
     ("Adwaita light", "adwaita-l.jpg", 1),
     ("Adwaita dark", "adwaita-d.jpg", 1),
 ]
+SCANS = [
+    ("28 MP 4:4:4", "big444.jpg", 1),
+    ("28 MP progressive", "bigprog.jpg", 1),
+    ("28 MP progressive quarter", "bigprog.jpg", 4),
+    ("28 MP turned progressive", "bigturn.jpg", 1),
+    ("28 MP grayscale", "biggray.jpg", 1),
+    ("28 MP restarts", "bigrst.jpg", 1),
+    ("28 MP restarts eighth", "bigrst.jpg", 8),
+]
 
 
-def cases(large):
-    return CASES + WALLPAPERS if large else CASES
+def cases(large, scans=False):
+    return CASES + SCANS*scans + WALLPAPERS*large
 
 
-def generate(source, directory):
+def generate(source, directory, scans=False):
     from PIL import Image
     with Image.open(source) as photo:
         rgb = photo.convert("RGB")
@@ -50,7 +59,14 @@ def generate(source, directory):
     rgb.convert("L").save(directory/"photo-gray.jpg", quality=90)
     noise = Image.frombytes("RGB", (1024, 768), random.Random(42).randbytes(1024*768*3))
     noise.save(directory/"noise.jpg", quality=95, subsampling=0)
-    rgb.resize((6000, 4753)).save(directory/"big420.jpg", quality=90, subsampling=2)
+    big = rgb.resize((6000, 4753))
+    big.save(directory/"big420.jpg", quality=90, subsampling=2)
+    if scans:
+        big.save(directory/"big444.jpg", quality=90, subsampling=0)
+        big.save(directory/"bigprog.jpg", quality=90, progressive=True)
+        big.save(directory/"bigturn.jpg", quality=90, progressive=True, exif=exif)
+        big.convert("L").save(directory/"biggray.jpg", quality=90)
+        big.save(directory/"bigrst.jpg", quality=90, subsampling=2, restart_marker_rows=1)
 
 
 def editor_pairs(before, after, path, runs):
@@ -67,18 +83,18 @@ def editor_pairs(before, after, path, runs):
     return dict(binaries=hashes, samples=samples)
 
 
-def run(before, after, runs, before_editor, after_editor, large):
+def run(before, after, runs, before_editor, after_editor, large, scans):
     from image_compare import measure, source
     binaries = dict(zip(LABELS, (before.resolve(), after.resolve())))
     report = dict(platform=platform.platform(), cpus=sorted(os.sched_getaffinity(0)),
                   binaries={name: digest(exe) for name, exe in binaries.items()},
-                  source_sha256=digest(source), runs=runs, large=large, workloads=[])
+                  source_sha256=digest(source), runs=runs, large=large, scans=scans, workloads=[])
     if report["binaries"]["before"] == report["binaries"]["after"]:
         raise ValueError("Both decoder binaries are identical")
     with tempfile.TemporaryDirectory(prefix="cmedit-jpeg-") as home:
-        generate(source, Path(home))
-        for index, (label, name, scale) in enumerate(cases(large)):
-            directory = Path(home) if index < len(CASES) else Path("/usr/share/backgrounds/gnome")
+        generate(source, Path(home), scans)
+        for index, (label, name, scale) in enumerate(cases(large, scans)):
+            directory = Path(home) if (label, name, scale) not in WALLPAPERS else Path("/usr/share/backgrounds/gnome")
             path = directory/name
             item = dict(label=label, file=name, scale=scale, sha256=digest(path), frames=1,
                         samples={k: [] for k in LABELS})
@@ -95,7 +111,7 @@ def run(before, after, runs, before_editor, after_editor, large):
 
 
 def check(report):
-    expected = cases(report.get("large", False))
+    expected = cases(report.get("large", False), report.get("scans", False))
     assert len(report["workloads"]) == len(expected)
     assert set(report["binaries"]) == set(LABELS)
     assert len(set(report["binaries"].values())) == 2
@@ -144,6 +160,7 @@ if __name__ == "__main__":
     p.add_argument("--before-editor", type=Path, help="also compare first preview in two editors")
     p.add_argument("--after-editor", type=Path, default=Path("cmedit-rs"))
     p.add_argument("--large", action="store_true", help="include both 4096² GNOME Adwaita JPEGs")
+    p.add_argument("--scans", action="store_true", help="include seven more 28 MP layouts and scan orders")
     p.add_argument("--runs", type=int, default=10)
     p.add_argument("--output", type=Path, default=Path("target/jpeg-bench.json"))
     args = p.parse_args()
@@ -152,6 +169,6 @@ if __name__ == "__main__":
     else:
         if args.runs < 1:
             p.error("--runs must be positive")
-        data = run(args.before, args.after, args.runs, args.before_editor, args.after_editor, args.large)
+        data = run(args.before, args.after, args.runs, args.before_editor, args.after_editor, args.large, args.scans)
         check(data)
         args.output.write_text(json.dumps(data, indent=2)+"\n")
