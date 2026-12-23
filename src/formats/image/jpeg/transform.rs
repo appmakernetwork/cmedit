@@ -3,7 +3,7 @@
 //! even an extreme coefficient and a 16-bit quantizer cannot overflow.
 use super::{Frame, Image, Metadata, bands::Raster};
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-mod avx2;
+pub(super) mod avx2;
 
 // Use the same fixed-point butterfly, constants and order of rounding
 // for both a single i64 and a vector of eight i32s.
