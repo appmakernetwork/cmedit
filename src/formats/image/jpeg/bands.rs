@@ -7,8 +7,10 @@ use std::{
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering::Relaxed},
+        mpsc,
     },
     thread,
+    time::Duration,
 };
 
 pub(super) const CANCELLED: &str = "Image decoding cancelled";
@@ -16,8 +18,12 @@ pub(super) const CANCELLED: &str = "Image decoding cancelled";
 /// Samples each thread may hold when several share a decode.
 pub(super) const RING: usize = 4 * 1024 * 1024;
 
+/// How often a calling thread that is waiting for others polls the caller.
+pub(super) const POLL: Duration = Duration::from_millis(1);
+
 /// Only display decodes may poll the caller from several threads. The
-/// others poll on the calling thread and share its answer.
+/// others poll on the calling thread and share its answer, including while
+/// that thread waits for the helpers to finish.
 #[derive(Clone, Copy)]
 pub(super) struct Stop<'a> {
     pub here: &'a dyn Fn() -> bool,
@@ -84,15 +90,43 @@ pub(super) fn crew<J: Send, S>(
             }
         }
     };
+    // Each helper reports its end, also when it panics.
+    struct Done(mpsc::Sender<()>);
+    impl Drop for Done {
+        fn drop(&mut self) {
+            let _ = self.0.send(());
+        }
+    }
+    let (done, ended) = mpsc::channel();
     thread::scope(|scope| {
         let helpers: Vec<_> = (1..workers)
             .map_while(|_| {
                 let run = &run;
-                let helper = move || run(&|| stop.shared.is_some_and(|f| f()));
+                let done = Done(done.clone());
+                let helper = move || {
+                    let _done = done;
+                    run(&|| stop.shared.is_some_and(|f| f()))
+                };
                 thread::Builder::new().spawn_scoped(scope, helper).ok()
             })
             .collect();
+        drop(done);
         run(stop.here);
+        // The queue may be empty while helpers still read long jobs. Keep
+        // polling the caller for them, since they cannot.
+        let mut left = helpers.len();
+        while left > 0 {
+            match ended.recv_timeout(POLL) {
+                Ok(()) => left -= 1,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if !halted.load(Relaxed) && (stop.here)() {
+                        cancelled.store(true, Relaxed);
+                        halted.store(true, Relaxed);
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
         for helper in helpers {
             if let Err(panic) = helper.join() {
                 std::panic::resume_unwind(panic);
@@ -265,4 +299,56 @@ impl<T: Copy + Default> Band<'_, T> {
 /// Poll between MCU rows.
 pub(super) fn check(stop: &dyn Fn() -> bool) -> Result<()> {
     if stop() { Err(CANCELLED) } else { Ok(()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn a_caller_with_no_work_left_still_cancels_its_helpers() {
+        if parallel::cores() < 2 {
+            return; // no helper to strand
+        }
+        // Only the calling thread can see the stop request. Its own job ends
+        // at once, while a helper reads a long one that ends only when told.
+        let caller = thread::current().id();
+        let helping = AtomicBool::new(false);
+        let start = Instant::now();
+        let here = || start.elapsed() > Duration::from_millis(20);
+        let result = crew(
+            [0usize, 1].into_iter(),
+            true,
+            Stop {
+                here: &here,
+                shared: None,
+            },
+            || Ok(()),
+            |_, _, poll| {
+                let begun = Instant::now();
+                if thread::current().id() == caller {
+                    // Leave the other job to a helper.
+                    while !helping.load(Relaxed) && begun.elapsed() < Duration::from_secs(1) {
+                        thread::sleep(Duration::from_micros(100));
+                    }
+                    return Ok(());
+                }
+                helping.store(true, Relaxed);
+                while !poll() {
+                    if begun.elapsed() > Duration::from_secs(5) {
+                        return Err("never halted");
+                    }
+                    thread::sleep(Duration::from_micros(100));
+                }
+                Err(CANCELLED)
+            },
+        );
+        assert_eq!(result, Err(CANCELLED));
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            start.elapsed()
+        );
+    }
 }
