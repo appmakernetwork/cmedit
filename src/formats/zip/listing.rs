@@ -54,7 +54,8 @@ impl Node<'_> {
             && !self.dir()
             && e.size > e.compressed
         {
-            let _ = write!(out, "{}%", saved(e.size.into(), e.compressed.into()));
+            push_u128(out, saved(e.size.into(), e.compressed.into()));
+            out.push('%');
         }
     }
 
@@ -78,12 +79,27 @@ impl Node<'_> {
         if month == 0 || day == 0 {
             return;
         }
-        let _ = write!(
-            out,
-            "{year:04}-{month:02}-{day:02} {:02}:{:02}",
-            time >> 11,
-            (time >> 5) & 63
-        );
+        let hour = time >> 11;
+        let min = (time >> 5) & 63;
+        let buf = [
+            b'0' + ((year / 1000) % 10) as u8,
+            b'0' + ((year / 100) % 10) as u8,
+            b'0' + ((year / 10) % 10) as u8,
+            b'0' + (year % 10) as u8,
+            b'-',
+            b'0' + (month / 10) as u8,
+            b'0' + (month % 10) as u8,
+            b'-',
+            b'0' + (day / 10) as u8,
+            b'0' + (day % 10) as u8,
+            b' ',
+            b'0' + (hour / 10) as u8,
+            b'0' + (hour % 10) as u8,
+            b':',
+            b'0' + (min / 10) as u8,
+            b'0' + (min % 10) as u8,
+        ];
+        out.push_str(std::str::from_utf8(&buf).expect("ascii date"));
     }
 
     fn write_note(&self, out: &mut String) {
@@ -168,13 +184,19 @@ impl NodeIndex {
     }
 
     #[inline]
-    fn find(&self, nodes: &[Node<'_>], parent: u32, part: &str) -> Option<u32> {
+    fn get_or_insert<'a>(
+        &mut self,
+        nodes: &mut Vec<Node<'a>>,
+        parent: u32,
+        part: &'a str,
+    ) -> Option<u32> {
+        let h = self.hash(parent, part);
         let mask = self.slots.len() - 1;
-        let mut pos = self.hash(parent, part) & mask;
+        let mut pos = h & mask;
         loop {
             let cur = self.slots[pos];
             if cur == NONE {
-                return None;
+                break;
             }
             let node = &nodes[cur as usize];
             if node.parent == parent && node.name == part {
@@ -182,21 +204,34 @@ impl NodeIndex {
             }
             pos = (pos + 1) & mask;
         }
-    }
-
-    #[inline]
-    fn insert(&mut self, nodes: &[Node<'_>], id: u32) {
+        if nodes.len() >= MAX_NODES {
+            return None;
+        }
+        let id = nodes.len() as u32;
+        let depth = nodes[parent as usize].depth + 1;
+        let next_sibling = nodes[parent as usize].first_child;
+        nodes[parent as usize].first_child = id;
+        nodes.push(Node {
+            name: part,
+            size: 0,
+            entry: None,
+            parent,
+            depth,
+            files: 0,
+            first_child: NONE,
+            next_sibling,
+        });
         if self.count * 3 >= self.slots.len() * 2 {
             self.grow(nodes);
-        }
-        let node = &nodes[id as usize];
-        let mask = self.slots.len() - 1;
-        let mut pos = self.hash(node.parent, node.name) & mask;
-        while self.slots[pos] != NONE {
-            pos = (pos + 1) & mask;
+            let mask = self.slots.len() - 1;
+            pos = h & mask;
+            while self.slots[pos] != NONE {
+                pos = (pos + 1) & mask;
+            }
         }
         self.slots[pos] = id;
         self.count += 1;
+        Some(id)
     }
 }
 
@@ -221,8 +256,28 @@ fn saved(total: u128, packed: u128) -> u128 {
     100 - packed * 100 / total
 }
 
+#[inline]
+fn push_u128(out: &mut String, mut n: u128) {
+    let mut buf = [0u8; 40];
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    out.push_str(std::str::from_utf8(&buf[i..]).expect("ascii digits"));
+}
+
 fn write_plural(out: &mut String, n: usize, what: &str) {
-    let _ = write!(out, "{n} {what}{}", if n == 1 { "" } else { "s" });
+    push_u128(out, n as u128);
+    out.push(' ');
+    out.push_str(what);
+    if n != 1 {
+        out.push('s');
+    }
 }
 
 fn plural(n: usize, what: &str) -> String {
@@ -253,16 +308,20 @@ fn size_len(n: u128) -> usize {
 
 fn write_size(out: &mut String, n: u128) {
     out.clear();
-    let (factor, unit) = match n {
+    let (factor, suffix) = match n {
         0..1024 => {
-            let _ = write!(out, "{n} B");
+            push_u128(out, n);
+            out.push_str(" B");
             return;
         }
-        1024..1048576 => (1024, "KB"),
-        1048576..1073741824 => (1048576, "MB"),
-        _ => (1073741824, "GB"),
+        1024..1048576 => (1024, " KB"),
+        1048576..1073741824 => (1048576, " MB"),
+        _ => (1073741824, " GB"),
     };
-    let _ = write!(out, "{}.{} {unit}", n / factor, n * 10 / factor % 10);
+    push_u128(out, n / factor);
+    out.push('.');
+    out.push((b'0' + (n * 10 / factor % 10) as u8) as char);
+    out.push_str(suffix);
 }
 
 fn size(n: u128) -> String {
@@ -296,25 +355,32 @@ struct Columns {
     date: usize,
 }
 impl Columns {
-    fn row_with_width(
+    fn finish_row(
         &self,
         out: &mut String,
-        (name, name_cells): (&str, usize),
+        name_cells: usize,
         size: &str,
         saved: &str,
         date: &str,
         note: &str,
     ) {
-        out.push_str(name);
-        push_spaces(out, self.name.saturating_sub(name_cells));
-        let _ = write!(out, "  {size:>w$}", w = self.size);
+        push_spaces(
+            out,
+            self.name.saturating_sub(name_cells) + 2 + self.size.saturating_sub(size.len()),
+        );
+        out.push_str(size);
         if !note.is_empty() || !date.is_empty() || !saved.is_empty() {
-            let _ = write!(out, "  {saved:>5}");
+            push_spaces(out, 2 + 5usize.saturating_sub(saved.len()));
+            out.push_str(saved);
         }
         if !note.is_empty() {
-            let _ = write!(out, "  {date:<w$}  {note}", w = self.date);
+            out.push_str("  ");
+            out.push_str(date);
+            push_spaces(out, self.date.saturating_sub(date.len()) + 2);
+            out.push_str(note);
         } else if !date.is_empty() {
-            let _ = write!(out, "  {date}");
+            out.push_str("  ");
+            out.push_str(date);
         }
         out.push('\n')
     }
@@ -374,6 +440,9 @@ pub(super) fn render(
     nodes.push(Node::default());
     let mut index = NodeIndex::with_capacity(init_nodes);
     let mut dirty_pos = 0usize;
+    let mut last_dir = "";
+    let mut last_parent = 0u32;
+    let mut last_depth = 0usize;
     'entry: for (i, e) in entries.iter().enumerate() {
         if i.is_multiple_of(1024) && stop() {
             return Err("Listing cancelled");
@@ -386,38 +455,43 @@ pub(super) fn render(
         } else {
             e.name.as_str()
         };
-        let mut parent = 0u32;
-        let components = || name.split('/').filter(|s| !s.is_empty());
-        if components().nth(MAX_DEPTH).is_some() {
-            cut = true;
-            continue;
-        }
-        for part in components() {
-            if let Some(id) = index.find(&nodes, parent, part) {
-                parent = id;
-            } else {
-                if nodes.len() >= MAX_NODES {
+        let parent = if !last_dir.is_empty()
+            && let Some((dir, file)) = name.rsplit_once('/')
+            && !file.is_empty()
+            && dir == last_dir
+            && last_depth < MAX_DEPTH
+        {
+            let Some(id) = index.get_or_insert(&mut nodes, last_parent, file) else {
+                cut = true;
+                break 'entry;
+            };
+            id
+        } else {
+            let mut parent = 0u32;
+            let components = || name.split('/').filter(|s| !s.is_empty());
+            if components().nth(MAX_DEPTH).is_some() {
+                cut = true;
+                continue;
+            }
+            for part in components() {
+                let Some(id) = index.get_or_insert(&mut nodes, parent, part) else {
                     cut = true;
                     break 'entry;
-                }
-                let id = nodes.len() as u32;
-                let depth = nodes[parent as usize].depth + 1;
-                let next_sibling = nodes[parent as usize].first_child;
-                nodes[parent as usize].first_child = id;
-                nodes.push(Node {
-                    name: part,
-                    size: 0,
-                    entry: None,
-                    parent,
-                    depth,
-                    files: 0,
-                    first_child: NONE,
-                    next_sibling,
-                });
-                index.insert(&nodes, id);
+                };
                 parent = id;
             }
-        }
+            if parent != 0
+                && let Some((dir, file)) = name.rsplit_once('/')
+                && !dir.is_empty()
+                && !file.is_empty()
+            {
+                let dir_node = nodes[parent as usize].parent;
+                last_dir = dir;
+                last_parent = dir_node;
+                last_depth = nodes[dir_node as usize].depth as usize;
+            }
+            parent
+        };
         if parent != 0 {
             nodes[parent as usize].entry.get_or_insert(e);
         }
@@ -483,7 +557,8 @@ pub(super) fn render(
         text.push_str("(this archive is empty)\n");
         return Ok(text);
     }
-    columns.row_with_width(&mut text, ("Name", 4), "Size", "Saved", "Modified", "");
+    text.push_str("Name");
+    columns.finish_row(&mut text, 4, "Size", "Saved", "Modified", "");
     text.extend(std::iter::repeat_n(
         '─',
         columns.name + columns.size + 5 + columns.date + 6,
@@ -494,7 +569,6 @@ pub(super) fn render(
     todo.push((0u32, true));
     let mut branches = Vec::with_capacity(16);
     let mut kids = Vec::new();
-    let mut name = String::with_capacity(128);
     let mut size_buf = String::with_capacity(24);
     let mut saved_buf = String::with_capacity(8);
     let mut date_buf = String::with_capacity(16);
@@ -509,32 +583,26 @@ pub(super) fn render(
             let depth = node.depth as usize;
             let is_dir = node.dir();
             branches.truncate(depth - 1);
-            name.clear();
+            let prev = text.len();
             for &end in &branches {
-                name.push_str(if end { "    " } else { "│   " });
+                text.push_str(if end { "    " } else { "│   " });
             }
-            name.push_str(if last { "└── " } else { "├── " });
-            name.push_str(node.name);
+            text.push_str(if last { "└── " } else { "├── " });
+            text.push_str(node.name);
             if is_dir {
-                name.push('/');
+                text.push('/');
             }
             branches.push(last);
             let name_cells = ascii_name_cells(node.name).map_or_else(
-                || width::cells(&name),
+                || width::cells(&text[prev..]),
                 |n| 4 * depth + n + usize::from(is_dir),
             );
             write_size(&mut size_buf, node.size);
             node.write_saved(&mut saved_buf);
             node.write_date(&mut date_buf);
             node.write_note(&mut note_buf);
-            let prev = text.len();
-            columns.row_with_width(
-                &mut text,
-                (&name, name_cells),
-                &size_buf,
-                &saved_buf,
-                &date_buf,
-                &note_buf,
+            columns.finish_row(
+                &mut text, name_cells, &size_buf, &saved_buf, &date_buf, &note_buf,
             );
             if text.len() > MAX_LISTING {
                 cut = true;
