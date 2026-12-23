@@ -129,14 +129,20 @@ impl Turn<'_> {
         state.0[self.index] = row;
         self.progress.changed.notify_all();
     }
-    fn wait(&self, earlier: &[usize], row: usize) -> Result<()> {
+    /// Wait for earlier scans to reach this row, polling @stop@ meanwhile:
+    /// on the calling thread it is the only check of the caller's stop.
+    fn wait(&self, earlier: &[usize], row: usize, stop: &dyn Fn() -> bool) -> Result<()> {
         let mut state = self.progress.rows.lock().unwrap_or_else(|e| e.into_inner());
         while !state.1 && earlier.iter().any(|&i| state.0[i] <= row) {
             state = self
                 .progress
                 .changed
-                .wait(state)
-                .unwrap_or_else(|e| e.into_inner());
+                .wait_timeout(state, bands::POLL)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+            if stop() {
+                return Err(bands::CANCELLED);
+            }
         }
         if state.1 {
             return Err("Earlier JPEG scan failed");
@@ -226,7 +232,7 @@ pub(super) fn together(frame: &mut Frame, scans: &[Pending<'_>], stop: Stop<'_>)
             };
             let mut reader = Reader::new(scan, pending.data);
             for row in 0..reader.count(parts) {
-                turn.wait(&earlier[index], row)?;
+                turn.wait(&earlier[index], row, stop)?;
                 reader.row(parts, &rows, row, stop)?;
                 turn.reach(row + 1);
             }
