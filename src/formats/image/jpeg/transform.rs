@@ -178,22 +178,42 @@ impl Colour {
             // SAFETY: only called on CPUs that support the target feature.
             return unsafe { self.draw_avx2(frame, y, dst) };
         }
-        self.draw_line(frame, y, dst);
+        self.draw_line(frame, y, dst, |_, _, _, _| 0);
     }
 
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     #[target_feature(enable = "avx2")]
     fn draw_avx2<const N: usize>(&mut self, frame: &Frame, y: usize, dst: &mut [[u8; N]]) {
-        self.draw_line(frame, y, dst);
+        self.draw_line(frame, y, dst, |y, cb, cr, dst| {
+            // Packed RGB samples keep the portable loop.
+            if N == 4 {
+                avx2::rgba(y, cb, cr, dst.as_flattened_mut().as_chunks_mut().0)
+            } else {
+                0
+            }
+        });
     }
 
     #[inline(always)]
-    fn draw_line<const N: usize>(&mut self, frame: &Frame, y: usize, dst: &mut [[u8; N]]) {
+    fn draw_line<const N: usize>(
+        &mut self,
+        frame: &Frame,
+        y: usize,
+        dst: &mut [[u8; N]],
+        bulk: impl Fn(&[u8], &[u8], &[u8], &mut [[u8; N]]) -> usize,
+    ) {
         let [a, b, c, _] = frame.rows(y);
         let [r, g, buff] = &mut self.lines;
         let luma = a.expanded(r);
         let cb = b.expanded(g);
         let cr = c.expanded(buff);
+        // A vector path converts a prefix and leaves the odd pixels here.
+        let done = if self.rgb {
+            0
+        } else {
+            bulk(luma, cb, cr, dst)
+        };
+        let (dst, luma, cb, cr) = (&mut dst[done..], &luma[done..], &cb[done..], &cr[done..]);
         for (((pixel, &v), &u), &w) in dst.iter_mut().zip(luma).zip(cb).zip(cr) {
             let [x, y, z] = if self.rgb {
                 [v, u, w]
@@ -391,7 +411,64 @@ mod tests {
         let pass1 = 1024 * gain + (1 << 10);
         let pass2 = (pass1 >> 11) * gain + (1 << 17) + (128 << 18);
         assert!(pass1 <= i64::from(i32::MAX));
+        // The vector transform stores the first pass in 16-bit lanes.
+        assert!(pass1 >> 11 < i64::from(i16::MAX));
         assert!(pass2 <= i64::from(i32::MAX));
+    }
+
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    #[test]
+    fn vector_colour_matches_every_chroma_pair_and_leaves_the_tail() {
+        if !std::is_x86_feature_detected!("avx2") {
+            return;
+        }
+        // All chroma pairs with luma at both limits and in between.
+        for offset in [0u8, 1, 97, 128, 254] {
+            for cb in 0..=255u8 {
+                let y: Vec<u8> = (0..=255u8)
+                    .map(|i| if offset == 0 { 0 } else { i.wrapping_mul(offset) })
+                    .collect();
+                let cr: Vec<u8> = (0..=255).collect();
+                let mut out = [[7; 4]; 256];
+                // SAFETY: gated by the same detection as the real decoder.
+                let n = unsafe { avx2::rgba(&y, &[cb; 256], &cr, &mut out[..]) };
+                assert_eq!(n, 256);
+                for i in 0..256 {
+                    let [r, g, b] = rgb(y[i] as i32, cb as i32, cr[i] as i32).map(|v| v as u8);
+                    assert_eq!(out[i], [r, g, b, 255], "{} {cb} {i}", y[i]);
+                }
+            }
+        }
+        let mut out = [[7; 4]; 40];
+        // SAFETY: as above. The shortest slice limits the converted prefix.
+        let n = unsafe { avx2::rgba(&[9; 39], &[128; 40], &[128; 33], &mut out) };
+        assert_eq!(n, 32);
+        assert_eq!(out[31], [9, 9, 9, 255]);
+        assert_eq!(out[32], [7; 4]);
+    }
+
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    #[test]
+    fn vector_transform_rejects_products_that_wrap_to_small_values() {
+        if !std::is_x86_feature_detected!("avx2") {
+            return;
+        }
+        for (value, step) in [(1, 65535), (-1, 65535), (2, 32768), (256, 256), (-4096, 48)] {
+            for at in [0, 7, 8, 31, 63] {
+                let mut c = [0; 64];
+                let mut q = [1; 64];
+                (c[at], q[at]) = (value, step);
+                c[(at + 1) % 64] = 5;
+                let mut out = [3; 64];
+                // SAFETY: gated by the same detection as the real decoder.
+                assert!(!unsafe { avx2::block(&c, &q, &mut out, 8) });
+                assert_eq!(out, [3; 64]);
+                let mut expected = [0; 64];
+                wide(&c, &q, &mut expected, 8);
+                block(&c, &q, &mut out, 8);
+                assert_eq!(out, expected);
+            }
+        }
     }
 
     #[test]
