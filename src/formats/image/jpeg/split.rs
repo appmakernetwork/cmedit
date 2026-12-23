@@ -15,8 +15,9 @@ use super::{
     super::parallel,
     Frame, Result, Scan,
     bands::{self, Raster, Stop, check},
-    entropy::{Band, Bits, Lengths},
+    entropy::{Band, Bits, Huff, Lengths},
 };
+use std::ptr;
 
 /// Positions kept at the start of each part. A part that has not fallen
 /// into step after this many MCUs is not worth waiting for.
@@ -388,6 +389,13 @@ pub(super) fn plan<'a>(
         None => (large, least),
     };
     if !large || scan.recover || scan.rows < 2 {
+        return Ok(None);
+    }
+    // With the same tables for every component nothing tells a walk that it
+    // is out of phase with the MCUs, so most parts would never settle.
+    let (_, dc, ac) = scan.order[0];
+    let alike = |&(_, a, b): &(usize, &Huff, &Huff)| ptr::eq(a, dc) && ptr::eq(b, ac);
+    if scan.restart == 0 && scan.order.len() > 1 && scan.order.iter().all(alike) {
         return Ok(None);
     }
     // Two cores gain nothing from a survey at the scales where the serial
