@@ -24,7 +24,7 @@ use crate::{
 use std::{
     collections::VecDeque,
     fs,
-    io::{Cursor, Read},
+    io::{Read, Seek, SeekFrom},
     path::Path,
     sync::Arc,
 };
@@ -516,7 +516,21 @@ impl Options<'_> {
                 return self.raster_preview(img, full);
             }
         }
-        if pdf || image || doc || pkg || rtf {
+        let zip_stream = (doc || pkg) && !(pdf || image || rtf);
+        if zip_stream {
+            let limit = if self.thumb { 32 * MIB } else { 64 * MIB }.min(max_bytes);
+            if input.metadata().is_ok_and(|m| m.len() > limit as u64)
+                || input
+                    .seek(SeekFrom::End(0))
+                    .is_ok_and(|len| len > limit as u64)
+            {
+                return Err("File exceeds preview size limit");
+            }
+            data = Vec::new();
+            if self.stop.stopped() {
+                return Err("Cancelled");
+            }
+        } else if pdf || image || rtf {
             let limit = if rtf || self.thumb && image {
                 8 * MIB
             } else if self.thumb {
@@ -529,6 +543,7 @@ impl Options<'_> {
                 return Err("File exceeds preview size limit");
             }
             input
+                .by_ref()
                 .take((limit + 1 - data.len()) as u64)
                 .read_to_end(&mut data)
                 .map_err(|_| "Read failed")?;
@@ -551,17 +566,22 @@ impl Options<'_> {
             return Ok(answer);
         }
         if doc {
-            let res = Book::preview(Cursor::new(&data), &resolve, &|| self.stop.stopped())
-                .and_then(|s| {
-                    let mut facts = String::from("Word document · page 1");
-                    if s.warnings
-                        .iter()
-                        .any(|v| v == crate::formats::zip::UNVERIFIED)
-                    {
-                        facts.push_str(" · Unverified ZIP");
-                    }
-                    self.scene(&s, true).map(|img| Preview::picture(img, facts))
-                });
+            input.rewind().map_err(|_| "Read failed")?;
+            let res = Book::preview(
+                crate::file::Checked(&mut input, Some(self.stop)),
+                &resolve,
+                &|| self.stop.stopped(),
+            )
+            .and_then(|s| {
+                let mut facts = String::from("Word document · page 1");
+                if s.warnings
+                    .iter()
+                    .any(|v| v == crate::formats::zip::UNVERIFIED)
+                {
+                    facts.push_str(" · Unverified ZIP");
+                }
+                self.scene(&s, true).map(|img| Preview::picture(img, facts))
+            });
             match res {
                 Ok(preview) => return Ok(preview),
                 Err(msg) if self.thumb || self.stop.stopped() => return Err(msg),
@@ -570,25 +590,26 @@ impl Options<'_> {
         }
         // OpenDocument text and sheets use the native text preview.
         // Their embedded thumbnail remains useful in the icon grid.
-        if pkg
-            && (self.thumb || !matches!(ext.as_str(), "odt" | "ods"))
-            && let Ok((member, bytes, title, unverified)) =
-                office::embedded_picture(Cursor::new(&data))
-            && let Ok(mut answer) = self.picture(Path::new(&member), &bytes)
-        {
-            answer.facts = if ext == "epub" {
-                if title.is_empty() {
-                    "EPUB cover".into()
+        if pkg && (self.thumb || !matches!(ext.as_str(), "odt" | "ods")) {
+            input.rewind().map_err(|_| "Read failed")?;
+            if let Ok((member, bytes, title, unverified)) =
+                office::embedded_picture(crate::file::Checked(&mut input, Some(self.stop)))
+                && let Ok(mut answer) = self.picture(Path::new(&member), &bytes)
+            {
+                answer.facts = if ext == "epub" {
+                    if title.is_empty() {
+                        "EPUB cover".into()
+                    } else {
+                        format!("EPUB · {title}")
+                    }
                 } else {
-                    format!("EPUB · {title}")
+                    "Embedded preview".into()
+                };
+                if unverified {
+                    answer.facts.push_str(" · Unverified ZIP");
                 }
-            } else {
-                "Embedded preview".into()
-            };
-            if unverified {
-                answer.facts.push_str(" · Unverified ZIP");
+                return Ok(answer);
             }
-            return Ok(answer);
         }
         if pkg || doc || rtf {
             if self.thumb || self.stop.stopped() {
@@ -601,10 +622,13 @@ impl Options<'_> {
                     false,
                 )
             } else {
-                let file =
-                    office::read(Cursor::new(&data), path, office::Usage::SingleView, &|| {
-                        self.stop.stopped()
-                    })?;
+                input.rewind().map_err(|_| "Read failed")?;
+                let file = office::read(
+                    crate::file::Checked(&mut input, Some(self.stop)),
+                    path,
+                    office::Usage::SingleView,
+                    &|| self.stop.stopped(),
+                )?;
                 let mut label = file.kind.name().to_string();
                 if file
                     .load_note()
@@ -770,6 +794,44 @@ mod tests {
             assert!(open_regular(&link).is_err());
             assert!(open_regular(Path::new("/dev/null")).is_err());
         }
+        fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn zip_and_office_previews_stream_from_file_and_respect_limits() {
+        let temp = std::env::temp_dir().join(format!("cm-preview-zip-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp);
+        fs::create_dir(&temp).unwrap();
+        let stop = Default::default();
+        let opts = Options {
+            pixels: (240, 160),
+            cells: (40, 12),
+            page: 0,
+            thumb: false,
+            stop: &stop,
+        };
+        let odt = temp.join("note.odt");
+        let bytes = crate::formats::zip::original_archive::package(&[
+            ("mimetype", "application/vnd.oasis.opendocument.text"),
+            (
+                "content.xml",
+                "<office:document-content><office:body><office:text><text:p>Streamed ODT preview</text:p></office:text></office:body></office:document-content>",
+            ),
+        ]);
+        fs::write(&odt, &bytes).unwrap();
+        let shown = opts.load(&odt, Kind::Other).unwrap();
+        assert_eq!(shown.facts, "ODT");
+        assert!(
+            shown
+                .lines
+                .iter()
+                .any(|l| l.contains("Streamed ODT preview"))
+        );
+        // Size cap still enforced on streamed ZIP packages.
+        assert_eq!(
+            opts.load_bounded(&odt, Kind::Other, bytes.len() - 1).err(),
+            Some("File exceeds preview size limit")
+        );
         fs::remove_dir_all(temp).unwrap();
     }
 }
