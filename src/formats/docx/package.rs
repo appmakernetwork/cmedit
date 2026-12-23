@@ -388,8 +388,11 @@ pub(super) fn part_order<'a>(
         .map(|(_, i)| entries[i].name.as_str())
         .collect()
 }
+// XML parts are shared like binary parts: `bytes()` hands out the same
+// allocation on every call, so callers that keep the result (drawings,
+// fonts) cannot multiply one decompressed member into many copies.
 enum Part {
-    Xml(String),
+    Xml(Arc<str>),
     Binary(Arc<[u8]>),
 }
 
@@ -490,7 +493,7 @@ impl Package {
                 let Ok(decoded) = crate::formats::zip::member_text(data) else {
                     continue;
                 };
-                (decoded.len(), Part::Xml(decoded))
+                (decoded.len(), Part::Xml(decoded.into()))
             } else {
                 (data.len(), Part::Binary(data.into()))
             };
@@ -660,12 +663,12 @@ impl Package {
     pub fn bytes(&self, name: &str) -> Option<Arc<[u8]>> {
         match self.files.get(name)? {
             Part::Binary(b) => Some(b.clone()),
-            Part::Xml(s) => Some(Arc::from(s.as_bytes())),
+            Part::Xml(s) => Some(Arc::<[u8]>::from(s.clone())),
         }
     }
     pub fn xml(&self, path: &str) -> Option<&str> {
         match self.files.get(path)? {
-            Part::Xml(s) => Some(s.as_str()),
+            Part::Xml(s) => Some(s),
             Part::Binary(b) => std::str::from_utf8(b).ok(),
         }
     }
@@ -745,6 +748,26 @@ mod tests {
         );
         deobfuscate(&mut data, key).unwrap();
         assert_eq!(data, [0; 35])
+    }
+    #[test]
+    fn xml_part_bytes_share_one_allocation() {
+        // A drawing may target an XML member; every blip used to copy it.
+        let rels = r#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
+        let doc_rels = r#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="pic.xml"/></Relationships>"#;
+        let zip = crate::formats::zip::original_archive::package(&[
+            ("_rels/.rels", rels),
+            ("word/document.xml", "<w:document/>"),
+            ("word/_rels/document.xml.rels", doc_rels),
+            ("word/pic.xml", "AAAA"),
+        ]);
+        let pkg = Package::read(std::io::Cursor::new(zip), &|| false).unwrap();
+        let (a, b) = (
+            pkg.bytes("word/pic.xml").unwrap(),
+            pkg.bytes("word/pic.xml").unwrap(),
+        );
+        assert_eq!(&*a, b"AAAA");
+        assert!(Arc::ptr_eq(&a, &b));
+        assert!(pkg.contains_payload(&a));
     }
     #[test]
     fn ends_with_ci_handles_multibyte_utf8_boundaries() {
