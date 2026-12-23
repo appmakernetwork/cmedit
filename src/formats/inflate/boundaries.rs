@@ -158,3 +158,33 @@ fn growth_respects_the_cap_even_between_blocks() {
     assert!(raw(&[3, 0], usize::MAX).unwrap().capacity() <= 1024);
     assert_eq!(raw(&[3, 0], 0).unwrap().capacity(), 0);
 }
+
+#[test]
+fn long_codes_match_flat_canonical_tables_including_holes() {
+    for lengths in [
+        vec![13; 288],
+        vec![15; 288],
+        (1..=15).chain([15]).collect(),
+        vec![0, 1, 2, 7, 12, 13, 13, 13, 14, 15, 15, 15],
+    ] {
+        let h = Huffman::new(&lengths).unwrap();
+        assert!(h.table.len() <= 4096 + 8 * 288);
+        let mut flat = vec![0usize; 1 << 15];
+        let mut code = 0u16;
+        for n in 1..=15 {
+            code <<= 1;
+            for (sym, &bits) in lengths.iter().enumerate() {
+                if bits == n {
+                    let first = (code.reverse_bits() >> (16 - n)) as usize;
+                    for i in (first..flat.len()).step_by(1 << n) {
+                        flat[i] = (sym << 4) | n as usize;
+                    }
+                    code += 1;
+                }
+            }
+        }
+        for (word, entry) in flat.into_iter().enumerate() {
+            assert_eq!(h.lookup(word), entry);
+        }
+    }
+}

@@ -102,17 +102,21 @@ impl<'a> Bits<'a> {
     }
 }
 
-// A ten-bit prefix can determine two consecutive literals. Short
+// A twelve-bit prefix can determine two consecutive literals. Short
 // final reads, longer codes and all length/distance symbols continue
-// through the full canonical tables.
-const PREFIX_BITS: usize = 10;
+// through the canonical tables. LINK marks a root entry that needs up
+// to three more bits. A zero entry at either level is an invalid code.
+const PREFIX_BITS: usize = 12;
+#[cfg(test)]
 const PREFIX_SIZE: usize = 1 << PREFIX_BITS;
-type Pairs = [u32; PREFIX_SIZE];
+const LINK: u16 = 0x8000;
+const SUB_SIZE: usize = 1 << (15 - PREFIX_BITS);
 
 struct Huffman {
-    pairs: OnceLock<Box<Pairs>>,
+    pairs: OnceLock<Box<[u32]>>,
     short_literals: bool,
     width: usize,
+    mask: usize,
     table: Vec<u16>,
 }
 impl Huffman {
@@ -146,21 +150,30 @@ impl Huffman {
             offsets[n] = offsets[n - 1] + counts[n - 1];
         }
         let mut symbols = [0u16; 288];
-        let mut short = 0;
+        let mut short = false;
+        let mut literal_prefixes = 0;
         for (sym, &n) in lengths.iter().enumerate() {
             let n = n as usize;
             if n != 0 {
                 symbols[offsets[n]] = (sym as u16) << 4 | n as u16;
                 offsets[n] += 1;
-                if sym < 256 && n <= 5 {
-                    short += 32 >> n;
+                if sym < 256 {
+                    short |= n <= 5;
+                    literal_prefixes += 128 >> n;
                 }
             }
         }
-        let mut table = vec![0u16; 1 << width];
+        // A short root plus an eight-entry subtable per long prefix.
+        // Canonical codes longer than the root occupy consecutive
+        // prefixes, even in incomplete trees. Count their 15-bit slots.
+        let root = width.min(PREFIX_BITS);
+        let mask = (1 << root) - 1;
+        let long: usize = (root + 1..=width).map(|n| counts[n] << (15 - n)).sum();
+        let mut offset = 1 << root;
+        let mut table = vec![0u16; offset + long.next_multiple_of(SUB_SIZE)];
         // Double the table one bit at a time. Each short code already
         // covers the correct slots in both halves.
-        for n in 1..=width {
+        for n in 1..=root {
             let half = 1 << (n - 1);
             table.copy_within(..half, half);
             for &entry in &symbols[offsets[n - 1]..offsets[n]] {
@@ -169,26 +182,45 @@ impl Huffman {
                 table[code] = entry;
             }
         }
+        for n in root + 1..=width {
+            for &entry in &symbols[offsets[n - 1]..offsets[n]] {
+                let code = next[n].reverse_bits() >> (usize::BITS - n as u32);
+                next[n] += 1;
+                let prefix = code & mask;
+                if table[prefix] == 0 {
+                    // At most 288 subtables, so the offset fits in 15 bits.
+                    table[prefix] = LINK | offset as u16;
+                    offset += SUB_SIZE;
+                }
+                let start = (table[prefix] & !LINK) as usize;
+                for i in ((code >> root)..SUB_SIZE).step_by(1 << (n - root)) {
+                    table[start + i] = entry;
+                }
+            }
+        }
+        debug_assert_eq!(offset, table.len());
         Ok(Self {
             width,
+            mask,
             table,
             pairs: Default::default(),
-            // Pack when at least 3/4 of the five-bit prefixes are
-            // literals. A single short code also occurs in match-heavy
-            // trees, which rarely benefit from a second literal lookup.
-            short_literals: short >= 24,
+            // A lone short literal is common in match-heavy blocks.
+            // Pack only if at least 80 of the 128 seven-bit prefixes
+            // decode to literals and one takes at most five bits.
+            short_literals: short && literal_prefixes >= 80,
         })
     }
     /// The low nibble counts bits consumed. Bit four says to discard
     /// the second byte. Zero is reserved for the normal symbol decoder.
-    fn literals(&self) -> &Pairs {
+    fn literals(&self) -> &[u32] {
         self.pairs.get_or_init(|| {
-            let mut pairs = Box::new([0; PREFIX_SIZE]);
-            let mask = self.table.len() - 1;
+            let size = 1 << PREFIX_BITS.min(self.width * 2);
+            let mut pairs = vec![0; size].into_boxed_slice();
+            let mask = self.mask;
             for (prefix, slot) in pairs.iter_mut().enumerate() {
                 let first = self.table[prefix & mask] as usize;
                 let n = first & 15;
-                if !(1..(256 << 4)).contains(&first) || n > PREFIX_BITS {
+                if !(1..(256 << 4)).contains(&first) {
                     continue;
                 }
                 let second = self.table[(prefix >> n) & mask] as usize;
@@ -200,9 +232,18 @@ impl Huffman {
             pairs
         })
     }
+    #[inline(always)]
+    fn lookup(&self, word: usize) -> usize {
+        let entry = self.table[word & self.mask];
+        if entry < LINK {
+            return entry as usize;
+        }
+        let suffix = (word >> PREFIX_BITS) & (SUB_SIZE - 1);
+        self.table[(entry & !LINK) as usize + suffix] as usize
+    }
     #[inline]
     fn symbol(&self, input: &mut Bits<'_>) -> Result<usize> {
-        let entry = self.table[input.peek(self.width)] as usize;
+        let entry = self.lookup(input.peek(self.width));
         let bits = entry & 15;
         if bits == 0 {
             return Err("Invalid Huffman code");
@@ -391,7 +432,7 @@ fn dispatch(
     trees: &(Huffman, Huffman),
     end: usize,
 ) -> Result<bool> {
-    if trees.0.short_literals {
+    if trees.0.short_literals && input.tail().len() >= 1024 {
         decode::<true>(input, out, trees, end)
     } else {
         decode::<false>(input, out, trees, end)
@@ -404,10 +445,14 @@ fn decode<const PACK: bool>(
     trees: &(Huffman, Huffman),
     end: usize,
 ) -> Result<bool> {
-    let (lit, dist) = (&trees.0.table, &trees.1.table);
-    let (lm, dm) = (lit.len() - 1, dist.len() - 1);
-    let pairs = if PACK { Some(trees.0.literals()) } else { None };
-    let small_mask = lm.min(PREFIX_SIZE - 1);
+    let lit = &trees.0.table;
+    let lm = trees.0.mask;
+    let pairs = if PACK {
+        let table = trees.0.literals();
+        Some((table, table.len() - 1))
+    } else {
+        None
+    };
     let mut word = input.word;
     let mut have = input.available;
     let mut bytes = input.tail();
@@ -442,8 +487,8 @@ fn decode<const PACK: bool>(
         // Four lookups consume at most 48 of the 56 available bits
         // and emit at most eight bytes. Refill before handling a match.
         for i in 0..4 {
-            let bits = if let Some(pairs) = pairs {
-                let t = pairs[word as usize & (PREFIX_SIZE - 1)];
+            let bits = if let Some((pairs, pair_mask)) = pairs {
+                let t = pairs[word as usize & pair_mask];
                 if t == 0 {
                     0
                 } else {
@@ -452,8 +497,8 @@ fn decode<const PACK: bool>(
                     (t & 15) as usize
                 }
             } else {
-                let e = lit[word as usize & small_mask] as usize;
-                if !(1..4096).contains(&e) || e & 15 > PREFIX_BITS {
+                let e = lit[word as usize & lm] as usize;
+                if !(1..4096).contains(&e) {
                     0
                 } else {
                     out.push((e >> 4) as u8);
@@ -472,7 +517,7 @@ fn decode<const PACK: bool>(
                 continue 'decode;
             }
         }
-        let e = lit[word as usize & lm] as usize;
+        let e = trees.0.lookup(word as usize);
         if e == 0 {
             return Err("Invalid Huffman code");
         }
@@ -497,7 +542,7 @@ fn decode<const PACK: bool>(
             *LENGTHS.get(i).ok_or("Invalid DEFLATE symbol")? + (word as usize & ((1 << extra) - 1));
         word >>= extra;
         have -= extra;
-        let d = dist[word as usize & dm] as usize;
+        let d = trees.1.lookup(word as usize);
         if d == 0 {
             return Err("Invalid Huffman code");
         }
@@ -510,11 +555,11 @@ fn decode<const PACK: bool>(
         word >>= extra;
         have -= extra;
         let pos = out.len();
-        if len <= 8 && (8..=pos).contains(&distance) {
-            // The preceding eight bytes are all initialized, and the
+        if len <= 16 && (16..=pos).contains(&distance) {
+            // The source holds 16 initialized bytes and the
             // loop reserved at least 258 bytes of logical output space.
             let src = pos - distance;
-            let bytes: [u8; 8] = out[src..src + 8].try_into().unwrap();
+            let bytes: [u8; 16] = out[src..src + 16].try_into().unwrap();
             out.extend_from_slice(&bytes);
             out.truncate(pos + len);
         } else {
@@ -1056,18 +1101,21 @@ mod tests {
         let lengths = [1, 3, 4, 9, 10, 11, 15];
         let codes = Huffman::new(&lengths).unwrap();
         for (i, &n) in lengths.iter().enumerate() {
-            let entry = ((i as u16) << 4) | n as u16;
+            let entry = (i << 4) | n as usize;
             assert_eq!(
-                codes.table.iter().filter(|&&v| v == entry).count(),
+                (0..32768)
+                    .filter(|&word| codes.lookup(word) == entry)
+                    .count(),
                 1 << (15 - n)
             );
         }
-        for (word, &e) in codes.table.iter().enumerate() {
+        for word in 0..32768 {
+            let e = codes.lookup(word);
             if (1..=10).contains(&(e & 15)) {
-                assert_eq!(codes.table[word & 1023], e);
+                assert_eq!(codes.lookup(word & 1023), e);
             }
         }
-        assert_eq!(codes.table[32767], 0);
+        assert_eq!(codes.lookup(32767), 0);
         assert!(Huffman::new(&[1, 1, 2]).is_err());
     }
     #[test]
