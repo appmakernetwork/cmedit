@@ -102,10 +102,10 @@ impl<'a> Bits<'a> {
     }
 }
 
-// A twelve-bit prefix can determine two consecutive literals. Short
+// A ten-bit prefix can determine two consecutive literals. Short
 // final reads, longer codes and all length/distance symbols continue
 // through the full canonical tables.
-const PREFIX_BITS: usize = 12;
+const PREFIX_BITS: usize = 10;
 const PREFIX_SIZE: usize = 1 << PREFIX_BITS;
 type Pairs = [u32; PREFIX_SIZE];
 
@@ -116,10 +116,14 @@ struct Huffman {
     table: Vec<u16>,
 }
 impl Huffman {
-    fn new(lengths: &[usize]) -> Result<Self> {
+    fn new(lengths: &[u8]) -> Result<Self> {
+        if lengths.len() > 288 {
+            return Err("Invalid alphabet size");
+        }
         let mut counts = [0usize; 16];
         let mut width = 0;
         for &n in lengths {
+            let n = n as usize;
             if n > 15 {
                 return Err("Invalid Huffman length");
             }
@@ -135,29 +139,44 @@ impl Huffman {
                 return Err("Oversubscribed Huffman tree");
             }
         }
+        // Bucket symbols once, preserving canonical order within each
+        // length. The largest alphabet is the 288-symbol fixed tree.
+        let mut offsets = [0usize; 16];
+        for n in 1..=width {
+            offsets[n] = offsets[n - 1] + counts[n - 1];
+        }
+        let mut symbols = [0u16; 288];
+        let mut short = 0;
+        for (sym, &n) in lengths.iter().enumerate() {
+            let n = n as usize;
+            if n != 0 {
+                symbols[offsets[n]] = (sym as u16) << 4 | n as u16;
+                offsets[n] += 1;
+                if sym < 256 && n <= 5 {
+                    short += 32 >> n;
+                }
+            }
+        }
         let mut table = vec![0u16; 1 << width];
-        // Double the table one bit at a time. Each short code
-        // already covers the correct slots in both halves, with no
-        // scattered writes through a potentially 64 KiB table.
+        // Double the table one bit at a time. Each short code already
+        // covers the correct slots in both halves.
         for n in 1..=width {
             let half = 1 << (n - 1);
             table.copy_within(..half, half);
-            if counts[n] == 0 {
-                continue;
-            }
-            for (sym, &len) in lengths.iter().enumerate() {
-                if len == n {
-                    let code = next[n].reverse_bits() >> (usize::BITS - n as u32);
-                    next[n] += 1;
-                    table[code] = ((sym as u16) << 4) | n as u16;
-                }
+            for &entry in &symbols[offsets[n - 1]..offsets[n]] {
+                let code = next[n].reverse_bits() >> (usize::BITS - n as u32);
+                next[n] += 1;
+                table[code] = entry;
             }
         }
         Ok(Self {
             width,
             table,
             pairs: Default::default(),
-            short_literals: lengths.iter().take(256).any(|&n| (1..=5).contains(&n)),
+            // Pack when at least 3/4 of the five-bit prefixes are
+            // literals. A single short code also occurs in match-heavy
+            // trees, which rarely benefit from a second literal lookup.
+            short_literals: short >= 24,
         })
     }
     /// The low nibble counts bits consumed. Bit four says to discard
@@ -200,7 +219,7 @@ impl Huffman {
 fn fixed() -> &'static (Huffman, Huffman) {
     static TABLES: OnceLock<(Huffman, Huffman)> = OnceLock::new();
     TABLES.get_or_init(|| {
-        let mut ll = [8usize; 288];
+        let mut ll = [8u8; 288];
         ll[144..256].fill(9);
         ll[256..280].fill(7);
         (Huffman::new(&ll).unwrap(), Huffman::new(&[5; 32]).unwrap())
@@ -214,36 +233,38 @@ fn dynamic(input: &mut Bits<'_>) -> Result<(Huffman, Huffman)> {
     if nlit > 286 {
         return Err("Invalid alphabet size");
     }
-    let mut lens = [0usize; 19];
+    let mut lens = [0u8; 19];
     for &i in &[
         16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
     ][..nc]
     {
-        lens[i] = input.get(3)?
+        lens[i] = input.get(3)? as u8
     }
     let cl = Huffman::new(&lens)?;
-    let mut result = Vec::with_capacity(nlit + ndist);
-    while result.len() < nlit + ndist {
+    let mut result = [0; 286 + 32];
+    let mut used = 0;
+    while used < nlit + ndist {
         let (n, length) = match cl.symbol(input)? {
             16 => (
                 input.get(2)? + 3,
-                *result.last().ok_or("Missing code to repeat")?,
+                *result[..used].last().ok_or("Missing code to repeat")?,
             ),
             17 => (input.get(3)? + 3, 0),
             18 => (input.get(7)? + 11, 0),
-            x => (1, x),
+            x => (1, x as u8),
         };
-        if result.len() + n > nlit + ndist {
+        if used + n > nlit + ndist {
             return Err("Overlong Huffman alphabet");
         }
-        result.resize(result.len() + n, length);
+        result[used..used + n].fill(length);
+        used += n;
     }
     if result[256] == 0 {
         return Err("Missing DEFLATE block end");
     }
     Ok((
         Huffman::new(&result[..nlit])?,
-        Huffman::new(&result[nlit..])?,
+        Huffman::new(&result[nlit..used])?,
     ))
 }
 

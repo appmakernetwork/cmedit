@@ -105,8 +105,12 @@ fn exact_limit_and_every_byte_truncation() {
 #[test]
 fn malformed_alphabets_and_reserved_codes() {
     assert!(matches!(
-        Huffman::new(&[usize::MAX]),
+        Huffman::new(&[u8::MAX]),
         Err("Invalid Huffman length")
+    ));
+    assert!(matches!(
+        Huffman::new(&[0; 289]),
+        Err("Invalid alphabet size")
     ));
     for (lengths, expected) in [
         ([1, 1, 1, 0], "Oversubscribed Huffman tree"),
