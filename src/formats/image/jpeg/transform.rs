@@ -208,11 +208,7 @@ impl Colour {
         let cb = b.expanded(g);
         let cr = c.expanded(buff);
         // A vector path converts a prefix and leaves the odd pixels here.
-        let done = if self.rgb {
-            0
-        } else {
-            bulk(luma, cb, cr, dst)
-        };
+        let done = if self.rgb { 0 } else { bulk(luma, cb, cr, dst) };
         let (dst, luma, cb, cr) = (&mut dst[done..], &luma[done..], &cb[done..], &cr[done..]);
         for (((pixel, &v), &u), &w) in dst.iter_mut().zip(luma).zip(cb).zip(cr) {
             let [x, y, z] = if self.rgb {
@@ -426,7 +422,13 @@ mod tests {
         for offset in [0u8, 1, 97, 128, 254] {
             for cb in 0..=255u8 {
                 let y: Vec<u8> = (0..=255u8)
-                    .map(|i| if offset == 0 { 0 } else { i.wrapping_mul(offset) })
+                    .map(|i| {
+                        if offset == 0 {
+                            0
+                        } else {
+                            i.wrapping_mul(offset)
+                        }
+                    })
                     .collect();
                 let cr: Vec<u8> = (0..=255).collect();
                 let mut out = [[7; 4]; 256];
