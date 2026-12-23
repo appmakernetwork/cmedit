@@ -34,9 +34,9 @@ pub(crate) fn run(t: &mut Checks) {
         );
     }
     let meta = |data| {
-        parse_as(data, 1, super::Target::Samples(&|| false))
+        parse_as(data, 1, super::Target::Samples(&|| false, None))
             .ok()
-            .and_then(|(_, m)| m.adobe)
+            .and_then(|(_, m, _)| m.adobe)
     };
     let c = samples(CMYK, None).unwrap();
     let y = samples(YCCK, None).unwrap();

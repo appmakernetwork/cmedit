@@ -17,6 +17,23 @@ impl<'a> Bits<'a> {
             left: 0,
         }
     }
+    /// Start at a position returned by mark for the same slice.
+    pub fn at(data: &'a [u8], mark: usize) -> Result<Self> {
+        let mut bits = Self::new(data.get(mark / 8..).ok_or("Truncated JPEG")?);
+        bits.get((mark % 8) as u8)?;
+        Ok(bits)
+    }
+    /// The next unread bit, as eight times the offset of its byte in data
+    /// plus the bits already read from that byte. Step back over whole
+    /// buffered bytes, counting an escaped 0xff and its zero as one.
+    pub fn mark(&self, data: &[u8]) -> usize {
+        let mut at = data.len() - self.data.len();
+        for _ in 0..self.left.div_ceil(8) {
+            let escaped = at >= 2 && data[at - 2..at] == [255, 0];
+            at = at.saturating_sub(1 + usize::from(escaped));
+        }
+        at * 8 + usize::from(self.left.wrapping_neg() % 8)
+    }
     pub fn finish(self) -> Result<&'a [u8]> {
         if self.recover {
             // The coefficient walk may finish before the end of damaged
@@ -61,6 +78,10 @@ impl<'a> Bits<'a> {
     #[inline(always)]
     fn fill(&mut self) {
         debug_assert!(self.left < 16);
+        self.refill();
+    }
+    #[inline(always)]
+    fn refill(&mut self) {
         if let Some(chunk) = self.data.first_chunk::<8>() {
             let word = u64::from_be_bytes(*chunk);
             // Detect any 0xff byte by testing !word for a zero byte.
@@ -131,34 +152,58 @@ fn extend(bits: u32, n: u8) -> i16 {
         bits as i16
     }
 }
-const LOOK: u8 = 10;
+const LOOK: u8 = 11;
 #[derive(Clone, Copy)]
 struct Code {
     symbol: u8,
     value: i16,
 }
 
-// One prefix table load supplies the signed value, run/category byte
-// and bit count. A missing low nibble marks a slow entry. The next
-// nibble holds the code length if only the magnitude must be read.
-#[derive(Clone, Copy, Default)]
+// One prefix table load supplies the signed value, zero run, magnitude
+// length and bit count. Bits 0-3 hold the length consumed. Bit 4 marks an
+// entry whose magnitude or code must still be read. Bits 5-8 hold the
+// magnitude length and bits 9-15 the run. Block ends, end-of-band runs and
+// incomplete entries add 64 to the run, so that one comparison against
+// the block size finds them.
+#[derive(Clone, Copy)]
 struct Prefix(u32);
+impl Default for Prefix {
+    fn default() -> Self {
+        Self(64 << 9 | 16)
+    }
+}
 impl Prefix {
     fn complete(bits: u8, symbol: u8, value: i16) -> Self {
-        Self((u32::from(value as u16) << 16) | (u32::from(symbol) << 8) | u32::from(bits))
+        let special = symbol & 15 == 0 && symbol != 0xf0;
+        Self((u32::from(value as u16) << 16) | Self::fields(symbol, special) | u32::from(bits))
     }
     fn partial(bits: u8, symbol: u8) -> Self {
-        Self((u32::from(symbol) << 8) | (u32::from(bits) << 4))
+        Self(Self::fields(symbol, true) | 16 | u32::from(bits))
+    }
+    fn fields(symbol: u8, special: bool) -> u32 {
+        (u32::from(special) << 15) | (u32::from(symbol >> 4) << 9) | (u32::from(symbol & 15) << 5)
     }
     #[inline(always)]
     fn bits(self) -> u8 {
         self.0 as u8 & 15
     }
     #[inline(always)]
+    fn whole(self) -> bool {
+        self.0 & 16 == 0
+    }
+    #[inline(always)]
+    fn run(self) -> usize {
+        (self.0 >> 9) as usize & 127
+    }
+    #[inline(always)]
+    fn value(self) -> i16 {
+        (self.0 >> 16) as i16
+    }
+    #[inline(always)]
     fn code(self) -> Code {
         Code {
-            symbol: (self.0 >> 8) as u8,
-            value: (self.0 >> 16) as i16,
+            symbol: (self.0 >> 5) as u8,
+            value: self.value(),
         }
     }
 }
@@ -237,13 +282,11 @@ impl Huff {
             && let Some(prefix) = &self.prefix
         {
             let e = prefix[(b.reservoir >> (64 - LOOK)) as usize];
-            if e.bits() != 0 {
-                b.discard(e.bits());
+            b.discard(e.bits());
+            if e.whole() {
                 return Ok(e.code());
             }
-            let n = (e.0 as u8) >> 4;
-            if n != 0 {
-                b.discard(n);
+            if e.bits() != 0 {
                 return Self::magnitude(b, e.code().symbol);
             }
         }
@@ -287,6 +330,49 @@ impl Huff {
         Err("Invalid JPEG Huffman code")
     }
 }
+/// Lengths only, for walking a scan without its coefficients. One load
+/// covers every whole symbol whose code starts within the window. Bits
+/// 0-4 hold the total length, bits 5-11 the coefficients passed and bit
+/// 12 an end of block. A zero entry needs the checked reader.
+const WINDOW: u8 = 12;
+pub(super) struct Lengths(Box<[u16; 1 << WINDOW]>);
+impl Lengths {
+    pub fn new(ac: &Huff) -> Self {
+        let mut table = Box::new([0; 1 << WINDOW]);
+        let Some(prefix) = &ac.prefix else {
+            return Self(table);
+        };
+        for (window, slot) in table.iter_mut().enumerate() {
+            let (mut used, mut passed, mut end) = (0u8, 0, 0);
+            while used < WINDOW && end == 0 {
+                let rest = window << used & ((1 << WINDOW) - 1);
+                let e = prefix[rest >> (WINDOW - LOOK)];
+                let symbol = e.code().symbol;
+                let n = symbol & 15;
+                let code = if e.whole() { e.bits() - n } else { e.bits() };
+                // The padding below a short window is not part of a code.
+                if code == 0 || code > WINDOW - used || n > 11 {
+                    break;
+                }
+                if n == 0 && symbol != 0xf0 {
+                    if symbol != 0 {
+                        break;
+                    }
+                    end = 1;
+                } else {
+                    passed += u16::from(symbol >> 4) + 1;
+                    if passed > 63 {
+                        break;
+                    }
+                }
+                used += code + n;
+                *slot = u16::from(used) | passed << 5 | end << 12;
+            }
+        }
+        Self(table)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Band {
     pub first: usize,
@@ -336,6 +422,12 @@ fn refine(b: &mut Bits, c: &mut i16, bit: i16) -> Result<()> {
     Ok(())
 }
 impl Band {
+    pub const SEQUENTIAL: Self = Self {
+        first: 0,
+        last: 63,
+        high: 0,
+        low: 0,
+    };
     #[inline]
     pub fn block(
         self,
@@ -349,11 +441,7 @@ impl Band {
         let bit = 1i16 << self.low;
         if self.first == 0 {
             if self.high == 0 {
-                let e = dc.read(b)?;
-                if e.symbol > 11 {
-                    return Err("Oversize JPEG coefficient");
-                }
-                *pred = pred.checked_add(e.value as i32).ok_or("JPEG DC overflow")?;
+                Self::dc(b, pred, dc)?;
                 c[0] = i16::try_from((*pred as i64) << self.low)
                     .map_err(|_| "Excessive JPEG DC value")?;
             } else if b.bit()? != 0 {
@@ -369,68 +457,166 @@ impl Band {
                 return Ok(());
             }
             return if self.first == 0 {
-                self.initial::<true>(b, c, eob, ac)
+                Self::sequential(b, c, eob, ac)
             } else {
-                self.initial::<false>(b, c, eob, ac)
+                self.initial(b, c, eob, ac)
             };
         }
         self.refinement(b, c, eob, ac, bit)
     }
 
+    /// The AC part of a sequential block. Keep the reservoir in locals and
+    /// refill only when the lookahead runs short. Leave codes near a marker
+    /// and all rare symbols to the checked reader.
     #[inline]
-    fn initial<const SEQUENTIAL: bool>(
-        self,
-        b: &mut Bits,
-        c: &mut [i16; 64],
-        eob: &mut usize,
-        ac: &Huff,
-    ) -> Result<()> {
+    fn sequential(b: &mut Bits, c: &mut [i16; 64], eob: &mut usize, ac: &Huff) -> Result<()> {
         let Some(table) = ac.prefix.as_deref() else {
             return Err("Missing JPEG AC table");
         };
-        let mut k = if SEQUENTIAL { 1 } else { self.first };
-        let last = if SEQUENTIAL { 63 } else { self.last };
+        let mut k = 1;
         let mut left = b.left;
         let mut word = b.reservoir;
         loop {
+            if left < LOOK {
+                (b.reservoir, b.left) = (word, left);
+                b.refill();
+                (word, left) = (b.reservoir, b.left);
+            }
             let e = table[(word >> (64 - LOOK)) as usize];
-            // A single comparison for 1 <= count <= left. The unused
-            // suffix of a complete prefix entry cannot affect the value.
-            let code = if e.bits().wrapping_sub(1) < left {
+            let next = k + e.run();
+            if next < 64 && e.bits() <= left {
+                // A run of sixteen zeros stores another zero.
+                c[ZZ[next] & 63] = e.value();
                 word <<= e.bits();
                 left -= e.bits();
-                e.code()
-            } else {
-                b.reservoir = word;
-                b.left = left;
-                let code = ac.read(b)?;
-                left = b.left;
-                word = b.reservoir;
-                code
-            };
+                k = next + 1;
+                continue;
+            }
+            if k > 63 {
+                (b.reservoir, b.left) = (word, left);
+                return Ok(());
+            }
+            // A code within the lookahead and its magnitude are at most
+            // 22 bits.
+            if left >= 2 * LOOK {
+                let run = e.run() & 15;
+                let n = (e.0 >> 5) as u8 & 15;
+                if n != 0 && n < 12 && e.bits() != 0 {
+                    // Only the magnitude bits lie beyond the prefix.
+                    word <<= e.bits();
+                    k += run;
+                    if k > 63 {
+                        return Err("JPEG AC run exceeds block");
+                    }
+                    c[ZZ[k] & 63] = extend((word >> (64 - n)) as u32, n);
+                    word <<= n;
+                    left -= e.bits() + n;
+                    k += 1;
+                    continue;
+                }
+                if e.whole() && run == 0 {
+                    b.reservoir = word << e.bits();
+                    b.left = left - e.bits();
+                    return Ok(());
+                }
+            }
+            (b.reservoir, b.left) = (word, left);
+            let code = ac.read(b)?;
+            (word, left) = (b.reservoir, b.left);
             let skip = code.symbol >> 4;
             if code.value == 0 && skip != 15 {
-                b.reservoir = word;
-                b.left = left;
                 *eob = (1usize << skip) - 1 + b.get(skip)? as usize;
                 return Ok(());
             }
             k += skip as usize;
-            if k > last {
+            if k > 63 {
                 return Err("JPEG AC run exceeds block");
             }
-            // Progressive AC scans always have first > 0. Keep those
-            // blocks in scan order until every bit plane is decoded.
-            if SEQUENTIAL {
-                c[ZZ[k]] = code.value;
-            } else {
-                c[k] = i16::try_from((code.value as i32) << self.low)
-                    .map_err(|_| "Excessive JPEG AC value")?;
-            }
+            c[ZZ[k]] = code.value;
             k += 1;
-            if k > last {
-                b.reservoir = word;
-                b.left = left;
+        }
+    }
+
+    /// Walk over the AC part of a sequential block. This consumes the same
+    /// bits and rejects the same codes as reading its coefficients.
+    #[inline]
+    pub fn pass(b: &mut Bits, eob: &mut usize, ac: &Huff, lengths: &Lengths) -> Result<()> {
+        if *eob != 0 {
+            *eob -= 1;
+            return Ok(());
+        }
+        if ac.prefix.is_none() {
+            return Err("Missing JPEG AC table");
+        }
+        let mut k = 1;
+        loop {
+            if b.left < WINDOW + 11 {
+                b.refill();
+            }
+            let e = lengths.0[(b.reservoir >> (64 - WINDOW)) as usize];
+            let next = k + usize::from(e >> 5 & 127);
+            let n = e as u8 & 31;
+            // Symbols after a completed block belong to the next one, so
+            // an entry must stop short of coefficient 64.
+            if next < 64 && n != 0 && n <= b.left {
+                b.discard(n);
+                if e >> 12 != 0 {
+                    return Ok(());
+                }
+                k = next;
+                continue;
+            }
+            let code = ac.read(b)?;
+            let skip = code.symbol >> 4;
+            if code.value == 0 && skip != 15 {
+                *eob = (1usize << skip) - 1 + b.get(skip)? as usize;
+                return Ok(());
+            }
+            k += skip as usize + 1;
+            if k > 64 {
+                return Err("JPEG AC run exceeds block");
+            }
+            if k == 64 {
+                return Ok(());
+            }
+        }
+    }
+
+    /// The DC difference at the start of a sequential block.
+    #[inline]
+    pub fn dc(b: &mut Bits, pred: &mut i32, dc: &Huff) -> Result<()> {
+        let e = dc.read(b)?;
+        if e.symbol > 11 {
+            return Err("Oversize JPEG coefficient");
+        }
+        *pred = pred.checked_add(e.value as i32).ok_or("JPEG DC overflow")?;
+        Ok(())
+    }
+
+    /// The first scan of a progressive AC band. Those bands always have
+    /// first > 0. Keep the blocks in scan order until every bit plane is
+    /// decoded.
+    #[inline]
+    fn initial(self, b: &mut Bits, c: &mut [i16; 64], eob: &mut usize, ac: &Huff) -> Result<()> {
+        if ac.prefix.is_none() {
+            return Err("Missing JPEG AC table");
+        }
+        let mut k = self.first;
+        loop {
+            let code = ac.read(b)?;
+            let skip = code.symbol >> 4;
+            if code.value == 0 && skip != 15 {
+                *eob = (1usize << skip) - 1 + b.get(skip)? as usize;
+                return Ok(());
+            }
+            k += skip as usize;
+            if k > self.last {
+                return Err("JPEG AC run exceeds block");
+            }
+            c[k] = i16::try_from((code.value as i32) << self.low)
+                .map_err(|_| "Excessive JPEG AC value")?;
+            k += 1;
+            if k > self.last {
                 return Ok(());
             }
         }

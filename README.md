@@ -400,7 +400,7 @@ Photos over the 40 million pixel or 20,000 pixel per side display limit
 remain reduced. Check the scale in the status bar before exporting.
 On x86 machines with AVX2, the decoder selects vectorized inverse
 transforms and colour conversion automatically. Other CPUs keep the
-portable path. See the [JPEG measurements](docs/benchmarks/jpeg.md)
+portable path. Large JPEGs are decoded on up to four cores. See the [JPEG measurements](docs/benchmarks/jpeg.md)
 and [image checks](docs/parity/images.md) for timings and limits.
 
 ### Picture editing

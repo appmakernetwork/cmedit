@@ -26,6 +26,7 @@ pub(super) fn cores() -> usize {
 /// Bind task i to scratch slot i % n through the entire callback,
 /// including the consumer. Disjoint slices need no such restriction.
 /// Never hold the shared queue lock while waiting for a previous band.
+#[cfg(test)]
 pub(super) fn leased<T: Send, S: Send>(
     tasks: impl ExactSizeIterator<Item = T> + Send,
     init: impl Fn() -> S,

@@ -41,25 +41,54 @@ The port preserves the source pixels. The Haskell checkout is unchanged.
 ## JPEG acceleration
 
 The [entropy reader](../../src/formats/image/jpeg/entropy.rs) reads whole
-words when no marker or escaped byte intervenes. Its 10-bit table can
+words when no marker or escaped byte intervenes. Its 11-bit table can
 return a code and its signed coefficient in one lookup. A progressive
 block stays in scan order until reconstruction. A local 64-bit mask
 identifies coefficients that require a correction bit. On x86-64 the
 SSE2 path builds the mask from packed zero comparisons.
 
-The [full-size inverse transform](../../src/formats/image/jpeg/transform/avx2.rs)
-runs eight columns at once after a positive AVX2 check. It shares its
-integer constants, arithmetic and rounding rules with the scalar path.
-If a dequantized coefficient falls outside −1024 through 1023, the entire
-block uses the original 64-bit transform. This keeps extreme inputs and
-16-bit quantization tables safe. Grayscale and rotated images convert a
-row at a time, and document readers can write RGB samples directly.
+The [full-size inverse
+transform](../../src/formats/image/jpeg/transform/avx2.rs) runs eight
+columns at once after a positive AVX2 check. It uses 16-bit products
+summed exactly in 32 bits, with the scalar path's constants and rounding
+rules. A test bounds every intermediate sum. If a dequantized coefficient
+falls outside −1024 through 1023, the entire block uses the original
+64-bit transform. This keeps extreme inputs and 16-bit quantization
+tables safe. The AVX2 colour conversion is compared with the scalar
+formula for all 65,536 chroma pairs. The half and quarter-size transforms
+have AVX2 versions with the same range check and fallback.
 
-The 705 corpus and 68 strip checks passed on the optimized release and
-on a separate build forced through the portable transform, colour and
-progressive mask paths. The latter was tested on the same x86-64 host.
-Two 4,096 × 4,096 GNOME Adwaita JPEGs also matched Pillow exactly at all
-four scales and in raw mode. See the [before and after results](../benchmarks/jpeg.md).
+Images of at least 512 × 1,024 pixels share one scan between up to four
+threads. The [splitter](../../src/formats/image/jpeg/split.rs) first walks
+equal parts of the entropy data by code length. It joins two parts only
+where both start an MCU at the same bit, or at a restart marker. Bands of
+rows then decode every block again with full checks. The
+[scan reader](../../src/formats/image/jpeg/scans.rs) lets several scans of
+a progressive or multi-scan image run together from 256K pixels, each at
+least one MCU row behind the scans it refines. If a walk does not settle, or
+if any check fails, the decoder starts again on the serial path, so a
+damaged file gives the same pixels or error on any number of cores.
+[Unit tests](../../src/formats/image/jpeg/tests.rs) compare one core with
+two, three and four for eight sampling layouts, odd sizes, four scales, all
+turns, restart intervals and separate scans. They also compare 540
+truncated or altered files. An overflow-checked build read 7,200 mutations
+of six photos large enough for the parallel paths and 4,650 mutations of
+the small fixtures without a panic. The slowest took 37 ms.
+
+The 705 corpus and 68 strip checks passed on the optimized release. A
+separate build forced through the portable transform, colour and
+progressive mask paths gave the same output hashes as the AVX2 build on
+the benchmark images at all four scales and, up to 1.3 megapixels, in raw
+mode. It ran on the same x86-64 host. An earlier version of the portable
+build passed the full corpus. Two 4,096 × 4,096 GNOME Adwaita JPEGs also
+matched Pillow exactly at all four scales and in raw mode. See the [before
+and after results](../benchmarks/jpeg.md).
+
+The large-photo script in `make pty-jpeg` expects to catch the "(1/4
+scale)" note on the screen while the full decode runs. On four or more
+cores the decode now often finishes between two of the script's reads, and
+that check fails. The captured output still has the note and the coarse
+picture before the sharp one.
 
 ## PNG acceleration
 
