@@ -733,9 +733,13 @@ runs the document scenarios. `make pty-jpeg` drives the large-photo viewer,
 including a complete JPEG to PNG round trip. `make png-parity`, `make jpeg-parity`
 and `make jxl-parity` compare decoded pixels. `make parity-inflate` checks
 the shared DEFLATE decoder against Haskell, zlib and Rust's single-symbol
-loop. See [image checks](docs/parity/images.md)
-for the optional fixture tools and the [coverage map](docs/parity/README.md)
-for the larger raster, layout and font comparisons.
+loop. The DEFLATE tests cover all match lengths, 32 KiB back-references,
+truncation and output caps. [Linux measurements](docs/benchmarks/inflate.md)
+cover raw and zlib throughput, peak memory and output capacity. They
+exclude file I/O, PNG filtering and document layout.
+See [image checks](docs/parity/images.md) for the optional fixture tools
+and the [coverage map](docs/parity/README.md) for the larger raster,
+layout and font comparisons.
 
 `make gui-test` uses Xvfb, xdotool and Pillow with XCB to run a private
 X11 session. `make gui-wayland` also needs Weston. Both use disposable

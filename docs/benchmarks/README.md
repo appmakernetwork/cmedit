@@ -1,5 +1,8 @@
 # Release benchmark results
 
+The [DEFLATE comparison](inflate.md) measures throughput, peak RSS and
+retained output capacity for raw and zlib streams.
+
 See the [15 December measurements](editor-c2e011d/README.md) and
 [interactive report](editor-c2e011d/comparison.html) for Rust `c2e011d`.
 They include text and table editing, the folder grid, formatted readers,
