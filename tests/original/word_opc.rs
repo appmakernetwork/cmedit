@@ -363,6 +363,8 @@ fn parts(t: &mut Checks) {
 // their own header or footnote part. Membership is by shared payload.
 impl Package {
     pub(in crate::formats::docx) fn contains_payload(&self, data: &Arc<[u8]>) -> bool {
-        self.files.values().any(|v| Arc::ptr_eq(v, data))
+        self.files
+            .values()
+            .any(|v| matches!(v, Part::Binary(b) if Arc::ptr_eq(b, data)))
     }
 }

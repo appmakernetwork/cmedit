@@ -79,15 +79,11 @@ fn relationships(text: &str, base: &str) -> Links {
     }
     result
 }
-fn ci<R: Read + Seek>(zip: &Archive<R>, name: &str) -> Option<String> {
-    if zip.has(name) {
-        return Some(name.into());
-    }
-    zip.entries
-        .iter()
-        .find(|e| e.name.eq_ignore_ascii_case(name))
-        .map(|e| e.name.clone())
+#[inline]
+fn ends_with_ci(s: &str, suffix: &str) -> bool {
+    s.len() >= suffix.len() && s[s.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
 }
+
 fn word_main_type(t: &str) -> bool {
     matches!(
         t,
@@ -107,15 +103,86 @@ fn content_types(raw: &str) -> impl Iterator<Item = xml::Tag<'_>> {
     })
 }
 
+fn find_wanted_entry<'a>(
+    entries: &'a [crate::formats::zip::Entry],
+    wanted: &[(usize, String)],
+) -> Option<&'a str> {
+    let mut best: Option<(usize, bool, &str)> = None;
+    for e in entries {
+        let path = e.name.trim_start_matches('/');
+        for (order, target) in wanted {
+            if path.len() == target.len() && path.eq_ignore_ascii_case(target) {
+                let candidate = (*order, target.as_str() != path, e.name.as_str());
+                if best.is_none_or(|b| (candidate.0, candidate.1) < (b.0, b.1)) {
+                    best = Some(candidate);
+                    if candidate.0 == 0 && !candidate.1 {
+                        return Some(candidate.2);
+                    }
+                }
+                break;
+            }
+        }
+    }
+    best.map(|(_, _, name)| name)
+}
+
 /// Resolve the same body for reflow, classification, and printing. Only
 /// inspect a bounded number of relationships before scanning the directory.
 pub fn main_part<R: Read + Seek>(zip: &mut Archive<R>) -> Option<String> {
-    if let Some(rels) = ci(zip, "_rels/.rels")
+    main_part_with_rels(zip).0
+}
+
+fn main_part_with_rels<R: Read + Seek>(
+    zip: &mut Archive<R>,
+) -> (Option<String>, Option<(String, String)>) {
+    let exact_rels = zip.has("_rels/.rels");
+    let mut scanned = false;
+    let (mut ci_rels, mut ci_ct, mut ci_word_doc, mut fallback_doc) = (None, None, None, None);
+    let scan = |entries: &[crate::formats::zip::Entry],
+                ci_rels: &mut Option<usize>,
+                ci_ct: &mut Option<usize>,
+                ci_word_doc: &mut Option<usize>,
+                fallback_doc: &mut Option<usize>| {
+        for (i, e) in entries.iter().enumerate() {
+            let n = e.name.as_str();
+            match n.len() {
+                11 if ci_rels.is_none() && n.eq_ignore_ascii_case("_rels/.rels") => {
+                    *ci_rels = Some(i);
+                }
+                19 if ci_ct.is_none() && n.eq_ignore_ascii_case("[Content_Types].xml") => {
+                    *ci_ct = Some(i);
+                }
+                17 if ci_word_doc.is_none() && n.eq_ignore_ascii_case("word/document.xml") => {
+                    *ci_word_doc = Some(i);
+                }
+                _ => {}
+            }
+            if fallback_doc.is_none() && n.ends_with("/document.xml") && n.contains("word") {
+                *fallback_doc = Some(i);
+            }
+        }
+    };
+
+    let rels_name = if exact_rels {
+        Some("_rels/.rels".to_string())
+    } else {
+        scan(
+            &zip.entries,
+            &mut ci_rels,
+            &mut ci_ct,
+            &mut ci_word_doc,
+            &mut fallback_doc,
+        );
+        scanned = true;
+        ci_rels.map(|i| zip.entries[i].name.clone())
+    };
+    let mut cached_rels = None;
+    if let Some(rels) = rels_name
         && let Ok(raw) = zip.text(&rels)
     {
-        let mut wanted = HashMap::new();
+        let mut wanted: Vec<(usize, String)> = Vec::new();
         for e in xml::parse(&raw)
-            .filter(|e| matches!(e,xml::Event::Start(t) if t.name=="Relationship"))
+            .filter(|e| matches!(e, xml::Event::Start(t) if t.name == "Relationship"))
             .take(64)
         {
             let xml::Event::Start(t) = e else { continue };
@@ -127,29 +194,46 @@ pub fn main_part<R: Read + Seek>(zip: &mut Archive<R>) -> Option<String> {
             {
                 continue;
             }
-            if let Some(p) = t.attr("Target").and_then(|s| resolve("", &s)) {
+            if let Some(p) = t.attr("Target").and_then(|s| resolve("", &s))
+                && !wanted.iter().any(|(_, prev)| prev.eq_ignore_ascii_case(&p))
+            {
                 let order = wanted.len();
-                wanted.entry(p.to_ascii_lowercase()).or_insert((order, p));
+                wanted.push((order, p));
             }
         }
-        if let Some((_, _, name)) = zip
-            .entries
-            .iter()
-            .filter_map(|e| {
-                let path = e.name.trim_start_matches('/');
-                let (n, p) = wanted.get(&path.to_ascii_lowercase())?;
-                Some((*n, p != path, &e.name))
-            })
-            .min_by_key(|&(i, folded, _)| (i, folded))
-        {
-            let folded = name.trim_start_matches('/').to_ascii_lowercase();
-            if folded.starts_with("xl/") || folded.starts_with("ppt/") {
-                return None;
+        if raw.len() <= 512 * 1024 {
+            cached_rels = Some((rels, raw));
+        }
+        if let Some(name) = find_wanted_entry(&zip.entries, &wanted) {
+            let trimmed = name.trim_start_matches('/');
+            if trimmed
+                .get(..3)
+                .is_some_and(|p| p.eq_ignore_ascii_case("xl/"))
+                || trimmed
+                    .get(..4)
+                    .is_some_and(|p| p.eq_ignore_ascii_case("ppt/"))
+            {
+                return (None, cached_rels);
             }
-            return Some(name.clone());
+            return (Some(name.to_owned()), cached_rels);
         }
     }
-    if let Some(ct) = ci(zip, "[Content_Types].xml")
+    let ct_name = if zip.has("[Content_Types].xml") {
+        Some("[Content_Types].xml".to_string())
+    } else {
+        if !scanned {
+            scan(
+                &zip.entries,
+                &mut ci_rels,
+                &mut ci_ct,
+                &mut ci_word_doc,
+                &mut fallback_doc,
+            );
+            scanned = true;
+        }
+        ci_ct.map(|i| zip.entries[i].name.clone())
+    };
+    if let Some(ct) = ct_name
         && let Ok(raw) = zip.text(&ct)
     {
         let mut overrides = HashSet::new();
@@ -164,22 +248,34 @@ pub fn main_part<R: Read + Seek>(zip: &mut Archive<R>) -> Option<String> {
                 }
             }
         }
-        let mut mains = zip
-            .entries
-            .iter()
-            .filter(|e| overrides.contains(&e.name.trim_start_matches('/').to_ascii_lowercase()));
-        if let Some(e) = mains.next()
-            && mains.next().is_none()
-        {
-            return Some(e.name.clone());
+        if !overrides.is_empty() {
+            let mut mains = zip.entries.iter().filter(|e| {
+                let trimmed = e.name.trim_start_matches('/');
+                overrides.contains(&trimmed.to_ascii_lowercase())
+            });
+            if let Some(e) = mains.next()
+                && mains.next().is_none()
+            {
+                return (Some(e.name.clone()), cached_rels);
+            }
         }
     }
-    ci(zip, "word/document.xml").or_else(|| {
-        zip.entries
-            .iter()
-            .find(|e| e.name.ends_with("/document.xml") && e.name.contains("word"))
-            .map(|e| e.name.clone())
-    })
+    if zip.has("word/document.xml") {
+        return (Some("word/document.xml".into()), cached_rels);
+    }
+    if !scanned {
+        scan(
+            &zip.entries,
+            &mut ci_rels,
+            &mut ci_ct,
+            &mut ci_word_doc,
+            &mut fallback_doc,
+        );
+    }
+    let found = ci_word_doc
+        .or(fallback_doc)
+        .map(|i| zip.entries[i].name.clone());
+    (found, cached_rels)
 }
 
 /// Rank XML names before expanding any part. Pick the first directory
@@ -203,13 +299,15 @@ pub(super) fn part_order<'a>(
     }
     let mut selected = std::collections::BinaryHeap::new();
     for (i, entry) in entries.iter().enumerate() {
-        if entry.directory || entry.name.len() > 4096 {
+        if entry.directory
+            || entry.name.len() > 4096
+            || !(ends_with_ci(&entry.name, ".xml") || ends_with_ci(&entry.name, ".rels"))
+        {
             continue;
         }
         let name = norm(&entry.name);
         let base = name.rsplit('/').next().unwrap_or("");
-        if !matches!(name.rsplit('.').next(), Some("rels" | "xml"))
-            || name.starts_with("customxml/")
+        if name.starts_with("customxml/")
             || ["/media/", "/embeddings/", "/fonts/", "/customxml/"]
                 .iter()
                 .any(|s| name.contains(s))
@@ -288,19 +386,24 @@ pub(super) fn part_order<'a>(
         .map(|(_, i)| entries[i].name.as_str())
         .collect()
 }
+enum Part {
+    Xml(String),
+    Binary(Arc<[u8]>),
+}
+
 #[derive(Default)]
 pub struct Package {
     pub(super) unverified: bool,
     pub main: String,
     pub title: Option<Arc<str>>,
     pub author: Option<Arc<str>>,
-    files: HashMap<String, Arc<[u8]>>,
+    files: HashMap<String, Part>,
     rels: HashMap<String, Links>,
 }
 impl Package {
     pub fn read<R: Read + Seek>(input: R, stop: &dyn Fn() -> bool) -> Result<Self> {
         let mut zip = Archive::open_checked(input, stop)?.for_view();
-        let Some(main) = main_part(&mut zip) else {
+        let (Some(main), mut cached_root_rels) = main_part_with_rels(&mut zip) else {
             // The archive opened, but has no document part. Report this
             // through an empty diagnostic model. No invalid member is read.
             return if stop() {
@@ -319,23 +422,29 @@ impl Package {
         // spelling for ZIP reads and prefer a literal spelling when an
         // archive also contains the slash-prefixed form.
         let order = part_order(&zip.entries, Some(&main));
-        let chosen: HashSet<_> = order.into_iter().collect();
-        let mut index = HashMap::new();
-        for entry in zip.entries.iter().filter(|e| e.name.len() <= 4096) {
-            let name = entry.name.trim_start_matches('/');
-            let key = name.to_ascii_lowercase();
-            if (key.ends_with(".xml") || key.ends_with(".rels"))
-                && !chosen.contains(entry.name.as_str())
+        let chosen: HashSet<usize> = order
+            .into_iter()
+            .filter_map(|name| zip.lookup(name))
+            .collect();
+        let mut index: HashMap<String, usize> = HashMap::new();
+        for (i, entry) in zip.entries.iter().enumerate() {
+            if entry.name.len() > 4096 {
+                continue;
+            }
+            if (ends_with_ci(&entry.name, ".xml") || ends_with_ci(&entry.name, ".rels"))
+                && !chosen.contains(&i)
             {
                 continue;
             }
-            let value = (entry.name.clone(), entry.size);
+            let name = entry.name.trim_start_matches('/');
+            let key = name.to_ascii_lowercase();
             if entry.name == name {
-                index.insert(key, value);
+                index.insert(key, i);
             } else {
-                index.entry(key).or_insert(value);
+                index.entry(key).or_insert(i);
             }
         }
+        drop(chosen);
         let mut remaining = XML_LIMIT;
         let mut parts = 0;
         for name in [
@@ -360,40 +469,51 @@ impl Package {
             if parts >= PARTS {
                 break;
             }
-            let Some((name, size)) = index.get(&want.trim_start_matches('/').to_ascii_lowercase())
+            let Some(&entry_idx) = index.get(&want.trim_start_matches('/').to_ascii_lowercase())
             else {
                 continue;
             };
-            if !seen.insert(name.clone()) || *size > remaining as u64 {
+            let entry = &zip.entries[entry_idx];
+            if entry.size > remaining as u64 {
                 continue;
             }
-            let Ok(data) = zip.member(name) else { continue };
-            let data = if *name == main || name.to_ascii_lowercase().ends_with(".xml") {
+            let name = entry.name.clone();
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            let Ok(data) = zip.member(&name) else {
+                continue;
+            };
+            let (part_len, part) = if name == main || ends_with_ci(&name, ".xml") {
                 let Ok(decoded) = crate::formats::zip::member_text(data) else {
                     continue;
                 };
-                decoded.into_bytes()
+                (decoded.len(), Part::Xml(decoded))
             } else {
-                data
+                (data.len(), Part::Binary(data.into()))
             };
-            if data.len() > remaining {
+            if part_len > remaining {
                 continue;
             }
             parts += 1;
-            remaining -= data.len();
-            package.files.insert(name.clone(), data.into());
+            remaining -= part_len;
+            package.files.insert(name.clone(), part);
             if parts >= PARTS {
                 break;
             }
-            let Some((rels, size)) =
+            let Some(&rels_idx) =
                 index.get(&rel_name(name.trim_start_matches('/')).to_ascii_lowercase())
             else {
                 continue;
             };
-            if *size > remaining as u64 || *size > 4 * 1024 * 1024 {
+            let rels_entry = &zip.entries[rels_idx];
+            if rels_entry.size > remaining as u64 || rels_entry.size > 4 * 1024 * 1024 {
                 continue;
             }
-            let Ok(raw) = zip.text(rels) else { continue };
+            let rels_name = rels_entry.name.clone();
+            let Ok(raw) = zip.text(&rels_name) else {
+                continue;
+            };
             if raw.len() > remaining || raw.len() > 4 * 1024 * 1024 {
                 continue;
             }
@@ -402,7 +522,8 @@ impl Package {
             let mut related = relationships(&raw, name.trim_start_matches('/'));
             let mut paths = vec![];
             for r in related.values_mut().filter(|r| r.local) {
-                if let Some((actual, _)) = index.get(&r.path.to_ascii_lowercase()) {
+                if let Some(&actual_idx) = index.get(&r.path.to_ascii_lowercase()) {
+                    let actual = &zip.entries[actual_idx].name;
                     r.path.clone_from(actual);
                     if matches!(
                         r.kind.as_str(),
@@ -428,7 +549,7 @@ impl Package {
             paths.sort();
             paths.dedup();
             queue.extend(paths.into_iter().take(PARTS.saturating_sub(queue.len())));
-            package.rels.insert(name.clone(), related);
+            package.rels.insert(name, related);
         }
         if stop() {
             return Err("Cancelled");
@@ -441,19 +562,26 @@ impl Package {
         // Optional properties come last. A large or malformed property
         // part must not displace the body, styles or page resources.
         if parts + 2 <= PARTS && !stop() {
-            let mut property = |name: &str| {
-                let (path, size) = index.get(&name.to_ascii_lowercase())?;
-                if *size > remaining.min(512 * 1024) as u64 {
+            let mut property = |name: &str, cached: Option<(String, String)>| {
+                let &entry_idx = index.get(&name.to_ascii_lowercase())?;
+                let entry = &zip.entries[entry_idx];
+                if entry.size > remaining.min(512 * 1024) as u64 {
                     return None;
                 }
-                let text = zip.text(path).ok()?;
+                let text = match cached {
+                    Some((cached_name, text)) if cached_name == entry.name => text,
+                    _ => {
+                        let path = entry.name.clone();
+                        zip.text(&path).ok()?
+                    }
+                };
                 if text.len() > 512 * 1024 {
                     return None;
                 }
                 remaining = remaining.checked_sub(text.len())?;
                 Some(text)
             };
-            let path = property("_rels/.rels").and_then(|rels| {
+            let path = property("_rels/.rels", cached_root_rels.take()).and_then(|rels| {
                 links(&rels, "")
                     .into_iter()
                     .filter(|(_, r)| {
@@ -463,7 +591,7 @@ impl Package {
                     .min_by(|(a, _), (b, _)| a.cmp(b))
                     .map(|(_, r)| r.path)
             });
-            if let Some(data) = property(path.as_deref().unwrap_or("docProps/core.xml"))
+            if let Some(data) = property(path.as_deref().unwrap_or("docProps/core.xml"), None)
                 && let Some(core) = node::tree(&data)
             {
                 let field = |name| {
@@ -528,10 +656,16 @@ impl Package {
             })
     }
     pub fn bytes(&self, name: &str) -> Option<Arc<[u8]>> {
-        self.files.get(name).cloned()
+        match self.files.get(name)? {
+            Part::Binary(b) => Some(b.clone()),
+            Part::Xml(s) => Some(Arc::from(s.as_bytes())),
+        }
     }
     pub fn xml(&self, path: &str) -> Option<&str> {
-        std::str::from_utf8(self.files.get(path)?).ok()
+        match self.files.get(path)? {
+            Part::Xml(s) => Some(s.as_str()),
+            Part::Binary(b) => std::str::from_utf8(b).ok(),
+        }
     }
     pub fn tree(&self, kind: &str) -> Option<node::Element<'_>> {
         node::tree(self.xml(self.part(kind)?)?)

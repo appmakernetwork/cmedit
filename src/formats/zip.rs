@@ -451,6 +451,9 @@ impl<R: Read + Seek> Archive<R> {
                 .get(&self.entries, name)
         }
     }
+    pub(crate) fn entry(&self, name: &str) -> Option<&Entry> {
+        self.lookup(name).map(|i| &self.entries[i])
+    }
     pub fn has(&self, name: &str) -> bool {
         self.lookup(name).is_some()
     }
