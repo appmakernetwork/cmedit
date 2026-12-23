@@ -25,8 +25,8 @@ def fixtures():
                         pos = entry.header_offset
                         n, m = struct.unpack_from("<HH", data, pos + 26)
                         pos += 30 + n + m
-                        name = "docx-large" if entry.file_size > 16 << 20 else "docx"
-                        yield name, data[pos:pos + entry.compress_size], entry.file_size
+                        case = "docx-large" if entry.file_size > 16 << 20 else "docx"
+                        yield case, data[pos:pos + entry.compress_size], entry.file_size
     for path in sorted(Path("assets").glob("*.deflate")):
         yield "fonts", path.read_bytes(), 256 << 10
     for path in sorted(Path("tests/fixtures/images").glob("*.png")):
@@ -65,7 +65,10 @@ def fixtures():
     yield "runs", zlib.compress(b"A" * (20 << 20)), None
     # Short literals without matches, and mostly stored blocks.
     rng = random.Random(17)
-    yield "literals", zlib.compress(rng.randbytes(2 << 20).translate(bytes(i & 15 for i in range(256)))), None
+    small = rng.randbytes(2 << 20).translate(bytes(i & 15 for i in range(256)))
+    yield "nibbles", zlib.compress(small), None
+    enc = zlib.compressobj(strategy=zlib.Z_HUFFMAN_ONLY)
+    yield "literals", enc.compress(small) + enc.flush(), None
     yield "stored", zlib.compress(rng.randbytes(2 << 20)), None
 
 
