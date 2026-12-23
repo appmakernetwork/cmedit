@@ -193,7 +193,7 @@ pty-jpeg: all
 	python3 -B tools/jpeg_parity.py --prepare
 	unset DISPLAY WAYLAND_DISPLAY XDG_RUNTIME_DIR CMEDIT_SOCKET; \
 		CMEDIT_BIN="$(CURDIR)/cmedit-rs" JPEG_PHOTO="$(CURDIR)/target/jpeg/big420.jpg" \
-		python3 -B -u "$(REFERENCE)/docs/plans/bench/pty_jpegview.py"
+		REFERENCE="$(REFERENCE)" python3 -B -u tools/pty_jpegview.py
 	python3 -B tools/photo_test.py
 
 jpeg-parity:
