@@ -48,13 +48,13 @@ pub(crate) fn read<R: Read + Seek>(
             reader.pages = Some(std::sync::Arc::new(source));
             reader
         })
-    } else if zip.has("xl/workbook.xml") {
+    } else if zip.scan_has("xl/workbook.xml") {
         xlsx(&mut zip, stop)
-    } else if zip.has("META-INF/container.xml") {
+    } else if zip.scan_has("META-INF/container.xml") {
         epub(&mut zip, stop)
-    } else if zip.has("content.xml")
-        && (zip.has("META-INF/manifest.xml")
-            || zip.has("mimetype")
+    } else if zip.scan_has("content.xml")
+        && (zip.scan_has("META-INF/manifest.xml")
+            || zip.scan_has("mimetype")
             || usage == Usage::SingleView
                 && path.extension().is_some_and(|ext| {
                     ext.eq_ignore_ascii_case("odt") || ext.eq_ignore_ascii_case("ods")
@@ -66,6 +66,7 @@ pub(crate) fn read<R: Read + Seek>(
             Err("No readable document")
         } else {
             let listing = zip.listing_named(&title, stop)?;
+            drop(zip);
             Ok(Reader::new(
                 Kind::Zip,
                 vec![Section::text("Archive", &listing)],
@@ -88,13 +89,16 @@ pub(crate) fn read<R: Read + Seek>(
             // Search, Quick Look and conversion never toggle back to a
             // listing. Avoid materialising a second view for those calls.
             if usage == Usage::Editor {
-                reader.listing = Some(Buffer::from_file(&zip.listing_named(&title, stop)?).0);
+                let listing = zip.listing_named(&title, stop)?;
+                drop(zip);
+                reader.listing = Some(Buffer::from_file(&listing).0);
             }
             Ok(reader)
         }
         Err(msg) if usage == Usage::Search => Err(msg),
         Err(msg) => {
             let listing = zip.listing_named(&title, stop)?;
+            drop(zip);
             Ok(Reader::new(
                 Kind::Zip,
                 vec![Section::text("Archive", &format!("⚠ {msg}\n\n{listing}"))],

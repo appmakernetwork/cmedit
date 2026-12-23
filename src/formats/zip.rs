@@ -18,8 +18,8 @@ const LINEAR_LOOKUP_LIMIT: usize = 16;
 const CD_STACK_BUF: usize = 8192;
 const CD_STREAM_BUF: usize = 64 * 1024;
 const EOCD_FAST_TAIL: usize = 4096;
-const MEMBER_INLINE_LIMIT: usize = 64 * 1024;
-const SCRATCH_RETAIN_LIMIT: usize = 256 * 1024;
+const MEMBER_INLINE_LIMIT: usize = 32 * 1024;
+const SCRATCH_RETAIN_LIMIT: usize = 32 * 1024;
 
 fn read<const N: usize>(s: &[u8], off: usize) -> Result<[u8; N]> {
     s.get(off..off + N)
@@ -153,12 +153,23 @@ fn find_eocd(tail: &[u8], allow_trailing: bool) -> Option<usize> {
     })
 }
 
+#[inline]
+fn le_u16(b: &[u8; 46], off: usize) -> u16 {
+    u16::from_le_bytes([b[off], b[off + 1]])
+}
+#[inline]
+fn le_u32(b: &[u8; 46], off: usize) -> u32 {
+    u32::from_le_bytes([b[off], b[off + 1], b[off + 2], b[off + 3]])
+}
+
 fn decode_name(raw: &[u8], utf8: bool) -> String {
-    if utf8 || raw.is_ascii() {
+    if utf8 {
         match std::str::from_utf8(raw) {
             Ok(s) => s.to_owned(),
             Err(_) => String::from_utf8_lossy(raw).into_owned(),
         }
+    } else if raw.is_ascii() {
+        std::str::from_utf8(raw).expect("ascii is utf8").to_owned()
     } else {
         cp437(raw)
     }
@@ -170,10 +181,10 @@ fn parse_cd_entry(
     mut extras: &[u8],
     adjust: u64,
 ) -> Result<Entry> {
-    let flags = short(header, 8)?;
-    let size = word(header, 24)?;
-    let packed = word(header, 20)?;
-    let offset = word(header, 42)?;
+    let flags = le_u16(header, 8);
+    let size = le_u32(header, 24);
+    let packed = le_u32(header, 20);
+    let offset = le_u32(header, 42);
     let name = decode_name(name_bytes, flags & 0x800 != 0);
     let mut wide = &[][..];
     while extras.len() >= 4 {
@@ -200,14 +211,14 @@ fn parse_cd_entry(
         .checked_add(adjust)
         .ok_or("Bad local offset")?;
     Ok(Entry {
-        directory: name.ends_with('/') || size == 0 && word(header, 38)? & 0x10 != 0,
-        modified: word(header, 12)?,
+        directory: name.ends_with('/') || size == 0 && le_u32(header, 38) & 0x10 != 0,
+        modified: le_u32(header, 12),
         name,
         size,
         compressed,
         offset,
-        crc: word(header, 16)?,
-        method: short(header, 10)?,
+        crc: le_u32(header, 16),
+        method: le_u16(header, 10),
         encrypted: flags & 1 != 0,
     })
 }
@@ -225,13 +236,13 @@ fn parse_cd_slice(
             return Err("Reading cancelled");
         }
         let h = data.get(pos..).ok_or("Truncated directory entry")?;
-        if !h.starts_with(b"PK\x01\x02") {
+        let header = h.first_chunk::<46>().ok_or("Truncated ZIP field")?;
+        if !header.starts_with(b"PK\x01\x02") {
             return Err("Invalid directory entry");
         }
-        let header: [u8; 46] = read(h, 0)?;
-        let n = short(&header, 28)? as usize;
-        let ex = short(&header, 30)? as usize;
-        let comment_len = short(&header, 32)? as usize;
+        let n = le_u16(header, 28) as usize;
+        let ex = le_u16(header, 30) as usize;
+        let comment_len = le_u16(header, 32) as usize;
         let name_end = 46 + n;
         let extras_end = name_end + ex;
         let record_len = extras_end + comment_len;
@@ -239,7 +250,7 @@ fn parse_cd_slice(
         if next > data.len() {
             return Err("Truncated directory");
         }
-        let entry = parse_cd_entry(&header, &h[46..name_end], &h[name_end..extras_end], adjust)?;
+        let entry = parse_cd_entry(header, &h[46..name_end], &h[name_end..extras_end], adjust)?;
         entries.push(entry);
         pos = next;
     }
@@ -262,13 +273,13 @@ fn parse_cd_stream<R: Read>(
             return Err("Reading cancelled");
         }
         let avail = buf.fill_buf().map_err(|_| "Truncated directory entry")?;
-        if avail.len() >= 46 {
-            if !avail.starts_with(b"PK\x01\x02") {
+        if let Some(header) = avail.first_chunk::<46>() {
+            if !header.starts_with(b"PK\x01\x02") {
                 return Err("Invalid directory entry");
             }
-            let n = u16::from_le_bytes([avail[28], avail[29]]) as usize;
-            let ex = u16::from_le_bytes([avail[30], avail[31]]) as usize;
-            let comment_len = u16::from_le_bytes([avail[32], avail[33]]) as usize;
+            let n = le_u16(header, 28) as usize;
+            let ex = le_u16(header, 30) as usize;
+            let comment_len = le_u16(header, 32) as usize;
             let record_len = 46 + n + ex + comment_len;
             if consumed
                 .checked_add(record_len)
@@ -277,9 +288,8 @@ fn parse_cd_stream<R: Read>(
                 return Err("Truncated directory");
             }
             if avail.len() >= record_len {
-                let header: [u8; 46] = avail[..46].try_into().unwrap();
                 let entry = parse_cd_entry(
-                    &header,
+                    header,
                     &avail[46..46 + n],
                     &avail[46 + n..46 + n + ex],
                     adjust,
@@ -296,9 +306,9 @@ fn parse_cd_stream<R: Read>(
         if !header.starts_with(b"PK\x01\x02") {
             return Err("Invalid directory entry");
         }
-        let n = short(&header, 28)? as usize;
-        let ex = short(&header, 30)? as usize;
-        let comment_len = short(&header, 32)? as usize;
+        let n = le_u16(&header, 28) as usize;
+        let ex = le_u16(&header, 30) as usize;
+        let comment_len = le_u16(&header, 32) as usize;
         let record_len = 46 + n + ex + comment_len;
         if consumed
             .checked_add(record_len)
@@ -453,6 +463,18 @@ impl<R: Read + Seek> Archive<R> {
     }
     pub(crate) fn entry(&self, name: &str) -> Option<&Entry> {
         self.lookup(name).map(|i| &self.entries[i])
+    }
+    /// Check membership without forcing index construction on large archives
+    /// when a caller only probes a handful of well-known marker paths.
+    pub(crate) fn scan_has(&self, name: &str) -> bool {
+        if let Some(index) = self.index.get() {
+            index.get(&self.entries, name).is_some()
+        } else {
+            let n = name.len();
+            self.entries
+                .iter()
+                .any(|e| e.name.len() == n && e.name == name)
+        }
     }
     pub fn has(&self, name: &str) -> bool {
         self.lookup(name).is_some()

@@ -135,7 +135,7 @@ pub fn main_part<R: Read + Seek>(zip: &mut Archive<R>) -> Option<String> {
 fn main_part_with_rels<R: Read + Seek>(
     zip: &mut Archive<R>,
 ) -> (Option<String>, Option<(String, String)>) {
-    let exact_rels = zip.has("_rels/.rels");
+    let exact_rels = zip.scan_has("_rels/.rels");
     let mut scanned = false;
     let (mut ci_rels, mut ci_ct, mut ci_word_doc, mut fallback_doc) = (None, None, None, None);
     let scan = |entries: &[crate::formats::zip::Entry],
@@ -218,7 +218,7 @@ fn main_part_with_rels<R: Read + Seek>(
             return (Some(name.to_owned()), cached_rels);
         }
     }
-    let ct_name = if zip.has("[Content_Types].xml") {
+    let ct_name = if !scanned && zip.scan_has("[Content_Types].xml") {
         Some("[Content_Types].xml".to_string())
     } else {
         if !scanned {
@@ -260,7 +260,7 @@ fn main_part_with_rels<R: Read + Seek>(
             }
         }
     }
-    if zip.has("word/document.xml") {
+    if !scanned && zip.scan_has("word/document.xml") {
         return (Some("word/document.xml".into()), cached_rels);
     }
     if !scanned {
