@@ -52,7 +52,9 @@ fn longest_matches_and_window_edge() {
         w.code(7, 0);
         let size = distance + 260 * 258;
         let want: Vec<_> = seed.iter().copied().cycle().take(size).collect();
-        assert_eq!(raw(&w.bytes, size).unwrap(), want);
+        let full = raw(&w.bytes, size).unwrap();
+        assert!(full.capacity() <= size);
+        assert_eq!(full, want);
         assert_eq!(
             raw(&w.bytes, size - 1),
             Err("DEFLATE output limit exceeded")
@@ -137,4 +139,18 @@ fn malformed_alphabets_and_reserved_codes() {
             assert_eq!(raw(&w.bytes, max), Err(expected));
         }
     }
+}
+
+#[test]
+fn growth_respects_the_cap_even_between_blocks() {
+    let mut w = Writer::default();
+    w.stored(false, &[42; 65535]);
+    w.stored(true, &[43; 127]);
+    let n = 65535 + 127;
+    let data = raw(&w.bytes, n).unwrap();
+    assert_eq!(data.len(), n);
+    assert!(data.capacity() <= n);
+    assert_eq!(raw(&w.bytes, n - 1), Err("DEFLATE output limit exceeded"));
+    assert!(raw(&[3, 0], usize::MAX).unwrap().capacity() <= 1024);
+    assert_eq!(raw(&[3, 0], 0).unwrap().capacity(), 0);
 }

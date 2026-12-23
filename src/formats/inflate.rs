@@ -295,6 +295,26 @@ impl Window<'_> {
     }
 }
 
+// Vec's automatic doubling can reserve well past the caller's cap. Grow
+// explicitly at symbol / stored-block boundaries and keep the fast loop
+// inside both the checked logical limit and the current allocation.
+#[inline]
+fn reserve(out: &mut Vec<u8>, additional: usize, limit: usize) -> Result<()> {
+    if additional > limit - out.len() {
+        return Err("DEFLATE output limit exceeded");
+    }
+    if additional > out.capacity() - out.len() {
+        let target = out
+            .capacity()
+            .saturating_mul(2)
+            .max(out.len() + additional)
+            .min(limit);
+        out.try_reserve_exact(target - out.len())
+            .map_err(|_| "DEFLATE allocation failed")?;
+    }
+    Ok(())
+}
+
 #[inline]
 fn repeat(out: &mut Vec<u8>, distance: usize, length: usize) -> Result<()> {
     if distance > out.len() {
@@ -508,16 +528,17 @@ fn compressed<const FAST: bool, const PREFIX: bool>(
             && limit - out.len() >= 258
             && (!trees.0.short_literals || block_start - (max - out.len()) >= 128)
             && input.tail().len() >= 8
-            && fast(input, out, trees, limit - 258)?
         {
-            return Ok(());
+            reserve(out, 258, max)?;
+            let end = limit.min(out.capacity()) - 258;
+            if fast(input, out, trees, end)? {
+                return Ok(());
+            }
         }
         let symbol = trees.0.symbol(input)?;
         match symbol {
             0..=255 => {
-                if out.len() >= max {
-                    return Err("DEFLATE output limit exceeded");
-                }
+                reserve(out, 1, max)?;
                 out.push(symbol as u8);
             }
             256 => return Ok(()),
@@ -532,11 +553,13 @@ fn compressed<const FAST: bool, const PREFIX: bool>(
                 let j = trees.1.symbol(input)?;
                 let distance = *DISTANCES.get(j).ok_or("Invalid distance code")?
                     + input.get((j / 2).saturating_sub(1))?;
-                let room = max - out.len();
-                if !PREFIX && length > room {
-                    return Err("DEFLATE output limit exceeded");
-                }
-                repeat(out, distance, length.min(room))?;
+                let length = if PREFIX {
+                    length.min(max - out.len())
+                } else {
+                    length
+                };
+                reserve(out, length, max)?;
+                repeat(out, distance, length)?;
             }
             _ => return Err("Invalid DEFLATE symbol"),
         }
@@ -605,7 +628,14 @@ fn inflate<'a, const FAST: bool>(
         #[cfg(test)]
         step: None,
     };
-    let mut out = Vec::with_capacity(max.min(if streaming { 65536 + 258 } else { 65536 }));
+    // A PDF stream's limit can be 64 MiB even for a tiny content object.
+    // Use a bounded hint from actual input, never the declared size alone.
+    let hint = if streaming {
+        65536 + 258
+    } else {
+        input.tail().len().saturating_mul(3).clamp(1024, 48 * 1024)
+    };
+    let mut out = Vec::with_capacity(max.min(hint));
     inflate_blocks::<FAST, false>(input, &mut out, window)?;
     Ok(out)
 }
@@ -639,10 +669,8 @@ fn inflate_blocks<const FAST: bool, const PREFIX: bool>(
                     return Err("Bad stored block length");
                 }
                 let room = window.remaining - out.len();
-                if !PREFIX && n > room {
-                    return Err("DEFLATE output limit exceeded");
-                }
-                let mut left = n.min(room);
+                let mut left = if PREFIX { n.min(room) } else { n };
+                reserve(out, left, window.remaining)?;
                 while input.available >= 8 && left > 0 {
                     out.push(input.get(8)? as u8);
                     left -= 1;
