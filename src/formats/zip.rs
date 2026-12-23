@@ -18,6 +18,8 @@ const LINEAR_LOOKUP_LIMIT: usize = 16;
 const CD_STACK_BUF: usize = 8192;
 const CD_STREAM_BUF: usize = 64 * 1024;
 const EOCD_FAST_TAIL: usize = 4096;
+const MEMBER_INLINE_LIMIT: usize = 64 * 1024;
+const SCRATCH_RETAIN_LIMIT: usize = 256 * 1024;
 
 fn read<const N: usize>(s: &[u8], off: usize) -> Result<[u8; N]> {
     s.get(off..off + N)
@@ -124,6 +126,7 @@ pub struct Archive<R> {
     remaining: usize,
     central: u64,
     len: u64,
+    scratch: Vec<u8>,
 }
 
 pub(crate) fn magic(head: &[u8]) -> bool {
@@ -424,6 +427,7 @@ impl<R: Read + Seek> Archive<R> {
             remaining: TOTAL_LIMIT,
             central,
             len,
+            scratch: Vec::new(),
         })
     }
     /// Read-only recovery for producers that omit every CRC. A supplied
@@ -456,43 +460,137 @@ impl<R: Read + Seek> Archive<R> {
         if entry.encrypted {
             return Err("Encrypted archive member");
         }
+        match entry.method {
+            0 | 8 => {}
+            14 => return Err("Unsupported ZIP compression (LZMA)"),
+            _ => return Err("Unsupported ZIP compression"),
+        }
         if entry.size > MEMBER_LIMIT as u64 || entry.compressed > MEMBER_LIMIT as u64 {
             return Err("ZIP member exceeds 16 MiB");
         }
+        if entry.method == 0 && entry.size != entry.compressed {
+            return Err("ZIP member length mismatch");
+        }
         let size = entry.size as usize;
         let compressed = entry.compressed as usize;
+        let method = entry.method;
+        let entry_offset = entry.offset;
+        let entry_crc = entry.crc;
+        let name_hint = entry.name.len();
         self.remaining = self
             .remaining
             .checked_sub(size.max(compressed))
             .ok_or("Archive expansion limit exceeded")?;
-        let header = at(&mut self.input, entry.offset, 30)?;
-        if !header.starts_with(b"PK\x03\x04")
-            || short(&header, 6)? & 1 != 0
-            || short(&header, 8)? != entry.method
-        {
-            return Err("Invalid local ZIP header");
-        }
-        let offset = entry
-            .offset
-            .checked_add(30 + short(&header, 26)? as u64 + short(&header, 28)? as u64)
-            .ok_or("Invalid data offset")?;
-        if offset
-            .checked_add(entry.compressed)
-            .is_none_or(|v| v > self.central)
+        if entry_offset
+            .checked_add(30)
+            .is_none_or(|end| end > self.central)
         {
             return Err("Member overlaps central directory");
         }
-        let raw = at(&mut self.input, offset, compressed)?;
-        let decoded = match entry.method {
-            0 => raw,
-            8 => inflate::raw(&raw, size)?,
-            14 => return Err("Unsupported ZIP compression (LZMA)"),
-            _ => return Err("Unsupported ZIP compression"),
+        let mut header = [0u8; 30];
+        let decoded = if method == 8 && compressed <= MEMBER_INLINE_LIMIT {
+            // Single-read fast path: fetch the local header, filename, small
+            // extra field and compressed payload in one seek+read.
+            let max_avail = (self.central - entry_offset) as usize;
+            let probe = 30usize
+                .saturating_add(name_hint)
+                .saturating_add(64)
+                .saturating_add(compressed)
+                .min(max_avail);
+            self.scratch.resize(probe, 0);
+            read_exact_at(&mut self.input, entry_offset, &mut self.scratch)?;
+            header.copy_from_slice(&self.scratch[..30]);
+            if !header.starts_with(b"PK\x03\x04")
+                || short(&header, 6)? & 1 != 0
+                || short(&header, 8)? != method
+            {
+                return Err("Invalid local ZIP header");
+            }
+            let rel = 30usize + short(&header, 26)? as usize + short(&header, 28)? as usize;
+            let offset = entry_offset
+                .checked_add(rel as u64)
+                .ok_or("Invalid data offset")?;
+            if offset
+                .checked_add(compressed as u64)
+                .is_none_or(|v| v > self.central)
+            {
+                return Err("Member overlaps central directory");
+            }
+            let data_end = rel.saturating_add(compressed);
+            if data_end <= self.scratch.len() {
+                inflate::raw(&self.scratch[rel..data_end], size)?
+            } else {
+                self.scratch.resize(compressed, 0);
+                read_exact_at(&mut self.input, offset, &mut self.scratch)?;
+                inflate::raw(&self.scratch, size)?
+            }
+        } else {
+            read_exact_at(&mut self.input, entry_offset, &mut header)?;
+            if !header.starts_with(b"PK\x03\x04")
+                || short(&header, 6)? & 1 != 0
+                || short(&header, 8)? != method
+            {
+                return Err("Invalid local ZIP header");
+            }
+            let skip = short(&header, 26)? as u64 + short(&header, 28)? as u64;
+            let offset = entry_offset
+                .checked_add(30 + skip)
+                .ok_or("Invalid data offset")?;
+            if offset
+                .checked_add(compressed as u64)
+                .is_none_or(|v| v > self.central)
+            {
+                return Err("Member overlaps central directory");
+            }
+            match method {
+                0 => {
+                    if compressed == 0 {
+                        Vec::new()
+                    } else {
+                        let mut raw = vec![0u8; compressed];
+                        if skip == 0 {
+                            self.input
+                                .read_exact(&mut raw)
+                                .map_err(|_| "Truncated ZIP data")?;
+                        } else {
+                            read_exact_at(&mut self.input, offset, &mut raw)?;
+                        }
+                        raw
+                    }
+                }
+                8 => {
+                    if compressed <= SCRATCH_RETAIN_LIMIT {
+                        self.scratch.resize(compressed, 0);
+                        if skip == 0 {
+                            self.input
+                                .read_exact(&mut self.scratch)
+                                .map_err(|_| "Truncated ZIP data")?;
+                        } else {
+                            read_exact_at(&mut self.input, offset, &mut self.scratch)?;
+                        }
+                        inflate::raw(&self.scratch, size)?
+                    } else {
+                        let mut raw = vec![0u8; compressed];
+                        if skip == 0 {
+                            self.input
+                                .read_exact(&mut raw)
+                                .map_err(|_| "Truncated ZIP data")?;
+                        } else {
+                            read_exact_at(&mut self.input, offset, &mut raw)?;
+                        }
+                        inflate::raw(&raw, size)?
+                    }
+                }
+                _ => unreachable!(),
+            }
         };
+        if self.scratch.capacity() > SCRATCH_RETAIN_LIMIT {
+            self.scratch = Vec::new();
+        }
         if decoded.len() != size {
             return Err("ZIP member length mismatch");
         }
-        if inflate::crc32(&decoded) != entry.crc {
+        if inflate::crc32(&decoded) != entry_crc {
             if !self.missing_crcs
                 || word(&header, 14)? != 0
                 || short(&header, 6)? & 8 != 0
@@ -849,6 +947,155 @@ mod text_tests {
         z64_multidisk[32..40].copy_from_slice(&0u64.to_le_bytes());
         z64_multidisk[56 + 16..56 + 20].copy_from_slice(&2u32.to_le_bytes());
         assert!(Archive::open(Cursor::new(&z64_multidisk)).is_err());
+    }
+
+    #[test]
+    fn member_reads_deflated_with_large_extra_and_rejects_size_mismatches() {
+        let plain = b"hello deflate world, hello deflate world, hello deflate world";
+        let compressed = &[
+            203, 72, 205, 201, 201, 87, 72, 73, 77, 203, 73, 44, 73, 85, 40, 207, 47, 202, 73, 209,
+            81, 200, 32, 82, 16, 0,
+        ];
+        let crc = inflate::crc32(plain);
+        let build_deflated = |declared_size: u32, local_extra: &[u8]| {
+            let mut out = Vec::new();
+            let name = b"d.txt";
+            push_u32(&mut out, 0x0403_4b50);
+            for v in [20u16, 0x800, 8, 0, 0] {
+                push_u16(&mut out, v);
+            }
+            for v in [crc, compressed.len() as u32, declared_size] {
+                push_u32(&mut out, v);
+            }
+            push_u16(&mut out, name.len() as u16);
+            push_u16(&mut out, local_extra.len() as u16);
+            out.extend_from_slice(name);
+            out.extend_from_slice(local_extra);
+            out.extend_from_slice(compressed);
+            let cd_off = out.len() as u32;
+            let mut cd = Vec::new();
+            push_u32(&mut cd, 0x0201_4b50);
+            for v in [20u16, 20, 0x800, 8, 0, 0] {
+                push_u16(&mut cd, v);
+            }
+            for v in [crc, compressed.len() as u32, declared_size] {
+                push_u32(&mut cd, v);
+            }
+            push_u16(&mut cd, name.len() as u16);
+            for v in [0u16, 0, 0, 0] {
+                push_u16(&mut cd, v);
+            }
+            push_u32(&mut cd, 0);
+            push_u32(&mut cd, 0);
+            cd.extend_from_slice(name);
+            out.extend_from_slice(&cd);
+            push_u32(&mut out, 0x0605_4b50);
+            for v in [0u16, 0, 1, 1] {
+                push_u16(&mut out, v);
+            }
+            push_u32(&mut out, cd.len() as u32);
+            push_u32(&mut out, cd_off);
+            push_u16(&mut out, 0);
+            out
+        };
+
+        // Large local extra (> 64 bytes) exercises fallback out of inline probe.
+        let big_extra = vec![0xab; 256];
+        let ok = build_deflated(plain.len() as u32, &big_extra);
+        let mut arc = Archive::open(Cursor::new(&ok)).unwrap();
+        assert_eq!(arc.member("d.txt").unwrap(), plain);
+
+        // Declared size smaller than actual inflated length is rejected.
+        let too_small = build_deflated((plain.len() - 5) as u32, b"");
+        let mut arc = Archive::open(Cursor::new(&too_small)).unwrap();
+        assert!(arc.member("d.txt").is_err());
+
+        // Declared size larger than actual inflated length is rejected.
+        let too_large = build_deflated((plain.len() + 5) as u32, b"");
+        let mut arc = Archive::open(Cursor::new(&too_large)).unwrap();
+        assert!(arc.member("d.txt").is_err());
+
+        // Stored member with declared size != compressed size is rejected.
+        let mut bad_stored = build_stored_zip(&[("s.txt", b"abcd", b"")], b"");
+        let cd_pos = bad_stored
+            .windows(4)
+            .position(|w| w == b"PK\x01\x02")
+            .unwrap();
+        bad_stored[cd_pos + 24..cd_pos + 28].copy_from_slice(&10u32.to_le_bytes());
+        let mut arc = Archive::open(Cursor::new(&bad_stored)).unwrap();
+        assert!(arc.member("s.txt").is_err());
+    }
+
+    #[test]
+    fn overlapping_members_still_hit_cumulative_expansion_limit() {
+        // One 8 MiB stored member referenced by 20 distinct CD entries
+        // (simulating an overlapping-member / quine zip bomb).
+        let payload = vec![b'A'; 8 * 1024 * 1024];
+        let crc = inflate::crc32(&payload);
+        let n = payload.len() as u32;
+        let mut out = Vec::new();
+        let local_name = b"m00";
+        push_u32(&mut out, 0x0403_4b50);
+        for v in [20u16, 0x800, 0, 0, 0] {
+            push_u16(&mut out, v);
+        }
+        for v in [crc, n, n] {
+            push_u32(&mut out, v);
+        }
+        push_u16(&mut out, local_name.len() as u16);
+        push_u16(&mut out, 0);
+        out.extend_from_slice(local_name);
+        out.extend_from_slice(&payload);
+
+        let cd_off = out.len() as u32;
+        let mut cd = Vec::new();
+        for i in 0..20 {
+            let name = format!("m{i:02}");
+            push_u32(&mut cd, 0x0201_4b50);
+            for v in [20u16, 20, 0x800, 0, 0, 0] {
+                push_u16(&mut cd, v);
+            }
+            for v in [crc, n, n] {
+                push_u32(&mut cd, v);
+            }
+            push_u16(&mut cd, name.len() as u16);
+            for v in [0u16, 0, 0, 0] {
+                push_u16(&mut cd, v);
+            }
+            push_u32(&mut cd, 0);
+            push_u32(&mut cd, 0); // all entries alias offset 0
+            cd.extend_from_slice(name.as_bytes());
+        }
+        out.extend_from_slice(&cd);
+        push_u32(&mut out, 0x0605_4b50);
+        for v in [0u16, 0, 20, 20] {
+            push_u16(&mut out, v);
+        }
+        push_u32(&mut out, cd.len() as u32);
+        push_u32(&mut out, cd_off);
+        push_u16(&mut out, 0);
+
+        let mut arc = Archive::open(Cursor::new(&out)).unwrap();
+        // TOTAL_LIMIT is 128 MiB -> 16 x 8 MiB succeed, 17th must fail.
+        for i in 0..16 {
+            assert_eq!(
+                arc.member(&format!("m{i:02}")).unwrap().len(),
+                payload.len()
+            );
+        }
+        assert_eq!(arc.member("m16"), Err("Archive expansion limit exceeded"));
+    }
+
+    #[test]
+    fn member_rejects_offset_past_central_directory() {
+        let mut bytes = build_stored_zip(&[("a.txt", b"hello", b"")], b"");
+        let cd_pos = bytes.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+        bytes[cd_pos + 42..cd_pos + 46].copy_from_slice(&(cd_pos as u32).to_le_bytes());
+        let mut arc = Archive::open(Cursor::new(&bytes)).unwrap();
+        assert_eq!(
+            arc.member("a.txt"),
+            Err("Member overlaps central directory")
+        );
     }
 }
 
