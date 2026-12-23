@@ -278,7 +278,7 @@ fn members(t: &mut Checks) {
     );
     t.eq(
         1036,
-        a.index.get("b.txt").map(|i| a.entries[*i].name.as_str()),
+        a.lookup("b.txt").map(|i| a.entries[i].name.as_str()),
         Some("b.txt"),
     );
     t.ok(1037, !a.has("nope"));
