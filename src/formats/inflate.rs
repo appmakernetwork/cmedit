@@ -2,7 +2,7 @@
 //! store a symbol and its bit count. Incomplete trees leave explicit holes.
 type Result<T> = std::result::Result<T, &'static str>;
 
-use std::borrow::Cow;
+use std::{borrow::Cow, sync::OnceLock};
 #[cfg(test)]
 mod boundaries;
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
@@ -110,7 +110,7 @@ const PREFIX_SIZE: usize = 1 << PREFIX_BITS;
 type Pairs = [u32; PREFIX_SIZE];
 
 struct Huffman {
-    pairs: std::cell::OnceCell<Box<Pairs>>,
+    pairs: OnceLock<Box<Pairs>>,
     short_literals: bool,
     width: usize,
     table: Vec<u16>,
@@ -197,11 +197,14 @@ impl Huffman {
     }
 }
 
-fn fixed() -> (Huffman, Huffman) {
-    let mut ll = [8usize; 288];
-    ll[144..256].fill(9);
-    ll[256..280].fill(7);
-    (Huffman::new(&ll).unwrap(), Huffman::new(&[5; 32]).unwrap())
+fn fixed() -> &'static (Huffman, Huffman) {
+    static TABLES: OnceLock<(Huffman, Huffman)> = OnceLock::new();
+    TABLES.get_or_init(|| {
+        let mut ll = [8usize; 288];
+        ll[144..256].fill(9);
+        ll[256..280].fill(7);
+        (Huffman::new(&ll).unwrap(), Huffman::new(&[5; 32]).unwrap())
+    })
 }
 
 fn dynamic(input: &mut Bits<'_>) -> Result<(Huffman, Huffman)> {
@@ -614,7 +617,6 @@ fn inflate_blocks<const FAST: bool, const PREFIX: bool>(
     out: &mut Vec<u8>,
     mut window: Window<'_>,
 ) -> Result<()> {
-    let mut fixed_table = None;
     for block in 0..65536 {
         if block % 32 == 0 && (window.stop)() {
             return Err("Image decoding cancelled");
@@ -659,12 +661,7 @@ fn inflate_blocks<const FAST: bool, const PREFIX: bool>(
                     left -= n;
                 }
             }
-            1 => compressed::<FAST, PREFIX>(
-                input,
-                out,
-                fixed_table.get_or_insert_with(fixed),
-                &mut window,
-            )?,
+            1 => compressed::<FAST, PREFIX>(input, out, fixed(), &mut window)?,
             2 => {
                 let trees = dynamic(input)?;
                 compressed::<FAST, PREFIX>(input, out, &trees, &mut window)?
