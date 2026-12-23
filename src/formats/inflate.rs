@@ -77,6 +77,24 @@ impl<'a> Bits<'a> {
             }
         }
     }
+    // Stored data starts at a byte boundary, possibly with a few
+    // bytes already buffered by a previous Huffman or header read.
+    fn copy_stored(&mut self, out: &mut Vec<u8>, mut left: usize) -> Result<()> {
+        while self.available >= 8 && left > 0 {
+            out.push(self.get(8)? as u8);
+            left -= 1;
+        }
+        while left > 0 {
+            if self.tail().is_empty() && !self.next_segment() {
+                return Err("Truncated stored block");
+            }
+            let n = left.min(self.tail().len());
+            out.extend_from_slice(&self.tail()[..n]);
+            self.offset += n;
+            left -= n;
+        }
+        Ok(())
+    }
     #[inline]
     fn peek(&mut self, n: usize) -> usize {
         while self.available < n {
@@ -746,24 +764,26 @@ fn inflate_blocks<const FAST: bool, const PREFIX: bool>(
                     return Err("Bad stored block length");
                 }
                 let room = window.remaining - out.len();
-                let mut left = if PREFIX { n.min(room) } else { n };
-                reserve(out, left, window.remaining)?;
-                while input.available >= 8 && left > 0 {
-                    out.push(input.get(8)? as u8);
-                    left -= 1;
+                if !PREFIX && n > room {
+                    return Err("DEFLATE output limit exceeded");
                 }
+                // Check the whole block first. Split only for streaming
+                // consumers so a stored block cannot double the window.
+                let mut left = n.min(room);
                 while left > 0 {
-                    if input.tail().is_empty() && !input.next_segment() {
-                        return if PREFIX {
-                            Ok(())
-                        } else {
-                            Err("Truncated stored block")
-                        };
+                    let batch = if window.emit.is_some() {
+                        left.min(window.threshold - out.len())
+                    } else {
+                        left
+                    };
+                    reserve(out, batch, window.remaining)?;
+                    if let Err(e) = input.copy_stored(out, batch) {
+                        return if PREFIX { Ok(()) } else { Err(e) };
                     }
-                    let n = left.min(input.tail().len());
-                    out.extend_from_slice(&input.tail()[..n]);
-                    input.offset += n;
-                    left -= n;
+                    left -= batch;
+                    if left > 0 {
+                        window.deliver(input, out)?;
+                    }
                 }
             }
             1 => compressed::<FAST, PREFIX>(input, out, fixed(), &mut window)?,

@@ -248,3 +248,41 @@ fn short_match_copy_stays_within_initialized_history() {
         assert!(result.capacity() <= expected.len());
     }
 }
+
+#[test]
+fn streaming_stored_blocks_keep_one_window_and_full_match_history() {
+    use super::Segments;
+
+    let mut w = Writer::default();
+    let mut expected = (0..180_000)
+        .map(|i| (i * 37 + i / 512) as u8)
+        .collect::<Vec<_>>();
+    for block in expected.chunks(60_000) {
+        w.stored(false, block);
+    }
+    w.put(3, 3);
+    w.fixed_match(258, 32768);
+    w.code(7, 0);
+    let from = expected.len() - 32768;
+    expected.extend_from_within(from..from + 258);
+    let parts = w.bytes.chunks(4091).collect::<Vec<_>>();
+    let mut bits = Bits {
+        parts: Segments::Slices(&parts),
+        ..Bits::new(&[])
+    };
+    let mut seen = Vec::new();
+    let tail = inflate::<true>(
+        &mut bits,
+        expected.len(),
+        Some(&mut |part| {
+            assert!(part.len() <= 32768);
+            seen.extend_from_slice(part);
+            Ok(())
+        }),
+        &|| false,
+    )
+    .unwrap();
+    assert!(tail.capacity() <= 65536 + 258);
+    seen.extend(tail);
+    assert_eq!(seen, expected);
+}
