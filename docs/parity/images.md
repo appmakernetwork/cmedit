@@ -84,11 +84,17 @@ build passed the full corpus. Two 4,096 × 4,096 GNOME Adwaita JPEGs also
 matched Pillow exactly at all four scales and in raw mode. See the [before
 and after results](../benchmarks/jpeg.md).
 
-The large-photo script in `make pty-jpeg` expects to catch the "(1/4
-scale)" note on the screen while the full decode runs. On four or more
-cores the decode now often finishes between two of the script's reads, and
-that check fails. The captured output still has the note and the coarse
-picture before the sharp one.
+`make pty-jpeg` runs [a local copy](../../tools/pty_jpegview.py) of the
+reference's large-photo script. The original polled the screen for the
+"(1/4 scale)" note while the full decode ran. On four or more cores the
+decode often finished between two polls, so that check failed even though
+the editor drew the note. The copy replays the captured output one
+synchronized-update frame at a time. It requires a frame with the note
+before the full-resolution placement and none after it. It also waits for
+the first placement's whole payload before unpacking it, which removes an
+occasional unpacking error in the open scenario. All six scenarios passed
+in four consecutive runs on a 20-thread x86-64 host with no CPU pinning,
+and the refined crops matched Pillow exactly.
 
 ## PNG acceleration
 
