@@ -1,5 +1,5 @@
 //! Hand-encoded streams keep boundary coverage independent of the encoder.
-use super::{Bits, DISTANCES, Huffman, inflate, raw, raw_fixed, raw_prefix};
+use super::{Bits, DISTANCES, Huffman, LENGTHS, inflate, raw, raw_fixed, raw_prefix};
 
 #[derive(Default)]
 struct Writer {
@@ -31,8 +31,16 @@ impl Writer {
         self.bytes.extend(bytes);
     }
 
-    fn long_match(&mut self, distance: usize) {
-        self.code(8, 0xc5); // fixed symbol 285, length 258
+    fn fixed_match(&mut self, length: usize, distance: usize) {
+        let i = LENGTHS.partition_point(|&n| n <= length) - 1;
+        if i < 23 {
+            self.code(7, i + 1);
+        } else {
+            self.code(8, 0xc0 + i - 23);
+        }
+        if i != 28 {
+            self.put((i / 4).saturating_sub(1), length - LENGTHS[i]);
+        }
         let index = DISTANCES.partition_point(|&d| d <= distance) - 1;
         self.code(5, index);
         self.put((index / 2).saturating_sub(1), distance - DISTANCES[index]);
@@ -47,7 +55,7 @@ fn longest_matches_and_window_edge() {
         w.stored(false, &seed);
         w.put(3, 3); // final fixed block
         for _ in 0..260 {
-            w.long_match(distance);
+            w.fixed_match(258, distance);
         }
         w.code(7, 0);
         let size = distance + 260 * 258;
@@ -66,7 +74,7 @@ fn longest_matches_and_window_edge() {
         let mut bad = Writer::default();
         bad.stored(false, &seed[1..]);
         bad.put(3, 3);
-        bad.long_match(distance);
+        bad.fixed_match(258, distance);
         bad.bytes.extend([0; 16]); // enough input to enter the fast loop
         assert_eq!(raw(&bad.bytes, size), Err("Invalid DEFLATE back-reference"));
     }
@@ -219,4 +227,24 @@ fn zlib_checks_early_and_final_bytes_across_multiple_checkpoints() {
         data
     );
     assert!(flag);
+}
+
+#[test]
+fn short_match_copy_stays_within_initialized_history() {
+    for distance in [1, 2, 7, 8, 15, 16, 17, 258] {
+        let mut w = Writer::default();
+        let mut expected: Vec<_> = (0..distance).map(|n| (n * 17) as u8).collect();
+        w.stored(false, &expected);
+        w.put(3, 3);
+        for length in 3..=258 {
+            w.fixed_match(length, distance);
+            for _ in 0..length {
+                expected.push(expected[expected.len() - distance]);
+            }
+        }
+        w.code(7, 0);
+        let result = raw(&w.bytes, expected.len()).unwrap();
+        assert_eq!(result, expected);
+        assert!(result.capacity() <= expected.len());
+    }
 }

@@ -119,6 +119,7 @@ const SUB_SIZE: usize = 1 << (15 - PREFIX_BITS);
 struct Huffman {
     pairs: OnceLock<Box<[u32]>>,
     short_literals: bool,
+    quad_literals: bool,
     width: usize,
     mask: usize,
     table: Vec<u16>,
@@ -212,6 +213,8 @@ impl Huffman {
             // Pack only if at least 80 of the 128 seven-bit prefixes
             // decode to literals and one takes at most five bits.
             short_literals: short && literal_prefixes >= 80,
+            // Require enough eight-bit codes to justify four speculative loads.
+            quad_literals: width == 9 && counts[8] >= 128,
         })
     }
     /// The low nibble counts bits consumed. Bit four says to discard
@@ -477,7 +480,7 @@ fn decode<const PACK: bool>(
         // Nearly incompressible blocks often use eight bits per
         // literal. Look up four candidates independently and commit
         // only if all four have exactly that length.
-        if lm == 511 {
+        if trees.0.quad_literals {
             let b = word.to_le_bytes();
             let codes = [
                 lit[b[0] as usize],
