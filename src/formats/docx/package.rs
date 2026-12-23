@@ -81,7 +81,9 @@ fn relationships(text: &str, base: &str) -> Links {
 }
 #[inline]
 fn ends_with_ci(s: &str, suffix: &str) -> bool {
-    s.len() >= suffix.len() && s[s.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+    let bytes = s.as_bytes();
+    let tail = suffix.as_bytes();
+    bytes.len() >= tail.len() && bytes[bytes.len() - tail.len()..].eq_ignore_ascii_case(tail)
 }
 
 fn word_main_type(t: &str) -> bool {
@@ -743,6 +745,14 @@ mod tests {
         );
         deobfuscate(&mut data, key).unwrap();
         assert_eq!(data, [0; 35])
+    }
+    #[test]
+    fn ends_with_ci_handles_multibyte_utf8_boundaries() {
+        assert!(!ends_with_ci("ab∞", ".xml"));
+        assert!(!ends_with_ci("abcdef∞", ".rels"));
+        assert!(ends_with_ci("word/∞.XML", ".xml"));
+        assert!(ends_with_ci("word/∞.ReLs", ".rels"));
+        assert!(!ends_with_ci("∞", ".xml"));
     }
 }
 
