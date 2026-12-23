@@ -188,3 +188,35 @@ fn long_codes_match_flat_canonical_tables_including_holes() {
         }
     }
 }
+
+#[test]
+fn zlib_checks_early_and_final_bytes_across_multiple_checkpoints() {
+    use super::{CANCEL_INTERVAL, adler_portable, zlib, zlib_checked};
+
+    let mut w = Writer::default();
+    let data: Vec<_> = (0..2 * CANCEL_INTERVAL + 83)
+        .map(|i| (i * 37) as u8)
+        .collect();
+    let mut chunks = data.chunks(60_000).peekable();
+    while let Some(part) = chunks.next() {
+        w.stored(chunks.peek().is_none(), part);
+    }
+    let mut z = vec![0x78, 0x01];
+    z.extend(w.bytes);
+    let trailer = z.len();
+    z.extend(adler_portable(1, &data).to_be_bytes());
+    assert_eq!(zlib(&z, data.len()).unwrap(), data);
+    for i in [7, CANCEL_INTERVAL + 1234, trailer - 1, trailer] {
+        z[i] ^= 0x80;
+        assert_eq!(zlib(&z, data.len()), Err("Bad zlib checksum"));
+        z[i] ^= 0x80;
+    }
+    z[trailer..].copy_from_slice(&1u32.to_be_bytes());
+    let mut flag = false;
+    assert_eq!(zlib(&z, data.len()), Err("Bad zlib checksum"));
+    assert_eq!(
+        zlib_checked(&z, data.len(), &|| false, Some(&mut flag)).unwrap(),
+        data
+    );
+    assert!(flag);
+}

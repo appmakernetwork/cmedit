@@ -27,6 +27,9 @@ struct Bits<'a> {
     fault: Option<&'static str>,
     word: u64,
     available: usize,
+    // Whole-buffer zlib only. Fold the bytes just produced at each
+    // cancellation checkpoint rather than rereading a cold output.
+    checksum: Option<(u32, usize)>,
 }
 impl<'a> Bits<'a> {
     fn new(bytes: &'a [u8]) -> Self {
@@ -37,6 +40,7 @@ impl<'a> Bits<'a> {
             fault: None,
             word: 0,
             available: 0,
+            checksum: None,
         }
     }
     #[inline]
@@ -333,7 +337,7 @@ struct Window<'a> {
 }
 const CANCEL_INTERVAL: usize = 256 * 1024;
 impl Window<'_> {
-    fn deliver(&mut self, out: &mut Vec<u8>) -> Result<()> {
+    fn deliver(&mut self, input: &mut Bits<'_>, out: &mut Vec<u8>) -> Result<()> {
         #[cfg(test)]
         if let Some(step) = &mut self.step {
             self.threshold = step(out.len());
@@ -344,6 +348,10 @@ impl Window<'_> {
             // page. Poll between bounded batches without shifting history.
             if (self.stop)() {
                 return Err("Image decoding cancelled");
+            }
+            if let Some((sum, seen)) = &mut input.checksum {
+                *sum = adler32(*sum, &out[*seen..]);
+                *seen = out.len();
             }
             self.threshold = out.len().saturating_add(CANCEL_INTERVAL);
             return Ok(());
@@ -582,7 +590,7 @@ fn compressed<const FAST: bool, const PREFIX: bool>(
     let block_start = window.remaining - out.len();
     loop {
         if out.len() >= window.threshold {
-            window.deliver(out)?;
+            window.deliver(input, out)?;
         }
         let max = window.remaining;
         if PREFIX && out.len() == max {
@@ -718,7 +726,7 @@ fn inflate_blocks<const FAST: bool, const PREFIX: bool>(
             return Err("Image decoding cancelled");
         }
         if out.len() >= window.threshold {
-            window.deliver(out)?;
+            window.deliver(input, out)?;
         }
         if PREFIX
             && (out.len() == window.remaining
@@ -838,9 +846,11 @@ pub(super) fn zlib_checked(
     header(bytes[0], bytes[1])?;
     let end = bytes.len() - 4;
     let mut bits = Bits::new(&bytes[2..end]);
+    bits.checksum = Some((1, 0));
     let result = inflate::<true>(&mut bits, max, None, stop)?;
     let checksum = u32::from_be_bytes(bytes[end..].try_into().unwrap());
-    if adler32(1, &result) != checksum {
+    let (sum, seen) = bits.checksum.unwrap();
+    if adler32(sum, &result[seen..]) != checksum {
         if let Some(flag) = unverified
             && checksum == 1
             && bits.available < 8
