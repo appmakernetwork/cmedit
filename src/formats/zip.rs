@@ -516,7 +516,8 @@ impl<R: Read + Seek> Archive<R> {
         let decoded = if method == 8 && compressed <= MEMBER_INLINE_LIMIT {
             // Single-read fast path: fetch the local header, filename, small
             // extra field and compressed payload in one seek+read.
-            let max_avail = (self.central - entry_offset) as usize;
+            // Clamp in u64 so a >4 GiB gap cannot truncate below 30 on 32-bit.
+            let max_avail = usize::try_from(self.central - entry_offset).unwrap_or(usize::MAX);
             let probe = 30usize
                 .saturating_add(name_hint)
                 .saturating_add(64)
