@@ -1,7 +1,7 @@
 //! Differential coverage of the optimized and symbol-at-a-time loops.
 //! Haskell's inflateDyn can return partial data on a damaged stream.
 //! Compare complete streams with Haskell and zlib. On damaged input
-//! require the stricter Rust decoder's acceptance and bytes to agree.
+//! require the stricter Rust decoder's errors and output bytes to agree.
 use super::{Bits, inflate, raw};
 use std::{fs, path::PathBuf};
 
@@ -28,8 +28,8 @@ fn reference_streams() {
         let size = expected.len();
         assert_eq!(raw(&bytes, size).unwrap(), expected, "{}", file.display());
         let mut compare = |src: &[u8], limit: usize| {
-            let single = inflate::<false>(&mut Bits::new(src), limit, None, &|| false).ok();
-            let fast = raw(src, limit).ok();
+            let single = inflate::<false>(&mut Bits::new(src), limit, None, &|| false);
+            let fast = raw(src, limit);
             assert!(
                 single == fast,
                 "{} length {} cap {} test {checks}",
@@ -37,7 +37,7 @@ fn reference_streams() {
                 src.len(),
                 limit
             );
-            if let Some(data) = fast {
+            if let Ok(data) = fast {
                 assert!(data.len() <= limit);
             }
             checks += 1;
