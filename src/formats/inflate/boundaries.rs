@@ -1,0 +1,140 @@
+//! Hand-encoded streams keep boundary coverage independent of the encoder.
+use super::{Bits, DISTANCES, Huffman, inflate, raw, raw_fixed, raw_prefix};
+
+#[derive(Default)]
+struct Writer {
+    bytes: Vec<u8>,
+    bit: usize,
+}
+
+impl Writer {
+    fn put(&mut self, n: usize, value: usize) {
+        for i in 0..n {
+            if self.bit == 0 {
+                self.bytes.push(0);
+            }
+            *self.bytes.last_mut().unwrap() |= ((value >> i & 1) as u8) << self.bit;
+            self.bit = (self.bit + 1) % 8;
+        }
+    }
+
+    fn code(&mut self, n: usize, value: usize) {
+        self.put(n, value.reverse_bits() >> (usize::BITS as usize - n));
+    }
+
+    fn stored(&mut self, last: bool, bytes: &[u8]) {
+        assert_eq!(self.bit, 0);
+        let n = u16::try_from(bytes.len()).unwrap();
+        self.bytes.push(u8::from(last));
+        self.bytes.extend(n.to_le_bytes());
+        self.bytes.extend((!n).to_le_bytes());
+        self.bytes.extend(bytes);
+    }
+
+    fn long_match(&mut self, distance: usize) {
+        self.code(8, 0xc5); // fixed symbol 285, length 258
+        let index = DISTANCES.partition_point(|&d| d <= distance) - 1;
+        self.code(5, index);
+        self.put((index / 2).saturating_sub(1), distance - DISTANCES[index]);
+    }
+}
+
+#[test]
+fn longest_matches_and_window_edge() {
+    for distance in (1..=17).chain([31, 32, 33, 128, 257, 258, 259, 32767, 32768]) {
+        let seed: Vec<_> = (0..distance).map(|i| (i * 61) as u8).collect();
+        let mut w = Writer::default();
+        w.stored(false, &seed);
+        w.put(3, 3); // final fixed block
+        for _ in 0..260 {
+            w.long_match(distance);
+        }
+        w.code(7, 0);
+        let size = distance + 260 * 258;
+        let want: Vec<_> = seed.iter().copied().cycle().take(size).collect();
+        assert_eq!(raw(&w.bytes, size).unwrap(), want);
+        assert_eq!(
+            raw(&w.bytes, size - 1),
+            Err("DEFLATE output limit exceeded")
+        );
+        for cap in [distance, distance + 1, size - 1] {
+            assert_eq!(raw_prefix(&w.bytes, cap).unwrap(), &want[..cap]);
+            assert_eq!(raw_fixed(&w.bytes, cap).unwrap(), &want[..cap]);
+        }
+        let mut bad = Writer::default();
+        bad.stored(false, &seed[1..]);
+        bad.put(3, 3);
+        bad.long_match(distance);
+        bad.bytes.extend([0; 16]); // enough input to enter the fast loop
+        assert_eq!(raw(&bad.bytes, size), Err("Invalid DEFLATE back-reference"));
+    }
+}
+
+#[test]
+fn exact_limit_and_every_byte_truncation() {
+    let mut w = Writer::default();
+    w.stored(true, b"xyz");
+    let payload = [b"abracadabra: ".as_slice(), &(0..32).collect::<Vec<_>>()]
+        .concat()
+        .repeat(300);
+    for (packed, plain) in [
+        (w.bytes.as_slice(), b"xyz".as_slice()),
+        (
+            include_bytes!("../../../tests/fixtures/images/fixed.deflate"),
+            &payload,
+        ),
+        (
+            include_bytes!("../../../tests/fixtures/images/dynamic.deflate"),
+            &payload,
+        ),
+    ] {
+        let size = plain.len();
+        assert_eq!(raw(packed, size).unwrap(), plain);
+        assert_eq!(raw(packed, size - 1), Err("DEFLATE output limit exceeded"));
+        for i in 0..packed.len() {
+            let cut = &packed[..i];
+            let slow = inflate::<false>(&mut Bits::new(cut), size, None, &|| false);
+            assert!(slow.is_err());
+            assert_eq!(raw(cut, size), slow, "cut at {i}");
+        }
+    }
+}
+
+#[test]
+fn malformed_alphabets_and_reserved_codes() {
+    assert!(matches!(
+        Huffman::new(&[usize::MAX]),
+        Err("Invalid Huffman length")
+    ));
+    for (lengths, expected) in [
+        ([1, 1, 1, 0], "Oversubscribed Huffman tree"),
+        ([0; 4], "Invalid Huffman code"),
+        ([1, 0, 0, 0], "Missing code to repeat"),
+        ([0, 0, 0, 1], "Missing DEFLATE block end"),
+    ] {
+        let mut w = Writer::default();
+        w.put(3, 5);
+        w.put(14, 0); // 257 literals, one distance and four code lengths
+        for n in lengths {
+            w.put(3, n);
+        }
+        w.bytes.extend([0; 40]);
+        assert_eq!(raw(&w.bytes, 1024), Err(expected));
+    }
+    for distance in [false, true] {
+        let mut w = Writer::default();
+        w.put(3, 3);
+        let expected = if distance {
+            w.code(7, 1);
+            w.code(5, 30);
+            "Invalid distance code"
+        } else {
+            w.code(8, 0xc6);
+            "Invalid DEFLATE symbol"
+        };
+        w.bytes.extend([0; 16]);
+        for max in [32, 1024] {
+            assert_eq!(raw(&w.bytes, max), Err(expected));
+        }
+    }
+}

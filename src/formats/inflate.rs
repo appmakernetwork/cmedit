@@ -3,6 +3,8 @@
 type Result<T> = std::result::Result<T, &'static str>;
 
 use std::borrow::Cow;
+#[cfg(test)]
+mod boundaries;
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 mod checksum;
 #[cfg(test)]
