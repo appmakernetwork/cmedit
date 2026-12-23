@@ -3,68 +3,122 @@
 //! call stack. Each descendant contributes to its ancestors exactly once.
 use super::{Entry, Result};
 use crate::width;
-use std::{borrow::Cow, collections::HashMap, fmt::Write};
+use std::{
+    borrow::Cow,
+    collections::hash_map::RandomState,
+    fmt::Write,
+    hash::{BuildHasher, Hasher},
+};
 
 const MAX_NODES: usize = 250_000;
 const MAX_DEPTH: usize = 128;
 const MAX_LISTING: usize = 32 * 1024 * 1024;
 const MAX_PADDING: usize = 1024;
+const NONE: u32 = u32::MAX;
 
-#[derive(Default)]
 struct Node<'a> {
     name: &'a str,
-    parent: usize,
-    depth: usize,
-    children: Vec<usize>,
-    entry: Option<&'a Entry>,
     size: u128,
-    files: usize,
+    entry: Option<&'a Entry>,
+    parent: u32,
+    depth: u32,
+    files: u32,
+    first_child: u32,
+    next_sibling: u32,
 }
-impl Node<'_> {
-    fn dir(&self) -> bool {
-        !self.children.is_empty() || self.entry.is_some_and(|e| e.directory)
-    }
-    fn saved(&self) -> String {
-        match self.entry {
-            Some(e) if !self.dir() && e.size > e.compressed => {
-                format!("{}%", saved(e.size.into(), e.compressed.into()))
-            }
-            _ => String::new(),
+
+impl Default for Node<'_> {
+    fn default() -> Self {
+        Self {
+            name: "",
+            size: 0,
+            entry: None,
+            parent: 0,
+            depth: 0,
+            files: 0,
+            first_child: NONE,
+            next_sibling: NONE,
         }
     }
-    fn date(&self) -> String {
+}
+
+impl Node<'_> {
+    #[inline]
+    fn dir(&self) -> bool {
+        self.first_child != NONE || self.entry.is_some_and(|e| e.directory)
+    }
+
+    fn write_saved(&self, out: &mut String) {
+        out.clear();
+        if let Some(e) = self.entry
+            && !self.dir()
+            && e.size > e.compressed
+        {
+            push_u128(out, saved(e.size.into(), e.compressed.into()));
+            out.push('%');
+        }
+    }
+
+    #[inline]
+    fn has_date(&self) -> bool {
         let Some(e) = self.entry.filter(|_| !self.dir()) else {
-            return String::new();
+            return false;
+        };
+        let date = e.modified >> 16;
+        ((date >> 5) & 15) != 0 && (date & 31) != 0
+    }
+
+    fn write_date(&self, out: &mut String) {
+        out.clear();
+        let Some(e) = self.entry.filter(|_| !self.dir()) else {
+            return;
         };
         let date = e.modified >> 16;
         let time = e.modified & 0xffff;
         let (year, month, day) = (1980 + (date >> 9), (date >> 5) & 15, date & 31);
         if month == 0 || day == 0 {
-            return String::new();
+            return;
         }
-        format!(
-            "{year:04}-{month:02}-{day:02} {:02}:{:02}",
-            time >> 11,
-            (time >> 5) & 63
-        )
+        let hour = time >> 11;
+        let min = (time >> 5) & 63;
+        let buf = [
+            b'0' + ((year / 1000) % 10) as u8,
+            b'0' + ((year / 100) % 10) as u8,
+            b'0' + ((year / 10) % 10) as u8,
+            b'0' + (year % 10) as u8,
+            b'-',
+            b'0' + (month / 10) as u8,
+            b'0' + (month % 10) as u8,
+            b'-',
+            b'0' + (day / 10) as u8,
+            b'0' + (day % 10) as u8,
+            b' ',
+            b'0' + (hour / 10) as u8,
+            b'0' + (hour % 10) as u8,
+            b':',
+            b'0' + (min / 10) as u8,
+            b'0' + (min % 10) as u8,
+        ];
+        out.push_str(std::str::from_utf8(&buf).expect("ascii date"));
     }
-    fn note(&self) -> String {
+
+    fn write_note(&self, out: &mut String) {
+        out.clear();
         if self.dir() {
-            return plural(self.files, "file");
+            write_plural(out, self.files as usize, "file");
+            return;
         }
         let Some(e) = self.entry else {
-            return String::new();
+            return;
         };
-        let mut note = if e.encrypted {
-            "encrypted".to_string()
-        } else {
-            String::new()
-        };
+        if e.encrypted {
+            out.push_str("encrypted");
+        }
         if !matches!(e.method, 0 | 8) {
-            if !note.is_empty() {
-                note.push_str(", ")
+            if !out.is_empty() {
+                out.push_str(", ");
             }
-            note.push_str(match e.method {
+            out.push_str(match e.method {
                 1 => "shrunk",
                 6 => "imploded",
                 9 => "deflate64",
@@ -76,35 +130,223 @@ impl Node<'_> {
                 98 => "ppmd",
                 99 => "aes",
                 method => {
-                    let _ = write!(note, "method {method}");
-                    return note;
+                    let _ = write!(out, "method {method}");
+                    return;
                 }
-            })
+            });
         }
-        note
     }
 }
+
+/// Compact open-addressed table mapping `(parent, name)` to node index in
+/// `nodes`. Avoids duplicating key pairs in a `HashMap` while using a per-call
+/// random seed against hash-collision DoS.
+struct NodeIndex {
+    hasher: RandomState,
+    slots: Vec<u32>,
+    count: usize,
+}
+
+impl NodeIndex {
+    fn with_capacity(expected: usize) -> Self {
+        let cap = expected.saturating_mul(2).next_power_of_two().max(16);
+        Self {
+            hasher: RandomState::new(),
+            slots: vec![NONE; cap],
+            count: 0,
+        }
+    }
+
+    #[inline]
+    fn hash(&self, parent: u32, part: &str) -> usize {
+        let mut h = self.hasher.build_hasher();
+        h.write_u32(parent);
+        h.write(part.as_bytes());
+        h.finish() as usize
+    }
+
+    fn grow(&mut self, nodes: &[Node<'_>]) {
+        let new_cap = (self.slots.len() * 2).max(16);
+        let mask = new_cap - 1;
+        let mut slots = vec![NONE; new_cap];
+        for &id in &self.slots {
+            if id == NONE {
+                continue;
+            }
+            let node = &nodes[id as usize];
+            let mut pos = self.hash(node.parent, node.name) & mask;
+            while slots[pos] != NONE {
+                pos = (pos + 1) & mask;
+            }
+            slots[pos] = id;
+        }
+        self.slots = slots;
+    }
+
+    #[inline]
+    fn get_or_insert<'a>(
+        &mut self,
+        nodes: &mut Vec<Node<'a>>,
+        parent: u32,
+        part: &'a str,
+    ) -> Option<u32> {
+        let h = self.hash(parent, part);
+        let mask = self.slots.len() - 1;
+        let mut pos = h & mask;
+        loop {
+            let cur = self.slots[pos];
+            if cur == NONE {
+                break;
+            }
+            let node = &nodes[cur as usize];
+            if node.parent == parent && node.name == part {
+                return Some(cur);
+            }
+            pos = (pos + 1) & mask;
+        }
+        if nodes.len() >= MAX_NODES {
+            return None;
+        }
+        let id = nodes.len() as u32;
+        let depth = nodes[parent as usize].depth + 1;
+        let next_sibling = nodes[parent as usize].first_child;
+        nodes[parent as usize].first_child = id;
+        nodes.push(Node {
+            name: part,
+            size: 0,
+            entry: None,
+            parent,
+            depth,
+            files: 0,
+            first_child: NONE,
+            next_sibling,
+        });
+        if self.count * 3 >= self.slots.len() * 2 {
+            self.grow(nodes);
+            let mask = self.slots.len() - 1;
+            pos = h & mask;
+            while self.slots[pos] != NONE {
+                pos = (pos + 1) & mask;
+            }
+        }
+        self.slots[pos] = id;
+        self.count += 1;
+        Some(id)
+    }
+}
+
+#[inline]
+fn has_control(input: &str) -> bool {
+    if input.bytes().all(|b| (0x20..0x7f).contains(&b)) {
+        return false;
+    }
+    input.contains(char::is_control)
+}
+
 fn clean(input: &str) -> Cow<'_, str> {
-    if input.contains(char::is_control) {
+    if has_control(input) {
         Cow::Owned(input.chars().filter(|c| !c.is_control()).collect())
     } else {
         Cow::Borrowed(input)
     }
 }
+
+#[inline]
 fn saved(total: u128, packed: u128) -> u128 {
     100 - packed * 100 / total
 }
-fn plural(n: usize, what: &str) -> String {
-    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+
+#[inline]
+fn push_u128(out: &mut String, mut n: u128) {
+    let mut buf = [0u8; 40];
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    out.push_str(std::str::from_utf8(&buf[i..]).expect("ascii digits"));
 }
-fn size(n: u128) -> String {
-    let (factor, unit) = match n {
-        0..1024 => return format!("{n} B"),
-        1024..1048576 => (1024, "KB"),
-        1048576..1073741824 => (1048576, "MB"),
-        _ => (1073741824, "GB"),
+
+fn write_plural(out: &mut String, n: usize, what: &str) {
+    push_u128(out, n as u128);
+    out.push(' ');
+    out.push_str(what);
+    if n != 1 {
+        out.push('s');
+    }
+}
+
+fn plural(n: usize, what: &str) -> String {
+    let mut s = String::with_capacity(16);
+    write_plural(&mut s, n, what);
+    s
+}
+
+#[inline]
+fn digits_u128(mut n: u128) -> usize {
+    let mut d = 1;
+    while n >= 10 {
+        n /= 10;
+        d += 1;
+    }
+    d
+}
+
+#[inline]
+fn size_len(n: u128) -> usize {
+    match n {
+        0..1024 => digits_u128(n) + 2,
+        1024..1048576 => digits_u128(n / 1024) + 5,
+        1048576..1073741824 => digits_u128(n / 1048576) + 5,
+        _ => digits_u128(n / 1073741824) + 5,
+    }
+}
+
+fn write_size(out: &mut String, n: u128) {
+    out.clear();
+    let (factor, suffix) = match n {
+        0..1024 => {
+            push_u128(out, n);
+            out.push_str(" B");
+            return;
+        }
+        1024..1048576 => (1024, " KB"),
+        1048576..1073741824 => (1048576, " MB"),
+        _ => (1073741824, " GB"),
     };
-    format!("{}.{} {unit}", n / factor, n * 10 / factor % 10)
+    push_u128(out, n / factor);
+    out.push('.');
+    out.push((b'0' + (n * 10 / factor % 10) as u8) as char);
+    out.push_str(suffix);
+}
+
+fn size(n: u128) -> String {
+    let mut s = String::with_capacity(24);
+    write_size(&mut s, n);
+    s
+}
+
+#[inline]
+fn push_spaces(out: &mut String, mut n: usize) {
+    const SPACES: &str = "                                ";
+    while n >= SPACES.len() {
+        out.push_str(SPACES);
+        n -= SPACES.len();
+    }
+    if n > 0 {
+        out.push_str(&SPACES[..n]);
+    }
+}
+
+#[inline]
+fn ascii_name_cells(name: &str) -> Option<usize> {
+    name.bytes()
+        .all(|b| (0x20..0x7f).contains(&b))
+        .then_some(name.len())
 }
 
 struct Columns {
@@ -113,22 +355,53 @@ struct Columns {
     date: usize,
 }
 impl Columns {
-    fn row(&self, out: &mut String, name: &str, size: &str, saved: &str, date: &str, note: &str) {
-        out.push_str(name);
-        out.extend(std::iter::repeat_n(
-            ' ',
-            self.name.saturating_sub(width::cells(name)),
-        ));
-        let _ = write!(out, "  {size:>w$}", w = self.size);
+    fn finish_row(
+        &self,
+        out: &mut String,
+        name_cells: usize,
+        size: &str,
+        saved: &str,
+        date: &str,
+        note: &str,
+    ) {
+        push_spaces(
+            out,
+            self.name.saturating_sub(name_cells) + 2 + self.size.saturating_sub(size.len()),
+        );
+        out.push_str(size);
         if !note.is_empty() || !date.is_empty() || !saved.is_empty() {
-            let _ = write!(out, "  {saved:>5}");
+            push_spaces(out, 2 + 5usize.saturating_sub(saved.len()));
+            out.push_str(saved);
         }
         if !note.is_empty() {
-            let _ = write!(out, "  {date:<w$}  {note}", w = self.date);
+            out.push_str("  ");
+            out.push_str(date);
+            push_spaces(out, self.date.saturating_sub(date.len()) + 2);
+            out.push_str(note);
         } else if !date.is_empty() {
-            let _ = write!(out, "  {date}");
+            out.push_str("  ");
+            out.push_str(date);
         }
         out.push('\n')
+    }
+}
+
+#[inline]
+fn cmp_ascii_fold(a: &str, b: &str) -> std::cmp::Ordering {
+    let mut ab = a.bytes();
+    let mut bb = b.bytes();
+    loop {
+        match (ab.next(), bb.next()) {
+            (Some(x), Some(y)) => {
+                let ord = x.to_ascii_lowercase().cmp(&y.to_ascii_lowercase());
+                if ord != std::cmp::Ordering::Equal {
+                    return ord;
+                }
+            }
+            (None, None) => return a.cmp(b),
+            (None, Some(_)) => return std::cmp::Ordering::Less,
+            (Some(_), None) => return std::cmp::Ordering::Greater,
+        }
     }
 }
 
@@ -139,19 +412,22 @@ pub(super) fn render(
     comment: &str,
     stop: &dyn Fn() -> bool,
 ) -> Result<String> {
-    let mut files = 0;
-    let mut encrypted = 0;
+    let mut files = 0usize;
+    let mut encrypted = 0usize;
     let mut packed = 0u128;
     let mut total = 0u128;
     let mut cut = false;
     // Sanitising is strictly a display operation. The member lookup must
     // never mistake a similarly named entry for a package component.
-    let mut names = Vec::with_capacity(entries.len());
+    // Only entries containing control characters need an owned copy.
+    let mut dirty: Vec<(usize, String)> = Vec::new();
     for (i, e) in entries.iter().enumerate() {
         if i.is_multiple_of(1024) && stop() {
             return Err("Listing cancelled");
         }
-        names.push(clean(&e.name));
+        if has_control(&e.name) {
+            dirty.push((i, e.name.chars().filter(|c| !c.is_control()).collect()));
+        }
         if !e.directory {
             files += 1;
             total += e.size as u128;
@@ -159,40 +435,65 @@ pub(super) fn render(
             encrypted += usize::from(e.encrypted);
         }
     }
-    let mut nodes = vec![Node::default()];
-    let mut index = HashMap::new();
-    'entry: for (i, (e, name)) in entries.iter().zip(&names).enumerate() {
+    let init_nodes = entries.len().saturating_add(1).min(MAX_NODES);
+    let mut nodes = Vec::with_capacity(init_nodes);
+    nodes.push(Node::default());
+    let mut index = NodeIndex::with_capacity(init_nodes);
+    let mut dirty_pos = 0usize;
+    let mut last_dir = "";
+    let mut last_parent = 0u32;
+    let mut last_depth = 0usize;
+    'entry: for (i, e) in entries.iter().enumerate() {
         if i.is_multiple_of(1024) && stop() {
             return Err("Listing cancelled");
         }
-        let mut parent = 0;
-        let components = || name.split('/').filter(|s| !s.is_empty());
-        if components().nth(MAX_DEPTH).is_some() {
-            cut = true;
-            continue;
-        }
-        for part in components() {
-            if let Some(&id) = index.get(&(parent, part)) {
-                parent = id;
-            } else {
-                if nodes.len() >= MAX_NODES {
+        let name: &str = if let Some(&(di, ref cleaned)) = dirty.get(dirty_pos)
+            && di == i
+        {
+            dirty_pos += 1;
+            cleaned.as_str()
+        } else {
+            e.name.as_str()
+        };
+        let parent = if !last_dir.is_empty()
+            && let Some((dir, file)) = name.rsplit_once('/')
+            && !file.is_empty()
+            && dir == last_dir
+            && last_depth < MAX_DEPTH
+        {
+            let Some(id) = index.get_or_insert(&mut nodes, last_parent, file) else {
+                cut = true;
+                break 'entry;
+            };
+            id
+        } else {
+            let mut parent = 0u32;
+            let components = || name.split('/').filter(|s| !s.is_empty());
+            if components().nth(MAX_DEPTH).is_some() {
+                cut = true;
+                continue;
+            }
+            for part in components() {
+                let Some(id) = index.get_or_insert(&mut nodes, parent, part) else {
                     cut = true;
                     break 'entry;
-                }
-                let id = nodes.len();
-                nodes[parent].children.push(id);
-                nodes.push(Node {
-                    name: part,
-                    parent,
-                    depth: nodes[parent].depth + 1,
-                    ..Default::default()
-                });
-                index.insert((parent, part), id);
+                };
                 parent = id;
             }
-        }
+            if parent != 0
+                && let Some((dir, file)) = name.rsplit_once('/')
+                && !dir.is_empty()
+                && !file.is_empty()
+            {
+                let dir_node = nodes[parent as usize].parent;
+                last_dir = dir;
+                last_parent = dir_node;
+                last_depth = nodes[dir_node as usize].depth as usize;
+            }
+            parent
+        };
         if parent != 0 {
-            nodes[parent].entry.get_or_insert(e);
+            nodes[parent as usize].entry.get_or_insert(e);
         }
     }
     drop(index);
@@ -201,30 +502,35 @@ pub(super) fn render(
         size: 4,
         date: 8,
     };
-    let mut dirs = 0;
+    let mut dirs = 0usize;
     for i in (1..nodes.len()).rev() {
         if i.is_multiple_of(1024) && stop() {
             return Err("Listing cancelled");
         }
         let node = &mut nodes[i];
-        if node.dir() {
-            dirs += 1
+        let is_dir = node.dir();
+        if is_dir {
+            dirs += 1;
         } else if let Some(e) = node.entry {
             node.files = 1;
             node.size = e.size as u128;
-            if !node.date().is_empty() {
-                columns.date = 16
+            if node.has_date() {
+                columns.date = 16;
             }
         }
         // Avoid padding every short row out to one exceptional path.
-        let width = 4 * node.depth + width::cells(node.name) + usize::from(node.dir());
-        columns.name = columns.name.max(width.min(MAX_PADDING));
-        columns.size = columns.size.max(size(node.size).len());
-        let (p, n, b) = (node.parent, node.files, node.size);
+        let name_cells = ascii_name_cells(node.name).unwrap_or_else(|| width::cells(node.name));
+        let w = 4 * node.depth as usize + name_cells + usize::from(is_dir);
+        columns.name = columns.name.max(w.min(MAX_PADDING));
+        columns.size = columns.size.max(size_len(node.size));
+        let (p, n, b) = (node.parent as usize, node.files, node.size);
         nodes[p].files += n;
         nodes[p].size += b;
     }
-    let mut text = format!(
+    let estimated = nodes.len().saturating_mul(64).clamp(256, MAX_LISTING);
+    let mut text = String::with_capacity(estimated);
+    let _ = write!(
+        text,
         "{}  —  {} archive\n{} in {}  ·  {} uncompressed",
         clean(title),
         size(bytes.into()),
@@ -251,41 +557,52 @@ pub(super) fn render(
         text.push_str("(this archive is empty)\n");
         return Ok(text);
     }
-    columns.row(&mut text, "Name", "Size", "Saved", "Modified", "");
+    text.push_str("Name");
+    columns.finish_row(&mut text, 4, "Size", "Saved", "Modified", "");
     text.extend(std::iter::repeat_n(
         '─',
         columns.name + columns.size + 5 + columns.date + 6,
     ));
     text.push('\n');
 
-    let mut todo = vec![(0usize, true)];
-    let mut branches = Vec::new();
-    let mut name = String::new();
+    let mut todo = Vec::with_capacity(64);
+    todo.push((0u32, true));
+    let mut branches = Vec::with_capacity(16);
+    let mut kids = Vec::new();
+    let mut size_buf = String::with_capacity(24);
+    let mut saved_buf = String::with_capacity(8);
+    let mut date_buf = String::with_capacity(16);
+    let mut note_buf = String::with_capacity(32);
+
     while let Some((i, last)) = todo.pop() {
-        if i.is_multiple_of(512) && stop() {
+        if (i as usize).is_multiple_of(512) && stop() {
             return Err("Listing cancelled");
         }
-        let node = &nodes[i];
+        let node = &nodes[i as usize];
         if i > 0 {
-            branches.truncate(node.depth - 1);
-            name.clear();
+            let depth = node.depth as usize;
+            let is_dir = node.dir();
+            branches.truncate(depth - 1);
+            let prev = text.len();
             for &end in &branches {
-                name.push_str(if end { "    " } else { "│   " })
+                text.push_str(if end { "    " } else { "│   " });
             }
-            name.push_str(if last { "└── " } else { "├── " });
-            name.push_str(node.name);
-            if node.dir() {
-                name.push('/')
+            text.push_str(if last { "└── " } else { "├── " });
+            text.push_str(node.name);
+            if is_dir {
+                text.push('/');
             }
             branches.push(last);
-            let prev = text.len();
-            columns.row(
-                &mut text,
-                &name,
-                &size(node.size),
-                &node.saved(),
-                &node.date(),
-                &node.note(),
+            let name_cells = ascii_name_cells(node.name).map_or_else(
+                || width::cells(&text[prev..]),
+                |n| 4 * depth + n + usize::from(is_dir),
+            );
+            write_size(&mut size_buf, node.size);
+            node.write_saved(&mut saved_buf);
+            node.write_date(&mut date_buf);
+            node.write_note(&mut note_buf);
+            columns.finish_row(
+                &mut text, name_cells, &size_buf, &saved_buf, &date_buf, &note_buf,
             );
             if text.len() > MAX_LISTING {
                 cut = true;
@@ -293,17 +610,36 @@ pub(super) fn render(
                 break;
             }
         }
-        let mut kids = std::mem::take(&mut nodes[i].children);
-        kids.sort_by_cached_key(|&k| {
-            let child = &nodes[k];
-            (!child.dir(), child.name.to_lowercase(), child.name)
-        });
-        for (j, k) in kids.into_iter().rev().enumerate() {
-            todo.push((k, j == 0))
+        let mut child = node.first_child;
+        if child != NONE {
+            kids.clear();
+            while child != NONE {
+                kids.push(child);
+                child = nodes[child as usize].next_sibling;
+            }
+            if kids.len() > 1 {
+                if kids.iter().all(|&k| nodes[k as usize].name.is_ascii()) {
+                    kids.sort_unstable_by(|&a, &b| {
+                        let na = &nodes[a as usize];
+                        let nb = &nodes[b as usize];
+                        (!na.dir())
+                            .cmp(&(!nb.dir()))
+                            .then_with(|| cmp_ascii_fold(na.name, nb.name))
+                    });
+                } else {
+                    kids.sort_by_cached_key(|&k| {
+                        let child = &nodes[k as usize];
+                        (!child.dir(), child.name.to_lowercase(), child.name)
+                    });
+                }
+            }
+            for (j, &k) in kids.iter().rev().enumerate() {
+                todo.push((k, j == 0));
+            }
         }
     }
     if cut {
-        text.push_str("Listing truncated\n")
+        text.push_str("Listing truncated\n");
     }
     Ok(text)
 }
@@ -357,6 +693,7 @@ mod tests {
         assert!(list.len() < 1024);
         assert!(render("x", 128, &items, "", &|| true).is_err());
     }
+
     #[test]
     fn one_giant_name_cannot_amplify_every_row() {
         let mut items = vec![entry(&"A".repeat(60000), 0)];
@@ -364,5 +701,54 @@ mod tests {
         let list = render("x", 1, &items, "", &|| false).unwrap();
         assert!(list.len() < 2 * 1024 * 1024);
         assert!(list.contains("1000 files in 0 folders"));
+    }
+
+    #[test]
+    fn size_len_matches_formatted_size_across_boundaries() {
+        for n in [
+            0u128,
+            1,
+            9,
+            10,
+            99,
+            100,
+            999,
+            1023,
+            1024,
+            1025,
+            10 * 1024,
+            1024 * 1024 - 1,
+            1024 * 1024,
+            1024 * 1024 * 1024 - 1,
+            1024 * 1024 * 1024,
+            u64::MAX as u128,
+            (u64::MAX as u128) * 1000,
+        ] {
+            assert_eq!(size_len(n), size(n).len(), "mismatch for {n}: {}", size(n));
+        }
+    }
+
+    #[test]
+    fn ascii_and_unicode_sorting_and_control_char_sanitization() {
+        let items = [
+            entry("b.txt", 10),
+            entry("A.txt", 10),
+            entry("a.txt", 10),
+            entry("dir/", 0),
+            entry("Dir/x\x1b[31m.txt", 5),
+            entry("Ā/z.txt", 3),
+        ];
+        let list = render("mix.zip", 50, &items, "", &|| false).unwrap();
+        assert!(!list.contains('\x1b'));
+        assert!(list.contains("x[31m.txt"));
+        let pos_dir = list.find("Dir/").unwrap();
+        let pos_lower_dir = list.find("dir/").unwrap();
+        let pos_upper_a = list.find("A.txt").unwrap();
+        let pos_lower_a = list.find("a.txt").unwrap();
+        let pos_b = list.find("b.txt").unwrap();
+        assert!(pos_dir < pos_lower_dir);
+        assert!(pos_lower_dir < pos_upper_a);
+        assert!(pos_upper_a < pos_lower_a);
+        assert!(pos_lower_a < pos_b);
     }
 }

@@ -73,8 +73,8 @@ measure accuracy separately.
 
 ## Image decoding
 
-For later Rust optimizations, see the [JPEG comparison](jpeg.md) and
-[PNG comparison](png.md).
+For later Rust optimizations, see the [JPEG comparison](jpeg.md),
+[PNG comparison](png.md) and [ZIP container benchmarks](zip.md).
 The results below use the earlier binaries named at the top of this page.
 
 The [paired decoder runs](codec-bench.json) cover five pairs per input,

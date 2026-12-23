@@ -48,13 +48,13 @@ pub(crate) fn read<R: Read + Seek>(
             reader.pages = Some(std::sync::Arc::new(source));
             reader
         })
-    } else if zip.has("xl/workbook.xml") {
+    } else if zip.scan_has("xl/workbook.xml") {
         xlsx(&mut zip, stop)
-    } else if zip.has("META-INF/container.xml") {
+    } else if zip.scan_has("META-INF/container.xml") {
         epub(&mut zip, stop)
-    } else if zip.has("content.xml")
-        && (zip.has("META-INF/manifest.xml")
-            || zip.has("mimetype")
+    } else if zip.scan_has("content.xml")
+        && (zip.scan_has("META-INF/manifest.xml")
+            || zip.scan_has("mimetype")
             || usage == Usage::SingleView
                 && path.extension().is_some_and(|ext| {
                     ext.eq_ignore_ascii_case("odt") || ext.eq_ignore_ascii_case("ods")
@@ -66,6 +66,7 @@ pub(crate) fn read<R: Read + Seek>(
             Err("No readable document")
         } else {
             let listing = zip.listing_named(&title, stop)?;
+            drop(zip);
             Ok(Reader::new(
                 Kind::Zip,
                 vec![Section::text("Archive", &listing)],
@@ -88,13 +89,16 @@ pub(crate) fn read<R: Read + Seek>(
             // Search, Quick Look and conversion never toggle back to a
             // listing. Avoid materialising a second view for those calls.
             if usage == Usage::Editor {
-                reader.listing = Some(Buffer::from_file(&zip.listing_named(&title, stop)?).0);
+                let listing = zip.listing_named(&title, stop)?;
+                drop(zip);
+                reader.listing = Some(Buffer::from_file(&listing).0);
             }
             Ok(reader)
         }
         Err(msg) if usage == Usage::Search => Err(msg),
         Err(msg) => {
             let listing = zip.listing_named(&title, stop)?;
+            drop(zip);
             Ok(Reader::new(
                 Kind::Zip,
                 vec![Section::text("Archive", &format!("⚠ {msg}\n\n{listing}"))],
@@ -194,9 +198,13 @@ fn odf<R: Read + Seek>(zip: &mut Archive<R>, stop: &dyn Fn() -> bool) -> Result<
         _ => None,
     });
     if body == Some("text") || body.is_none() && mime.trim().ends_with(".text") {
+        drop(mime);
         Ok(Reader::new(Kind::Odt, vec![odt::read(&content, stop)?]))
     } else if body == Some("spreadsheet") || mime.trim().ends_with(".spreadsheet") {
-        ods(&content, stop)
+        drop(mime);
+        let grids = ods_grids(&content, stop)?;
+        drop(content);
+        finish_book(Kind::Ods, grids, stop)
     } else {
         Err("Unsupported OpenDocument type")
     }
@@ -486,32 +494,30 @@ fn worksheet_within(
 
 fn xlsx<R: Read + Seek>(zip: &mut Archive<R>, stop: &dyn Fn() -> bool) -> Result<Reader> {
     let book = zip.text("xl/workbook.xml")?;
-    let rels = zip.text("xl/_rels/workbook.xml.rels").unwrap_or_default();
     let mut links = HashMap::new();
-    for event in xml::parse(&rels) {
-        if let Start(t) = event
-            && t.name == "Relationship"
-            && let (Some(id), Some(target)) = (t.attr("Id"), t.attr("Target"))
-            && let Some(path) = resolve("xl/workbook.xml", &target)
-        {
-            links.insert(id.into_owned(), path);
-            if links.len() > 16384 {
-                return Err("Workbook relationship limit");
+    if let Ok(rels) = zip.text("xl/_rels/workbook.xml.rels") {
+        for event in xml::parse(&rels) {
+            if let Start(t) = event
+                && t.name == "Relationship"
+                && let (Some(id), Some(target)) = (t.attr("Id"), t.attr("Target"))
+                && let Some(path) = resolve("xl/workbook.xml", &target)
+            {
+                links.insert(id.into_owned(), path);
+                if links.len() > 16384 {
+                    return Err("Workbook relationship limit");
+                }
             }
         }
     }
-    let sst = if zip.has("xl/sharedStrings.xml") {
-        shared_strings(&zip.text("xl/sharedStrings.xml")?)
-    } else {
-        vec![]
-    };
-    let mut sheets = Vec::new();
-    let mut cost = 0;
+    let mut plan = Vec::new();
     for ev in xml::parse(&book) {
         if let Start(t) = ev
             && t.name == "sheet"
         {
-            let n = sheets.len() + 1;
+            let n = plan.len() + 1;
+            if n > 256 {
+                return Err("Workbook cell or sheet limit");
+            }
             let name = t
                 .attr("name")
                 .map_or_else(|| format!("Sheet{n}"), Cow::into_owned);
@@ -519,20 +525,35 @@ fn xlsx<R: Read + Seek>(zip: &mut Archive<R>, stop: &dyn Fn() -> bool) -> Result
                 .attr("id")
                 .and_then(|id| links.get(id.as_ref()).cloned())
                 .unwrap_or_else(|| format!("xl/worksheets/sheet{n}.xml"));
-            if stop() {
-                return Err("Reading cancelled");
-            }
-            let grid = worksheet(&zip.text(&member)?, &sst, stop)?;
-            cost += grid.cost;
-            if cost > WORKBOOK_CELLS || n > 256 {
-                return Err("Workbook cell or sheet limit");
-            }
-            sheets.push((name, grid))
+            plan.push((name, member));
         }
     }
-    if sheets.is_empty() {
+    drop(book);
+    drop(links);
+    if plan.is_empty() {
         return Err("Workbook has no sheets");
     }
+    let sst = if zip.has("xl/sharedStrings.xml") {
+        shared_strings(&zip.text("xl/sharedStrings.xml")?)
+    } else {
+        vec![]
+    };
+    let mut sheets = Vec::with_capacity(plan.len());
+    let mut cost = 0;
+    for (name, member) in plan {
+        if stop() {
+            return Err("Reading cancelled");
+        }
+        let xml = zip.text(&member)?;
+        let grid = worksheet(&xml, &sst, stop)?;
+        drop(xml);
+        cost += grid.cost;
+        if cost > WORKBOOK_CELLS {
+            return Err("Workbook cell or sheet limit");
+        }
+        sheets.push((name, grid));
+    }
+    drop(sst);
     finish_book(Kind::Xlsx, sheets, stop)
 }
 
@@ -606,6 +627,7 @@ fn odf_formula(src: &str) -> String {
     out
 }
 
+#[cfg(test)]
 fn ods(data: &str, stop: &dyn Fn() -> bool) -> Result<Reader> {
     finish_book(Kind::Ods, ods_grids(data, stop)?, stop)
 }

@@ -147,11 +147,7 @@ pub(crate) fn embedded_picture<R: Read + Seek>(
                 .first()
                 .and_then(|id| p.manifest.get(id))
                 .ok_or("No cover")?;
-            if !zip
-                .entries
-                .iter()
-                .any(|e| e.name == *ch && e.size <= 2 * 1024 * 1024)
-            {
+            if !zip.entry(ch).is_some_and(|e| e.size <= 2 * 1024 * 1024) {
                 return Err("Chapter too large");
             }
             chapter_image(ch, &zip.text(ch)?).ok_or("No cover")?
@@ -159,21 +155,38 @@ pub(crate) fn embedded_picture<R: Read + Seek>(
         let data = zip.member(&path)?;
         return Ok((path, data, p.title, zip.unverified()));
     }
-    for wanted in [
+    const THUMBS: [&str; 4] = [
         "thumbnails/thumbnail.png",
         "docprops/thumbnail.jpeg",
         "docprops/thumbnail.jpg",
         "docprops/thumbnail.png",
-    ] {
-        if let Some(item) = zip
-            .entries
-            .iter()
-            .find(|e| e.name.eq_ignore_ascii_case(wanted))
-        {
-            let name = item.name.clone();
-            let bytes = zip.member(&name)?;
-            return Ok((name, bytes, String::new(), zip.unverified()));
+    ];
+    for wanted in THUMBS {
+        if zip.has(wanted) {
+            let bytes = zip.member(wanted)?;
+            return Ok((wanted.to_owned(), bytes, String::new(), zip.unverified()));
         }
+    }
+    let mut found: [Option<usize>; 4] = [None; 4];
+    for (i, e) in zip.entries.iter().enumerate() {
+        for (slot, wanted) in THUMBS.iter().enumerate() {
+            if found[slot].is_none()
+                && e.name.len() == wanted.len()
+                && e.name.eq_ignore_ascii_case(wanted)
+            {
+                found[slot] = Some(i);
+                if slot == 0 {
+                    let name = e.name.clone();
+                    let bytes = zip.member(&name)?;
+                    return Ok((name, bytes, String::new(), zip.unverified()));
+                }
+            }
+        }
+    }
+    if let Some(idx) = found.into_iter().flatten().next() {
+        let name = zip.entries[idx].name.clone();
+        let bytes = zip.member(&name)?;
+        return Ok((name, bytes, String::new(), zip.unverified()));
     }
     Err("No embedded preview")
 }
