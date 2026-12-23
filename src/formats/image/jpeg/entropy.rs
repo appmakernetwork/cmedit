@@ -17,6 +17,23 @@ impl<'a> Bits<'a> {
             left: 0,
         }
     }
+    /// Start at a position returned by mark for the same slice.
+    pub fn at(data: &'a [u8], mark: usize) -> Result<Self> {
+        let mut bits = Self::new(data.get(mark / 8..).ok_or("Truncated JPEG")?);
+        bits.get((mark % 8) as u8)?;
+        Ok(bits)
+    }
+    /// The next unread bit, as eight times the offset of its byte in data
+    /// plus the bits already read from that byte. Step back over whole
+    /// buffered bytes, counting an escaped 0xff and its zero as one.
+    pub fn mark(&self, data: &[u8]) -> usize {
+        let mut at = data.len() - self.data.len();
+        for _ in 0..self.left.div_ceil(8) {
+            let escaped = at >= 2 && data[at - 2..at] == [255, 0];
+            at = at.saturating_sub(1 + usize::from(escaped));
+        }
+        at * 8 + usize::from(self.left.wrapping_neg() % 8)
+    }
     pub fn finish(self) -> Result<&'a [u8]> {
         if self.recover {
             // The coefficient walk may finish before the end of damaged
@@ -313,6 +330,49 @@ impl Huff {
         Err("Invalid JPEG Huffman code")
     }
 }
+/// Lengths only, for walking a scan without its coefficients. One load
+/// covers every whole symbol whose code starts within the window. Bits
+/// 0-4 hold the total length, bits 5-11 the coefficients passed and bit
+/// 12 an end of block. A zero entry needs the checked reader.
+const WINDOW: u8 = 12;
+pub(super) struct Lengths(Box<[u16; 1 << WINDOW]>);
+impl Lengths {
+    pub fn new(ac: &Huff) -> Self {
+        let mut table = Box::new([0; 1 << WINDOW]);
+        let Some(prefix) = &ac.prefix else {
+            return Self(table);
+        };
+        for (window, slot) in table.iter_mut().enumerate() {
+            let (mut used, mut passed, mut end) = (0u8, 0, 0);
+            while used < WINDOW && end == 0 {
+                let rest = window << used & ((1 << WINDOW) - 1);
+                let e = prefix[rest >> (WINDOW - LOOK)];
+                let symbol = e.code().symbol;
+                let n = symbol & 15;
+                let code = if e.whole() { e.bits() - n } else { e.bits() };
+                // The padding below a short window is not part of a code.
+                if code == 0 || code > WINDOW - used || n > 11 {
+                    break;
+                }
+                if n == 0 && symbol != 0xf0 {
+                    if symbol != 0 {
+                        break;
+                    }
+                    end = 1;
+                } else {
+                    passed += u16::from(symbol >> 4) + 1;
+                    if passed > 63 {
+                        break;
+                    }
+                }
+                used += code + n;
+                *slot = u16::from(used) | passed << 5 | end << 12;
+            }
+        }
+        Self(table)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Band {
     pub first: usize,
@@ -362,6 +422,12 @@ fn refine(b: &mut Bits, c: &mut i16, bit: i16) -> Result<()> {
     Ok(())
 }
 impl Band {
+    pub const SEQUENTIAL: Self = Self {
+        first: 0,
+        last: 63,
+        high: 0,
+        low: 0,
+    };
     #[inline]
     pub fn block(
         self,
@@ -375,11 +441,7 @@ impl Band {
         let bit = 1i16 << self.low;
         if self.first == 0 {
             if self.high == 0 {
-                let e = dc.read(b)?;
-                if e.symbol > 11 {
-                    return Err("Oversize JPEG coefficient");
-                }
-                *pred = pred.checked_add(e.value as i32).ok_or("JPEG DC overflow")?;
+                Self::dc(b, pred, dc)?;
                 c[0] = i16::try_from((*pred as i64) << self.low)
                     .map_err(|_| "Excessive JPEG DC value")?;
             } else if b.bit()? != 0 {
@@ -473,6 +535,62 @@ impl Band {
             c[ZZ[k]] = code.value;
             k += 1;
         }
+    }
+
+    /// Walk over the AC part of a sequential block. This consumes the same
+    /// bits and rejects the same codes as reading its coefficients.
+    #[inline]
+    pub fn pass(b: &mut Bits, eob: &mut usize, ac: &Huff, lengths: &Lengths) -> Result<()> {
+        if *eob != 0 {
+            *eob -= 1;
+            return Ok(());
+        }
+        if ac.prefix.is_none() {
+            return Err("Missing JPEG AC table");
+        }
+        let mut k = 1;
+        loop {
+            if b.left < WINDOW + 11 {
+                b.refill();
+            }
+            let e = lengths.0[(b.reservoir >> (64 - WINDOW)) as usize];
+            let next = k + usize::from(e >> 5 & 127);
+            let n = e as u8 & 31;
+            // Symbols after a completed block belong to the next one, so
+            // an entry must stop short of coefficient 64.
+            if next < 64 && n != 0 && n <= b.left {
+                b.discard(n);
+                if e >> 12 != 0 {
+                    return Ok(());
+                }
+                k = next;
+                continue;
+            }
+            let code = ac.read(b)?;
+            let skip = code.symbol >> 4;
+            if code.value == 0 && skip != 15 {
+                *eob = (1usize << skip) - 1 + b.get(skip)? as usize;
+                return Ok(());
+            }
+            k += skip as usize + 1;
+            if k > 64 {
+                return Err("JPEG AC run exceeds block");
+            }
+            if k == 64 {
+                return Ok(());
+            }
+        }
+    }
+
+    /// The DC difference at the start of a sequential block.
+    #[inline]
+    pub fn dc(b: &mut Bits, pred: &mut i32, dc: &Huff) -> Result<()> {
+        let e = dc.read(b)?;
+        if e.symbol > 11 {
+            return Err("Oversize JPEG coefficient");
+        }
+        *pred = pred.checked_add(e.value as i32).ok_or("JPEG DC overflow")?;
+        Ok(())
     }
 
     /// The first scan of a progressive AC band. Those bands always have

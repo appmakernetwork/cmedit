@@ -1,7 +1,7 @@
 //! The integer IDCT, chroma filtering and colour conversion follow
 //! Cmedit.Image's idct8 / upH2V2 etc. Use wide intermediate values so that
 //! even an extreme coefficient and a 16-bit quantizer cannot overflow.
-use super::{Frame, Image, Metadata, Result};
+use super::{Frame, Image, Metadata, bands::Raster};
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 mod avx2;
 
@@ -97,68 +97,38 @@ fn rgb(y: i32, cb: i32, cr: i32) -> [i32; 3] {
 
 /// Document streams apply their Decode and colour-space mappings to
 /// unconverted samples. The PDF image matrix also owns the orientation.
-pub(super) fn samples(
-    mut frame: Frame,
-    jfif: bool,
-    adobe: Option<u8>,
-    convert: Option<bool>,
-    stop: &dyn Fn() -> bool,
-) -> Result<(usize, usize, usize, Vec<u8>)> {
+/// Decide whether they are converted from YCbCr or YCCK first.
+pub(super) fn converted(frame: &Frame, meta: Metadata, convert: Option<bool>) -> bool {
     let n = frame.parts.len();
-    let transform = adobe.map_or_else(
+    meta.adobe.map_or_else(
         || {
             convert.unwrap_or_else(|| {
-                n == 3 && (jfif || !frame.parts.iter().map(|p| p.id).eq(*b"RGB"))
+                n == 3 && (meta.jfif || !frame.parts.iter().map(|p| p.id).eq(*b"RGB"))
             })
         },
         |v| v != 0,
-    );
-    frame.prepare(false)?;
-    for c in &mut frame.parts {
-        c.reconstruct(frame.progressive, stop)?;
-    }
-    let (w, h) = (frame.width, frame.height);
-    // Raw document streams need the original sample count. Write directly
-    // into their final storage, without an intermediate RGBA image.
-    let mut raw = vec![0; w * h * n];
-    let check = |y: usize| {
-        if y.is_multiple_of(16) && stop() {
-            Err("Image decoding cancelled")
-        } else {
-            Ok(())
-        }
-    };
-    match n {
-        1 => {
-            for (y, dst) in raw.chunks_exact_mut(w).enumerate() {
-                check(y)?;
-                dst.copy_from_slice(frame.gray(y));
-            }
-        }
-        3 => {
-            let mut colour = Colour::new(w, !transform);
-            for (y, dst) in raw.as_chunks_mut::<3>().0.chunks_exact_mut(w).enumerate() {
-                check(y)?;
-                colour.draw(&frame, y, dst);
-            }
-        }
+    )
+}
+/// Write rows with the original sample count straight into their final
+/// storage, without an intermediate RGBA image.
+pub(super) fn packed(frame: &Frame, transform: bool) -> impl FnMut(&Frame, usize, &mut [u8]) {
+    let mut colour = Colour::new(frame.width, !transform);
+    move |frame, y, dst| match frame.parts.len() {
+        1 => dst.copy_from_slice(frame.gray(y)),
+        3 => colour.draw(frame, y, dst.as_chunks_mut::<3>().0),
         _ => {
-            for (y, dst) in raw.as_chunks_mut::<4>().0.chunks_exact_mut(w).enumerate() {
-                check(y)?;
-                let [a, b, c, k] = frame.rows(y);
-                for (x, px) in dst.iter_mut().enumerate() {
-                    let [u, v, w] = [a, b, c].map(|row| row.sample(x));
-                    let [r, g, b] = if transform {
-                        rgb(u, v, w).map(|c| 255 - c)
-                    } else {
-                        [u, v, w]
-                    };
-                    *px = [r as u8, g as u8, b as u8, k.sample(x) as u8];
-                }
+            let [a, b, c, k] = frame.rows(y);
+            for (x, px) in dst.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let [u, v, w] = [a, b, c].map(|row| row.sample(x));
+                let [r, g, b] = if transform {
+                    rgb(u, v, w).map(|c| 255 - c)
+                } else {
+                    [u, v, w]
+                };
+                *px = [r as u8, g as u8, b as u8, k.sample(x) as u8];
             }
         }
     }
-    Ok((w, h, n, raw))
 }
 
 pub(super) struct Colour {
@@ -223,169 +193,85 @@ impl Colour {
         }
     }
 }
-pub(super) struct Output {
-    pub image: Image,
-    width: usize,
-    height: usize,
-    meta: Metadata,
-    is_rgb: bool,
+/// Converts output rows to opaque RGBA.
+pub(super) struct Painter {
     colour: Colour,
-    scratch: Vec<[u8; 4]>,
+    adobe: Option<u8>,
 }
-impl Output {
+impl Painter {
     pub fn new(frame: &Frame, meta: Metadata) -> Self {
         let is_rgb = frame.parts.len() == 3
             && !meta.jfif
             && meta
                 .adobe
                 .map_or_else(|| frame.parts.iter().map(|c| c.id).eq(*b"RGB"), |v| v == 0);
-        let (w, h) = (
-            frame.width.div_ceil(frame.den),
-            frame.height.div_ceil(frame.den),
-        );
-        let (ow, oh) = if meta.orientation >= 5 {
-            (h, w)
-        } else {
-            (w, h)
-        };
-        // Checked by Frame::new against the JPEG-specific output budget.
-        let image = Image {
-            width: ow,
-            height: oh,
-            kind: "JPEG",
-            mode: super::super::Mode::Auto,
-            zoom: 0,
-            x: 0,
-            y: 0,
-            pixels: vec![[0; 4]; w * h],
-        };
         Self {
-            width: w,
-            height: h,
-            meta,
-            is_rgb,
-            colour: Colour::new(w, is_rgb),
-            scratch: Vec::new(),
-            image,
+            colour: Colour::new(frame.width.div_ceil(frame.den), is_rgb),
+            adobe: meta.adobe,
         }
     }
-    pub fn rgb(&self) -> bool {
-        self.is_rgb
-    }
-    pub fn draw(&mut self, frame: &Frame, from: usize, to: usize) {
-        let (w, h) = (self.width, self.height);
-        let adobe = self.meta.adobe;
-        let orientation = self.meta.orientation;
-        let swapped = orientation >= 5;
-        if swapped {
-            self.scratch.resize(w, [0; 4]);
-        }
-        for y in from..to.min(h) {
-            // Keep the conversion contiguous even for a rotated image.
-            // Only 90-degree turns require a temporary scanline.
-            let dy = if matches!(orientation, 3 | 4 | 6 | 7) {
-                h - 1 - y
-            } else {
-                y
-            };
-            let dst = if swapped {
-                &mut self.scratch[..]
-            } else {
-                &mut self.image.pixels[dy * w..(dy + 1) * w]
-            };
-            match frame.parts.len() {
-                1 => {
-                    for (&v, px) in frame.gray(y).iter().zip(dst.iter_mut()) {
-                        *px = [v, v, v, 255];
-                    }
-                }
-                3 => self.colour.draw(frame, y, dst),
-                _ => {
-                    let [a, b, c, k] = frame.rows(y);
-                    for (x, px) in dst.iter_mut().enumerate() {
-                        let [u, v, w] = [a, b, c].map(|row| row.sample(x));
-                        let inks = if adobe.is_some_and(|v| v != 0) {
-                            rgb(u, v, w).map(|c| 255 - c)
-                        } else {
-                            [u, v, w]
-                        };
-                        let rem = |v| if adobe.is_some() { v } else { 255 - v };
-                        let key = rem(k.sample(x));
-                        let [r, g, b] = inks.map(|v| ((rem(v) * key + 127) / 255) as u8);
-                        *px = [r, g, b, 255];
-                    }
+    pub fn line(&mut self, frame: &Frame, y: usize, dst: &mut [[u8; 4]]) {
+        let adobe = self.adobe;
+        match frame.parts.len() {
+            1 => {
+                for (&v, px) in frame.gray(y).iter().zip(dst) {
+                    *px = [v, v, v, 255];
                 }
             }
-            if matches!(orientation, 2 | 3 | 7 | 8) {
-                dst.reverse();
-            }
-            if swapped {
-                for (col, &px) in self.image.pixels.chunks_exact_mut(h).zip(&self.scratch) {
-                    col[dy] = px;
+            3 => self.colour.draw(frame, y, dst),
+            _ => {
+                let [a, b, c, k] = frame.rows(y);
+                for (x, px) in dst.iter_mut().enumerate() {
+                    let [u, v, w] = [a, b, c].map(|row| row.sample(x));
+                    let inks = if adobe.is_some_and(|v| v != 0) {
+                        rgb(u, v, w).map(|c| 255 - c)
+                    } else {
+                        [u, v, w]
+                    };
+                    let rem = |v| if adobe.is_some() { v } else { 255 - v };
+                    let key = rem(k.sample(x));
+                    let [r, g, b] = inks.map(|v| ((rem(v) * key + 127) / 255) as u8);
+                    *px = [r, g, b, 255];
                 }
             }
         }
     }
 }
-pub(super) fn pixels(mut frame: Frame, meta: Metadata, stop: &dyn Fn() -> bool) -> Result<Image> {
-    if let Some(image) = frame.streamed {
-        return Ok(image);
+/// An empty image. Its size was checked by Frame::new against the
+/// JPEG-specific output budget.
+pub(super) fn canvas(frame: &Frame, meta: Metadata) -> Image {
+    let (w, h) = (
+        frame.width.div_ceil(frame.den),
+        frame.height.div_ceil(frame.den),
+    );
+    let (width, height) = if meta.orientation >= 5 {
+        (h, w)
+    } else {
+        (w, h)
+    };
+    Image {
+        width,
+        height,
+        kind: "JPEG",
+        mode: super::super::Mode::Auto,
+        zoom: 0,
+        x: 0,
+        y: 0,
+        pixels: vec![[0; 4]; w * h],
     }
-    frame.prepare(false)?;
-    for c in &mut frame.parts {
-        c.reconstruct(frame.progressive, stop)?;
-    }
-    let mut output = Output::new(&frame, meta);
-    for top in (0..output.height).step_by(16) {
-        if stop() {
-            return Err("Image decoding cancelled");
-        }
-        output.draw(&frame, top, top + 16);
-    }
-    Ok(output.image)
 }
-
-/// Progressive scans have already filled the coefficient arrays. Rebuild
-/// each component independently, release all coefficient storage, and then
-/// colour disjoint scanlines directly into the destination.
-pub(super) fn display(
-    mut frame: Frame,
+pub(super) fn raster<'a>(
+    frame: &Frame,
     meta: Metadata,
-    stop: &(dyn Fn() -> bool + Sync),
-) -> Result<Image> {
-    use super::super::parallel;
-    if frame.streamed.is_some()
-        || frame.parts.len() != 3
-        || meta.orientation != 1
-        || frame.width.div_ceil(frame.den) * frame.height.div_ceil(frame.den) < 256 * 1024
-    {
-        return pixels(frame, meta, stop);
+    image: &'a mut Image,
+) -> Raster<'a, [u8; 4]> {
+    Raster {
+        pixels: &mut image.pixels,
+        width: frame.width.div_ceil(frame.den),
+        height: frame.height.div_ceil(frame.den),
+        orientation: meta.orientation,
     }
-    frame.prepare(false)?;
-    parallel::run(frame.parts.iter_mut(), true, |c| {
-        c.reconstruct(frame.progressive, stop)
-    })?;
-    let mut output = Output::new(&frame, meta);
-    let (width, height) = (output.width, output.height);
-    let rgb = output.rgb();
-    let rows = height.div_ceil(4);
-    let groups = output.image.pixels.chunks_mut(width * rows).enumerate();
-    parallel::leased(
-        groups,
-        || Colour::new(width, rgb),
-        |(n, band), writer| {
-            for (i, line) in band.chunks_exact_mut(width).enumerate() {
-                if stop() {
-                    return Err("Image decoding cancelled");
-                }
-                writer.draw(&frame, n * rows + i, line);
-            }
-            Ok(())
-        },
-    )?;
-    Ok(output.image)
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

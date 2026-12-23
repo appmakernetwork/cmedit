@@ -1,6 +1,6 @@
 //! Bounded read-only recovery for display. No document image, encoder,
 //! coefficient or raw-sample interface uses a padded entropy stream.
-use super::{Frame, Result, Target, parse_as, scaled, transform};
+use super::{Frame, Result, Target, render, scaled};
 use crate::formats::image::Viewed;
 
 pub(super) const SCANS: usize = 1000;
@@ -18,8 +18,7 @@ pub(crate) fn view(bytes: &[u8], den: usize, stop: &(dyn Fn() -> bool + Sync)) -
             | "Unexpected JPEG marker in scan"
             | "Invalid JPEG scan header",
         ) => {
-            let (frame, meta) = parse_as(bytes, den, Target::Recover(stop))?;
-            let image = transform::display(frame, meta, stop)?;
+            let image = render(bytes, den, Target::Recover(stop))?;
             Ok(Viewed {
                 image,
                 warning: Some(WARNING),

@@ -1,6 +1,10 @@
 //! Component sample geometry. Each component may use a larger IDCT than
 //! the luma plane when that avoids upsampling a subsampled colour channel.
-use super::{Component, Frame, Result, reduced, transform};
+use super::{
+    Component, Frame, Result,
+    entropy::{Band, Bits, Huff, Lengths},
+    reduced, transform,
+};
 
 #[derive(Default, Clone, Copy)]
 enum Filter {
@@ -28,16 +32,35 @@ pub(super) struct Plane {
 }
 
 impl Frame {
-    /// A sequential interleaved scan needs the previous, current and next
-    /// MCU rows for the triangle filter. Multi-scan files use full planes.
-    pub(super) fn prepare(&mut self, ring: bool) -> Result<()> {
+    /// An empty frame of the same shape, with room for the samples of
+    /// three MCU rows. It shares no coefficients or image storage.
+    pub(super) fn ring(&self) -> Result<Self> {
+        let parts = self.parts.iter().map(|c| Component {
+            plane: Plane::default(),
+            ..*c
+        });
+        let mut ring = Self {
+            parts: parts.collect(),
+            streamed: false,
+            store: Default::default(),
+            ..*self
+        };
+        ring.prepare()?;
+        Ok(ring)
+    }
+    /// Bytes of sample storage in all planes.
+    pub(super) fn samples(&self) -> usize {
+        self.parts.iter().map(|c| c.plane.values.len()).sum()
+    }
+    /// The components whose output rows depend on the rows around them.
+    pub(super) fn halo(&self) -> [bool; 4] {
+        self.rows(0).map(|r| r.vertical())
+    }
+    /// The triangle filter needs the previous, current and next MCU rows.
+    fn prepare(&mut self) -> Result<()> {
         let small = 8 / self.den;
         let (dx, dy) = (self.h * small, self.v * small);
-        let mut budget = if ring {
-            24 * 1024 * 1024
-        } else {
-            96usize * 1024 * 1024
-        };
+        let mut budget = 24usize * 1024 * 1024;
         for c in &mut self.parts {
             let mut side = small;
             while side < 8 && dx.is_multiple_of(2 * c.h * side) && dy.is_multiple_of(2 * c.v * side)
@@ -46,7 +69,7 @@ impl Frame {
             }
             let (nx, ny) = (side * c.h, side * c.v);
             let stride = c.cols * side;
-            let lines = if ring { c.rows.min(3 * c.v) } else { c.rows } * side;
+            let lines = c.rows.min(3 * c.v) * side;
             let width = (self.width * nx).div_ceil(8 * self.h);
             let height = (self.height * ny).div_ceil(8 * self.v);
             let filter = match (dx == nx, dy == ny) {
@@ -80,6 +103,33 @@ impl Frame {
 }
 
 impl Component {
+    /// Read the next block of a sequential scan and store its samples. A
+    /// single output sample needs only the DC level.
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    pub(super) fn decode(
+        &mut self,
+        index: usize,
+        bits: &mut Bits,
+        pred: &mut i32,
+        eob: &mut usize,
+        dc: &Huff,
+        ac: &Huff,
+        lengths: Option<&Lengths>,
+    ) -> Result<()> {
+        let mut block = [0; 64];
+        if self.plane.side == 1
+            && let Some(lengths) = lengths
+        {
+            Band::dc(bits, pred, dc)?;
+            block[0] = i16::try_from(*pred).map_err(|_| "Excessive JPEG DC value")?;
+            Band::pass(bits, eob, ac, lengths)?;
+        } else {
+            Band::SEQUENTIAL.block(bits, &mut block, pred, eob, dc, ac)?;
+        }
+        self.store(index, &block)
+    }
+
     pub(super) fn store(&mut self, index: usize, c: &[i16; 64]) -> Result<()> {
         let q = self
             .quant
@@ -97,24 +147,9 @@ impl Component {
         Ok(())
     }
 
-    pub(super) fn reconstruct(&mut self, progressive: bool, stop: &dyn Fn() -> bool) -> Result<()> {
-        for (index, block) in std::mem::take(&mut self.blocks).iter().enumerate() {
-            if index % 1024 == 0 && stop() {
-                return Err("Image decoding cancelled");
-            }
-            if progressive {
-                // Successive approximation kept blocks in spectral order.
-                // Convert once to match the natural-order quantizer.
-                let mut natural = [0; 64];
-                for (&i, &v) in super::ZZ.iter().zip(block) {
-                    natural[i] = v;
-                }
-                self.store(index, &natural)?;
-            } else {
-                self.store(index, block)?;
-            }
-        }
-        Ok(())
+    /// Whether the transform reads more than the DC level.
+    pub(super) fn needs_order(&self) -> bool {
+        self.plane.side > 1
     }
 }
 #[derive(Clone, Copy, Default)]
@@ -137,6 +172,15 @@ fn neighbour(x: usize, i: usize, n: usize) -> usize {
 }
 
 impl Plane {
+    pub(super) fn row_size(&self, v: usize) -> usize {
+        v * self.side * self.stride
+    }
+    /// The stored samples of MCU row `row`, `v` blocks high.
+    pub(super) fn mcu(&mut self, row: usize, v: usize) -> &mut [u8] {
+        let height = v * self.side;
+        let start = row * height % self.lines * self.stride;
+        &mut self.values[start..start + height * self.stride]
+    }
     #[inline]
     fn row(&self, y: usize) -> Row<'_> {
         let at = |j| {

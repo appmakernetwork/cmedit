@@ -1,6 +1,8 @@
 //! Huffman JPEG reader. Component planes are allocated only after their
 //! combined, MCU-padded size has passed a separate limit. Cap the total work
 //! of repeated scans as well as the input size and output dimensions.
+mod bands;
+mod blocks;
 mod encode;
 mod entropy;
 mod pipeline;
@@ -8,15 +10,20 @@ mod plane;
 mod recovery;
 mod reduced;
 pub(crate) use recovery::view;
-mod restart;
+mod scans;
+mod split;
 mod tables;
 pub(super) use encode::write;
 #[cfg(test)]
 pub(crate) use encode::{DEFAULT_QUALITY, write_quality};
 mod transform;
-use super::{Image, MAX_FILE, Result, area};
+use super::{Image, MAX_FILE, Result, area, parallel};
+use bands::{Raster, Stop, check};
+use entropy::Lengths;
 use entropy::{Band, Bits, Huff};
-use transform::Output;
+use scans::Pending;
+use std::sync::Arc;
+use transform::Painter;
 
 const ZZ: [usize; 64] = [
     0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20,
@@ -73,7 +80,6 @@ fn orientation(exif: &[u8]) -> Option<u8> {
     }
     None
 }
-#[derive(Clone)]
 struct Component {
     id: u8,
     h: usize,
@@ -84,7 +90,6 @@ struct Component {
     height: usize,
     selector: usize,
     quant: Option<[u16; 64]>,
-    blocks: Vec<[i16; 64]>,
     plane: plane::Plane,
     progression: [u8; 64],
 }
@@ -93,13 +98,31 @@ enum Target<'a> {
     Display(&'a (dyn Fn() -> bool + Sync)),
     Recover(&'a (dyn Fn() -> bool + Sync)),
     Stored(&'a dyn Fn() -> bool),
-    Samples(&'a dyn Fn() -> bool),
+    /// Component samples for a document, with its conversion default.
+    Samples(&'a dyn Fn() -> bool, Option<bool>),
+    /// The same after all markers have been seen.
+    Late(&'a dyn Fn() -> bool, Option<bool>),
 }
 impl Target<'_> {
     fn stop(&self) -> &dyn Fn() -> bool {
         match self {
             Self::Display(f) | Self::Recover(f) => *f,
-            Self::Stored(f) | Self::Samples(f) => *f,
+            Self::Stored(f) | Self::Samples(f, _) | Self::Late(f, _) => *f,
+        }
+    }
+    fn convert(&self) -> Option<bool> {
+        match self {
+            Self::Samples(_, convert) | Self::Late(_, convert) => *convert,
+            _ => None,
+        }
+    }
+    fn polls(&self) -> Stop<'_> {
+        Stop {
+            here: self.stop(),
+            shared: match self {
+                Self::Display(f) | Self::Recover(f) => Some(*f),
+                _ => None,
+            },
         }
     }
 }
@@ -121,7 +144,23 @@ struct Frame {
     progressive: bool,
     work: usize,
     den: usize,
-    streamed: Option<Image>,
+    store: blocks::Store,
+    /// The output already holds the pixels of a complete single scan.
+    streamed: bool,
+}
+/// What the markers read so far have produced.
+struct Sink<'a> {
+    output: Output,
+    /// Whether to collect scans and read them together at the end, and
+    /// whether that has happened.
+    defer: bool,
+    deferred: bool,
+    pending: Vec<Pending<'a>>,
+}
+/// The destination of a decode. A single scan fills it as it is read.
+enum Output {
+    Image(Option<Image>),
+    Samples(Option<(bool, Vec<u8>)>),
 }
 #[derive(Clone, Copy)]
 struct Metadata {
@@ -132,8 +171,8 @@ struct Metadata {
 #[derive(Default)]
 struct Tables {
     q: [Option<[u16; 64]>; 4],
-    dc: [Huff; 4],
-    ac: [Huff; 4],
+    dc: [Arc<Huff>; 4],
+    ac: [Arc<Huff>; 4],
     restart: usize,
 }
 impl Frame {
@@ -178,10 +217,14 @@ impl Frame {
                 height: 0,
                 selector: c[2] as usize,
                 quant: None,
-                blocks: vec![],
                 plane: Default::default(),
                 progression: [255; 64],
             });
+        }
+        // The factors of a lone component describe nothing: its blocks are
+        // never interleaved. Without them no padding blocks are needed.
+        if let [c] = &mut parts[..] {
+            (c.h, c.v, h, v) = (1, 1, 1, 1);
         }
         for c in &mut parts {
             c.width = (width * c.h).div_ceil(h);
@@ -198,16 +241,18 @@ impl Frame {
             progressive,
             work: 0,
             den,
-            streamed: None,
+            store: Default::default(),
+            streamed: false,
         })
     }
-    fn scan(
+    fn scan<'d>(
         &mut self,
         header: &[u8],
         tables: &Tables,
-        data: &mut &[u8],
+        data: &mut &'d [u8],
         meta: Metadata,
         target: Target<'_>,
+        sink: &mut Sink<'d>,
     ) -> Result<()> {
         let stop = target.stop();
         let recover = matches!(target, Target::Recover(_));
@@ -296,7 +341,7 @@ impl Frame {
             if c.quant.is_none() {
                 c.quant = Some(tables.q[c.selector].ok_or("Missing JPEG quantizer")?)
             }
-            scan.push((id, &tables.dc[dc], &tables.ac[ac]));
+            scan.push((id, dc_table, ac_table));
         }
         let (cols, rows) = if n > 1 {
             (
@@ -323,120 +368,214 @@ impl Frame {
         }
         // Single-scan sequential images need no image-sized coefficient
         // allocation. Decode, IDCT and retire one MCU row at a time.
+        let order: Vec<_> = scan
+            .iter()
+            .map(|&(id, dc, ac)| (id, &**dc, &**ac))
+            .collect();
         let info = Scan {
             recover,
-            order: &scan,
+            order: &order,
             band,
             cols,
             rows,
             restart: tables.restart,
         };
-        let output = if !matches!(target, Target::Samples(_))
-            && !self.progressive
+        let total: usize = self.parts.iter().map(|c| c.cols * c.rows).sum();
+        let coefficients = total <= 1024 * 1024 && self.width * self.height <= 40_000_000;
+        // Document samples keep the limit of a whole coefficient array.
+        if !self.progressive
             && n == self.parts.len()
+            && !matches!(target, Target::Late(..))
+            && (coefficients || !matches!(target, Target::Samples(..)))
         {
-            if self.den == 8
-                && let Target::Display(check) = target
-                && let Some(image) = restart::decode(self, meta, info, data, check)?
-            {
-                self.streamed = Some(image);
-                return Ok(());
-            }
-            if !recover
-                && let Some(image) =
-                    pipeline::stream(self, meta, &scan, tables.restart, data, stop)?
-            {
-                self.streamed = Some(image);
-                return Ok(());
-            }
-            self.prepare(true)?;
-            Some(Output::new(self, meta))
-        } else {
-            let total: usize = self.parts.iter().map(|c| c.cols * c.rows).sum();
-            if total > 1024 * 1024 || self.width * self.height > 40_000_000 {
-                return Err("JPEG exceeds coefficient limit");
-            }
-            for &(id, _, _) in &scan {
-                let c = &mut self.parts[id];
-                if c.blocks.is_empty() {
-                    c.blocks = vec![[0; 64]; c.cols * c.rows];
-                }
-            }
-            None
-        };
-        self.decode_units(info, 0, data, output, stop)
+            self.streamed = true;
+            let fill = Sequential {
+                info,
+                data,
+                stop: target.polls(),
+            };
+            return sink.output.fill(self, meta, target.convert(), fill);
+        }
+        if !coefficients {
+            return Err("JPEG exceeds coefficient limit");
+        }
+        self.store
+            .allocate(&self.parts, self.height.div_ceil(8 * self.v));
+        if sink.defer {
+            sink.deferred = true;
+            let units = cols * rows;
+            let (end, _) = split::boundaries(data, tables.restart, units, &[], stop)?
+                .ok_or("Truncated JPEG")?;
+            sink.pending.push(Pending {
+                order: scan
+                    .iter()
+                    .map(|&(id, dc, ac)| (id, dc.clone(), ac.clone()))
+                    .collect(),
+                band,
+                cols,
+                rows,
+                restart: tables.restart,
+                data: &data[..end],
+            });
+            *data = &data[end..];
+            return Ok(());
+        }
+        scans::read(self, info, data, stop)
     }
-    fn decode_units(
-        &mut self,
+    /// Decode, transform and retire one MCU row at a time. Sequential images
+    /// with a single scan need no image-sized coefficient storage.
+    fn stream<T: Copy + Default + Send, L: FnMut(&Frame, usize, &mut [T])>(
+        &self,
         info: Scan<'_>,
-        first: usize,
         data: &mut &[u8],
-        mut output: Option<Output>,
-        stop: &dyn Fn() -> bool,
+        mut raster: Raster<'_, T>,
+        stop: Stop<'_>,
+        line: impl Fn() -> L + Sync,
     ) -> Result<()> {
-        let Scan {
-            recover,
-            order,
-            band,
-            cols,
-            rows,
-            restart,
-        } = info;
-        let n = order.len();
-        let row_step = if n > 1 { self.v } else { 1 } * (8 / self.den);
+        if let Some(plan) = split::plan(self, info, data, stop)?
+            && let Some(length) = plan.paint(raster.again(), stop, &line)?
+        {
+            *data = &data[length..];
+            return Ok(());
+        }
+        if !info.recover && pipeline::stream(self, info, data, raster.again(), stop.here, &line)? {
+            return Ok(());
+        }
+        let mut local = self.ring()?;
+        let mut bits = Bits::new(data);
+        bits.recover = info.recover;
         let mut pred = [0; 4];
         let mut eob = 0;
-        let mut bits = Bits::new(data);
-        bits.recover = recover;
-        for i in 0..cols * rows {
-            if i % 512 == 0 && stop() {
-                return Err("Image decoding cancelled");
-            }
-            if restart != 0 && i > 0 && i % restart == 0 {
-                bits.restart((first + i) / restart - 1)?;
-                pred = [0; 4];
-                eob = 0;
-            }
-            for &(id, dc, ac) in order {
-                let c = &mut self.parts[id];
-                let (nx, ny) = if n > 1 { (c.h, c.v) } else { (1, 1) };
-                let base = i / cols * ny * c.cols + (i % cols) * nx;
-                for dy in 0..ny {
-                    for dx in 0..nx {
-                        let index = base + dy * c.cols + dx;
-                        if output.is_some() {
-                            let mut block = [0; 64];
-                            band.block(&mut bits, &mut block, &mut pred[id], &mut eob, dc, ac)?;
-                            c.store(index, &block)?;
-                        } else {
-                            band.block(
-                                &mut bits,
-                                &mut c.blocks[index],
-                                &mut pred[id],
-                                &mut eob,
-                                dc,
-                                ac,
-                            )?;
+        let lengths: Option<Vec<_>> = (self.den == 8 && info.cols * info.rows >= 4096)
+            .then(|| info.order.iter().map(|o| Lengths::new(o.2)).collect());
+        let load = |frame: &mut Frame, row: usize, _: bool| {
+            for col in 0..info.cols {
+                info.begin(
+                    row * info.cols + col,
+                    &mut bits,
+                    &mut pred,
+                    &mut eob,
+                    stop.here,
+                )?;
+                for (i, &(id, dc, ac)) in info.order.iter().enumerate() {
+                    let c = &mut frame.parts[id];
+                    let (nx, ny) = info.units(c);
+                    let lengths = lengths.as_ref().map(|l| &l[i]);
+                    for dy in 0..ny {
+                        for dx in 0..nx {
+                            let index = (row * ny + dy) * c.cols + col * nx + dx;
+                            c.decode(index, &mut bits, &mut pred[id], &mut eob, dc, ac, lengths)?;
                         }
                     }
                 }
             }
-            if let Some(out) = &mut output
-                && (i + 1) % cols == 0
-            {
-                let row = i / cols;
-                if row != 0 {
-                    out.draw(self, (row - 1) * row_step, row * row_step);
-                }
-                if row + 1 == rows {
-                    out.draw(self, row * row_step, (row + 1) * row_step);
-                }
-            }
-        }
-        self.streamed = output.map(|out| out.image);
+            Ok(())
+        };
+        let orientation = raster.orientation;
+        let step = self.v * (8 / self.den);
+        // A single band covers the image.
+        let mut bands = raster.bands(info.rows, info.rows, step);
+        let band = bands.next().ok_or("Empty JPEG")?;
+        band.paint(&mut local, orientation, info.rows, load, line())?;
         *data = bits.finish()?;
         Ok(())
     }
+}
+impl Scan<'_> {
+    /// Poll and read a restart marker, if one is due, before an MCU.
+    #[inline(always)]
+    fn begin(
+        &self,
+        unit: usize,
+        bits: &mut Bits,
+        pred: &mut [i32; 4],
+        eob: &mut usize,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        if unit.is_multiple_of(512) {
+            check(stop)?;
+        }
+        if self.restart != 0 && unit > 0 && unit.is_multiple_of(self.restart) {
+            bits.restart(unit / self.restart - 1)?;
+            *pred = [0; 4];
+            *eob = 0;
+        }
+        Ok(())
+    }
+    /// Blocks of a component in one MCU of this scan.
+    fn units(&self, c: &Component) -> (usize, usize) {
+        if self.order.len() > 1 {
+            (c.h, c.v)
+        } else {
+            (1, 1)
+        }
+    }
+}
+/// A producer of a whole raster, for either kind of element.
+trait Fill {
+    fn run<T: Copy + Default + Send, L: FnMut(&Frame, usize, &mut [T])>(
+        self,
+        frame: &Frame,
+        raster: Raster<'_, T>,
+        line: impl Fn() -> L + Sync,
+    ) -> Result<()>;
+}
+struct Sequential<'s, 'd, 'a> {
+    info: Scan<'s>,
+    data: &'d mut &'a [u8],
+    stop: Stop<'s>,
+}
+impl Fill for Sequential<'_, '_, '_> {
+    fn run<T: Copy + Default + Send, L: FnMut(&Frame, usize, &mut [T])>(
+        self,
+        frame: &Frame,
+        raster: Raster<'_, T>,
+        line: impl Fn() -> L + Sync,
+    ) -> Result<()> {
+        frame.stream(self.info, self.data, raster, self.stop, line)
+    }
+}
+impl Output {
+    fn fill(
+        &mut self,
+        frame: &Frame,
+        meta: Metadata,
+        convert: Option<bool>,
+        source: impl Fill,
+    ) -> Result<()> {
+        // Frame::new checked both sizes against their output budgets.
+        match self {
+            Self::Image(slot) => {
+                let mut image = transform::canvas(frame, meta);
+                source.run(frame, transform::raster(frame, meta, &mut image), || {
+                    let mut painter = Painter::new(frame, meta);
+                    move |frame: &Frame, y, dst: &mut [_]| painter.line(frame, y, dst)
+                })?;
+                *slot = Some(image);
+            }
+            Self::Samples(slot) => {
+                let width = frame.width * frame.parts.len();
+                let transform = transform::converted(frame, meta, convert);
+                let mut samples = vec![0; width * frame.height];
+                let raster = Raster {
+                    pixels: &mut samples[..],
+                    width,
+                    height: frame.height,
+                    orientation: 1,
+                };
+                source.run(frame, raster, || transform::packed(frame, transform))?;
+                *slot = Some((transform, samples));
+            }
+        }
+        Ok(())
+    }
+}
+fn large(frame: &Frame) -> bool {
+    #[cfg(test)]
+    if parallel::OVERRIDE.get().is_some() {
+        return true;
+    }
+    frame.width * frame.height >= 256 * 1024
 }
 fn fits(w: usize, h: usize, den: usize) -> bool {
     let (w, h) = (w.div_ceil(den), h.div_ceil(den));
@@ -468,16 +607,20 @@ pub fn scaled(bytes: &[u8], den: usize, stop: &(dyn Fn() -> bool + Sync)) -> Res
             seen.push(bytes.to_vec());
         }
     });
-    let (frame, meta) = parse_as(bytes, den, Target::Display(stop))?;
-    transform::display(frame, meta, stop)
+    render(bytes, den, Target::Display(stop))
 }
 /// Word drawings carry their own transforms and need the file as stored.
 pub fn stored(bytes: &[u8], den: usize, stop: &dyn Fn() -> bool) -> Result<Image> {
     if !matches!(den, 1 | 2 | 4 | 8) {
         return Err("Unsupported JPEG scale");
     }
-    let (frame, meta) = parse_as(bytes, den, Target::Stored(stop))?;
-    transform::pixels(frame, meta, stop)
+    render(bytes, den, Target::Stored(stop))
+}
+fn render(bytes: &[u8], den: usize, target: Target<'_>) -> Result<Image> {
+    match parse_as(bytes, den, target)?.2 {
+        Output::Image(Some(image)) => Ok(image),
+        _ => Err("Empty JPEG"),
+    }
 }
 pub fn samples(bytes: &[u8], convert: Option<bool>) -> Result<(usize, usize, usize, Vec<u8>)> {
     document_samples(bytes, convert, &|| false)
@@ -487,18 +630,62 @@ pub(crate) fn document_samples(
     convert: Option<bool>,
     stop: &dyn Fn() -> bool,
 ) -> Result<(usize, usize, usize, Vec<u8>)> {
-    let (frame, meta) = parse_as(bytes, 1, Target::Samples(stop))?;
-    transform::samples(frame, meta.jfif, meta.adobe, convert, stop)
+    let (frame, meta, mut output) = parse_as(bytes, 1, Target::Samples(stop, convert))?;
+    let transform = transform::converted(&frame, meta, convert);
+    let size = (frame.width, frame.height, frame.parts.len());
+    // A marker after the scan can still change the conversion. Such files
+    // are rare enough to read again with all markers known.
+    if frame.streamed && !matches!(output, Output::Samples(Some((seen, _))) if seen == transform) {
+        drop((frame, output));
+        output = parse_as(bytes, 1, Target::Late(stop, convert))?.2;
+    }
+    match output {
+        Output::Samples(Some((_, samples))) => Ok((size.0, size.1, size.2, samples)),
+        _ => Err("Empty JPEG"),
+    }
 }
 #[cfg(test)]
 pub(crate) fn metadata(bytes: &[u8]) -> Result<(usize, usize, u8)> {
-    let (frame, meta) = parse_as(bytes, 1, Target::Display(&|| false))?;
+    let (frame, meta, _) = parse_as(bytes, 1, Target::Display(&|| false))?;
     Ok((frame.width, frame.height, meta.orientation))
 }
 
-fn parse_as(bytes: &[u8], den: usize, target: Target<'_>) -> Result<(Frame, Metadata)> {
+/// Read every marker and scan, and leave the finished pixels in the output.
+fn parse_as(bytes: &[u8], den: usize, target: Target<'_>) -> Result<(Frame, Metadata, Output)> {
+    if !matches!(target, Target::Recover(_)) {
+        let mut sink = Sink::new(target, true);
+        match parse(bytes, den, target, &mut sink) {
+            // Scans read out of order find errors out of order. Start
+            // again, so that damaged files take the same path everywhere.
+            Err(reason) if reason != bands::CANCELLED && sink.deferred => (),
+            result => return result.map(|(frame, meta)| (frame, meta, sink.output)),
+        }
+    }
+    let mut sink = Sink::new(target, false);
+    let (frame, meta) = parse(bytes, den, target, &mut sink)?;
+    Ok((frame, meta, sink.output))
+}
+impl Sink<'_> {
+    fn new(target: Target<'_>, defer: bool) -> Self {
+        Self {
+            output: match target {
+                Target::Samples(..) | Target::Late(..) => Output::Samples(None),
+                _ => Output::Image(None),
+            },
+            defer,
+            deferred: false,
+            pending: vec![],
+        }
+    }
+}
+fn parse<'d>(
+    bytes: &'d [u8],
+    den: usize,
+    target: Target<'_>,
+    sink: &mut Sink<'d>,
+) -> Result<(Frame, Metadata)> {
     let stop = target.stop();
-    let raw = matches!(target, Target::Samples(_));
+    let raw = matches!(target, Target::Samples(..) | Target::Late(..));
     let recover = matches!(target, Target::Recover(_));
     let upright = matches!(target, Target::Display(_) | Target::Recover(_));
     if bytes.len() > MAX_FILE {
@@ -528,9 +715,19 @@ fn parse_as(bytes: &[u8], den: usize, target: Target<'_>) -> Result<(Frame, Meta
         }
         let marker = take(&mut data, 1)?[0];
         if marker == 0xd9 {
-            let frame = frame.ok_or("Empty JPEG")?;
+            let mut frame = frame.ok_or("Empty JPEG")?;
             if frame.parts.iter().any(|p| p.progression[0] == 255) {
                 return Err("Incomplete JPEG frame");
+            }
+            if !frame.streamed {
+                if !sink.pending.is_empty() {
+                    scans::together(&mut frame, &sink.pending, target.polls())?;
+                }
+                let store = blocks::Fill {
+                    store: std::mem::take(&mut frame.store),
+                    stop: target.polls(),
+                };
+                sink.output.fill(&frame, meta, target.convert(), store)?;
             }
             return Ok((frame, meta));
         }
@@ -544,6 +741,9 @@ fn parse_as(bytes: &[u8], den: usize, target: Target<'_>) -> Result<(Frame, Meta
                 if recover {
                     recovery::preflight(&parsed, data, stop)?;
                 }
+                // A small image is read before helpers would start, or even
+                // before the system has counted the processors.
+                sink.defer &= large(&parsed) && parallel::cores() > 1;
                 frame = Some(parsed);
             }
             0xc4 => {
@@ -555,9 +755,9 @@ fn parse_as(bytes: &[u8], den: usize, target: Target<'_>) -> Result<(Frame, Meta
                     }
                     let h = Huff::parse(&mut body)?;
                     if t & 16 != 0 {
-                        tables.ac[id] = h
+                        tables.ac[id] = h.into()
                     } else {
-                        tables.dc[id] = h
+                        tables.dc[id] = h.into()
                     }
                 }
             }
@@ -590,7 +790,7 @@ fn parse_as(bytes: &[u8], den: usize, target: Target<'_>) -> Result<(Frame, Meta
                 frame
                     .as_mut()
                     .ok_or("JPEG scan before frame")?
-                    .scan(body, &tables, &mut data, meta, target)?;
+                    .scan(body, &tables, &mut data, meta, target, sink)?;
             }
             0xe0 if body.starts_with(b"JFIF\0") => meta.jfif = true,
             0xe1 if upright && !have_exif && scans == 0 && body.starts_with(b"Exif\0\0") => {
@@ -608,3 +808,5 @@ fn parse_as(bytes: &[u8], den: usize, target: Target<'_>) -> Result<(Frame, Meta
 #[cfg(test)]
 #[path = "../../../../tests/original/pdf_jpeg.rs"]
 pub(crate) mod original_pdf_jpeg;
+#[cfg(test)]
+mod tests;
