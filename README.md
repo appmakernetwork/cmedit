@@ -637,6 +637,21 @@ Native Windows execution remains unverified.
 The [artwork and fonts](assets/README.md) are embedded, so builds need
 neither the Haskell checkout nor installed fonts. `make check-artwork`
 compares the bundle, filename mapping and rasterisation with the reference.
+The nine CMeDit faces are built from [`fontgen/`](fontgen/README.md), which
+has diverged from the reference's generator. `make check-joins` checks every
+flat stroke end of every glyph in Mono, Mono Italic, Sans, Fine and Fine
+Italic, Regular and Bold, and reports any end left partly inside the stroke
+it joins (a spur or a notch). Its fixes include Fine's 2, 4, 7, Z, z, Σ, Ω,
+ð, Ł and ẞ; √, ♪, ♫, ♂, ∟ and ↵; Mono's Bold digits, slab serifs, Y, z,
+fractions and Greek. The same pass found that Fine Italic's accented
+letters used Mono's mark zones and pens, that Latvian ģ ķ ļ ņ ŗ took a
+cedilla hook instead of a comma, and that ď's caron touched its stem.
+Deliberate overlaps (the overshoot where an arch springs from a stem) are
+listed in the checker with their reasons. `make check-fonts` rebuilds the
+faces byte for byte and compares them with `assets/`; `make fonts`
+replaces them. The joins were also inspected on rendered sheets in both
+weights. No terminal or GUI screenshot comparison of the new faces has
+been made beyond the test suite.
 `make terminal-artwork` uses real Kitty and Ghostty windows on a private
 Xvfb display to check folder icons, header zoom, dragging both scrollbars across
 text and table views, folder scrolling, Git hover tips,

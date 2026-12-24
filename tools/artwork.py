@@ -7,9 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
-import zlib
 
-from font_styles import streams
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = Path(os.environ.get('REFERENCE', ROOT.parent / 'cmedit')).resolve()
@@ -48,17 +46,11 @@ def extract(out):
     if png[:8] != b'\x89PNG\r\n\x1a\n' or png[16:24] != b'\0\0\1 \0\0\0\x90':
         raise ValueError('expected the 288 x 144 Workshop atlas')
     (out / 'workshop.png').write_bytes(png)
-    for name, stream, _ in streams():
-        raw = out / name
-        if zlib.decompress(stream, -15) != raw.read_bytes():
-            raise ValueError('font stream differs from embedded bytes: ' + name)
-        raw.unlink()
-        (out / (name + '.deflate')).write_bytes(stream)
-    # Only the annotation Sans face comes from fontgen/out. Its files may
-    # be absent in a fresh checkout. The editor embeds Fine and Mono itself.
-    sans = REFERENCE / 'fontgen/out/CMeDitSans-Regular.ttf'
-    if sans.is_file():
-        (out / sans.name).write_bytes(sans.read_bytes())
+    # The embedded faces are built from this repository's fontgen, which has
+    # moved on from the reference's (tools/fonts.py checks them): leave the
+    # reference's font exports out of the comparison.
+    for font in out.glob('CMeDit*.ttf'):
+        font.unlink()
     return {p.relative_to(out): p.read_bytes() for p in out.rglob('*') if p.is_file()}
 
 

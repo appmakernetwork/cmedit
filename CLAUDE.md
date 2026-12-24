@@ -84,6 +84,11 @@ text buffer. `settings.rs` holds the table of every config option.
 `src/help.txt` is the `--help` text and `docs/manual.md` is the built-in
 manual.
 
+**Fonts.** `fontgen/` is the Python generator for the nine embedded CMeDit
+faces in `assets/` (diverged from the reference's copy). After changing a
+glyph run `make fonts` (checks stroke joins with `fontgen/check_joins.py`,
+rebuilds reproducibly, replaces the assets); `make check-fonts` verifies.
+
 ## Original-assertion port
 
 `tests/original/` is compiled into the library as the `original` test

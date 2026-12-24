@@ -15,7 +15,7 @@ tool by action. The bottom four actions come before Move, Erase, Blur and
 Pixelate in the atlas.
 
 Normal builds embed these files with Cargo offline. To compare them with
-the reference, run `make check-artwork`. Use `make import-artwork` to refresh
+the reference, run `make check-artwork` (fonts excepted: see below). Use `make import-artwork` to refresh
 the checked-in files after a design change. Both targets accept
 `REFERENCE=/path/to/cmedit` and use GHC and Python. The exporter exposes the
 private tables and badge source in a temporary module under `target/`. It
@@ -35,19 +35,20 @@ for graphical text, menus, file labels, annotations and the floating tool
 panel. The Rust build embeds the binary data directly. No font installation
 is required.
 
-The Fine and Mono files were extracted from the reference checkout's
-`src/Cmedit/FontFineData.hs` and `FontMonoData.hs` byte strings. Their hashes
-match the generated headers. Sans comes from the same project's
-`fontgen/out` directory, produced by `python3 fontgen/build.py --no-sheets`.
-The generator and original artwork are part of the GPL-3.0 CMeDit project.
-The export compares Sans when that optional build output is available.
-The embedded Fine and Mono faces, including styles, are authoritative even
-if an older `fontgen/out` directory exists.
+All nine faces are built from this repository's `fontgen/`, a copy of the
+reference project's generator (taken at its commit 378ba67) that has since
+diverged: stroke joins, accent zones and Bold corners were corrected here
+(see fontgen/README.md, "Joins"). `make fonts` checks the joins, rebuilds
+into `target/fontgen` and replaces the files below. `make check-fonts`
+rebuilds and compares, and fails if they differ. The build is
+byte-reproducible (`tools/fonts.py` fixes `SOURCE_DATE_EPOCH`), so the
+digests below are what a rebuild produces. The generator and original
+artwork are part of the GPL-3.0 CMeDit project.
 
 ```text
-0b88fa33eedb89e5f577c82a360ad241b2c1edd0345ae817bcb5c27ef98e0ac4  CMeDitFine-Regular.ttf
-7196fb639742207dec4d81d74ecf3600da7b6b5fce452aad715c8542f9a10402  CMeDitMono-Regular.ttf
-b5396478f780e5d8d11f1056333e95f2075b575bc6077874e41437f03f801e72  CMeDitSans-Regular.ttf
+8ec317459989fbaec74adc2c834b4fcbc15045ecd08a700ea595b93598cd50b3  CMeDitFine-Regular.ttf
+edd351b2b353dc5af529fe2218409bdf33c28d2fb39ce7a0ad742c1e7c2c74af  CMeDitMono-Regular.ttf
+9b4d93dc2a0ace116d81cc63197a8f9b47f25d670b855401d97751f82d7f6360  CMeDitSans-Regular.ttf
 ```
 
 ## Character mappings and test fonts
@@ -73,12 +74,19 @@ overrides. Normal builds require only the checked-in text file.
 
 ## Graphical text styles
 
-The six additional Fine and Mono faces are raw Deflate streams exported from
-the reference editor's `FontFineStylesData.hs` and `FontMonoStylesData.hs`.
-Run `python3 tools/font_styles.py` with the reference checkout available to
-extract them and verify their individual SHA-256 digests. The application
-inflates each face on first use. Regular, bold, italic and bold italic are
-distinct original CMeDit designs.
+The six additional Fine and Mono faces (Bold, Italic, BoldItalic) are raw
+Deflate streams written by `tools/fonts.py`. The application inflates each
+face on first use. Regular, bold, italic and bold italic are distinct
+original CMeDit designs. The digests are of the inflated faces:
+
+```text
+d860244ea8c1a9763b2e91d3c8f27375bd16f3499f5b6f2a1bca8e93d8ea4212  CMeDitFine-Bold.ttf
+71f2ff500263af5acc4587cb5c86fbce29aa774daa5fa6ea7835ab30aade6d78  CMeDitFine-Italic.ttf
+684935161a10196bef3a286080491c7416121cf44ae8ae021d073fafd66764e6  CMeDitFine-BoldItalic.ttf
+8581513e3869db50e889e3899e381416ac199055fed9b08412defdadf2325e3c  CMeDitMono-Bold.ttf
+48ed410c88ff699a4bc4a71eaff524f5981b77ac7bfa53f98ff956476a73eca8  CMeDitMono-Italic.ttf
+7527bb4ce8e840c2a6325d5307bb11b2430a9dbec4ff1ee1c5dfd78e78324d85  CMeDitMono-BoldItalic.ttf
+```
 
 The two small `.gpos` test files were constructed by the original
 `FontSpec.hs` functions `gposFixture "DFLT"` and `gposWith` (the mixed-script

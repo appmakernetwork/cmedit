@@ -13,6 +13,19 @@ check-artwork:
 	python3 -B tools/artwork.py --reference target/artwork-export/reference
 	$(CARGO) test --release --lib icons::tests::reference_artwork -- --ignored --nocapture
 
+# The embedded faces are built from fontgen/: check-fonts rebuilds them and
+# compares them with assets/, fonts replaces them. check-joins looks for
+# stroke ends that poke out of, or notch, the strokes they join.
+.PHONY: fonts check-fonts check-joins
+fonts: check-joins
+	python3 -B tools/fonts.py --write
+
+check-fonts: check-joins
+	python3 -B tools/fonts.py
+
+check-joins:
+	python3 -B fontgen/check_joins.py --all
+
 terminal-artwork: all
 	python3 -B tools/terminal_artwork.py
 
