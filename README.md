@@ -434,6 +434,11 @@ outline of its own. Text settings do not change badges. With the Number
 tool, the pointer previews the badge it would place, and the wheel sets
 its size as it does for brushes.
 
+When zoomed in so an image pixel is larger than a screen pixel, drawings
+and drafts are rasterised at the picture's own resolution and enlarged.
+The view then shows the pixels a save will write. The brush ring and
+the crop frame stay at screen resolution.
+
 The palette uses the active colour slot for both shortcuts and the
 eyedropper. Escape during a colour adjustment restores the previous colour.
 Escape while dragging the palette returns it to its original position.

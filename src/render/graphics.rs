@@ -217,7 +217,7 @@ impl Placement {
         draft: bool,
         live: Option<&Live>,
     ) -> Image {
-        use crate::picture::{Point, paint::Canvas};
+        use crate::picture::{Point, Shape, paint::Canvas};
         let (w, h) = self.raster_size();
         let pixels = if draft {
             vec![[0; 4]; w * h]
@@ -236,23 +236,64 @@ impl Placement {
             x: 0,
             y: 0,
         };
-        let mut c = Canvas::new(&mut surface);
         // The base, annotations and draft must use the same sub-pixel
         // cell size even when a terminal stretches a bounded upload.
         let (cw, ch) = (w as f32 / self.w as f32, h as f32 / self.h as f32);
-        c.view(
-            Point::new(
-                self.full_w as f32 * cw / img.width as f32,
-                self.full_h as f32 * ch / img.height as f32,
-            ),
-            Point::new(self.pan_x as f32 * cw, self.pan_y as f32 * ch),
+        let scale = Point::new(
+            self.full_w as f32 * cw / img.width as f32,
+            self.full_h as f32 * ch / img.height as f32,
         );
-        if !draft {
-            for (i, s) in p.layers.iter().enumerate() {
-                if Some(i) != p.replacing {
-                    c.shape(s, None)
+        let pan = Point::new(self.pan_x as f32 * cw, self.pan_y as f32 * ch);
+        // Zoomed in, draw at the picture's own resolution and enlarge it,
+        // so each image pixel shows exactly what will be saved.
+        let snap = (scale.x > 1. || scale.y > 1.) && self.photo.is_none();
+        let shapes = |surface: &mut Image, shapes: &mut dyn Iterator<Item = &Shape>| {
+            if !snap {
+                let mut c = Canvas::new(surface);
+                c.view(scale, pan);
+                shapes.for_each(|s| c.shape(s, None));
+                return;
+            }
+            let (x0, y0) = self.source_pixel(img, 0, 0, w, h);
+            let (x1, y1) = self.source_pixel(img, w - 1, h - 1, w, h);
+            let (lw, lh) = (x1 + 1 - x0, y1 + 1 - y0);
+            let mut layer = Image {
+                width: lw,
+                height: lh,
+                pixels: vec![[0; 4]; lw * lh],
+                mode: Mode::Auto,
+                kind: "Preview",
+                zoom: 0,
+                x: 0,
+                y: 0,
+            };
+            let mut c = Canvas::new(&mut layer);
+            c.view(Point::new(1., 1.), Point::new(x0 as f32, y0 as f32));
+            let mut any = false;
+            for s in shapes {
+                c.shape(s, None);
+                any = true
+            }
+            if !any {
+                return;
+            }
+            for (y, row) in surface.pixels.chunks_exact_mut(w).enumerate() {
+                for (x, dest) in row.iter_mut().enumerate() {
+                    let (sx, sy) = self.source_pixel(img, x, y, w, h);
+                    Canvas::over(dest, layer.pixels[(sy - y0) * lw + sx - x0]);
                 }
             }
+        };
+        if !draft {
+            shapes(
+                &mut surface,
+                &mut p
+                    .layers
+                    .iter()
+                    .enumerate()
+                    .filter(|&(i, _)| Some(i) != p.replacing)
+                    .map(|(_, s)| &**s),
+            );
         }
         if (draft || !self.kitty())
             && let Some(brush) = live
@@ -273,9 +314,11 @@ impl Placement {
             && let Some(s) = p.draft.as_ref()
         {
             if p.cropping {
+                let mut c = Canvas::new(&mut surface);
+                c.view(scale, pan);
                 c.crop_frame(crate::picture::Frame::new(img, s, p.angle))
             } else {
-                c.shape(s, None)
+                shapes(&mut surface, &mut std::iter::once(s))
             }
         }
         surface
@@ -527,6 +570,62 @@ mod tests {
         assert_eq!(draft.pixels[0], [0; 4]);
         assert_eq!(baked.pixels[0], [55, 20, 0, 255]);
         assert_eq!(baked.pixels[w * h - 1], [274_u16 as u8, 79, 0, 255]);
+    }
+
+    #[test]
+    fn zoomed_in_drawings_show_the_pixels_that_will_be_saved() {
+        // Each of the 40×30 image pixels covers 20×20 device pixels.
+        let p = Placement {
+            protocol: Protocol::Sixel,
+            vector: false,
+            doc: 1,
+            frame: 0,
+            photo: None,
+            upload: Upload::Still,
+            generation: 0,
+            overlay: 0,
+            drag: None,
+            x: 0,
+            y: 1,
+            w: 30,
+            h: 12,
+            cell_w: 10,
+            cell_h: 20,
+            pan_x: 10,
+            pan_y: 3,
+            full_w: 80,
+            full_h: 30,
+        };
+        let mut img = crate::render::strips::empty(40, 30);
+        for (i, pixel) in img.pixels.iter_mut().enumerate() {
+            *pixel = [(i * 7) as u8, (i * 3) as u8, 90, 255];
+        }
+        let mut pic = Picture::default();
+        let mut oval = Shape::new(Tool::Oval, Style::default(), Point::new(16.3, 6.2));
+        oval.points.push(Point::new(27.6, 14.9));
+        oval.style.fill = true;
+        pic.place(oval.clone());
+        let mut pen = Shape::new(Tool::Pen, Style::default(), Point::new(18.5, 8.5));
+        pen.style.width = 5.;
+        pen.style.color = [20, 200, 60, 255];
+        pic.draft = Some(pen.clone());
+        let mut saved = Picture::default();
+        saved.place(oval);
+        saved.place(pen);
+        let flat = saved.flattened(&img);
+        let (w, h) = p.raster_size();
+        // Sixel draws the draft over the committed drawings.
+        let base = p.composite(&img, &pic, false, None);
+        for y in 0..h {
+            for x in 0..w {
+                let (sx, sy) = p.source_pixel(&img, x, y, w, h);
+                let (got, want) = (base.pixels[y * w + x], flat.pixels[sy * 40 + sx]);
+                assert!(
+                    got.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 1),
+                    "{got:?} at ({x}, {y}) shows image pixel ({sx}, {sy}) {want:?}"
+                );
+            }
+        }
     }
 }
 
