@@ -10,11 +10,15 @@ pub(in crate::render) enum Icon {
     Ring(usize),
     Cross,
     Caret(usize, bool),
+    /// The badge the number tool would place: diameter, number, colour,
+    /// digit outline and its stroke.
+    Stamp(usize, u32, crate::picture::Pixel, u8, i8),
 }
 impl Icon {
     fn id(self) -> u32 {
         match self {
             Self::Ring(_) => 99993,
+            Self::Stamp(..) => 99992,
             Self::Cross => 99994,
             Self::Caret(_, empty) => {
                 if empty {
@@ -27,7 +31,7 @@ impl Icon {
     }
     fn size(self) -> (usize, usize) {
         match self {
-            Self::Ring(d) => (d + 5, d + 5),
+            Self::Ring(d) | Self::Stamp(d, ..) => (d + 5, d + 5),
             Self::Cross => (17, 17),
             Self::Caret(h, _) => (3, h),
         }
@@ -44,21 +48,38 @@ impl Icon {
             y: 0,
             zoom: 0,
         };
+        if let Self::Stamp(d, number, color, badge_outline, badge_stroke) = self {
+            // Draw the badge itself, translucent, inside the usual ring.
+            let mut badge = crate::picture::Shape::new(
+                Tool::Number,
+                crate::picture::Style {
+                    color,
+                    width: d as f32 / 8.,
+                    badge_outline,
+                    badge_stroke,
+                    ..Default::default()
+                },
+                Point::new((w / 2) as f32, (h / 2) as f32),
+            );
+            badge.text = number.to_string();
+            Canvas::new(&mut img).shape(&badge, None);
+            for p in &mut img.pixels {
+                p[3] = (u16::from(p[3]) * 3 / 5) as u8
+            }
+        }
         for y in 0..h {
             for x in 0..w {
                 let dx = x.abs_diff(w / 2) as f32;
                 let dy = y.abs_diff(h / 2) as f32;
                 let distance = match self {
-                    Self::Ring(d) => (dx.hypot(dy) - d as f32 * 0.5).abs(),
+                    Self::Ring(d) | Self::Stamp(d, ..) => (dx.hypot(dy) - d as f32 * 0.5).abs(),
                     Self::Cross => dx.min(dy),
                     Self::Caret(..) => dx,
                 };
-                img.pixels[y * w + x] = if distance < 0.66 {
-                    [255; 4]
+                if distance < 0.66 {
+                    img.pixels[y * w + x] = [255; 4]
                 } else if distance < 1.65 {
-                    [0, 0, 0, 220]
-                } else {
-                    [0; 4]
+                    img.pixels[y * w + x] = [0, 0, 0, 220]
                 }
             }
         }
@@ -213,10 +234,29 @@ impl Sprites {
             edit.hover
         } else {
             None
-        } && edit.tool.has_brush()
+        } && edit.tool.hovers()
         {
             let (x, y) = screen(q);
             let den = e.doc().photo.as_ref().map_or(1, |photo| photo.den.max(1));
+            if edit.tool == Tool::Number {
+                let style = edit.style.decoded(den);
+                let shape = crate::picture::Shape::new(Tool::Number, style, q);
+                let diameter = (2. * shape.badge_radius(sx)).round().clamp(2., 1020.) as usize;
+                let icon = Icon::Stamp(
+                    diameter,
+                    edit.number,
+                    style.color,
+                    style.badge_outline,
+                    style.badge_stroke,
+                );
+                let centre = (icon.size().0 / 2) as i32;
+                wanted[0] = Some(Mark {
+                    icon,
+                    x: x - centre,
+                    y: y - centre,
+                });
+                return wanted;
+            }
             let size = edit.brush as f32 / den as f32;
             let size = if matches!(edit.tool, Tool::Clone | Tool::Heal) {
                 size.max(2.)
@@ -293,7 +333,7 @@ impl Sprites {
         out: &mut String,
     ) {
         if changed {
-            if matches!(self.cache[0],Some(Icon::Ring(d)) if d>500) {
+            if matches!(self.cache[0],Some(Icon::Ring(d)|Icon::Stamp(d,..)) if d>500) {
                 out.truncate(out.len() - "\x1b[?2026l".len());
                 out.push_str("\x1b_Ga=d,d=I,q=2,i=99993\x1b\\\x1b[?2026l");
             }
@@ -320,7 +360,8 @@ impl Sprites {
             if p.kitty() {
                 if let Some(old) = prior {
                     let _ = write!(out, "\x1b_Ga=d,d=i,q=2,i={}\x1b\\", old.icon.id());
-                    if matches!(old.icon,Icon::Ring(r) if r>500) && next.is_none() {
+                    if matches!(old.icon,Icon::Ring(r)|Icon::Stamp(r,..) if r>500) && next.is_none()
+                    {
                         let _ = write!(out, "\x1b_Ga=d,d=I,q=2,i={}\x1b\\", old.icon.id());
                         self.cache[i] = None
                     }
@@ -358,5 +399,23 @@ impl Sprites {
         }
         self.shown = wanted;
         out.push_str(END)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Icon;
+
+    #[test]
+    fn the_number_stamp_previews_a_translucent_badge_inside_the_ring() {
+        let red = [0xe5, 0x39, 0x35, 255];
+        let img = Icon::Stamp(80, 7, red, 0, 10).image();
+        assert_eq!((img.width, img.height), (85, 85));
+        let at = |x: usize, y: usize| img.pixels[y * 85 + x];
+        // The disc is the badge colour at 60%, the digit contrasts with
+        // it and the outer ring stays opaque.
+        assert_eq!(at(20, 42), [0xe5, 0x39, 0x35, 153]);
+        assert!(img.pixels.contains(&[255, 255, 255, 153]));
+        assert_eq!(at(42 + 40, 42), [255; 4]);
     }
 }

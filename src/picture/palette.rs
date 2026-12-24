@@ -9,6 +9,7 @@ pub enum Card {
     Closed,
     Color(bool),
     Text,
+    Number,
 }
 /// Shared by the picker, number keys and colour cycling.
 pub const SWATCHES: [Pixel; 8] = [
@@ -172,6 +173,7 @@ impl Picture {
             Caption,
             match self.panel.card {
                 Card::Text => "Text properties",
+                Card::Number => "Number properties",
                 Card::Color(true) => "Secondary colour",
                 _ => "Primary colour",
             },
@@ -246,6 +248,39 @@ impl Picture {
                 ],
             );
             group(y + dy * 3, dy, &[(Kern, "Kerning"), (ResetText, "Reset")])
+        } else if self.panel.card == Card::Number {
+            group(dy, 1, &[(Caption, "Next number")]);
+            group(
+                1 + dy,
+                dy,
+                &[
+                    (Number(-1), "−"),
+                    (NextNumber, &self.number.to_string()),
+                    (Number(1), "+"),
+                ],
+            );
+            let y = 2 + dy * 2;
+            group(y - 1, 1, &[(Caption, "Digit outline")]);
+            group(
+                y,
+                dy,
+                &[
+                    (BadgeOutline(0), "Off"),
+                    (BadgeOutline(1), "Auto"),
+                    (BadgeOutline(2), "Black"),
+                    (BadgeOutline(3), "White"),
+                ],
+            );
+            group(
+                y + dy,
+                dy,
+                &[
+                    (BadgeStroke(-1), "−"),
+                    (Caption, &format!("{}%", self.style.badge_stroke)),
+                    (BadgeStroke(1), "+"),
+                ],
+            );
+            group(y + dy * 2, dy, &[(ResetNumber, "Reset")])
         } else {
             group(dy, dy * 3, &[(Shade, "")]);
             group(dy * 4, dy, &[(Hue, "")]);
@@ -315,6 +350,7 @@ impl Picture {
                 }
                 Align(n) => n == self.style.align,
                 Outline(n) => n == self.style.outline,
+                BadgeOutline(n) => n == self.style.badge_outline,
                 Slot(slot) => self.panel.card == Card::Color(slot),
                 Swatch(c) => {
                     c == if self.panel.card == Card::Color(true) {

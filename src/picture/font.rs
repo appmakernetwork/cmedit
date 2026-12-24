@@ -2,7 +2,7 @@
 //! Keep a prepared size within one label or row rasterisation.
 use super::{Point, paint::Canvas};
 use crate::vector::{
-    Matrix,
+    Contour, Matrix,
     font::{self, Face, hint::Size},
 };
 use std::{cell::RefCell, sync::Arc};
@@ -160,6 +160,21 @@ impl Font {
         }
         Self::source(style.mono, style.sans).ready()
     }
+    /// The face for a label, and whether bold and italic must still be
+    /// synthesised. Fine and Mono have real bold and italic faces. A
+    /// double-struck bold steps diagonal edges, which an outline shows.
+    pub(crate) fn styled(style: &super::Style) -> Option<(Self, bool, bool)> {
+        let regular = Self::try_face(style.mono, style.sans)?;
+        #[cfg(test)]
+        if original_label::face().is_some() {
+            return Some((regular, style.bold, style.italic));
+        }
+        if style.sans || !(style.bold || style.italic) {
+            return Some((regular, style.bold, style.italic));
+        }
+        let id = font::text::style(style.mono, style.bold, style.italic);
+        Some((Self::new(font::text::embedded(id).clone()), false, false))
+    }
     pub fn face(mono: bool, sans: bool) -> Self {
         Self::try_face(mono, sans).expect("built-in TrueType font")
     }
@@ -192,7 +207,28 @@ impl Font {
             .map_or(0., |prev| self.face.kern(self.id(prev), id));
         (adj * size, self.face.advance(id) * size)
     }
-    fn outline(&self, id: usize, mut origin: Point, size: f32, skew: f32, edges: &mut Vec<Edge>) {
+    fn outline(&self, id: usize, origin: Point, size: f32, skew: f32, edges: &mut Vec<Edge>) {
+        self.contours(id, origin, size, skew, |points| {
+            if let Some(&last) = points.last() {
+                let mut a = last;
+                for &b in points {
+                    if a.y != b.y {
+                        edges.push((a, b))
+                    }
+                    a = b
+                }
+            }
+        })
+    }
+    /// Visit each closed contour in device space, hinted as for the fill.
+    fn contours(
+        &self,
+        id: usize,
+        mut origin: Point,
+        size: f32,
+        skew: f32,
+        mut visit: impl FnMut(&[Point]),
+    ) {
         let mut prepared = self.size.borrow_mut();
         if prepared.as_ref().is_none_or(|t| t.0 != size.to_bits()) {
             *prepared = Some((
@@ -214,17 +250,11 @@ impl Font {
         let Some(contours) = path.contours(0.035 / size.max(0.01)) else {
             return;
         };
+        let mut points = vec![];
         for contour in contours {
-            if let Some(&last) = contour.points.last() {
-                let mut a = m.map(last);
-                for p in contour.points {
-                    let b = m.map(p);
-                    if a.y != b.y {
-                        edges.push((a, b))
-                    }
-                    a = b
-                }
-            }
+            points.clear();
+            points.extend(contour.points.iter().map(|&p| m.map(p)));
+            visit(&points)
         }
     }
     // The fixed grid is also used for editable fields and hotkeys. Place
@@ -295,23 +325,47 @@ impl Font {
         Self::fill(canvas, &edges, color);
     }
 
-    fn fill(canvas: &mut Canvas<'_>, edges: &[Edge], color: super::Pixel) {
+    /// Add the outline of `c` as drawn by `glyph` to `out`.
+    pub(crate) fn glyph_contours(
+        &self,
+        at: Point,
+        c: char,
+        size: f32,
+        italic: bool,
+        out: &mut Vec<Contour>,
+    ) {
+        if c.is_whitespace() {
+            return;
+        }
+        let skew = if italic { 0.18 } else { 0. };
+        self.contours(self.id(c), at, size, skew, |points| {
+            out.push(Contour {
+                points: simplify(points, 0.2),
+                closed: true,
+            })
+        })
+    }
+
+    /// Fill edges with the nonzero rule. Overlapping polygons, as from a
+    /// stroke expansion, are painted once.
+    pub(crate) fn fill(canvas: &mut Canvas<'_>, edges: &[Edge], color: super::Pixel) {
         if edges.is_empty() {
             return;
         }
         let mut crossings = Vec::new();
+        let clip = canvas.clip();
         let top = edges
             .iter()
             .map(|e| e.0.y.floor() as i32)
             .min()
             .unwrap()
-            .max(0);
+            .max(clip.y as i32);
         let bottom = edges
             .iter()
             .map(|e| e.0.y.ceil() as i32)
             .max()
             .unwrap()
-            .min(canvas.h as i32);
+            .min(canvas.h.min(clip.y + clip.h) as i32);
         if top >= bottom {
             return;
         }
@@ -320,23 +374,53 @@ impl Font {
             .map(|e| e.0.x.floor() as i32)
             .min()
             .unwrap()
-            .max(0);
+            .max(clip.x as i32);
         let right = edges
             .iter()
             .map(|e| e.0.x.ceil() as i32)
             .max()
             .unwrap()
-            .min(canvas.w as i32);
+            .min(canvas.w.min(clip.x + clip.w) as i32);
         if left >= right {
             return;
+        }
+        // List each edge under the rows it crosses, in input order, so a
+        // stroke expansion with many edges costs only what each row meets.
+        let rows = (bottom - top) as usize;
+        let span = |&(a, b): &Edge| {
+            let (lo, hi) = (a.y.min(b.y), a.y.max(b.y));
+            let first = (lo.floor() as i32).clamp(top, bottom);
+            (first, (hi.ceil() as i32).clamp(first, bottom))
+        };
+        let mut start = vec![0usize; rows + 1];
+        for e in edges {
+            let (first, end) = span(e);
+            for count in &mut start[(first - top) as usize..(end - top) as usize] {
+                *count += 1
+            }
+        }
+        let mut sum = 0;
+        for count in &mut start {
+            (*count, sum) = (sum, sum + *count);
+        }
+        let mut row = vec![0u32; sum];
+        let mut next = start.clone();
+        for (i, e) in edges.iter().enumerate() {
+            let (first, end) = span(e);
+            for r in (first - top) as usize..(end - top) as usize {
+                row[next[r]] = i as u32;
+                next[r] += 1;
+            }
         }
         let mut coverage = vec![0.; (right - left) as usize];
         for y in top..bottom {
             coverage.fill(0.);
+            let r = (y - top) as usize;
+            let near = &row[start[r]..start[r + 1]];
             for step in 0..4 {
                 let yy = y as f32 + (step as f32 + 0.5) * 0.25;
                 crossings.clear();
-                for &(a, b) in edges {
+                for &(a, b) in near.iter().map(|&i| &edges[i as usize]) {
                     if (a.y <= yy) != (b.y <= yy) {
                         crossings.push((
                             a.x + (yy - a.y) * (b.x - a.x) / (b.y - a.y),
@@ -366,6 +450,42 @@ impl Font {
             }
         }
     }
+}
+
+/// Douglas-Peucker on a closed contour. Each dropped point lies within
+/// `tolerance` of the chord that replaces it.
+fn simplify(points: &[Point], tolerance: f32) -> Vec<Point> {
+    let n = points.len();
+    if n < 4 {
+        return points.to_vec();
+    }
+    // Split the ring at its first point and the point farthest from it.
+    let far = (1..n)
+        .max_by(|&i, &j| {
+            let d = |k: usize| points[k].distance(points[0]);
+            d(i).total_cmp(&d(j))
+        })
+        .unwrap_or(n / 2);
+    let mut keep = vec![false; n + 1];
+    keep[0] = true;
+    keep[far] = true;
+    keep[n] = true;
+    let at = |i: usize| points[i % n];
+    let mut stack = vec![(0, far), (far, n)];
+    while let Some((a, b)) = stack.pop() {
+        let (mut best, mut index) = (tolerance, None);
+        for i in a + 1..b {
+            let d = at(i).segment(at(a), at(b));
+            if d > best {
+                (best, index) = (d, Some(i))
+            }
+        }
+        if let Some(i) = index {
+            keep[i] = true;
+            stack.extend([(a, i), (i, b)])
+        }
+    }
+    (0..n).filter(|&i| keep[i]).map(|i| points[i]).collect()
 }
 
 #[cfg(test)]

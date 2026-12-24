@@ -504,7 +504,9 @@ tools by their title. Tab switches the layout. Press E to leave.
     X                Crop and straighten
 
 Place text with a click. Enter finishes the label. Ctrl+click reopens
-it. Use the wheel or brackets for brush size and Ctrl+wheel to zoom.
+it. Click the active Text or Number tool again for its properties: the
+font, size and outline of text, or the next number and a digit outline
+for badges. Use the wheel or brackets for brush size and Ctrl+wheel to zoom.
 Alt+click sets the source for a clone or heal. A crosshair marks the
 source. Drag to preview the copied texture. Heal fits the copied colours
 to their surroundings on release. Backspace clears the source so Heal

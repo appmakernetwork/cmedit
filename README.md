@@ -424,6 +424,16 @@ to viewing. The following keys work while the canvas has focus.
 | Rotate, flip, resize, sample a colour | Right-click on the image |
 | Undo, redo, copy PNG | Ctrl+Z, Ctrl+Y, Ctrl+C |
 
+Click the active Text or Number tool again for its properties card. A
+text outline is one round-joined stroke along every letter, drawn under
+all of them, with half its width outside the letters. Auto draws it in
+black or white at 55% opacity, as in the original. A number badge draws
+bold digits in black or white, whichever contrasts with the disc, inside
+a contrasting ring. The Number card sets the next number and a digit
+outline of its own. Text settings do not change badges. With the Number
+tool, the pointer previews the badge it would place, and the wheel sets
+its size as it does for brushes.
+
 The palette uses the active colour slot for both shortcuts and the
 eyedropper. Escape during a colour adjustment restores the previous colour.
 Escape while dragging the palette returns it to its original position.

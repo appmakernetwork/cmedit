@@ -696,3 +696,232 @@ fn preparing_a_patch_does_not_consume_it_or_mutate_the_live_frame() {
     apply(&mut p, &mut image, Work::Patch(true));
     assert_eq!(image.pixels, changed);
 }
+
+#[test]
+fn text_outline_is_an_even_stroke_under_every_letter() {
+    // A Black outline at 25% of an 80 px "oo" is a 20 px stroke along
+    // each contour, so it reaches 10 px beyond the letters in every
+    // direction. Four shifted copies reached only 7 px on the diagonals
+    // and the second letter's copies covered the first letter's fill.
+    let (w, h) = (200, 140);
+    let red = [255, 0, 0, 255];
+    let draw = |outline| {
+        let mut img = Image {
+            width: w,
+            height: h,
+            mode: Mode::Auto,
+            kind: "PNG",
+            zoom: 0,
+            x: 0,
+            y: 0,
+            pixels: vec![[255; 4]; w * h],
+        };
+        let mut s = Shape::new(
+            Tool::Text,
+            Style {
+                color: red,
+                size: 80.,
+                outline,
+                stroke: 25,
+                ..Default::default()
+            },
+            Point::new(30., 20.),
+        );
+        s.text = "oo".into();
+        cmedit_rs::picture::paint::Canvas::new(&mut img).shape(&s, None);
+        img.pixels
+    };
+    let (plain, outlined) = (draw(0), draw(2));
+    let at = |i: usize| ((i % w) as f32 + 0.5, (i / w) as f32 + 0.5);
+    let edge: Vec<_> = (0..w * h)
+        .filter(|&i| plain[i] != [255; 4])
+        .map(at)
+        .collect();
+    let near = |i: usize| {
+        let (x, y) = at(i);
+        edge.iter()
+            .map(|&(ex, ey)| (x - ex).hypot(y - ey))
+            .fold(f32::MAX, f32::min)
+    };
+    let mut reach = 0f32;
+    for i in 0..w * h {
+        if plain[i] == red {
+            assert_eq!(outlined[i], red, "fill covered at {:?}", at(i));
+        }
+        if plain[i] != [255; 4] {
+            continue;
+        }
+        let d = near(i);
+        if outlined[i] != [255; 4] {
+            reach = reach.max(d);
+        }
+        if d < 8.5 {
+            assert_eq!(
+                outlined[i],
+                [0, 0, 0, 255],
+                "gap at {:?}, {d} px out",
+                at(i)
+            );
+        }
+    }
+    assert!((9.5..11.5).contains(&reach), "outline reaches {reach} px");
+}
+
+#[test]
+fn number_badges_contrast_with_their_disc_and_ignore_the_text_outline() {
+    let draw = |color, outline, badge_outline| {
+        let mut img = Image {
+            width: 100,
+            height: 100,
+            mode: Mode::Auto,
+            kind: "PNG",
+            zoom: 0,
+            x: 0,
+            y: 0,
+            pixels: vec![[128, 128, 128, 255]; 100 * 100],
+        };
+        let mut s = Shape::new(
+            Tool::Number,
+            Style {
+                color,
+                width: 8.,
+                outline,
+                badge_outline,
+                ..Default::default()
+            },
+            Point::new(50., 50.),
+        );
+        s.text = "12".into();
+        cmedit_rs::picture::paint::Canvas::new(&mut img).shape(&s, None);
+        img.pixels
+    };
+    let white = [255; 4];
+    let plain = draw(white, 0, 0);
+    // The text tool's Black outline is not drawn around the digits.
+    assert_eq!(draw(white, 2, 0), plain);
+    // On a white disc the digits are black, near the centre.
+    let dark = |px: &[[u8; 4]]| {
+        (35..65)
+            .flat_map(|y| (35..65).map(move |x| (x, y)))
+            .filter(|&(x, y)| px[y * 100 + x] == [0, 0, 0, 255])
+            .count()
+    };
+    assert!(dark(&plain) > 40, "{} black digit pixels", dark(&plain));
+    // White digits on purple get their own outline when asked.
+    let purple = [0x8e, 0x24, 0xaa, 255];
+    assert_eq!(dark(&draw(purple, 0, 0)), 0);
+    assert!(dark(&draw(purple, 0, 2)) > 20);
+}
+
+#[test]
+fn the_number_card_sets_the_next_number_and_its_own_outline() {
+    use cmedit_rs::input::{Button, Mouse};
+    use cmedit_rs::picture::{Action, palette::Card};
+    let mut e = editor();
+    e.caps.receive("_Gi=31;OK");
+    e.caps.receive("[6;16;8t");
+    e.update(Key::Char('e'));
+    let click = |e: &mut Editor, action| {
+        let area = e.tools_rect().unwrap();
+        let p = e.doc().picture.as_ref().unwrap();
+        let r = p
+            .controls(area)
+            .into_iter()
+            .find(|c| c.action == action)
+            .unwrap_or_else(|| panic!("no {action:?} control"))
+            .rect;
+        e.update(Key::CellMouse(Mouse {
+            x: r.x,
+            y: r.y,
+            button: Button::Left,
+            pressed: true,
+            drag: false,
+            clicks: 1,
+            mods: Default::default(),
+        }));
+    };
+    fn pic(e: &Editor) -> &Picture {
+        e.doc().picture.as_ref().unwrap()
+    }
+    e.doc_mut().picture.as_mut().unwrap().style.outline = 2;
+    click(&mut e, Action::Pick(Tool::Number));
+    assert_eq!(
+        (pic(&e).tool, pic(&e).panel.card),
+        (Tool::Number, Card::Closed)
+    );
+    click(&mut e, Action::Pick(Tool::Number));
+    assert_eq!(pic(&e).panel.card, Card::Number);
+    click(&mut e, Action::Number(1));
+    click(&mut e, Action::Number(1));
+    assert_eq!(pic(&e).number, 3);
+    click(&mut e, Action::NextNumber);
+    assert_eq!(e.dialog.as_ref().unwrap().value(0), "3");
+    e.update(Key::Paste("0".into()));
+    e.update(Key::Enter);
+    assert_eq!(
+        e.dialog.as_ref().unwrap().note,
+        "Enter a whole number from 1 to 99999"
+    );
+    e.update(Key::Paste("7".into()));
+    e.update(Key::Enter);
+    assert!(e.dialog.is_none());
+    assert_eq!(pic(&e).number, 7);
+    click(&mut e, Action::BadgeOutline(3));
+    click(&mut e, Action::BadgeStroke(1));
+    let style = pic(&e).style;
+    assert_eq!((style.outline, style.stroke), (2, 10));
+    assert_eq!((style.badge_outline, style.badge_stroke), (3, 12));
+    // The card stays on the number tool, so a click on the image places 7.
+    e.update(Key::CellMouse(Mouse {
+        x: e.cols / 2,
+        y: e.rows / 2,
+        button: Button::Left,
+        pressed: true,
+        drag: false,
+        clicks: 1,
+        mods: Default::default(),
+    }));
+    let p = pic(&e);
+    let badge = p
+        .layers
+        .last()
+        .unwrap_or_else(|| panic!("no badge: {}", e.status));
+    assert_eq!((badge.tool, badge.text.as_str()), (Tool::Number, "7"));
+    assert_eq!(badge.style.badge_outline, 3);
+    assert_eq!(p.number, 8);
+    click(&mut e, Action::ResetNumber);
+    let p = pic(&e);
+    assert_eq!(
+        (p.number, p.style.badge_outline, p.style.badge_stroke),
+        (8, 0, 10)
+    );
+}
+
+#[test]
+fn the_number_tool_previews_its_stamp_and_resizes_with_the_wheel() {
+    use cmedit_rs::input::{Button, Mouse};
+    let mut e = editor();
+    e.caps.receive("_Gi=31;OK");
+    e.caps.receive("[6;16;8t");
+    e.update(Key::Char('e'));
+    e.update(Key::Char('n'));
+    let at = |button, pressed| {
+        Key::CellMouse(Mouse {
+            x: e.cols / 2,
+            y: e.rows / 2,
+            button,
+            pressed,
+            drag: false,
+            clicks: 0,
+            mods: Default::default(),
+        })
+    };
+    let (motion, wheel) = (at(Button::None, false), at(Button::WheelUp, true));
+    let pic = |e: &Editor| e.doc().picture.as_ref().unwrap().style.width;
+    e.update(motion);
+    assert!(e.doc().picture.as_ref().unwrap().hover.is_some());
+    let before = pic(&e);
+    e.update(wheel);
+    assert!(pic(&e) > before, "the wheel scrolled instead of resizing");
+    assert!(e.doc().picture.as_ref().unwrap().hover.is_some());
+}

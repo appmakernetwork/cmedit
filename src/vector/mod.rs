@@ -10,6 +10,7 @@ mod paint;
 mod raster;
 pub mod selection;
 mod stroke;
+pub(crate) use stroke::expand as stroke_outline;
 pub mod view;
 use crate::formats::image::Image;
 pub use filter::{Filter, Op, Primitive, Source};

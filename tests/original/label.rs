@@ -37,7 +37,7 @@ pub(crate) fn unavailable<T>(loading: bool, f: impl FnOnce() -> T) -> T {
 pub(super) fn face() -> Option<Arc<Face>> {
     ACTIVE.with_borrow(|x| x.as_ref().map(|t| t.face.clone()))
 }
-pub(super) fn capture(ch: char, at: Point, color: Pixel) {
+pub(crate) fn capture(ch: char, at: Point, color: Pixel) {
     ACTIVE.with_borrow_mut(|x| {
         if let Some(t) = x {
             t.glyphs.push((ch, at, color))

@@ -602,7 +602,10 @@ impl Editor {
             Kind::TerminalFind => self.terminal_find(d.value(0), false),
             Kind::Unsaved if button == 1 => return self.resume(),
             Kind::Unsaved => return self.request_save(false),
-            Kind::PictureSaveAs | Kind::PictureResize | Kind::PictureColor => {
+            Kind::PictureSaveAs
+            | Kind::PictureResize
+            | Kind::PictureColor
+            | Kind::PictureNumber => {
                 return self.submit_picture(d);
             }
             Kind::PictureReplace(path, stamp) => {

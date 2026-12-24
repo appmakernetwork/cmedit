@@ -16,6 +16,7 @@ pub enum Kind {
     PictureReplace(PathBuf, Option<Stamp>),
     PictureResize,
     PictureColor,
+    PictureNumber,
     SaveAll,
     QuitAll,
     TerminalQuit,

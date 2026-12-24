@@ -58,9 +58,10 @@ fn geometry(t: &mut Checks) {
     }
     t.eq(5558, widths, [3., 3., 18., 12.]);
     // The automatic outline chooses a contrasting ink for a text colour.
+    // As in ImageEdit.textCmds, it is drawn at 55% opacity.
     for (id, color, want) in [
-        (5563, [0xfd, 0xd8, 0x35, 255], [0, 0, 0, 255]),
-        (5564, [0x1e, 0x40, 0xa0, 255], [255; 4]),
+        (5563, [0xfd, 0xd8, 0x35, 255], [0, 0, 0, 140]),
+        (5564, [0x1e, 0x40, 0xa0, 255], [255, 255, 255, 140]),
     ] {
         let mut img = solid(100, 72, [0; 4]);
         let mut label = Shape::new(

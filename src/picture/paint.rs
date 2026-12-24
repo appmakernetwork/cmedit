@@ -84,6 +84,10 @@ impl<'a> Canvas<'a> {
         self.scale = scale;
         self.translation = offset
     }
+    /// Device pixels that drawing may change.
+    pub(super) fn clip(&self) -> Rect {
+        self.clip
+    }
     fn project(&self, p: Point) -> Point {
         Point::new(
             p.x * self.scale.x - self.translation.x,
@@ -159,83 +163,79 @@ impl<'a> Canvas<'a> {
         }
     }
     fn label(&mut self, s: &Shape, origin: Point, caret: Option<usize>) {
-        let Some(font) = Font::try_face(s.style.mono, s.style.sans) else {
+        let Some((font, bold, italic)) = Font::styled(&s.style) else {
             return;
         };
         let size = (s.style.size * self.scale.y).clamp(2., 1024.);
-        let mut index = 0;
         let color = s.style.color;
-        let mut y = origin.y + size * font.ascent();
-        let width = s.justify_width(size);
-        let mut lines = s.text.split('\n').peekable();
-        while let Some(text) = lines.next() {
-            let gap = s.word_gap(text, size, width, lines.peek().is_none());
-            let mut x = origin.x - s.align_offset(text, size);
-            let mut prev = None;
-            for c in text.chars() {
-                let (kern, advance) = font.advance(prev, c, size, s.style.kern);
-                x += kern;
-                if Some(index) == caret {
-                    self.line(
-                        Point::new(x, y - size * 0.8),
-                        Point::new(x, y + size * 0.18),
-                        1.,
-                        color,
-                    )
-                }
-                if x + size * 2. > 0.
-                    && x - size < self.w as f32
-                    && y + size > 0.
-                    && y - size < self.h as f32
+        let bold = bold.then(|| (size * 0.045).max(1.));
+        let width = size * f32::from(s.style.stroke) / 100.;
+        let pad = if s.style.outline > 0 { width * 0.5 } else { 0. } + bold.unwrap_or(0.);
+        let r = self.clip();
+        let (left, top) = (r.x as f32 - pad, r.y as f32 - pad);
+        let (right, bottom) = ((r.x + r.w) as f32 + pad, (r.y + r.h) as f32 + pad);
+        let visible = |p: Point| {
+            p.x + size * 2. > left && p.x - size < right && p.y + size > top && p.y - size < bottom
+        };
+        if s.style.outline > 0 {
+            // As in the original, the outline is a single round-joined
+            // stroke along every glyph contour, under all of the fills.
+            // Half its width lies outside the letters. Automatic ink is
+            // translucent and contrasts with the text colour.
+            let mut ink = match s.style.outline {
+                2 => [0, 0, 0, 255],
+                3 => [255; 4],
+                _ => contrast(color),
+            };
+            if s.style.outline == 1 {
+                ink[3] = 140
+            }
+            let mut contours = vec![];
+            layout(s, &font, size, origin, None, |mark| {
+                if let Mark::Glyph(c, at) = mark
+                    && visible(at)
                 {
-                    if s.style.outline > 0 {
-                        let dark = s.style.outline == 2
-                            || s.style.outline == 1
-                                && (color[0] as usize + 2 * color[1] as usize + color[2] as usize)
-                                    > 512;
-                        let ink = if dark { [0, 0, 0, 255] } else { [255; 4] };
-                        let offset = (size * s.style.stroke as f32 / 100.).clamp(0.5, 18.);
-                        for (dx, dy) in [(1., 0.), (-1., 0.), (0., 1.), (0., -1.)] {
-                            font.glyph(
-                                self,
-                                Point::new(x + dx * offset, y + dy * offset),
-                                c,
-                                size,
-                                s.style.italic,
-                                ink,
-                            );
-                        }
-                    }
-                    font.glyph(self, Point::new(x, y), c, size, s.style.italic, color);
-                    if s.style.bold {
-                        font.glyph(
-                            self,
-                            Point::new(x + (size * 0.045).max(1.), y),
-                            c,
-                            size,
-                            s.style.italic,
-                            color,
-                        )
+                    #[cfg(test)]
+                    super::font::original_label::capture(c, at, ink);
+                    font.glyph_contours(at, c, size, italic, &mut contours);
+                    if let Some(dx) = bold {
+                        let at = Point::new(at.x + dx, at.y);
+                        font.glyph_contours(at, c, size, italic, &mut contours)
                     }
                 }
-                x += advance + size * s.style.spacing as f32 / 100.;
-                if c == ' ' {
-                    x += gap;
-                }
-                index += 1;
-                prev = Some(c)
-            }
-            if Some(index) == caret {
-                self.line(
-                    Point::new(x, y - size * 0.8),
-                    Point::new(x, y + size * 0.18),
-                    1.,
-                    color,
-                )
-            }
-            index += 1;
-            y += size * 1.18;
+            });
+            let pen = crate::vector::Pen {
+                width,
+                cap: crate::vector::Cap::Round,
+                join: crate::vector::Join::Round,
+                ..Default::default()
+            };
+            let mut edges = vec![];
+            // The expansion has a fixed point budget. Past it, the
+            // outline is left incomplete rather than slowing the frame.
+            let _ = crate::vector::stroke_outline(
+                &contours,
+                crate::vector::Matrix::ID,
+                &pen,
+                |a, b| edges.push((a, b)),
+            );
+            Font::fill(self, &edges, ink);
         }
+        layout(s, &font, size, origin, caret, |mark| match mark {
+            Mark::Caret(at) => self.line(
+                Point::new(at.x, at.y - size * 0.8),
+                Point::new(at.x, at.y + size * 0.18),
+                1.,
+                color,
+            ),
+            Mark::Glyph(c, at) if visible(at) => {
+                font.glyph(self, at, c, size, italic, color);
+                if let Some(dx) = bold {
+                    font.glyph(self, Point::new(at.x + dx, at.y), c, size, italic, color)
+                }
+            }
+            Mark::Glyph(..) => {}
+        });
     }
     pub fn crop_frame(&mut self, frame: super::Frame) {
         // Shade only the discarded area. Use the inverse of precisely the
@@ -384,22 +384,96 @@ impl<'a> Canvas<'a> {
                 })
             }
             Number => {
+                // As in the original badgeCmds: a disc, a translucent ring
+                // and centred bold digits that contrast with the disc. The
+                // original's system sans falls back to Fine Bold, as here.
+                // Only the digit outline comes from the style.
                 let radius = s.badge_radius(self.scale.y);
                 self.scan(a, a, radius + 1., color, |p| p.distance(a) - radius);
-                let mut label = s.clone();
-                label.style.size = radius * 1.2 / self.scale.y;
-                label.style.color = [255, 255, 255, 255];
-                self.label(
-                    &label,
-                    Point::new(
-                        a.x - radius * 0.35 * s.text.len() as f32,
-                        a.y - radius * 0.61,
-                    ),
-                    None,
-                )
+                let mut ink = contrast(color);
+                let ring = ink;
+                ink[3] = 230;
+                self.scan(a, a, radius + 1., ink, |p| {
+                    (p.distance(a) - radius * 0.94).abs() - radius * 0.06
+                });
+                let size = if s.text.chars().count() >= 2 {
+                    0.95
+                } else {
+                    1.15
+                } * radius;
+                let mut label = Shape::new(
+                    Tool::Text,
+                    super::Style {
+                        color: ring,
+                        size: size / self.scale.y,
+                        bold: true,
+                        outline: s.style.badge_outline,
+                        stroke: s.style.badge_stroke,
+                        ..Default::default()
+                    },
+                    a,
+                );
+                label.text = s.text.clone();
+                let Some((font, ..)) = Font::styled(&label.style) else {
+                    return;
+                };
+                let width = label.text_width(&label.text, size);
+                // The baseline sits 0.36 em below the centre, which centres
+                // a figure 0.72 em tall.
+                let top = a.y + 0.36 * size - size * font.ascent();
+                self.label(&label, Point::new(a.x - width * 0.5, top), None)
             }
             Text => self.label(s, a, caret),
             Erase => {}
         }
     }
+}
+
+enum Mark {
+    Glyph(char, Point),
+    Caret(Point),
+}
+/// Place each glyph origin and the caret, in drawing order.
+fn layout(
+    s: &Shape,
+    font: &Font,
+    size: f32,
+    origin: Point,
+    caret: Option<usize>,
+    mut mark: impl FnMut(Mark),
+) {
+    let mut index = 0;
+    let mut y = origin.y + size * font.ascent();
+    let width = s.justify_width(size);
+    let mut lines = s.text.split('\n').peekable();
+    while let Some(text) = lines.next() {
+        let gap = s.word_gap(text, size, width, lines.peek().is_none());
+        let mut x = origin.x - s.align_offset(text, size);
+        let mut prev = None;
+        for c in text.chars() {
+            let (kern, advance) = font.advance(prev, c, size, s.style.kern);
+            x += kern;
+            if Some(index) == caret {
+                mark(Mark::Caret(Point::new(x, y)))
+            }
+            mark(Mark::Glyph(c, Point::new(x, y)));
+            x += advance + size * s.style.spacing as f32 / 100.;
+            if c == ' ' {
+                x += gap;
+            }
+            index += 1;
+            prev = Some(c)
+        }
+        if Some(index) == caret {
+            mark(Mark::Caret(Point::new(x, y)))
+        }
+        index += 1;
+        y += size * 1.18;
+    }
+}
+
+/// Black or white, whichever reads better on `c` (the original contrastOn).
+pub(crate) fn contrast(c: Pixel) -> Pixel {
+    let l = 0.299 * f32::from(c[0]) + 0.587 * f32::from(c[1]) + 0.114 * f32::from(c[2]);
+    if l > 150. { [0, 0, 0, 255] } else { [255; 4] }
 }

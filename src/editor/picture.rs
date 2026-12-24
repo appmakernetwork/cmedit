@@ -51,7 +51,7 @@ impl Editor {
         let Some(p) = self.doc().picture.as_ref().filter(|p| p.hover.is_some()) else {
             return;
         };
-        if !p.tool.has_brush()
+        if !p.tool.hovers()
             || p.cropping
             || p.source_pick
             || p.dragging
@@ -416,6 +416,17 @@ impl Editor {
                 let [r, g, b, _] = c;
                 format!("Colour #{r:02x}{g:02x}{b:02x}")
             }
+            Number(n) => {
+                p.number = (i64::from(p.number) + i64::from(n)).clamp(1, 99_999) as u32;
+                format!("Next number {}", p.number)
+            }
+            NextNumber => {
+                self.dialog = Some(
+                    Dialog::new(Kind::PictureNumber, "Next Number", "", &["Apply", "Cancel"])
+                        .field("Number:", &p.number.to_string()),
+                );
+                return vec![];
+            }
             Color => {
                 let [r, g, b, _] = p.slot();
                 self.dialog = Some(
@@ -483,8 +494,27 @@ impl Editor {
                             color: p.style.color,
                             width: p.style.width,
                             size: p.style.width * 6.,
+                            badge_outline: p.style.badge_outline,
+                            badge_stroke: p.style.badge_stroke,
                             ..crate::picture::Style::preferences()
                         }
+                    }
+                    BadgeOutline(n) => p.style.badge_outline = n.min(3),
+                    BadgeStroke(n) => {
+                        p.style.badge_stroke =
+                            (i16::from(p.style.badge_stroke) + 2 * i16::from(n)).clamp(2, 30) as i8
+                    }
+                    ResetNumber => {
+                        let defaults = crate::picture::Style::default();
+                        p.style.badge_outline = defaults.badge_outline;
+                        p.style.badge_stroke = defaults.badge_stroke;
+                        p.number = 1 + p
+                            .layers
+                            .iter()
+                            .filter(|s| s.tool == Tool::Number)
+                            .filter_map(|s| s.text.parse::<u32>().ok())
+                            .max()
+                            .unwrap_or(0)
                     }
                     Kern => p.style.kern = !p.style.kern,
                     _ => {}
@@ -607,7 +637,7 @@ impl Editor {
             return Some(effects);
         }
         if !dragging && m.button == Button::None && tool != Tool::Crop {
-            if tool.has_brush() && !self.doc().picture.as_ref()?.source_pick {
+            if tool.hovers() && !self.doc().picture.as_ref()?.source_pick {
                 let hover = self.image_point(m, false, true);
                 self.doc_mut().picture.as_mut()?.hover = hover;
             }
@@ -725,10 +755,16 @@ impl Editor {
             if matches!(m.button, Button::WheelUp | Button::WheelDown) {
                 if matches!(
                     tool,
-                    Tool::Pen | Tool::Marker | Tool::Line | Tool::Arrow | Tool::Rect | Tool::Oval
+                    Tool::Pen
+                        | Tool::Marker
+                        | Tool::Line
+                        | Tool::Arrow
+                        | Tool::Rect
+                        | Tool::Oval
+                        | Tool::Number
                 ) || tool.retouch()
                 {
-                    if tool.has_brush() && motion_seen {
+                    if tool.hovers() && motion_seen {
                         p.hover = Some(q);
                     }
                     return Some(self.picture_action(Action::Size(
@@ -1158,6 +1194,20 @@ impl Editor {
                     }
                 }
             }
+            Kind::PictureNumber => match d.value(0).trim().parse::<u32>() {
+                Ok(n @ 1..=99_999) => {
+                    let p = self.doc_mut().picture.as_mut().unwrap();
+                    p.number = n;
+                    p.panel.revision += 1;
+                    self.status = format!("Next number {n}");
+                }
+                _ => {
+                    self.dialog = Some(Dialog {
+                        note: "Enter a whole number from 1 to 99999".into(),
+                        ..d
+                    });
+                }
+            },
             Kind::PictureColor => {
                 let text = d.value(0).trim();
                 let hex = text.strip_prefix('#').unwrap_or(text);
@@ -1624,16 +1674,22 @@ impl Editor {
                     Card::Color(second)
                 }
             }
-            Pick(Tool::Text) => {
-                if p.tool != Tool::Text && p.selected.is_none() && p.text.is_none() {
-                    p.pick(Tool::Text);
+            Pick(tool @ (Tool::Text | Tool::Number)) => {
+                // A second click on the active tool opens its properties.
+                let card = if tool == Tool::Text {
+                    Card::Text
+                } else {
+                    Card::Number
+                };
+                if p.tool != tool && p.selected.is_none() && p.text.is_none() {
+                    p.pick(tool);
                     p.panel.card = Card::Closed;
                     return Some(vec![]);
                 }
-                p.panel.card = if p.panel.card == Card::Text {
+                p.panel.card = if p.panel.card == card {
                     Card::Closed
                 } else {
-                    Card::Text
+                    card
                 }
             }
             Shade | Hue | Swatch(_) => {

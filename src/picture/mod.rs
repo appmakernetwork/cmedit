@@ -99,6 +99,12 @@ pub enum Action {
     TextSize(i8),
     ResetText,
     ResetCrop,
+    /// Step the next badge number, or type it with `NextNumber`.
+    Number(i8),
+    NextNumber,
+    BadgeOutline(u8),
+    BadgeStroke(i8),
+    ResetNumber,
 }
 pub const TOOLS: &[(Tool, char, &str)] = &[
     (Tool::Pen, 'p', "Pen"),
@@ -130,6 +136,10 @@ impl Tool {
             .find(|t| t.1 == c.to_ascii_lowercase())
             .map(|t| t.0)
     }
+    /// Show a hover preview: a brush ring, or the number tool's stamp.
+    pub(crate) fn hovers(self) -> bool {
+        self.has_brush() || self == Self::Number
+    }
     pub(crate) fn has_brush(self) -> bool {
         matches!(self, Self::Clone | Self::Heal | Self::Pen | Self::Marker)
     }
@@ -152,6 +162,9 @@ pub struct Style {
     pub outline: u8,
     pub stroke: i8,
     pub spacing: i16,
+    /// The number tool's own outline and stroke, independent of text.
+    pub badge_outline: u8,
+    pub badge_stroke: i8,
 }
 impl Default for Style {
     fn default() -> Self {
@@ -169,6 +182,8 @@ impl Default for Style {
             outline: 0,
             stroke: 10,
             spacing: 0,
+            badge_outline: 0,
+            badge_stroke: 10,
         }
     }
 }
@@ -211,7 +226,7 @@ impl Shape {
         }
     }
     pub fn text_width(&self, line: &str, size: f32) -> f32 {
-        let Some(f) = font::Font::try_face(self.style.mono, self.style.sans) else {
+        let Some((f, ..)) = font::Font::styled(&self.style) else {
             return line.chars().count() as f32 * size;
         };
         let mut prev = None;
@@ -835,7 +850,7 @@ impl Picture {
         self.place_text();
         self.cancel();
         self.selected = None;
-        if t.has_brush() {
+        if t.hovers() {
             self.hover = hover;
         }
         if t == Tool::Crop {

@@ -200,7 +200,7 @@ impl Outline<'_> {
         Some(())
     }
 }
-pub(super) fn expand(
+pub(crate) fn expand(
     contours: &[Contour],
     m: Matrix,
     p: &Pen,

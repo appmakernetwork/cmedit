@@ -129,7 +129,7 @@ fn layout(t: &mut Checks) {
             .into_iter()
             .map(|(_, _, ink)| ink)
             .collect::<Vec<_>>();
-        // Four translated passes form a single outline.
+        // The outline is one stroke under every fill.
         colors.dedup();
         colors.len()
     };

@@ -244,6 +244,7 @@ pub(crate) fn marks(e: &crate::editor::Editor) -> Vec<(&'static str, usize, crat
             Icon::Ring(d) => ("ring", d, rect),
             Icon::Cross => ("cross", 0, rect),
             Icon::Caret(h, _) => ("caret", h, rect),
+            Icon::Stamp(d, ..) => ("stamp", d, rect),
         })
         .collect()
 }
