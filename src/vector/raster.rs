@@ -409,6 +409,34 @@ fn combine(dst: Pixel, src: Pixel, keep: f32, take: f32) -> Pixel {
     pixel
 }
 
+// A PDF page crop and its body clip can each span almost the whole
+// viewport. Compute opaque rectangle coverage without a third scratch layer.
+fn clip_rect(nodes: &[Node], parent: Matrix) -> Option<(Point, Point)> {
+    use super::Verb::{Close, Line, Move};
+    let [node] = nodes else { return None };
+    let Kind::Fill(path, Brush::Solid([_, _, _, 255]), _) = &node.op else {
+        return None;
+    };
+    let [Move(a), Line(b), Line(c), Line(d), Close] = path.0.as_slice() else {
+        return None;
+    };
+    let m = parent * node.m;
+    if node.opacity != 1. || node.blend != Blend::Normal || node.glyph.is_some() || !m.valid() {
+        return None;
+    }
+    let [a, b, c, d] = [*a, *b, *c, *d].map(|p| m.map(p));
+    if ![a, b, c, d].iter().all(|p| p.valid())
+        || !((a.y == b.y && b.x == c.x && c.y == d.y && d.x == a.x)
+            || (a.x == b.x && b.y == c.y && c.x == d.x && d.y == a.y))
+    {
+        return None;
+    }
+    Some((
+        Point::new(a.x.min(c.x), a.y.min(c.y)),
+        Point::new(a.x.max(c.x), a.y.max(c.y)),
+    ))
+}
+
 impl Context<'_> {
     fn draw(&mut self, img: &mut Image, items: &[Node], parent: Matrix, depth: usize) -> bool {
         #[cfg(test)]
@@ -698,6 +726,27 @@ impl Context<'_> {
             .into_iter()
             .chain(g.mask.as_ref().map(|(nodes, b)| (&**nodes, *b)))
         {
+            if !backdrop
+                && !luma
+                && let Some((lo, hi)) = clip_rect(mask, m)
+            {
+                self.fuel = self.fuel.saturating_sub(count as u64);
+                let overlap = |i: usize, start: f32, end: f32| {
+                    let p = i as f32;
+                    (end.min(p + 1.) - start.max(p)).max(0.)
+                };
+                for (j, row) in tmp.pixels.chunks_exact_mut(w).enumerate() {
+                    if (self.stop)() {
+                        return false;
+                    }
+                    let dy = overlap(j, lo.y, hi.y);
+                    for (i, pixel) in row.iter_mut().enumerate() {
+                        let alpha = (255. * (dy * overlap(i, lo.x, hi.x))).round();
+                        pixel[3] = (pixel[3] as f32 * (alpha / 255.)).round() as u8;
+                    }
+                }
+                continue;
+            }
             if self.room < count {
                 self.room += count;
                 self.skipped += 1;

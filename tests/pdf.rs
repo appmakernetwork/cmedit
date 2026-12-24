@@ -632,3 +632,28 @@ fn invalid_pdf_dash_patterns_are_solid() {
     assert_eq!(stroke("[0 0]"), solid);
     assert_ne!(stroke("[5 1]"), solid);
 }
+
+#[test]
+fn page_and_body_clips_fit_the_layer_budget_at_zoom() {
+    let scene = page(document(
+        "q 10.1 5 180 90 re W* n 0 g 0 0 200 100 re f Q 1 0 0 rg 95 1 10 2 re f",
+        "",
+        "",
+        &[],
+    ));
+    for scale in [5, 7] {
+        let w = 200 * scale;
+        let s = scale as f32;
+        let out = vector::render(&scene, w, 100 * scale, Matrix::scale(s, s), [0; 4], &|| {
+            false
+        })
+        .unwrap();
+        assert_eq!(out.skipped, 0);
+        assert!(!out.exhausted);
+        let row = &out.image.pixels[50 * scale * w..];
+        assert_eq!(row[100 * scale], [0, 0, 0, 255]);
+        assert_eq!(row[10 * scale - 1], [255; 4]);
+        assert!(row[10 * scale][0].abs_diff(if scale == 5 { 128 } else { 179 }) <= 1);
+        assert_eq!(row[48 * scale * w + 100 * scale], [255, 0, 0, 255]);
+    }
+}

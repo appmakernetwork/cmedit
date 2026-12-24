@@ -759,7 +759,17 @@ text and PDF overlays and runs the eight original scenarios, including cleanup a
 PTY tests use
 simulated terminal replies on a real PTY. Physical terminal checks are
 still needed. `make pty-svg pty-pdf pty-docx`
-runs the document scenarios. `make pty-jpeg` drives the large-photo viewer,
+runs the document scenarios.
+
+The PDF regression test `page_and_body_clips_fit_the_layer_budget_at_zoom`
+checks nested rectangular clips, fractional edges and a separately drawn
+footer. A local eight-page PDF rendered without skips at 48, 60, 75, 90,
+120 and 180 dpi. On a 151×36 PTY, page 1 showed no partial-picture warning
+at page zooms of 100%, 125% and 156% or width zooms of 100% and 80%, both
+with simulated Kitty replies and with all probes ignored. This check did
+not cover physical terminals or arbitrary nonrectangular clips.
+
+`make pty-jpeg` drives the large-photo viewer,
 including a complete JPEG to PNG round trip. `make png-parity`, `make jpeg-parity`
 and `make jxl-parity` compare decoded pixels. `make parity-inflate` checks
 the shared DEFLATE decoder against Haskell, zlib and Rust's single-symbol
