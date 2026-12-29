@@ -38,6 +38,8 @@ only on libraries that ship with GHC. Please keep it that way:
 - **Build with `make`, not `cabal`** — this project targets offline machines
   with no Hackage index. `make` drives `ghc --make` directly.
   - `make` — build the optimized `./cmedit`
+  - `make check` — typecheck the editor and the tests only (seconds), for
+    quick feedback while iterating
   - `make test` — build (at `-O1`) and run the test suite (`./cmedit-test`)
   - `make test-full` — the same suite built at `-O0` (`./cmedit-test-o0`);
     run it before a release and after touching histories, caches, editor

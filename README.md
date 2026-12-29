@@ -574,6 +574,7 @@ package index is required.
 
 ```sh
 make          # builds the optimized ./cmedit binary (ghc --make)
+make check     # typechecks the editor and tests only, in seconds
 make test      # builds (at -O1) and runs the test suite
 make test-full # the same suite at -O0, before releases
 make run      # build and launch

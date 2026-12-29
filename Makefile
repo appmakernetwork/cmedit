@@ -76,7 +76,7 @@ CBITS_POSIX      = cbits/cmedit_term.c cbits/cmedit_gui.c
 # runtime, add -dynamic.
 SMALL = -split-sections -optl-Wl,--gc-sections -optl-s
 
-.PHONY: all small static test test-full run clean deb rpm release windows windows-check soak soak-long
+.PHONY: all small static check test test-full run clean deb rpm release windows windows-check soak soak-long
 
 all: cmedit
 
@@ -152,7 +152,7 @@ endif
 # (-fno-code: no object code, no linking, so no Windows libraries needed).
 # This is what CI runs on Linux to keep the port from rotting.
 windows-check: app/Main.hs $(SRC) $(PLATFORM_WINDOWS)
-	$(GHC) $(GHCJOBS) --make app/Main.hs -isrc -iplatform/windows -fno-code \
+	$(GHC) $(GHCJOBS) --make app/Main.hs -isrc -iplatform/windows -fno-code -fwrite-interface \
 	    -outputdir $(OUTDIR)-wincheck $(PKGS) $(EXTS) $(WARN)
 
 # The test suite, two ways. -with-rtsopts=-T turns on the RTS stat counters
@@ -182,6 +182,16 @@ cmedit-test-o0: $(TEST_SRCS)
 	$(GHC) $(GHCJOBS) --make test/Spec.hs -isrc -itest -iplatform/posix $(CBITS_POSIX) -o $@ \
 	    -threaded -O0 -rtsopts "-with-rtsopts=-T" -outputdir $(TESTDIR_FULL) \
 	    $(PKGS_POSIX) $(EXTS) $(WARN)
+
+# Typecheck only (-fno-code, no object code, no link): the editor and the test
+# suite against the POSIX layer, the fastest check while iterating. Interface
+# files are kept (-fwrite-interface), so a re-check after an edit only revisits
+# the modules that depend on it. Not a substitute for `make test`.
+check:
+	$(GHC) $(GHCJOBS) --make app/Main.hs -isrc -iplatform/posix -fno-code -fwrite-interface \
+	    -outputdir $(OUTDIR)-check $(PKGS_POSIX) $(EXTS) $(WARN)
+	$(GHC) $(GHCJOBS) --make test/Spec.hs -isrc -itest -iplatform/posix -fno-code -fwrite-interface \
+	    -outputdir $(OUTDIR)-check $(PKGS_POSIX) $(EXTS) $(WARN)
 
 test: cmedit-test lint-invariants
 	./cmedit-test
@@ -236,5 +246,5 @@ release:
 
 clean:
 	rm -rf $(OUTDIR) $(OUTDIR)-small $(OUTDIR)-static $(OUTDIR)-windows \
-	    $(OUTDIR)-wincheck $(TESTDIR) $(TESTDIR_FULL) dist-soak dist-deb dist-rpm dist-release cmedit \
+	    $(OUTDIR)-wincheck $(OUTDIR)-check $(TESTDIR) $(TESTDIR_FULL) dist-soak dist-deb dist-rpm dist-release cmedit \
 	    cmedit.exe cmedit-test cmedit-test-o0 cmedit-soak *.deb *.rpm

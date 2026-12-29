@@ -1,5 +1,5 @@
 """PTY verification of file transfer over the tty (plan 0051, kitty's OSC
-5113 file transfer protocol; docs/architecture/folder-view.md, "File
+5113 file transfer protocol; docs/architecture/file-transfer.md, "File
 transfer").
 
 Drives the real ./cmedit binary over a pseudo-terminal (Session of

@@ -19,13 +19,21 @@ subsystem. The index below is imported from there; keep it, and the notes,
 updated in the same commit as a design change. Cross-cutting rules stay in
 this file.
 
+A note records rules and the reasons for them, not history:
+- build narrative, measurements and decisions go in the plan document;
+- test counts and verification records go in the commit message.
+
+Keep each note short enough to read in one go (a few hundred lines). When
+one outgrows that, move the history out or split the subsystem.
+
 @docs/architecture/README.md
 
 ## Build / test / run
 
 ```sh
 make                # optimized ./cmedit (ghc --make -O2)
-make test           # build (-O1) and run the test suite (./cmedit-test), ~30 s run
+make check          # typecheck editor + tests only (-fno-code): ~10 s cold, ~3 s after an edit
+make test           # build (-O1) and run the test suite (./cmedit-test): ~30 s run, plus 1-3 min to rebuild after an edit
 make test-full      # the same suite at -O0 (./cmedit-test-o0), ~4 min run
 make run            # build and launch
 make windows-check  # typecheck against the Windows platform layer (works on Linux)
@@ -51,13 +59,16 @@ make clean
   no framework, no per-test selector; it prints `Passed N, failed M` and
   exits non-zero on failure. To run a subset, edit the spec.
 - **`make test` builds the suite at `-O1`; `make test-full` builds the same
-  suite at `-O0`.** Use `make test` while working. Run `make test-full`
-  before a release and after touching histories, caches, editor state or
-  background jobs: space behaviour must not depend on the optimiser, and only
-  `-O0` shows a lazy accumulator that strictness analysis would have rescued,
-  so the memory-retention guards mean the most there.
+  suite at `-O0`.** Use `make check` while iterating and `make test` for each
+  finished piece of work. Run `make test-full` before a release and after
+  touching histories, caches, editor state or background jobs (once the
+  change has settled, not every round): space behaviour must not depend on
+  the optimiser, and only `-O0` shows a lazy accumulator that strictness
+  analysis would have rescued, so the memory-retention guards mean the most
+  there. How much to run when is in "Working on large changes" below.
 - Builds compile in parallel (`JOBS`, default `nproc` capped at 8; `make
-  JOBS=1` to turn it off). Plain `make` never runs the tests.
+  JOBS=1` to turn it off). Plain `make` never runs the tests. When several
+  agents build at once, share the cores (`JOBS` about cores / builders).
 
 ## Verifying interactive (TUI) behaviour
 
@@ -71,6 +82,88 @@ BEL/ST. A harness that answers none of the startup queries exercises the
 portable fallback; one that replies (OSC 11 colour, `CSI ?62;4c` sixel,
 `DCS >|name ST`, `CSI ?1;5R` REP probe, `APC Gi=31;OK ST` kitty) exercises the
 upgrades. Pure `update`/buffer/parser logic is covered by `make test`.
+
+## Working on large changes
+
+Big asks are normal here: new subsystems, multi-section plans built by
+several agents, optimisation campaigns, and "release level" work. How much
+to ask for, and the standard, is the user's call. These notes don't lower
+that bar. They keep a big job from stalling. What stretches big jobs is
+mostly usage limits, not compile time: every limit hit idles the whole
+session for hours and kills the agents that were running. Measured over
+two weeks, an average agent turn re-read about 200k tokens of context, and
+much of that came from avoidable reading, re-verification and review loops.
+
+**Scale verification to the stage of the work; the standard is met at the
+gates.**
+- **While iterating:** run `make check`.
+- **Each finished piece of work or fix round:** run `make test`, plus the
+  PTY scenarios that exercise what changed.
+- **At a gate** (a merge, the end of a plan section, a release candidate),
+  run the full set once:
+  - `make test`;
+  - `make test-full` when the rule above calls for it, and always before a
+    release;
+  - `make windows-check` after driver-level or platform changes;
+  - every PTY suite of the subsystems touched.
+
+Don't re-run a suite on an unchanged tree for reassurance. Note the commit
+it passed on; a reviewer checking the same commit need not repeat it unless
+something looks wrong. A test that fails intermittently is a bug: fix it
+when it first shows up instead of re-running until green. Don't run
+timing-sensitive PTY suites while another agent is compiling.
+
+**Keep context lean.** Every turn re-reads the whole context, so its size,
+not the number of tool calls, is what spends the limit.
+- Grep and read the relevant range, not whole large modules (`App.hs` and
+  `Editor.hs` run to thousands of lines). Read a long doc by its headings
+  (`grep -n '^#'`) and then the sections you need.
+- Batch independent reads and searches into one command.
+- Trim command output to what answers the question: `| tail`,
+  `grep -E 'error|FAIL|Passed'`.
+- Wait for background work by its completion notification, not by `sleep`
+  or polling loops.
+- Screenshots are costly; look at the ones that decide something.
+
+**Delegating to agents.**
+- **Brief like a peer.** Give the goal, the worktree, the scope, what has
+  already been ruled out, which verification stage the agent owns, and how
+  to report. `docs/plans/agent-brief-template.md` is a starting point.
+- **Fresh agent or resume?** Between rounds of work with the same agent,
+  consider whether handing the branch, the review findings and a short state
+  note to a fresh agent makes more sense than resuming one whose context is
+  already above about 250k tokens. Resuming keeps hard-won understanding;
+  a fresh start is cheap (agents re-orient in minutes) and every turn after
+  it costs a fraction.
+- **Parallel lanes** suit features in different subsystems. Features that
+  all edit the hub (`Editor*.hs`), `App.hs`, `Manual.hs` or one shared PTY
+  harness merge painfully. Order those one after another, or merge `main`
+  into each lane often. More lanes also spend the usage limit faster.
+- **Leave work recoverable and visible.** Before a session or an agent
+  stops, either commit it on a named branch (where commits are authorised)
+  or say exactly which worktree holds uncommitted changes, and what is still
+  unmerged into `main`.
+- **Spanning several limit windows.** When a big ask will likely take more
+  than one usage-limit window, say so early. Order the work so each window
+  ends at a reviewable, recoverable point.
+- **After a limit hit or restart,** first list which agents died and what
+  each left (worktree status, last commit). Then continue from that state
+  instead of redoing it.
+
+**Reviews.** Independent reviews earn their cost: every recent plan's
+review found real bugs (security, data loss, freezes, leaks). To keep the
+rounds bounded:
+- Sort findings into blocker, should-fix and nit.
+- Fix blockers and should-fixes each round. Collect nits for one pass at
+  the end, or record them as follow-ups.
+- A re-review checks the fixes and what they touch; it does not re-review
+  the whole feature. The loop ends when a round finds nothing above a nit.
+- Findings about code that predates the change are follow-ups unless they
+  are blockers.
+
+**Measure a numeric target against its own reference first**, such as a
+pixel difference from LibreOffice or a timing bar. That shows the noise
+floor and whether the bar can be met, before anyone works toward it.
 
 ## Architecture
 

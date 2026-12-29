@@ -7,14 +7,18 @@ is the authority for its subsystem.
 
 **Read the matching file before changing a subsystem**, including when the
 change is made from the hub (`Editor*.hs`), the driver (`App.hs`) or
-`Render.hs`, where most features are wired. **When a subsystem's design
-changes, update its file in the same commit.** Each file's **Covers:** line
-lists the modules it documents.
+`Render.hs`, where most features are wired. For a long note, read its
+headings first, then every section your change touches.
+
+**When a subsystem's design changes, update its file in the same commit:**
+change the rule itself, not by adding a changelog entry. Each file's
+**Covers:** line lists the modules it documents.
 
 | File | Covers |
 |---|---|
 | `render-terminal.md` | frame diff, scroll hints, REP, render cache, theme remap, capability probes, OSC 8/22/9 hints, URL opening |
-| `folder-view.md` | graphical folder view: model and geometry, hub keys/menus/search, opening and the DA1 fence, kitty/sixel tile overlay, thumbnails, icons |
+| `folder-view.md` | graphical folder view: model and geometry, hub keys/menus/search, sorting and details list, navigation and terminal coupling, opening and the DA1 fence, kitty/sixel tile overlay, thumbnails, icons, Quick Look, naming in place, git badges (trust model), type-ahead |
+| `file-transfer.md` | moving and copying files (`FileOps`/`FileCopy`: plan and clash flow, part files, Replace set-aside, strict copies), the safe-call I/O rule, quit and teardown of background work, kitty OSC 5113 file transfer (`FileXfer`/`XferEngine`) |
 | `ui-chrome.md` | scroll bars, explorer/browser, config & Settings, menus, status bar, hint bar, nav history, editing QoL, themes, About/help/manual, syntax highlighting |
 | `terminal.md` | terminal panel: pty driver, VT emulator (with kitty/sixel pictures, host queries, pixel mouse), shell integration and command blocks, control socket (`$EDITOR`, `cmd \| cmedit -`), links/errors/filter/rerun coupling, process sampling and Terminal Activity |
 | `csv.md` | CSV table view and its three caches (`csvWidths`/`csvDirty`/`csvNl`) |

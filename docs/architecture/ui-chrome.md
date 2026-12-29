@@ -61,8 +61,8 @@ themes, About/help/manual, and highlighting (`Cmedit.Syntax`).
   (`refreshExplorerDir`) and select the result; `renamePaths` prefix-rewrites
   docs/recents/nav stops. Focus returns via `backToExplorer` (Esc too,
   `cancelDialog`).
-- Cut/Copy/Paste (plan 0050; the machinery is in `folder-view.md`,
-  "Moving files"): Ctrl+X/C/V with `FExplorer` focus (`explorerClipKey`)
+- Cut/Copy/Paste (plan 0050; the machinery is in `file-transfer.md`,
+  "Moving and copying"): Ctrl+X/C/V with `FExplorer` focus (`explorerClipKey`)
   and the context menu's Cut, Copy, Paste / "Paste into Folder" (and
   "Cancel Move or Copy" while a run is active) share the global
   `edFileClip` with the folder view. Paste targets `explorerTargetDir`.
