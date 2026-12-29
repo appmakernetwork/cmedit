@@ -1,0 +1,24 @@
+py def	py	helper	def helper(x):	4
+py async def	py	helper	    async def helper(x):	14
+py class	py	Helper	class Helper(Base):	6
+py call is not a def	py	helper	y = helper(x)	-
+py prefixed name is not a match	py	helper	def my_helper(x):	-
+sql create function	sql	member_award	CREATE OR REPLACE FUNCTION member_award(mid INT)	27
+sql qualified	sql	member_award	create function public.member_award(mid int)	23
+sql case-folded name	sql	MEMBER_AWARD	create or replace function member_award()	27
+sql procedure	sql	do_thing	CREATE PROCEDURE do_thing()	17
+sql select is not a def	sql	member_award	SELECT member_award(1);	-
+sql drop is not a def	sql	member_award	DROP FUNCTION member_award;	-
+js function	js	render	export async function render(props) {	22
+js const arrow	js	render	const render = (props) => {	6
+js object key fn	js	render	  render: async (e) => {	2
+js class method	js	render	  render(props) {	2
+js class	js	Widget	class Widget extends Base {	6
+js call is not a def	js	render	  render(props);	-
+js compare is not a def	js	render	if (render === (a)) {	-
+js keyword stmt is not a def	js	if	  if (x) {	-
+hs signature	hs	update	update :: Key -> Editor	0
+hs equation	hs	update	update key ed = go	0
+hs data	hs	Editor	data Editor = Editor	5
+hs use is not a def	hs	update	  let r = update k e	-
+sh function	sh	deploy	deploy() {	0

@@ -260,7 +260,7 @@ def y(g):
 def z(g):
     g.chain(line((92, XH - HW), (504, XH - HW)))
     g.chain(line((88, HW), (514, HW)))
-    g.chain(line((444, XH - HW), (158, HW)), pen=DIAG, caps=('h', 'h'))
+    g.z_diagonal((504, XH), (88, 0), 444 - 158, pen=DIAG)
 
 
 @glyph('period', ord('.'), variant=V)

@@ -1,0 +1,581 @@
+{
+  "platform": "Linux-6.12.74+deb13+1-amd64-x86_64-with-glibc2.41",
+  "runs": 9,
+  "directories": 100,
+  "keys": 60,
+  "warmup": 6,
+  "binaries": {
+    "Haskell": {
+      "version": "CMeDit 0.17.0",
+      "binary_sha256": "3bdc3c429f96a50110a45bc4782b4a2842c697000df9b049cb9a55d55447008a",
+      "commit": "378ba671a7032baa7d661cb39b9fa7edcf20835c",
+      "size": 74098888
+    },
+    "Rust": {
+      "version": "CMeDit Rust 0.1.0",
+      "binary_sha256": "a0820bf9eabc6f6f0faef76260eb63c40a5c10715ade454f012c0e2ff844296e",
+      "commit": "c2e011d5a3e48643034895c118f15c4e1a093c79",
+      "size": 10719520
+    },
+    "Previous Rust": {
+      "version": "CMeDit Rust 0.1.0",
+      "binary_sha256": "e196888d6065844d9cfb334fb5c8b92e63c9dfe36e5ea0af16f9a2508ad68478",
+      "commit": null,
+      "size": 9915408
+    }
+  },
+  "samples": {
+    "Haskell (cells)": [
+      {
+        "open_ms": 19.982889,
+        "key_ms": 0.5831725,
+        "p95_ms": 2.167603,
+        "bytes_per_key": 710.5,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 49.63671875,
+        "peak_mib": 49.63671875
+      },
+      {
+        "open_ms": 19.025666,
+        "key_ms": 0.5851075,
+        "p95_ms": 2.295996,
+        "bytes_per_key": 710.5,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 49.73828125,
+        "peak_mib": 49.73828125
+      },
+      {
+        "open_ms": 17.720679,
+        "key_ms": 0.5917445,
+        "p95_ms": 2.350667,
+        "bytes_per_key": 710.5,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 49.8125,
+        "peak_mib": 49.8125
+      },
+      {
+        "open_ms": 19.163909,
+        "key_ms": 0.5979265,
+        "p95_ms": 2.216291,
+        "bytes_per_key": 710.5,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 49.8046875,
+        "peak_mib": 49.8046875
+      },
+      {
+        "open_ms": 18.098183,
+        "key_ms": 0.61681,
+        "p95_ms": 3.349314,
+        "bytes_per_key": 710.5,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 49.69140625,
+        "peak_mib": 49.69140625
+      },
+      {
+        "open_ms": 19.209095,
+        "key_ms": 0.594359,
+        "p95_ms": 1.701146,
+        "bytes_per_key": 710.5,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 49.74609375,
+        "peak_mib": 49.74609375
+      },
+      {
+        "open_ms": 18.265355,
+        "key_ms": 0.596792,
+        "p95_ms": 2.00858,
+        "bytes_per_key": 710.5,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 49.76953125,
+        "peak_mib": 49.76953125
+      },
+      {
+        "open_ms": 18.591974,
+        "key_ms": 0.6066175,
+        "p95_ms": 1.742163,
+        "bytes_per_key": 710.5,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 49.7421875,
+        "peak_mib": 49.7421875
+      },
+      {
+        "open_ms": 18.663371,
+        "key_ms": 0.6201565,
+        "p95_ms": 3.560238,
+        "bytes_per_key": 710.5,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 49.7734375,
+        "peak_mib": 49.7734375
+      }
+    ],
+    "Rust (cells)": [
+      {
+        "open_ms": 6.126906,
+        "key_ms": 0.08642649999999999,
+        "p95_ms": 0.324814,
+        "bytes_per_key": 737.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 10.11328125,
+        "peak_mib": 10.11328125
+      },
+      {
+        "open_ms": 5.840174,
+        "key_ms": 0.091665,
+        "p95_ms": 0.870178,
+        "bytes_per_key": 737.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 10.01953125,
+        "peak_mib": 10.01953125
+      },
+      {
+        "open_ms": 5.781304,
+        "key_ms": 0.09522549999999999,
+        "p95_ms": 0.906966,
+        "bytes_per_key": 737.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 10.01171875,
+        "peak_mib": 10.01171875
+      },
+      {
+        "open_ms": 6.172084,
+        "key_ms": 0.0884375,
+        "p95_ms": 0.803588,
+        "bytes_per_key": 737.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 10.078125,
+        "peak_mib": 10.078125
+      },
+      {
+        "open_ms": 5.865511,
+        "key_ms": 0.0879655,
+        "p95_ms": 0.131055,
+        "bytes_per_key": 737.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 9.9296875,
+        "peak_mib": 9.9296875
+      },
+      {
+        "open_ms": 6.026717,
+        "key_ms": 0.089132,
+        "p95_ms": 0.73931,
+        "bytes_per_key": 737.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 10.04296875,
+        "peak_mib": 10.04296875
+      },
+      {
+        "open_ms": 6.029217,
+        "key_ms": 0.09326200000000001,
+        "p95_ms": 0.877125,
+        "bytes_per_key": 737.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 10.046875,
+        "peak_mib": 10.046875
+      },
+      {
+        "open_ms": 5.776362,
+        "key_ms": 0.08842050000000001,
+        "p95_ms": 0.789829,
+        "bytes_per_key": 737.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 10.0078125,
+        "peak_mib": 10.0078125
+      },
+      {
+        "open_ms": 5.825497,
+        "key_ms": 0.515722,
+        "p95_ms": 0.898153,
+        "bytes_per_key": 737.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 9.94921875,
+        "peak_mib": 9.94921875
+      }
+    ],
+    "Previous Rust (cells)": [
+      {
+        "open_ms": 5.727782,
+        "key_ms": 0.08551,
+        "p95_ms": 0.780416,
+        "bytes_per_key": 737.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 9.26171875,
+        "peak_mib": 9.26171875
+      },
+      {
+        "open_ms": 5.66758,
+        "key_ms": 0.1118365,
+        "p95_ms": 0.814881,
+        "bytes_per_key": 737.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 9.45703125,
+        "peak_mib": 9.45703125
+      },
+      {
+        "open_ms": 6.010592,
+        "key_ms": 0.0852435,
+        "p95_ms": 0.646715,
+        "bytes_per_key": 737.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 9.15625,
+        "peak_mib": 9.15625
+      },
+      {
+        "open_ms": 5.589743,
+        "key_ms": 0.0984475,
+        "p95_ms": 0.844154,
+        "bytes_per_key": 737.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 9.48046875,
+        "peak_mib": 9.48046875
+      },
+      {
+        "open_ms": 5.739477,
+        "key_ms": 0.08496000000000001,
+        "p95_ms": 0.122446,
+        "bytes_per_key": 737.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 9.22265625,
+        "peak_mib": 9.22265625
+      },
+      {
+        "open_ms": 5.783119,
+        "key_ms": 0.08474499999999999,
+        "p95_ms": 0.12469,
+        "bytes_per_key": 737.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 9.453125,
+        "peak_mib": 9.453125
+      },
+      {
+        "open_ms": 6.09087,
+        "key_ms": 0.08604500000000001,
+        "p95_ms": 0.863892,
+        "bytes_per_key": 737.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 9.25,
+        "peak_mib": 9.25
+      },
+      {
+        "open_ms": 5.559974,
+        "key_ms": 0.085397,
+        "p95_ms": 0.717936,
+        "bytes_per_key": 737.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 9.48046875,
+        "peak_mib": 9.48046875
+      },
+      {
+        "open_ms": 5.74913,
+        "key_ms": 0.085746,
+        "p95_ms": 0.765774,
+        "bytes_per_key": 737.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 9.34765625,
+        "peak_mib": 9.34765625
+      }
+    ],
+    "Haskell (graphics)": [
+      {
+        "open_ms": 42.619517,
+        "key_ms": 0.782009,
+        "p95_ms": 2.030438,
+        "bytes_per_key": 814.5,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 50.5625,
+        "peak_mib": 50.5625
+      },
+      {
+        "open_ms": 40.998114,
+        "key_ms": 0.773694,
+        "p95_ms": 2.095762,
+        "bytes_per_key": 814.5,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 50.796875,
+        "peak_mib": 50.796875
+      },
+      {
+        "open_ms": 39.416855,
+        "key_ms": 0.762716,
+        "p95_ms": 2.138932,
+        "bytes_per_key": 814.5,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 51.35546875,
+        "peak_mib": 51.35546875
+      },
+      {
+        "open_ms": 42.533509,
+        "key_ms": 0.7816620000000001,
+        "p95_ms": 2.144726,
+        "bytes_per_key": 814.5,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 52.52734375,
+        "peak_mib": 52.86328125
+      },
+      {
+        "open_ms": 40.29534,
+        "key_ms": 0.7582614999999999,
+        "p95_ms": 1.964949,
+        "bytes_per_key": 814.5,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 51.34375,
+        "peak_mib": 51.34375
+      },
+      {
+        "open_ms": 40.959188,
+        "key_ms": 0.793696,
+        "p95_ms": 1.934841,
+        "bytes_per_key": 814.5,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 50.4765625,
+        "peak_mib": 50.4765625
+      },
+      {
+        "open_ms": 40.06928,
+        "key_ms": 0.802969,
+        "p95_ms": 4.412125,
+        "bytes_per_key": 814.5,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 50.58203125,
+        "peak_mib": 50.70703125
+      },
+      {
+        "open_ms": 41.165697,
+        "key_ms": 0.7801435,
+        "p95_ms": 1.954336,
+        "bytes_per_key": 814.5,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 51.32421875,
+        "peak_mib": 51.32421875
+      },
+      {
+        "open_ms": 41.922307,
+        "key_ms": 0.7747904999999999,
+        "p95_ms": 2.257377,
+        "bytes_per_key": 814.5,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 51.33984375,
+        "peak_mib": 51.33984375
+      }
+    ],
+    "Rust (graphics)": [
+      {
+        "open_ms": 20.229551,
+        "key_ms": 0.1044815,
+        "p95_ms": 0.863836,
+        "bytes_per_key": 847.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 10.47265625,
+        "peak_mib": 11.2109375
+      },
+      {
+        "open_ms": 19.735331,
+        "key_ms": 0.10425799999999999,
+        "p95_ms": 0.79525,
+        "bytes_per_key": 847.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 10.34765625,
+        "peak_mib": 11.2109375
+      },
+      {
+        "open_ms": 19.585827,
+        "key_ms": 0.10103,
+        "p95_ms": 0.776957,
+        "bytes_per_key": 847.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 10.33984375,
+        "peak_mib": 11.078125
+      },
+      {
+        "open_ms": 19.008465,
+        "key_ms": 0.104524,
+        "p95_ms": 0.71981,
+        "bytes_per_key": 847.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 10.65625,
+        "peak_mib": 11.51953125
+      },
+      {
+        "open_ms": 19.075388,
+        "key_ms": 0.1039885,
+        "p95_ms": 0.890696,
+        "bytes_per_key": 847.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 10.40234375,
+        "peak_mib": 11.203125
+      },
+      {
+        "open_ms": 19.477191,
+        "key_ms": 0.1010285,
+        "p95_ms": 0.839735,
+        "bytes_per_key": 847.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 10.4140625,
+        "peak_mib": 11.21484375
+      },
+      {
+        "open_ms": 19.126921,
+        "key_ms": 0.10755899999999999,
+        "p95_ms": 0.157696,
+        "bytes_per_key": 847.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 10.4296875,
+        "peak_mib": 11.29296875
+      },
+      {
+        "open_ms": 19.247323,
+        "key_ms": 0.1019835,
+        "p95_ms": 0.781221,
+        "bytes_per_key": 847.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 10.65234375,
+        "peak_mib": 11.453125
+      },
+      {
+        "open_ms": 19.378558,
+        "key_ms": 0.1041435,
+        "p95_ms": 0.96153,
+        "bytes_per_key": 847.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 10.48828125,
+        "peak_mib": 11.29296875
+      }
+    ],
+    "Previous Rust (graphics)": [
+      {
+        "open_ms": 20.547029,
+        "key_ms": 0.1274045,
+        "p95_ms": 0.744958,
+        "bytes_per_key": 847.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 9.8515625,
+        "peak_mib": 10.59375
+      },
+      {
+        "open_ms": 20.417728,
+        "key_ms": 0.0997495,
+        "p95_ms": 0.156234,
+        "bytes_per_key": 847.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 9.89453125,
+        "peak_mib": 10.57421875
+      },
+      {
+        "open_ms": 20.502679,
+        "key_ms": 0.09739400000000001,
+        "p95_ms": 0.772676,
+        "bytes_per_key": 847.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 9.91796875,
+        "peak_mib": 10.578125
+      },
+      {
+        "open_ms": 19.942587,
+        "key_ms": 0.09621350000000001,
+        "p95_ms": 0.748004,
+        "bytes_per_key": 847.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 9.6796875,
+        "peak_mib": 10.484375
+      },
+      {
+        "open_ms": 20.613678,
+        "key_ms": 0.099082,
+        "p95_ms": 0.352382,
+        "bytes_per_key": 847.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 9.98828125,
+        "peak_mib": 10.66796875
+      },
+      {
+        "open_ms": 20.323356,
+        "key_ms": 0.0992225,
+        "p95_ms": 0.868967,
+        "bytes_per_key": 847.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 9.96875,
+        "peak_mib": 10.625
+      },
+      {
+        "open_ms": 20.333772,
+        "key_ms": 0.09935,
+        "p95_ms": 0.752036,
+        "bytes_per_key": 847.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 9.95703125,
+        "peak_mib": 10.76171875
+      },
+      {
+        "open_ms": 20.393945,
+        "key_ms": 0.09666749999999999,
+        "p95_ms": 0.770906,
+        "bytes_per_key": 847.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 9.96875,
+        "peak_mib": 10.65234375
+      },
+      {
+        "open_ms": 20.047865,
+        "key_ms": 0.1058475,
+        "p95_ms": 0.852125,
+        "bytes_per_key": 847.0,
+        "uploads_per_key": 0.0,
+        "icon_placements": 0,
+        "resident_mib": 9.8046875,
+        "peak_mib": 10.42578125
+      }
+    ]
+  }
+}

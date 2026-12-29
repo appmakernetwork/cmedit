@@ -1,0 +1,122 @@
+# cmedit shell integration for bash. cmedit starts bash with --rcfile on
+# this file, which reads your own startup files first and then adds the
+# marks the terminal panel uses (OSC 133, OSC 633;E, OSC 7).
+# The nonce that authenticates the command lines: kept, unexported, and
+# taken out of the environment before anything else runs.
+if [ -n "${CMEDIT_NONCE:-}" ]; then
+  __cmedit_nonce=$CMEDIT_NONCE
+  unset CMEDIT_NONCE
+fi
+if [ -n "${CMEDIT_SHELL_LOGIN:-}" ]; then
+  unset CMEDIT_SHELL_LOGIN
+  if [ -r /etc/profile ]; then . /etc/profile; fi
+  if [ -r ~/.bash_profile ]; then . ~/.bash_profile
+  elif [ -r ~/.bash_login ]; then . ~/.bash_login
+  elif [ -r ~/.profile ]; then . ~/.profile
+  fi
+elif [ -r ~/.bashrc ]; then
+  . ~/.bashrc
+fi
+
+if [[ $- == *i* && -n ${BASH_VERSINFO:-} ]] &&
+   (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )); then
+  if [[ -z ${__cmedit_integ:-} ]]; then
+    __cmedit_integ=1
+    __cmedit_ran=
+    __cmedit_hist=
+    __cmedit_ps1=
+    __cmedit_out=
+  fi
+
+  # The command line for OSC 633;E, escaped as VS Code does.
+  __cmedit_esc() {
+    local s=${1:0:2000} o= c i
+    s=${s//\\/\\\\}
+    s=${s//;/\\x3b}
+    if [[ $s == *[[:cntrl:]]* ]]; then
+      for (( i = 0; i < ${#s}; i++ )); do
+        c=${s:i:1}
+        if [[ $c == [[:cntrl:]] ]]; then printf -v c '\\x%02x' "'$c"; fi
+        o+=$c
+      done
+      s=$o
+    fi
+    __cmedit_out=$s
+  }
+
+  # OSC 7: the working directory as a file URL.
+  __cmedit_cwd() {
+    local p=$PWD o= c i
+    if [[ $p == *[!A-Za-z0-9/._~-]* ]]; then
+      local LC_ALL=C
+      for (( i = 0; i < ${#p}; i++ )); do
+        c=${p:i:1}
+        case $c in
+          [A-Za-z0-9/._~-]) o+=$c ;;
+          *) printf -v c '%%%02X' "'$c"; o+=${c: -3} ;;
+        esac
+      done
+      p=$o
+    fi
+    printf '\e]7;file://%s%s\a' "${HOSTNAME:-}" "$p"
+  }
+
+  # First in PROMPT_COMMAND: the finished command's status, then the cwd.
+  __cmedit_precmd() {
+    local st=$?
+    if [[ -n $__cmedit_ran ]]; then
+      __cmedit_ran=
+      printf '\e]133;D;%s\a' "$st"
+    fi
+    __cmedit_hist=$HISTCMD
+    __cmedit_cwd
+    return "$st"
+  }
+
+  # Last in PROMPT_COMMAND: wrap whatever PS1 is now in the prompt marks.
+  __cmedit_prompt() {
+    local st=$?
+    if [[ $PS1 != "$__cmedit_ps1" ]]; then
+      PS1=${PS1//'\[\e]133;A\a\]'/}
+      PS1=${PS1//'\[\e]133;B\a\]'/}
+      PS1='\[\e]133;A\a\]'$PS1'\[\e]133;B\a\]'
+      __cmedit_ps1=$PS1
+    fi
+    return "$st"
+  }
+
+  # Run from PS0 (in a subshell): the command line when the history has it,
+  # then the mark. A line the history did not take (a leading space with
+  # ignorespace, HISTIGNORE) is not reported, so that the previous command
+  # is never shown in its place.
+  __cmedit_preexec() {
+    local h n
+    h=$(HISTTIMEFORMAT='' builtin history 1 2>/dev/null)
+    h=${h#"${h%%[![:space:]]*}"}
+    n=${h%%[!0-9]*}
+    h=${h#"$n"}
+    h=${h#?}
+    h=${h# }
+    if [[ -n $n && -n $h ]] &&
+       [[ $HISTCMD != "$__cmedit_hist" ||
+          ( -z ${HISTIGNORE:-} && ${HISTCONTROL:-} != *ignorespace* && ${HISTCONTROL:-} != *ignoreboth* ) ]]; then
+      __cmedit_esc "$h"
+      printf '\e]633;E;%s;%s\a' "$__cmedit_out" "${__cmedit_nonce:-}"
+    fi
+    printf '\e]133;C\a'
+  }
+
+  # Sourced again, this installs nothing twice; it puts the hooks back if
+  # your startup files replaced PROMPT_COMMAND or PS0.
+  case "$(declare -p PROMPT_COMMAND 2>/dev/null)" in
+    *__cmedit_precmd*) ;;
+    'declare -a'*)
+      PROMPT_COMMAND=(__cmedit_precmd "${PROMPT_COMMAND[@]}" __cmedit_prompt) ;;
+    *)
+      PROMPT_COMMAND="__cmedit_precmd"${PROMPT_COMMAND:+$'\n'"$PROMPT_COMMAND"}$'\n'"__cmedit_prompt" ;;
+  esac
+  case ${PS0:-} in
+    *__cmedit_preexec*) ;;
+    *) PS0='${__cmedit_arr[__cmedit_ran=1]:+}$(__cmedit_preexec)'${PS0:-} ;;
+  esac
+fi

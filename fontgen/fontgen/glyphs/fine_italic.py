@@ -83,9 +83,16 @@ def w(g):
 @glyph('y', ord('y'), variant=V)
 def y(g):
     # Flowing italic 'y': left stroke into a gently sweeping descender curve.
-    g.chain(line((84, XH), (282, 16)), pen=DIAG, caps=('h', 'h'))
     p0, c1, c2, mid = (516, XH), (448, 326), (336, 98), (242, -96)
     a = (p0[0] + (c1[0] - p0[0]) * 0.08, p0[1] + (c1[1] - p0[1]) * 0.08)
+    # the left stroke ends on the right one's centre line at the baseline
+    # (as upright y's does): ending short of it left a ledge on the left
+    curve = cubic(a, c1, c2, mid).piece
+    lo, hi = 0.0, 1.0
+    for _ in range(40):
+        t = (lo + hi) / 2
+        lo, hi = (t, hi) if curve.pt(t)[1] > 0 else (lo, t)
+    g.chain(line((84, XH), (curve.pt(lo)[0], 0)), pen=DIAG, caps=('h', 'h'))
     # Tangent at mid from (c2 -> mid) is (-94, -194); keep second handle collinear
     c3 = (mid[0] - 34.0, mid[1] - 70.2)
     g.chain(line(p0, a),

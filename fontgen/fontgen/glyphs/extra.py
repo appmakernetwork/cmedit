@@ -10,7 +10,7 @@ hyphen, ― on the em dash) are in those glyphs' registrations."""
 
 import math
 
-from . import glyph, variant
+from . import glyph, variant, drawn_pen
 from ..geom import line, sarc, ellipse_path, polygon, orient
 from ..params import SQ_CAPS as NC, SQ_LOWER as NL, PEN, BOX_MID as MID
 from .common import SW, HW, LO, RO, LS, RS, XH, CAP, ASC, DSC, CT, CB, FT, FB
@@ -22,7 +22,7 @@ BAR = (96, 60)          # strokes laid across letters, as Đ Ħ Ł (special.py)
 
 def _hx(dx, dy, pen):
     """Half horizontal span of a straight stroke (dx, dy) cut horizontally."""
-    a, b = pen[0] / 2.0, pen[1] / 2.0
+    a, b = (w / 2.0 for w in drawn_pen(pen))
     return math.hypot(a, b * (dx / dy))
 
 
@@ -70,7 +70,7 @@ def trademark(g):
     # pen rather than scaled: a scaled cap's stems go grey in one cell
     pen, dpen = (72, 52), (62, 46)
     top, bot = CAP, 396
-    hb = pen[1] / 2
+    hb = g.pen_size(pen)[1] / 2
     g.chain(line((24, top - hb), (262, top - hb)), pen=pen)
     g.chain(line((143, top - hb), (143, bot)), pen=pen)
     lx, rx = 316, 548
@@ -133,15 +133,19 @@ def ij(g):
 def Germandbls(g):
     # capital sharp s, flat-topped: a stem, a top bar, a diagonal down to a
     # lower bowl that ends short of the stem
-    g.chain(line((LS, 0), (LS, FT)))
+    g.chain(line((LS, 0), (LS, CAP)))
     pen = PEN['default']
     jy = 420
     hx = _hx(RO - 300, CAP - jy, pen)
     x_tr = RO - hx
     g.chain(line((LS, FT), (x_tr, FT)))
-    g.chain(line((x_tr, CAP), (300, jy)), caps=('h', 'h'))
+    # the diagonal's outer edges end on the top bar's right corner and on
+    # the bowl bar's lower left corner, and that bar starts on the
+    # diagonal's left edge (as Fine's ẞ: cut mid-bar they left steps)
+    diag = g.z_diagonal((x_tr, CAP), (250, jy - HW), x_tr - 300, pen='default')
+    bx = g.span(diag, caps=('h', 'h'), y=jy + HW)[0] + 1
     cx = 318
-    g.chain(line((280, jy), (cx, jy)),
+    g.chain(line((bx, jy), (cx, jy)),
             sarc(cx, (jy + CB) / 2, RS - cx, (jy - CB) / 2, NC, 90, -90),
             line((cx, CB), (250, CB)))
 
@@ -216,7 +220,8 @@ def black_circle(g):
 @glyph('uni21B5', 0x21B5)       # ↵ DOWNWARDS ARROW WITH CORNER LEFTWARDS
 def return_arrow(g):
     from .cp437pic import _head_left, ARR_X0
-    sw, sh = ARR_PEN[0] / 2, ARR_PEN[1] / 2
+    wv, wh = g.pen_size(ARR_PEN)          # as drawn (Bold scales the pen)
+    sw, sh = wv / 2, wh / 2
     x = 496
     g.chain(line((x, 700), (x, MID - sh)), pen=ARR_PEN)
     g.chain(line((ARR_X0 + ARR_HL - 24, MID), (x + sw, MID)), pen=ARR_PEN)

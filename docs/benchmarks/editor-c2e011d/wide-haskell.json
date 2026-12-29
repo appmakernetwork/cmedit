@@ -1,0 +1,162 @@
+{
+  "platform": "Linux-6.12.74+deb13+1-amd64-x86_64-with-glibc2.41",
+  "runs": 5,
+  "keys_per_cell": 8,
+  "binaries": {
+    "Haskell": {
+      "version": "CMeDit 0.17.0",
+      "binary_sha256": "3bdc3c429f96a50110a45bc4782b4a2842c697000df9b049cb9a55d55447008a",
+      "commit": "378ba671a7032baa7d661cb39b9fa7edcf20835c",
+      "size": 74098888
+    },
+    "Rust": {
+      "version": "CMeDit Rust 0.1.0",
+      "binary_sha256": "a0820bf9eabc6f6f0faef76260eb63c40a5c10715ade454f012c0e2ff844296e",
+      "commit": "c2e011d5a3e48643034895c118f15c4e1a093c79",
+      "size": 10719520
+    }
+  },
+  "bytes": 8388653,
+  "rows": 3,
+  "fixture_sha256": "2faeb9d64e5cab84b27b23e98ed6f9d66aee63d93cd7d46d5786ef618623140b",
+  "medians": {
+    "Haskell": {
+      "open_ms": 1319.843,
+      "open_rss_mib": 304.293,
+      "move_p50_ms": 548.8144,
+      "edit_p50_ms": 565.6392,
+      "cancel_ms": 616.2189,
+      "undo_ms": 561.4719,
+      "redo_ms": 573.8821,
+      "save_ms": 649.9554,
+      "peak_rss_mib": 487.4102
+    },
+    "Rust": {
+      "open_ms": 39.9282,
+      "open_rss_mib": 20.0117,
+      "move_p50_ms": 0.0536,
+      "edit_p50_ms": 0.0549,
+      "cancel_ms": 25.3096,
+      "undo_ms": 0.2108,
+      "redo_ms": 0.2085,
+      "save_ms": 3.095,
+      "peak_rss_mib": 27.168
+    }
+  },
+  "samples": {
+    "Haskell": [
+      {
+        "open_ms": 1309.290115,
+        "open_rss_mib": 304.29296875,
+        "move_p50_ms": 552.6633565,
+        "edit_p50_ms": 579.774741,
+        "cancel_ms": 632.911075,
+        "undo_ms": 552.081312,
+        "redo_ms": 563.467351,
+        "save_ms": 703.493758,
+        "peak_rss_mib": 479.53515625
+      },
+      {
+        "open_ms": 1315.549737,
+        "open_rss_mib": 306.27734375,
+        "move_p50_ms": 555.305791,
+        "edit_p50_ms": 542.725825,
+        "cancel_ms": 615.018903,
+        "undo_ms": 590.389342,
+        "redo_ms": 573.882145,
+        "save_ms": 647.06724,
+        "peak_rss_mib": 490.65625
+      },
+      {
+        "open_ms": 1327.88729,
+        "open_rss_mib": 319.29296875,
+        "move_p50_ms": 548.814394,
+        "edit_p50_ms": 572.1283705000001,
+        "cancel_ms": 590.988254,
+        "undo_ms": 621.276859,
+        "redo_ms": 568.282094,
+        "save_ms": 649.955377,
+        "peak_rss_mib": 501.6171875
+      },
+      {
+        "open_ms": 1322.145612,
+        "open_rss_mib": 304.2890625,
+        "move_p50_ms": 548.2111525,
+        "edit_p50_ms": 552.1948010000001,
+        "cancel_ms": 630.765313,
+        "undo_ms": 561.47193,
+        "redo_ms": 603.347616,
+        "save_ms": 608.225343,
+        "peak_rss_mib": 484.390625
+      },
+      {
+        "open_ms": 1319.843,
+        "open_rss_mib": 304.29296875,
+        "move_p50_ms": 541.0848175000001,
+        "edit_p50_ms": 565.6392165,
+        "cancel_ms": 616.218899,
+        "undo_ms": 553.422418,
+        "redo_ms": 581.218313,
+        "save_ms": 671.414058,
+        "peak_rss_mib": 487.41015625
+      }
+    ],
+    "Rust": [
+      {
+        "open_ms": 39.928218,
+        "open_rss_mib": 20.18359375,
+        "move_p50_ms": 0.093874,
+        "edit_p50_ms": 0.054207000000000005,
+        "cancel_ms": 25.268095,
+        "undo_ms": 0.210794,
+        "redo_ms": 0.219505,
+        "save_ms": 3.136358,
+        "peak_rss_mib": 27.63671875
+      },
+      {
+        "open_ms": 39.224164,
+        "open_rss_mib": 19.8828125,
+        "move_p50_ms": 0.052133,
+        "edit_p50_ms": 0.054923,
+        "cancel_ms": 25.259636,
+        "undo_ms": 0.217264,
+        "redo_ms": 0.181726,
+        "save_ms": 3.072156,
+        "peak_rss_mib": 26.91015625
+      },
+      {
+        "open_ms": 40.248438,
+        "open_rss_mib": 19.88671875,
+        "move_p50_ms": 0.0533725,
+        "edit_p50_ms": 0.0894605,
+        "cancel_ms": 25.309581,
+        "undo_ms": 0.201378,
+        "redo_ms": 0.208525,
+        "save_ms": 3.095047,
+        "peak_rss_mib": 27.16796875
+      },
+      {
+        "open_ms": 39.023387,
+        "open_rss_mib": 20.01171875,
+        "move_p50_ms": 0.053553500000000004,
+        "edit_p50_ms": 0.062421000000000004,
+        "cancel_ms": 25.345081,
+        "undo_ms": 0.146927,
+        "redo_ms": 0.114096,
+        "save_ms": 2.948072,
+        "peak_rss_mib": 27.03515625
+      },
+      {
+        "open_ms": 40.192002,
+        "open_rss_mib": 20.05078125,
+        "move_p50_ms": 0.0885955,
+        "edit_p50_ms": 0.0530595,
+        "cancel_ms": 25.653913,
+        "undo_ms": 0.660149,
+        "redo_ms": 0.631208,
+        "save_ms": 7.712216,
+        "peak_rss_mib": 27.67578125
+      }
+    ]
+  }
+}

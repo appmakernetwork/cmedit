@@ -7,7 +7,7 @@ from ..geom import line, cubic, sarc
 from ..fine import (SQ, SQC, SW, HW, OS, COS, LS, RS, XT, XB, XH, ASC, DSC,
                     CAP, CT, CB, FT, FB, MIDY)
 from .fine_lower import O_RX as o_rx, BOWL_L, arch, bowl_right
-from .fine_upper import O_RX, MID, LSTEM, _bowl, _pt
+from .fine_upper import O_RX, MID, LSTEM, _bowl, _pt, _ahead
 
 V = 'fine'
 BAR = (88, 70)          # strokes laid across letters
@@ -56,15 +56,17 @@ def hbar(g):
 @glyph('Lslash', 0x0141, variant=V)
 def Lslash(g):
     g.use('L')
+    # square ends, both clear of the stem: a cut end half inside it
+    # left a wedge
     x = LSTEM + 14
-    g.chain(line((x - 96, 270), (x + 110, 440)), pen=SLASH, caps=('h', 'h'))
+    g.chain(line((x - 96, 270), (x + 110, 440)), pen=SLASH)
 
 
 @glyph('lslash', 0x0142, variant=V)
 def lslash(g):
     g.use('l')
     x = 262
-    g.chain(line((x - 104, 316), (x + 104, 488)), pen=SLASH, caps=('h', 'h'))
+    g.chain(line((x - 104, 316), (x + 104, 488)), pen=SLASH)
 
 
 @glyph('Ldot', 0x013F, variant=V)
@@ -141,7 +143,8 @@ def eth(g):
     g.chain(sarc(300, cy, o_rx, top - cy, SQ, 0, 360), closed=True)
     g.chain(cubic((300 + o_rx, cy + 20), (300 + o_rx, 520), (420, 650), (220, ASC)),
             caps=('butt', 'butt'))
-    g.chain(line((236, 600), (452, 700)), pen=BAR, caps=('h', 'h'))
+    # the bar clears the stroke on both sides (it barely showed on the right)
+    g.chain(line((222, 594), (482, 714)), pen=BAR)
 
 
 @glyph('germandbls', 0x00DF, variant=V)
@@ -192,6 +195,25 @@ def Eng(g):
             sarc(x1 - 140, 0, 140, 160, SQC, 360, 270))
 
 
+def _apos_caron(g, base, stem_right, top, dx=0.0, gap=None):
+    """ď ť ľ Ľ: the caron is a short, slim stroke beside the ascender, its
+    lower (left) edge a small clear gap right of the stem (Mono's placement
+    put it on Fine's wider-set d stem). Fine is spaced by shape, so the
+    gap and the caron's width set how far the next letter sits."""
+    g.use(base, dx=dx)
+    pen, caps = (56, 46), ('h', 'h')
+    gap = 0.5 * SW if gap is None else gap
+    mk = lambda x: (line((x + 10, top), (x - 10, top - 130)),)
+    x = g.fit_end(mk, stem_right + dx + gap, 0, top - 130, 0, 800, pen=pen, caps=caps)
+    g.chain(*mk(x), pen=pen, caps=caps)
+
+
+glyph('dcaron', 0x010F, variant=V)(lambda g: _apos_caron(g, 'd', RS + SW, ASC))
+glyph('tcaron', 0x0165, variant=V)(lambda g: _apos_caron(g, 't', 236 + SW, 724))
+glyph('lcaron', 0x013E, variant=V)(lambda g: _apos_caron(g, 'l', 262 + SW, ASC))
+glyph('Lcaron', 0x013D, variant=V)(lambda g: _apos_caron(g, 'L', LSTEM + SW, CAP, gap=130))
+
+
 @glyph('napostrophe', 0x0149, variant=V)
 def napos(g):
     g.use('n', dx=170)
@@ -226,8 +248,26 @@ def pi(g):
 def Sigma(g):
     g.chain(line((72, FT), (514, FT)))
     g.chain(line((72, FB), (528, FB)))
-    g.chain(line((86, CAP - 10), (330, MID)), pen='diag')
-    g.chain(line((330, MID), (86, 10)), pen='diag')
+    # the arms are cut level with the bars' outer edges, their outer
+    # edges on the bars' ends (a square end left a spur past them)
+    top = g.fit_end(lambda v: (line((v, CAP), (330, MID)),), 72, 0, CAP, 0, 200,
+                    pen='diag', caps=('h', 'butt'))
+    low = g.fit_end(lambda v: (line((330, MID), (v, 0)),), 72, 0, 0, 0, 200,
+                    pen='diag', caps=('butt', 'h'))
+    upper = line((top, CAP), (330, MID))
+    lower = line((330, MID), (low, 0))
+    g.chain(upper, pen='diag', caps=('h', 'butt'))
+    g.chain(lower, pen='diag', caps=('butt', 'h'))
+    # the butt ends meet at the apex with a notch on its outer side:
+    # fill it with a mitre out to where the arms' outer edges cross
+    def edge(seg, caps, y):
+        return (g.span(seg, pen='diag', caps=caps, y=y)[1], y)
+    a, b = edge(upper, ('h', 'butt'), MID + 120), edge(upper, ('h', 'butt'), MID + 60)
+    c, d = edge(lower, ('butt', 'h'), MID - 60), edge(lower, ('butt', 'h'), MID - 120)
+    t = ((c[0] - a[0]) * (d[1] - c[1]) - (c[1] - a[1]) * (d[0] - c[0])) / \
+        ((b[0] - a[0]) * (d[1] - c[1]) - (b[1] - a[1]) * (d[0] - c[0]))
+    tip = (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]))
+    g.poly(b, tip, c, (330, MID))
 
 
 @glyph('sigma', 0x03C3, variant=V)
@@ -266,14 +306,25 @@ def Theta(g):
 @glyph('Omega', 0x03A9, variant=V)
 def Omega(g):
     cy = 420
-    arc = sarc(300, cy, 248, CT - cy, SQC, 236, -56)
+    arc = sarc(300, cy, 248, CT - cy, SQC, 226, -46)
     x0, y0 = _pt(arc, 0.0)
     x1, y1 = _pt(arc, 1.0)
-    g.chain(arc)
-    g.chain(line((x0, y0 + 10), (x0 + 30, FB)), caps=('butt', 'butt'))
-    g.chain(line((x1, y1 + 10), (x1 - 30, FB)), caps=('butt', 'butt'))
-    g.chain(line((40, FB), (x0 + 70, FB)))
-    g.chain(line((x1 - 70, FB), (560, FB)))
+    # one stroke: each leg turns smoothly out of the bowl (separate legs
+    # left a notch inside where their ends met the bowl's), cut along
+    # the baseline, each foot ending at its leg's inner edge
+    lt, rt = (184, 120), (416, 120)
+    lf, rf = (190, 0), (410, 0)
+    k = 0.5 * (y0 - lt[1])
+    up = lambda a, b: (b[0] + (b[0] - a[0]) * k / (b[1] - a[1]),
+                       b[1] + k)
+    left = line(lf, lt)
+    right = line(rt, rf)
+    g.chain(left, cubic(lt, up(lf, lt), _ahead(arc, -k, 0.0), (x0, y0)), arc,
+            cubic((x1, y1), _ahead(arc, k, 1.0), up(rf, rt), rt), right,
+            caps=('h', 'h'))
+    feet = g.span(left, caps=('h', 'butt'), y=0), g.span(right, caps=('butt', 'h'), y=0)
+    g.chain(line((40, FB), (feet[0][1], FB)))
+    g.chain(line((feet[1][0], FB), (560, FB)))
 
 
 @glyph('delta', 0x03B4, variant=V)

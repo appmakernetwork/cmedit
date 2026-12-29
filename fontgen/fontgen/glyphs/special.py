@@ -60,7 +60,9 @@ def ae(g):
             line((180, XB), (300, XB)), pen=(84, 56))
     g.chain(sarc(420, 262, 120, XT - 262, NL, 0, 180), pen=(84, 60))
     g.chain(sarc(420, 262, 120, 262 - XB, NL, 180, 320), pen=(84, 60))
-    g.chain(line((300, 262), (RO, 262)), pen=(84, 56))
+    # the bar runs to the e's outer edge (ending mid-stroke it stood
+    # into the e's mouth under the bowl's end)
+    g.chain(line((300, 262), (540 + g.pen_size((84, 60))[0] / 2, 262)), pen=(84, 56))
 
 
 @glyph('oe', 0x0153)
@@ -68,7 +70,9 @@ def oe(g):
     g.stroke(rounded_rect_path(LO + 40, XB, 300 - 20, XT, 76, 2.6), stem=80, hair=60)
     g.chain(sarc(420, 262, 120, XT - 262, NL, 0, 180), pen=(84, 60))
     g.chain(sarc(420, 262, 120, 262 - XB, NL, 180, 320), pen=(84, 60))
-    g.chain(line((300, 262), (RO, 262)), pen=(84, 56))
+    # the bar runs to the e's outer edge (ending mid-stroke it stood
+    # into the e's mouth under the bowl's end)
+    g.chain(line((300, 262), (540 + g.pen_size((84, 60))[0] / 2, 262)), pen=(84, 56))
 
 
 # --------------------------------------------------------------------------
@@ -145,7 +149,15 @@ def _apos_caron(g, base, x, top):
     g.chain(line((x + 14, top), (x - 14, top - 150)), pen=(72, 56), caps=('h', 'h'))
 
 
-glyph('dcaron', 0x010F)(lambda g: _apos_caron(g, 'd', 575, ASC))
+@glyph('dcaron', 0x010F)
+def dcaron(g):
+    # d sits 40 left in its cell and the caron stands a clear gap right of
+    # its stem (at 575 it touched the stem, in Bold overlapped it)
+    g.use('d', dx=-40)
+    pen, caps, top = (72, 56), ('h', 'h'), ASC
+    mk = lambda x: (line((x + 10, top), (x - 10, top - 140)),)
+    x = g.fit_end(mk, RS - 40 + SW + 24, 0, top - 140, 300, 800, pen=pen, caps=caps)
+    g.chain(*mk(x), pen=pen, caps=caps)
 glyph('tcaron', 0x0165)(lambda g: _apos_caron(g, 't', 430, 720))
 glyph('lcaron', 0x013E)(lambda g: _apos_caron(g, 'l', 440, ASC))
 glyph('Lcaron', 0x013D)(lambda g: _apos_caron(g, 'L', 330, CAP))
@@ -222,9 +234,11 @@ def germandbls(g):
     g.chain(line((LS, 0), (LS, 560)),
             sarc(295, 560, rx, top - 560, NL, 180, 0),
             cubic((r_x, 560), (r_x, 470), (420, 430), (320, 430)))
-    g.chain(line((290, 430), (320, 430)),
-            sarc(320, (430 + XB) / 2, RS - 320, (430 - XB) / 2, NL, 90, -90),
-            line((320, XB), (220, XB)))
+    # (the lower bowl springs from 310: from 320 its corner was too tight
+    # for the Bold pen, which drew it thinner than the stroke into it)
+    g.chain(line((290, 430), (310, 430)),
+            sarc(310, (430 + XB) / 2, RS - 310, (430 - XB) / 2, NL, 90, -90),
+            line((310, XB), (220, XB)))
 
 
 # --------------------------------------------------------------------------
@@ -234,7 +248,7 @@ def germandbls(g):
 def alpha(g):
     # a single-storey a whose stem is cut short, with flicks out at the top and foot
     g.chain(*right_bowl())
-    g.chain(line((RS, XT - 60), (RS, XB + 60)))
+    g.chain(line((RS, XT - 50), (RS, XB + 50)))
     g.chain(line((RS - 20, XT - 90), (RO + 20, XH)), pen=(96, 60), caps=('butt', 'h'))
     g.chain(line((RS - 20, XB + 90), (RO + 20, 0)), pen=(96, 60), caps=('butt', 'h'))
 
@@ -258,20 +272,30 @@ def pi(g):
 def Sigma(g):
     g.chain(line((LO, FT), (RO, FT)))
     g.chain(line((LO, FB), (RO, FB)))
-    g.chain(line((LO + 40, FT), (330, CAP / 2)), pen=(104, 64), caps=('h', 'v'))
-    g.chain(line((LO + 40, FB), (330, CAP / 2)), pen=(104, 64), caps=('h', 'v'))
+    # the arms are cut level with the bars' outer edges, their outer edges
+    # on the bars' left ends (cut mid-bar they stood out past the ends)
+    pen, caps = (104, 64), ('h', 'v')
+    for y in (CAP, 0):
+        x = g.fit_end(lambda v: (line((v, y), (330, CAP / 2)),), LO, 0, y,
+                      LO - 100, LO + 200, pen=pen, caps=caps)
+        g.chain(line((x, y), (330, CAP / 2)), pen=pen, caps=caps)
 
 
 @glyph('sigma', 0x03C3)
 def sigma(g):
     g.chain(sarc(280, MIDY, 280 - LS, XT - MIDY, NL, 0, 360), closed=True)
-    g.chain(line((280, XT), (RO, XT)))
+    # the bar's top on the bowl's top as drawn (in Bold the stroked bowl
+    # comes out a few units under XT + HW and the bar stood above it)
+    y = max(p[1] for p in g.contours[-1]) - HW
+    g.chain(line((280, y), (RO, y)))
 
 
 @glyph('mu', 0x00B5, 0x03BC)
 def mu(g):
     g.use('u')
-    g.chain(line((LS, 10), (LS, DSC)))
+    # the tail starts up the stem, above u's rounded corner (starting at
+    # the baseline left a notch between the corner and the tail)
+    g.chain(line((LS, 200), (LS, DSC)))
 
 
 @glyph('tau', 0x03C4)
@@ -298,12 +322,30 @@ def Theta(g):
 @glyph('Omega', 0x03A9)
 def Omega(g):
     cy, ry = 410, CT - 410
-    g.chain(sarc(300, cy, RS - 300, ry, NC, -52, 232))
-    # legs from the bowl's open ends down to feet on the baseline
-    g.chain(line((438, 180), (430, FB)), pen=(112, 64), caps=('butt', 'h'))
-    g.chain(line((162, 180), (170, FB)), pen=(112, 64), caps=('butt', 'h'))
-    g.chain(line((380, FB), (RO, FB)))
-    g.chain(line((LO, FB), (220, FB)))
+    arc = sarc(300, cy, RS - 300, ry, NC, 226, -46)
+    x0, y0 = arc.piece.pt(0.0)
+    x1, y1 = arc.piece.pt(1.0)
+    # one stroke: each leg turns smoothly out of the bowl (separate legs
+    # left spikes inside where the bowl's cut ends met them), cut along
+    # the baseline, each foot ending on its leg's inner edge
+    lt, rt = (170, 110), (430, 110)
+    lf, rf = (172, 0), (428, 0)
+    k = 0.5 * (y0 - lt[1])
+
+    def ahead(t, dist):
+        dx, dy = arc.piece.d(t)
+        n = dist / (dx * dx + dy * dy) ** 0.5
+        x, y = arc.piece.pt(t)
+        return (x + dx * n, y + dy * n)
+
+    def up(a, b):
+        return (b[0] + (b[0] - a[0]) * k / (b[1] - a[1]), b[1] + k)
+
+    left, right = line(lf, lt), line(rt, rf)
+    g.chain(left, cubic(lt, up(lf, lt), ahead(0.0, -k), (x0, y0)), arc,
+            cubic((x1, y1), ahead(1.0, k), up(rf, rt), rt), right, caps=('h', 'h'))
+    g.chain(line((LO, FB), (g.span(left, caps=('h', 'butt'), y=0)[1], FB)))
+    g.chain(line((g.span(right, caps=('butt', 'h'), y=0)[0], FB), (RO, FB)))
 
 
 @glyph('delta', 0x03B4)
@@ -320,6 +362,9 @@ def phi(g):
 
 @glyph('epsilon', 0x03B5)
 def epsilon(g):
+    # both arcs and the bar meet at one height with one hair, so the
+    # upper arc's end does not stand above the bar
+    yj = 2 * 390 - XT
     g.chain(sarc(320, 390, 160, XT - 390, NL, 20, 270))
-    g.chain(sarc(320, (290 + XB) / 2, 180, (290 - XB) / 2, NL, 90, 340))
-    g.chain(line((260, 290), (420, 290)), pen=(96, 60))
+    g.chain(sarc(320, (yj + XB) / 2, 180, (yj - XB) / 2, NL, 90, 340))
+    g.chain(line((300, yj), (420, yj)))

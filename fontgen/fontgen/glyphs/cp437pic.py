@@ -151,7 +151,8 @@ def inverse_white_circle(g):
 def female_sign(g):
     pen = (90, 64)
     # upper squarish ring: outer x 112..488, y 270..670
-    g.chain(sarc(300, 470, 188 - pen[0] / 2, 200 - pen[1] / 2, 3.0, 0, 360),
+    wv, wh = g.pen_size(pen)              # as drawn (Bold scales the pen)
+    g.chain(sarc(300, 470, 188 - wv / 2, 200 - wh / 2, 3.0, 0, 360),
             pen=pen, closed=True)
     # cross below ring
     g.chain(line((300, 295), (300, -70)), pen=pen)
@@ -161,20 +162,29 @@ def female_sign(g):
 @glyph('uni2642', 0x2642)       # ♂ MALE SIGN
 def male_sign(g):
     pen = (86, 62)
+    wv, wh = g.pen_size(pen)              # as drawn (Bold scales the pen)
     # ring shifted down-left so the arrow clears cleanly at ~48 degrees
     cx, cy = 214, 174
-    rx, ry = 168 - pen[0] / 2, 174 - pen[1] / 2
+    rx, ry = 168 - wv / 2, 174 - wh / 2
     g.chain(sarc(cx, cy, rx, ry, 3.0, 0, 360), pen=pen, closed=True)
-    # top-right arrowhead corner at outer (548, 620)
+    # top-right arrowhead corner at outer (548, 620): each arm runs to
+    # the other's outer edge so the corner is square
     tx, ty = 548, 620
-    g.chain(line((342, ty - pen[1] / 2), (tx, ty - pen[1] / 2)), pen=pen)
-    g.chain(line((tx - pen[0] / 2, 404), (tx - pen[0] / 2, ty)), pen=pen)
+    g.chain(line((342, ty - wh / 2), (tx, ty - wh / 2)), pen=pen)
+    # (Bold's wider arm reaches further down, so its foot clears the
+    # shaft's outer edge rather than ending half on it)
+    g.chain(line((tx - wv / 2, 404 - 2.0 * (wv - 86)), (tx - wv / 2, ty)), pen=pen)
     # diagonal shaft from ring's upper-right shoulder into the corner
-    g.chain(line((318, 294), (tx - pen[0] / 2 - 6, ty - pen[1] / 2 - 6)), pen=(80, 60))
+    g.chain(line((318, 294), (tx - wv / 2 - 6, ty - wh / 2 - 6)), pen=(80, 60))
 
 
 # ---------------------------------------------------------------------------
 # Musical notes: ♪ U+266A, ♫ U+266B
+
+# stems stand INSET inside the heads' right sides so their square feet
+# (at FOOT, ♫'s at FOOT - 14 and FOOT + 48) stay inside the heads
+INSET, FOOT = 8.0, 96.0
+
 
 def _notehead(g, cx, cy, rx, ry, tilt=20.0):
     before = len(g.contours)
@@ -185,13 +195,17 @@ def _notehead(g, cx, cy, rx, ry, tilt=20.0):
 @glyph('uni266A', 0x266A)       # ♪ EIGHTH NOTE
 def eighth_note(g):
     _notehead(g, 202, 86, 114, 80, tilt=20.0)
-    stem_x = 274
-    g.chain(line((stem_x, 96), (stem_x, 690)), pen=(86, 60))
+    # the stem's right edge stays at R (on the head's right side) and
+    # its foot inside the head however wide Bold draws it
+    R = 317 - INSET
+    wv = g.pen_size((86, 60))[0]
+    stem_x = R - wv / 2
+    g.chain(line((stem_x, FOOT), (stem_x, 690)), pen=(86, 60))
     # filled curved pennant flag: sturdy body down to a clean tip
     lx = stem_x - 20
     g.fill_chain(
-        line((lx, 690), (stem_x + 43, 690)),
-        cubic((stem_x + 43, 690), (435, 650), (554, 530), (492, 326)),
+        line((lx, 690), (R, 690)),
+        cubic((R, 690), (435, 650), (554, 530), (492, 326)),
         cubic((492, 326), (484, 430), (425, 498), (stem_x + 30, 540)),
         line((stem_x + 30, 540), (lx, 540)),
         line((lx, 540), (lx, 690)),
@@ -202,10 +216,12 @@ def eighth_note(g):
 def beamed_eighth_notes(g):
     _notehead(g, 144, 72, 96, 68, tilt=20.0)
     _notehead(g, 434, 134, 96, 68, tilt=20.0)
-    sw = 82
-    x0, x1 = 202, 492
-    g.chain(line((x0, 82), (x0, 610)), pen=(sw, 58))
-    g.chain(line((x1, 144), (x1, 690)), pen=(sw, 58))
+    # stems keep their right edges on the heads' right sides however
+    # wide Bold draws them, feet inside the heads and tops inside the beam
+    sw = g.pen_size((82, 58))[0]
+    x0, x1 = 243 - INSET - sw / 2, 533 - INSET - sw / 2
+    g.chain(line((x0, FOOT - 14), (x0, 560)), pen=(82, 58))
+    g.chain(line((x1, FOOT + 48), (x1, 640)), pen=(82, 58))
     # slanted top beam flush with outer stem edges
     bx0, bx1 = x0 - sw / 2, x1 + sw / 2
     g.contours.append(polygon([
@@ -338,9 +354,10 @@ def up_down_arrow(g):
 
 @glyph('uni21A8', 0x21A8)       # ↨ UP DOWN ARROW WITH BASE
 def up_down_arrow_base(g):
-    base_y = ARR_Y0 + ARR_PEN[1] / 2
+    wh = g.pen_size(ARR_PEN)[1]          # as drawn (Bold scales the pen)
+    base_y = ARR_Y0 + wh / 2
     g.chain(line((116, base_y), (484, base_y)), pen=ARR_PEN)
-    bot_tip = ARR_Y0 + ARR_PEN[1] + 54      # crisp 54 u gap above base bar
+    bot_tip = ARR_Y0 + wh + 54           # crisp 54 u gap above base bar
     g.chain(line((300, bot_tip + ARR_HL - 24), (300, ARR_Y1 - ARR_HL + 24)), pen=ARR_PEN)
     _head_up(g, 300, ARR_Y1)
     _head_down(g, 300, bot_tip)
@@ -365,7 +382,8 @@ def pilcrow(g):
     g.chain(line((x_l, 0), (x_l, CAP)), pen=pen)
     g.chain(line((x_r, 0), (x_r, CAP)), pen=pen)
     # top horizontal tie across both stems
-    g.chain(line((x_l, CAP - pen[1] / 2), (x_r + pen[0] / 2, CAP - pen[1] / 2)), pen=pen)
+    wv, wh = g.pen_size(pen)              # as drawn (Bold scales the pen)
+    g.chain(line((x_l, CAP - wh / 2), (x_r + wv / 2, CAP - wh / 2)), pen=pen)
     # solid filled squarish D-bowl on the left (matching P's upper bowl height)
     by0, by1 = 320, CAP
     bcy = (by0 + by1) / 2
@@ -402,7 +420,8 @@ def black_rectangle(g):
 def right_angle(g):
     # crisp geometric 440x440 right angle centered on BOX_MID (distinct from 'L')
     pen = (88, 72)
-    sw, hw = pen[0] / 2, pen[1] / 2
+    wv, wh = g.pen_size(pen)              # as drawn (Bold scales the pen)
+    sw, hw = wv / 2, wh / 2
     x0, x1 = 80, 520
     y0, y1 = MID - 220, MID + 220
     g.chain(line((x0 + sw, y0), (x0 + sw, y1)), pen=pen)

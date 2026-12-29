@@ -1,0 +1,333 @@
+//! Area-average a minified picture before sampling its unit square.
+//! The same filter reduces PDF page storage and prepares visible texels
+//! for drawing. Work and temporary memory are limited to the visible crop.
+use super::{Budget, Context, Image, Matrix, Node, Pixel, Point, Rect, blank, paint};
+use crate::{dialog::Rect as Crop, vector::geom::RowEdge};
+use std::borrow::Cow;
+
+// First/last contributing source texels, with edge weights in 1/256ths.
+struct Span {
+    first: usize,
+    last: usize,
+    left: u64,
+    right: u64,
+}
+
+impl Span {
+    fn new(index: usize, scale: f64, length: usize) -> Self {
+        let lo = index as f64 * scale;
+        let hi = lo + scale;
+        let first = (lo.floor() as usize).min(length - 1);
+        let last = (hi.ceil() as usize)
+            .saturating_sub(1)
+            .clamp(first, length - 1);
+        let left = (((first + 1) as f64 - lo) * 256.).round_ties_even() as u64;
+        let right = ((hi - last as f64) * 256.).round_ties_even() as u64;
+        Self {
+            first,
+            last,
+            left,
+            right,
+        }
+    }
+    fn weight(&self, i: usize) -> u64 {
+        if i == self.first {
+            self.left
+        } else if i == self.last {
+            self.right
+        } else {
+            256
+        }
+    }
+
+    fn add<const N: usize>(&self, src: &[[u8; N]], wy: u64, dst: &mut [u64; 4]) {
+        // Premultiply before averaging. A fully transparent pixel must
+        // contribute no colour, including at the edge of a soft mask.
+        let mut add = |p: [u8; N], wx: u64| {
+            let a = if N == 4 { p[3] } else { 255 };
+            let w = wx * wy * u64::from(a);
+            dst[0] += u64::from(p[0]) * w;
+            if N > 1 {
+                dst[1] += u64::from(p[1]) * w;
+                dst[2] += u64::from(p[2]) * w;
+            }
+            dst[3] += w;
+        };
+        add(src[self.first], self.left);
+        if self.last > self.first {
+            for &p in &src[self.first + 1..self.last] {
+                add(p, 256)
+            }
+            add(src[self.last], self.right);
+        }
+    }
+}
+
+fn reduce<const N: usize>(
+    pixels: &[[u8; N]],
+    (width, height): (usize, usize),
+    (w, h): (usize, usize),
+    crop: Crop,
+    stop: &dyn Fn() -> bool,
+) -> Option<Image> {
+    const { assert!(N == 1 || N == 3 || N == 4) };
+    debug_assert!(0 < w && w <= width && 0 < h && h <= height);
+    debug_assert!(crop.x + crop.w <= w && crop.y + crop.h <= h);
+    let sx = width as f64 / w as f64;
+    let sy = height as f64 / h as f64;
+    let norm = 1. / (sx * sy * 65536.);
+    let columns: Vec<_> = (crop.x..crop.x + crop.w)
+        .map(|x| Span::new(x, sx, width))
+        .collect();
+    let mut sum = vec![[0u64; 4]; crop.w];
+    let mut out = blank(crop.w, crop.h, [0; 4]);
+    for (j, row) in out.pixels.chunks_exact_mut(crop.w).enumerate() {
+        sum.fill([0; 4]);
+        let rows = Span::new(j + crop.y, sy, height);
+        for y in rows.first..=rows.last {
+            if stop() {
+                return None;
+            }
+            let input = &pixels[y * width..][..width];
+            let weight = rows.weight(y);
+            for (s, c) in sum.iter_mut().zip(&columns) {
+                c.add(input, weight, s);
+            }
+        }
+        for (p, s) in row.iter_mut().zip(&sum) {
+            let alpha = (s[3] as f64 * norm + 0.5) as u8;
+            if alpha > 0 {
+                let k = 1. / s[3] as f64;
+                let r = (s[0] as f64 * k + 0.5) as u8;
+                *p = if N == 1 {
+                    [r, r, r, alpha]
+                } else {
+                    [
+                        r,
+                        (s[1] as f64 * k + 0.5) as u8,
+                        (s[2] as f64 * k + 0.5) as u8,
+                        alpha,
+                    ]
+                };
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Convert straight RGBA, opaque RGB or grayscale samples directly
+/// into the bounded picture retained by the document.
+pub(crate) fn prescale<const N: usize>(
+    src: &[[u8; N]],
+    size: (usize, usize),
+    (w, h): (usize, usize),
+    stop: &dyn Fn() -> bool,
+) -> Option<Image> {
+    reduce(src, size, (w, h), Crop { x: 0, y: 0, w, h }, stop)
+}
+
+/// A picture clamps its taps at the edge of the square. A sampled paint
+/// is instead transparent beyond its domain, even inside a filled path.
+pub(super) struct Texture<'a> {
+    src: Cow<'a, Image>,
+    tex: Matrix,
+    smooth: bool,
+    visible: Rect,
+}
+impl Texture<'_> {
+    pub(super) fn sample(&self, p: Point, clamp: bool) -> Pixel {
+        let q = self.tex.map(p);
+        if !clamp
+            && (q.x < 0.
+                || q.y < 0.
+                || q.x >= self.src.width as f32
+                || q.y >= self.src.height as f32)
+        {
+            return [0; 4];
+        }
+        // A grazing edge can map the pixel centre arbitrarily far
+        // outside the picture. Clamp before forming the neighbour index.
+        paint::bitmap(
+            &self.src,
+            q.x.clamp(0., self.src.width as f32),
+            q.y.clamp(0., self.src.height as f32),
+            self.smooth,
+            false,
+        )
+    }
+}
+impl Context<'_> {
+    pub(super) fn texture<'a>(
+        &mut self,
+        dst: &Image,
+        m: Matrix,
+        src: &'a Image,
+        smooth: bool,
+    ) -> Result<Option<Texture<'a>>, ()> {
+        let Some(inv) = m.inverse() else {
+            return Ok(None);
+        };
+        let unit = Rect::new(0., 0., 1., 1.);
+        let viewport = Rect::new(0., 0., dst.width as f32, dst.height as f32);
+        let r = unit.map(m).intersection(viewport);
+        if r.w <= 0. || r.h <= 0. || src.width == 0 || src.height == 0 {
+            return Ok(None);
+        }
+        if src.width > src.pixels.len() / src.height {
+            self.skipped += 1;
+            return Ok(None);
+        }
+        let dim = |n: usize, scale: f32| ((scale - 1e-6).ceil() as usize).clamp(1, n);
+        let w = dim(src.width, m.0.hypot(m.1));
+        let h = dim(src.height, m.2.hypot(m.3));
+        let mut tex = Matrix::scale(w as f32, h as f32) * inv;
+        let mut budget = Budget {
+            fuel: &mut self.fuel,
+            stop: self.stop,
+        };
+        let (src, smooth) = if w < src.width || h < src.height {
+            // Leave a texel on either side for the bilinear taps.
+            let crop = r
+                .map(tex)
+                .pad(1.)
+                .intersection(Rect::new(0., 0., w as f32, h as f32));
+            if crop.w <= 0. || crop.h <= 0. {
+                return Ok(None);
+            }
+            let (x, y) = (crop.x as usize, crop.y as usize);
+            let crop = Crop {
+                x,
+                y,
+                w: (crop.right().ceil() as usize).min(w).saturating_sub(x),
+                h: (crop.bottom().ceil() as usize).min(h).saturating_sub(y),
+            };
+            if crop.w == 0 || crop.h == 0 {
+                return Ok(None);
+            }
+            let per_column =
+                (size_of::<Span>() + size_of::<[u64; 4]>()).div_ceil(size_of::<Pixel>());
+            if crop.w * (crop.h + per_column) > self.room {
+                self.skipped += 1;
+                return Ok(None);
+            }
+            #[cfg(test)]
+            {
+                self.remaining = self
+                    .remaining
+                    .min(self.room - crop.w * (crop.h + per_column));
+            }
+            let touched =
+                |n: usize, count: usize, size: usize| n.min((count * n).div_ceil(size) + 2);
+            if !budget.spend(touched(src.width, crop.w, w) * touched(src.height, crop.h, h)) {
+                return Err(());
+            }
+            let Some(image) = reduce(
+                &src.pixels,
+                (src.width, src.height),
+                (w, h),
+                crop,
+                self.stop,
+            ) else {
+                return Err(());
+            };
+            tex = Matrix::translate(-(x as f32), -(y as f32)) * tex;
+            (Cow::Owned(image), true)
+        } else {
+            (Cow::Borrowed(src), smooth)
+        };
+        Ok(Some(Texture {
+            src,
+            tex,
+            smooth,
+            visible: r,
+        }))
+    }
+    pub(super) fn bitmap(
+        &mut self,
+        dst: &mut Image,
+        node: &Node,
+        m: Matrix,
+        src: &Image,
+        smooth: bool,
+    ) -> bool {
+        let texture = match self.texture(dst, m, src, smooth) {
+            Ok(Some(t)) => t,
+            Ok(None) => return true,
+            Err(()) => return false,
+        };
+        let r = texture.visible;
+        let mut budget = Budget {
+            fuel: &mut self.fuel,
+            stop: self.stop,
+        };
+        let unit = Rect::new(0., 0., 1., 1.);
+        let corners = unit.corners().map(|p| m.map(p));
+        let axial = m.1 == 0. && m.2 == 0. || m.0 == 0. && m.3 == 0.;
+        let left = r.x as usize;
+        let right = (r.right().ceil() as usize).min(dst.width);
+        for y in r.y as usize..(r.bottom().ceil() as usize).min(dst.height) {
+            if !budget.spend(5 * right.saturating_sub(left) + 1) {
+                return false;
+            }
+            let py = y as f32;
+            let edges = (!axial)
+                .then(|| [0, 1, 2, 3].map(|i| RowEdge::row(corners[i], corners[(i + 1) % 4], py)));
+            let dy = r.bottom().min(py + 1.) - r.y.max(py);
+            for x in left..right {
+                let px = x as f32;
+                let coverage = if let Some(edges) = &edges {
+                    edges
+                        .iter()
+                        .flatten()
+                        .map(|e| e.area(px))
+                        .sum::<f32>()
+                        .abs()
+                } else {
+                    dy * (r.right().min(px + 1.) - r.x.max(px))
+                };
+                if coverage <= 0. {
+                    continue;
+                }
+                let color = texture.sample(Point::new(px + 0.5, py + 0.5), true);
+                node.blend.over(
+                    &mut dst.pixels[y * dst.width + x],
+                    color,
+                    node.opacity * coverage.min(1.),
+                );
+            }
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn direct_gray_and_rgb_sampling_match_opaque_rgba_at_every_reduction() {
+        let (w, h) = (19, 13);
+        let gray: Vec<_> = (0..w * h).map(|i| [(i * 79) as u8]).collect();
+        let rgb: Vec<_> = gray.iter().map(|&[v]| [v, v ^ 73, 255 - v]).collect();
+        let rgba: Vec<_> = rgb.iter().map(|&[r, g, b]| [r, g, b, 255]).collect();
+        for x in 1..=w {
+            for y in 1..=h {
+                let gray = prescale(&gray, (w, h), (x, y), &|| false).unwrap();
+                let rgb = prescale(&rgb, (w, h), (x, y), &|| false).unwrap();
+                let rgba = prescale(&rgba, (w, h), (x, y), &|| false).unwrap();
+                assert_eq!(rgb.pixels, rgba.pixels);
+                for (&[r, _, _, a], p) in rgba.pixels.iter().zip(gray.pixels) {
+                    assert_eq!(p, [r, r, r, a]);
+                }
+            }
+        }
+        let seen = std::cell::Cell::new(0);
+        assert!(
+            prescale(&rgb, (w, h), (1, 1), &|| {
+                seen.set(seen.get() + 1);
+                seen.get() >= 3
+            })
+            .is_none()
+        );
+        assert_eq!(seen.get(), 3);
+    }
+}

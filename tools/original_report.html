@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CMeDit · Assertion explorer</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --ink: var(--foreground,light-dark(#182934,#e1ebef));
+  --hint: var(--muted-foreground,light-dark(#546470,#a0b0ba));
+  --edge: var(--border,light-dark(#d8e2e6,#364451));
+  --tint: var(--secondary,light-dark(#eff4f5,#202b33));
+  --paper: var(--card,light-dark(#fff,#17232b));
+  --good: light-dark(#11736b,#66d4bf);
+  --bad: light-dark(#a14a1c,#ffae72);
+  --select: light-dark(#215e91,#86c4ff);
+  --mono: var(--font-mono,ui-monospace,monospace);
+}
+* {box-sizing:border-box}
+body {margin:0;font:14px/1.5 var(--font-sans,system-ui,sans-serif);color:var(--ink)}
+main {width:min(1250px,96%);margin:24px auto}
+button,select,input {font:inherit;min-height:36px;color:inherit;border:1px solid var(--edge);
+  border-radius:7px;background:var(--paper);padding:6px 10px}
+button,select,summary {cursor:pointer}
+button:not(:disabled):hover,summary:hover {background:var(--tint)}
+button:disabled {opacity:.45;cursor:default}
+a {text-decoration:none;color:var(--select)}
+a:hover {text-decoration:underline}
+:focus-visible {outline:2px solid var(--select);outline-offset:2px}
+code,.id,.src {font:12px/1.6 var(--mono);overflow-wrap:anywhere}
+header,.line,.nav,.filters,.summary {display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header,.line,.nav {justify-content:space-between}
+header {border-bottom:1px solid var(--edge);padding-bottom:16px}
+h1 {margin:0;font-size:21px;line-height:1.4;letter-spacing:-.5px}
+small,.hint {color:var(--hint);font-size:13px}
+.metrics {min-width:min(100%,420px);font-variant-numeric:tabular-nums}
+.bar {display:block;overflow:hidden;border-radius:5px;background:var(--bad);height:8px;margin-top:8px}
+.bar i {display:block;height:100%;background:var(--good)}
+.layout {display:grid;grid-template-columns:228px minmax(0,1fr);gap:24px;margin-top:18px}
+aside .line {margin:2px 6px 9px;font-size:13px;color:var(--hint)}
+aside {align-self:start;position:sticky;top:10px}
+#groups {max-height:700px;overflow:auto;padding-right:5px}
+#groups button {width:100%;margin-bottom:2px;border:1px solid transparent;text-align:left;
+  background:transparent;font-size:13px;font-variant-numeric:tabular-nums}
+#groups button:is(:hover,[aria-pressed=true]) {background:var(--tint);border-color:var(--edge)}
+#groups button[aria-pressed=true] .line {color:var(--ink);font-weight:600}
+#groups .bar {height:4px;margin-top:5px}
+.good {color:var(--good)}
+.bad {color:var(--bad)}
+.filters {gap:8px}
+#term {flex:1;min-width:190px}
+#module {display:none}
+.nav {margin:12px 0;font-variant-numeric:tabular-nums}
+.nav div {display:flex;gap:6px}
+.nav button {min-height:30px;padding:3px 9px;font-size:13px}
+#rows {border-top:1px solid var(--edge)}
+details {border-bottom:1px solid var(--edge)}
+summary {list-style:none;padding:11px 3px}
+summary::-webkit-details-marker {display:none}
+.summary {display:grid;grid-template-columns:70px minmax(0,1fr) 14px;gap:10px;align-items:start}
+.summary:after {content:"+";color:var(--hint);font-weight:600}
+details[open] .summary:after {content:"−"}
+.id {font-weight:650;font-size:13px}
+.id small {display:block;color:inherit;font:11px/1.4 var(--font-sans,system-ui,sans-serif)}
+.desc {overflow-wrap:anywhere;white-space:pre-wrap;font-weight:550}
+.src {display:flex;flex-wrap:wrap;gap:0 15px;color:var(--hint);margin-top:3px}
+.src span {min-width:0}
+.detail {padding:0 8px 16px 83px}
+.detail p {margin:0 0 7px;overflow-wrap:anywhere}
+code {white-space:pre-wrap;display:block;padding:9px 12px;border-radius:6px;background:var(--tint)}
+.links {display:flex;gap:15px;flex-wrap:wrap;margin-top:9px;font-size:13px}
+@media(max-width:940px){
+  main {margin:12px auto}
+  .layout {display:block}
+  aside {display:none}
+  #module {display:block;min-width:120px;max-width:100%}
+  .metrics {flex:auto}
+}
+@media(max-width:590px){
+  #term {flex-basis:100%}
+  .filters select {min-width:0;flex:1}
+  .summary {grid-template-columns:56px minmax(0,1fr) 10px;gap:6px}
+  .detail {padding-left:0}
+  .id {font-size:12px}
+  .nav {gap:8px}
+}
+</style>
+<main>
+<header>
+  <div><h1>Assertion explorer</h1><small id="revision"></small></div>
+  <div class="metrics">
+    <div class="line"><b id="passed" class="good"></b><b id="failed" class="bad"></b></div>
+    <span class="bar" aria-hidden="true"><i id="ratio"></i></span>
+  </div>
+</header>
+<div class="layout">
+<aside><div class="line"><span>Haskell module</span><span id="metric">Differences</span></div>
+  <nav aria-label="Filter by Haskell module" id="groups"></nav>
+</aside>
+<section aria-label="Assertion results">
+  <div class="filters">
+    <input id="term" type="search" aria-label="Search assertions" placeholder="Search labels, files, reasons or #ID">
+    <select id="module" aria-label="Haskell module"></select>
+    <select id="status" aria-label="Result">
+      <option value="bad">Differences</option>
+      <option value="good">Passed</option>
+      <option value="all">All results</option>
+    </select>
+    <button id="clear">Reset</button>
+  </div>
+  <div class="nav">
+    <span class="hint" id="position" aria-live="polite"></span>
+    <div><button id="prev">Previous</button><button id="next">Next</button></div>
+  </div>
+  <div id="rows"></div>
+</section>
+</div>
+</main>
+<script type="application/json" id="data">__RESULTS__</script>
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+const data = JSON.parse(el("data").textContent);
+const fmt = n => n.toLocaleString("en-US");
+const pct = (a,b) => (100*a/b).toFixed(1) + "%";
+function element(tag, text="", cls="") {
+  const n = document.createElement(tag);
+  n.textContent = text;
+  n.className = cls;
+  return n;
+}
+const groups = new Map();
+const all = {file:"", name:"All modules", count:0, failed:0};
+const rows = data.rows.map(([id, file, line, loc, title, diff, reason]) => {
+  if (!groups.has(file)) {
+    groups.set(file, {file, name:file.split("/").pop().replace(/\.hs$/,""), count:0, failed:0});
+  }
+  const group = groups.get(file);
+  for (const g of [all,group]) {
+    g.count++;
+    if (diff) g.failed++;
+  }
+  const hs = group.name + ".hs:" + line;
+  const search = [hs,loc,title,diff,reason].join(" ").toLowerCase();
+  return {id, file, line, loc, hs, title, diff, reason, search};
+});
+const passed = all.count-all.failed;
+el("revision").textContent = "CMeDit · Linux · Haskell " + data.revision + " · " + fmt(all.count) + " checks";
+el("passed").textContent = fmt(passed) + " passed · " + pct(passed, all.count);
+el("failed").textContent = fmt(all.failed) + " differences";
+el("ratio").style.width = pct(passed,all.count);
+const moduleFilter = el("module"), term = el("term"), status = el("status");
+// A clean run should open on the checks themselves, including on Reset.
+const initialStatus = all.failed ? "bad" : "all";
+status.value = initialStatus;
+if (!all.failed) {
+  el("failed").className = "good";
+  el("metric").textContent = "Passed";
+}
+const sorted = [...groups.values()].sort((a,b) => b.failed-a.failed || a.name.localeCompare(b.name));
+const pageSize = 25;
+let offset = 0;
+for (const g of [all, ...sorted]) {
+  const b = element("button"), line=element("span","","line"), bar=element("span","","bar");
+  line.append(element("span",g.name),element("strong",fmt(all.failed ? g.failed : g.count),g.failed?"bad":"good"));
+  const fill = element("i");
+  fill.style.width=pct(g.count-g.failed,g.count);
+  bar.append(fill);
+  b.append(line,bar);
+  b.value=g.file;
+  b.title = g.name + " · " + fmt(g.count-g.failed) + " of " + fmt(g.count) + " passed";
+  b.onclick = () => {
+    moduleFilter.value=g.file;
+    filterChanged();
+  };
+  el("groups").append(b);
+  moduleFilter.add(new Option(g.name, g.file));
+}
+function link(text, path, line) {
+  const a = element("a",text);
+  a.href = "./" + path.split("/").map(encodeURIComponent).join("/") + "#L" + line;
+  a.target = "_blank";
+  a.rel="noopener";
+  return a;
+}
+function render(row,open) {
+  const d=element("details"), s=element("summary"), title=element("div","","summary");
+  const result=row.diff?"Difference":"Passed";
+  const label=element("div"), source=element("div","","src");
+  source.append(element("span",row.hs), element("span",row.loc));
+  label.append(element("div",row.title,"desc"),source);
+  const number=element("span","#"+row.id,row.diff?"id bad":"id good");
+  if (status.value==="all") number.append(element("small",row.diff?"Differs":"Passed"));
+  title.append(number,label);
+  s.append(title);
+  const body=element("div","","detail");
+  body.append(element("p",row.reason||"The Rust result matched the original assertion."));
+  if (row.diff) body.append(element("code",row.diff));
+  const links=element("div","","links");
+  const [file,line]=row.loc.split(":");
+  const bookmark=element("a","#"+row.id);
+  bookmark.href="#"+row.id;
+  links.append(element("strong",result,row.diff?"bad":"good"),bookmark,
+      link("Haskell source", data.haskell+"/"+row.file, row.line),
+      link("Rust source", data.rust+"/"+file,line));
+  body.append(links);
+  d.append(s,body);
+  d.open=open;
+  return d;
+}
+function update() {
+  const q=term.value.trim().toLowerCase();
+  const id=exactID(q);
+  const match=rows.filter(r => {
+    if (id!==null) return r.id===id;
+    if (moduleFilter.value && r.file!==moduleFilter.value) return false;
+    if (status.value!=="all" && (r.diff?"bad":"good")!==status.value) return false;
+    return r.search.includes(q);
+  });
+  for (const b of el("groups").children) b.setAttribute("aria-pressed", b.value===moduleFilter.value);
+  const end=Math.min(match.length,offset+pageSize);
+  el("position").textContent=match.length ?
+      fmt(offset+1)+"–"+fmt(end)+" of "+fmt(match.length)+(id===null?" results":" exact match") :
+      "No matches. Try another module or reset the filters.";
+  el("prev").disabled=offset===0;
+  el("next").disabled=end===match.length;
+  el("rows").replaceChildren(...match.slice(offset,end).map((row,i) => render(row,i===0)));
+}
+function resetPage() {
+  offset=0;
+  if(location.hash) history.replaceState(null,"",location.href.split("#")[0]);
+  update();
+}
+function exactID(text) {
+  return /^#?\d+$/.test(text) ? Number(text.replace("#","")) : null;
+}
+function lookup() {
+  if (exactID(term.value.trim())!==null) {
+    moduleFilter.value="";
+    status.value="all";
+  }
+  offset=0;
+  update();
+}
+function jump() {
+  if (exactID(location.hash)!==null) term.value=location.hash;
+  else if (term.value.startsWith("#")) term.value="";
+  lookup();
+}
+function filterChanged() {
+  if (exactID(term.value.trim())!==null) term.value="";
+  const g=groups.get(moduleFilter.value);
+  if (g && !g.failed && status.value==="bad") status.value="all";
+  resetPage();
+}
+term.oninput=()=>{
+  if (location.hash) history.replaceState(null,"",location.href.split("#")[0]);
+  lookup();
+};
+moduleFilter.onchange=filterChanged;
+status.onchange=()=>{
+  if (exactID(term.value.trim())!==null) term.value="";
+  resetPage();
+};
+el("prev").onclick=()=>{offset-=pageSize;update()};
+el("next").onclick=()=>{offset+=pageSize;update()};
+el("clear").onclick=()=>{
+  term.value="";
+  moduleFilter.value="";
+  status.value=initialStatus;
+  resetPage();
+  term.focus();
+};
+window.addEventListener("hashchange", jump);
+jump();
+</script>
+</html>

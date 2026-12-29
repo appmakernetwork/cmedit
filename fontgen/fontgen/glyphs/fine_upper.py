@@ -6,6 +6,7 @@ tail crosses the baseline, 0 is narrower than O and slashed."""
 from . import glyph
 from ..geom import line, cubic, sarc
 from ..fine import SQC, SQD, SW, HW, COS, CAP, CT, CB, FT, FB
+from ..params import IS_BOLD
 
 V = 'fine'
 DIAG = 'diag'
@@ -208,7 +209,7 @@ def Y(g):
 def Z(g):
     g.chain(line((54, FT), (546, FT)))
     g.chain(line((46, FB), (558, FB)))
-    g.chain(line((484, FT), (118, FB)), pen=DIAG, caps=('h', 'h'))
+    g.z_diagonal((546, CAP), (46, 0), 484 - 118, pen=DIAG)
 
 
 @glyph('K', ord('K'), variant=V)
@@ -260,7 +261,15 @@ def one(g):
 def two(g):
     arc = sarc(296, 512, 188, CT - 512, SQD, 158, -18)
     px, py = _pt(arc, 1.0)
-    g.chain(arc, cubic((px, py), _ahead(arc, 140), (230, 160), (122, FB + 4)))
+    # the tail is cut along the baseline, its left edge on the bar's corner
+    def tail(x):
+        # the last 40 units run straight, so the cut trims a line
+        dx, dy = x - 230, -160
+        k = 40 / (dx * dx + dy * dy) ** 0.5
+        q = (x - dx * k, -dy * k)
+        return (arc, cubic((px, py), _ahead(arc, 140), (230, 160), q), line(q, (x, 0)))
+    x = g.fit_end(tail, 112, 0, 0, 40, 240, caps=('butt', 'h'))
+    g.chain(*tail(x), caps=('butt', 'h'))
     g.chain(line((112, FB), (498, FB)))
 
 
@@ -275,9 +284,24 @@ def three(g):
 @glyph('uni0034', ord('4'), variant=V)
 def four(g):
     # open: the diagonal stops short of the stem's top
-    g.chain(line((396, 640), (396, 0)))
-    g.chain(line((330, CAP), (82, 216)), pen=DIAG, caps=('h', 'butt'))
-    g.chain(line((82, 216), (526, 216)), caps=('round', 'butt'))
+    # the diagonal is cut along the bar's underside and the bar starts
+    # at its outer edge: one sharp corner, no knob
+    low = 216 - HW
+    left = g.span(line((330, CAP), (82, low)), pen=DIAG, caps=("h", "h"), y=low)[0]
+    if IS_BOLD:
+        # Bold's pens close the gap anyway: the stem rises to the top and
+        # the diagonal's right edge ends on the stem's right edge
+        right = 396 + SW
+        x = g.fit_end(lambda v: (line((v, CAP), (82, low)),), right, 1, CAP, 200, 500,
+                      pen=DIAG, caps=('h', 'h'))
+        g.chain(line((396, CAP), (396, 0)), caps=('h', 'butt'))
+        g.chain(line((x, CAP), (82, low)), pen=DIAG, caps=('h', 'h'))
+        left = g.span(line((x, CAP), (82, low)), pen=DIAG, caps=('h', 'h'), y=low)[0]
+    else:
+        # open: the diagonal stops short of the stem's top
+        g.chain(line((396, 640), (396, 0)))
+        g.chain(line((330, CAP), (82, low)), pen=DIAG, caps=('h', 'h'))
+    g.chain(line((left, 216), (526, 216)))
     _shift(g, 19)                     # centred in the tabular cell (r1)
 
 
@@ -310,7 +334,17 @@ def nine(g):
 @glyph('uni0037', ord('7'), variant=V)
 def seven(g):
     g.chain(line((96, FT), (504, FT)))
-    g.chain(cubic((498, FT), (380, 500), (250, 300), (246, 0)), pen=DIAG)
+    # cut along the bar's top, its right edge on the bar's corner
+
+    def stroke(x):
+        # it leaves the cut straight for 40 units, so the cut trims a line
+        dx, dy = -118, 500 - FT
+        k = 40 / (dx * dx + dy * dy) ** 0.5
+        q = (x + dx * k, CAP + dy * k)
+        return (line((x, CAP), q),
+                cubic(q, (x + dx * 0.8, CAP + dy * 0.8), (250, 300), (246, 0)))
+    x = g.fit_end(stroke, 504, 1, CAP, 380, 560, pen=DIAG, caps=('h', 'butt'))
+    g.chain(*stroke(x), pen=DIAG, caps=('h', 'butt'))
     _shift(g, -15)
 
 

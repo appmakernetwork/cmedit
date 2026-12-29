@@ -7,6 +7,7 @@ glyph's vertical hinting program from hint.py. Every simple glyph sets OVERLAP_S
 """
 
 import math
+import os
 import struct
 import time
 
@@ -207,7 +208,8 @@ def build(glyphs, m, family, style='Regular', version='0.001', fixed_pitch=True,
     maxpts = max([sum(len(c) for c in g.contours) for g in glyphs] + [0])
     maxcont = max([len(g.contours) for g in glyphs] + [0])
 
-    epoch = int(time.time()) + 2082844800   # 1904 epoch
+    # SOURCE_DATE_EPOCH keeps rebuilds byte-identical.
+    epoch = int(os.environ.get("SOURCE_DATE_EPOCH", time.time())) + 2082844800   # 1904 epoch
     head = struct.pack('>IIIIHHqqhhhhHHhhh',
                        0x00010000, int(float(version) * 65536), 0, 0x5F0F3CF5,
                        0x000B, upm, epoch, epoch, xmin, ymin, xmax, ymax,

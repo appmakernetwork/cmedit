@@ -11,7 +11,7 @@ signature coding-italic skeletons:
 
 from . import glyph
 from ..geom import line, cubic, sarc
-from ..params import SQ_LOWER as NL, M
+from ..params import SQ_LOWER as NL, M, PEN
 from .common import HW, LS, RS, XT, XB, XH, ASC, DSC, MIDY
 
 V = 'mono_italic'
@@ -52,4 +52,4 @@ def l(g):
     g.chain(line((x, ASC), (x, bend_y)),
             sarc(x + 124, bend_y, 124, bend_y - XB, 2.4, 180, 270),
             line((x + 124, XB), (x + 180, XB)))
-    g.chain(line((150, ASC - 30), (x, ASC - 30)), pen='slab')
+    g.chain(line((150, ASC - PEN['slab'][1] / 2), (x, ASC - PEN['slab'][1] / 2)), pen='slab')

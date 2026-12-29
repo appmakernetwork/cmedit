@@ -1,0 +1,162 @@
+{
+  "platform": "Linux-6.12.74+deb13+1-amd64-x86_64-with-glibc2.41",
+  "runs": 5,
+  "keys_per_cell": 8,
+  "binaries": {
+    "Previous": {
+      "version": "CMeDit Rust 0.1.0",
+      "binary_sha256": "e196888d6065844d9cfb334fb5c8b92e63c9dfe36e5ea0af16f9a2508ad68478",
+      "commit": null,
+      "size": 9915408
+    },
+    "Rust": {
+      "version": "CMeDit Rust 0.1.0",
+      "binary_sha256": "a0820bf9eabc6f6f0faef76260eb63c40a5c10715ade454f012c0e2ff844296e",
+      "commit": "c2e011d5a3e48643034895c118f15c4e1a093c79",
+      "size": 10719520
+    }
+  },
+  "bytes": 8388653,
+  "rows": 3,
+  "fixture_sha256": "2faeb9d64e5cab84b27b23e98ed6f9d66aee63d93cd7d46d5786ef618623140b",
+  "medians": {
+    "Previous": {
+      "open_ms": 67.4947,
+      "open_rss_mib": 19.9102,
+      "move_p50_ms": 10.6992,
+      "edit_p50_ms": 53.6855,
+      "cancel_ms": 93.0775,
+      "undo_ms": 41.7644,
+      "redo_ms": 41.8432,
+      "save_ms": 12.1205,
+      "peak_rss_mib": 60.2422
+    },
+    "Rust": {
+      "open_ms": 40.1034,
+      "open_rss_mib": 20.0938,
+      "move_p50_ms": 0.0543,
+      "edit_p50_ms": 0.0585,
+      "cancel_ms": 25.6509,
+      "undo_ms": 0.6302,
+      "redo_ms": 0.6395,
+      "save_ms": 6.376,
+      "peak_rss_mib": 27.3672
+    }
+  },
+  "samples": {
+    "Previous": [
+      {
+        "open_ms": 67.897088,
+        "open_rss_mib": 19.6953125,
+        "move_p50_ms": 10.699181,
+        "edit_p50_ms": 53.195162499999995,
+        "cancel_ms": 98.112713,
+        "undo_ms": 41.764383,
+        "redo_ms": 42.811925,
+        "save_ms": 12.094963,
+        "peak_rss_mib": 60.3671875
+      },
+      {
+        "open_ms": 66.357304,
+        "open_rss_mib": 19.64453125,
+        "move_p50_ms": 10.733497,
+        "edit_p50_ms": 53.6186065,
+        "cancel_ms": 93.077512,
+        "undo_ms": 40.921133,
+        "redo_ms": 41.434095,
+        "save_ms": 11.873162,
+        "peak_rss_mib": 59.85546875
+      },
+      {
+        "open_ms": 67.494664,
+        "open_rss_mib": 20.05078125,
+        "move_p50_ms": 10.9461005,
+        "edit_p50_ms": 53.6854935,
+        "cancel_ms": 96.064569,
+        "undo_ms": 40.238717,
+        "redo_ms": 41.843172,
+        "save_ms": 12.260796,
+        "peak_rss_mib": 60.234375
+      },
+      {
+        "open_ms": 69.083763,
+        "open_rss_mib": 19.97265625,
+        "move_p50_ms": 10.6696215,
+        "edit_p50_ms": 55.1795025,
+        "cancel_ms": 66.275657,
+        "undo_ms": 42.607056,
+        "redo_ms": 42.19711,
+        "save_ms": 12.275538,
+        "peak_rss_mib": 60.265625
+      },
+      {
+        "open_ms": 67.082528,
+        "open_rss_mib": 19.91015625,
+        "move_p50_ms": 10.6182445,
+        "edit_p50_ms": 53.941018,
+        "cancel_ms": 65.519397,
+        "undo_ms": 42.050955,
+        "redo_ms": 41.06368,
+        "save_ms": 12.120512,
+        "peak_rss_mib": 60.2421875
+      }
+    ],
+    "Rust": [
+      {
+        "open_ms": 40.103426,
+        "open_rss_mib": 19.94140625,
+        "move_p50_ms": 0.0523265,
+        "edit_p50_ms": 0.058677,
+        "cancel_ms": 25.650949,
+        "undo_ms": 0.630222,
+        "redo_ms": 0.639476,
+        "save_ms": 6.376032,
+        "peak_rss_mib": 26.8515625
+      },
+      {
+        "open_ms": 39.942372,
+        "open_rss_mib": 20.10546875,
+        "move_p50_ms": 0.054749,
+        "edit_p50_ms": 0.0584675,
+        "cancel_ms": 25.595082,
+        "undo_ms": 0.652413,
+        "redo_ms": 0.732192,
+        "save_ms": 13.418285,
+        "peak_rss_mib": 27.65234375
+      },
+      {
+        "open_ms": 41.077913,
+        "open_rss_mib": 20.09375,
+        "move_p50_ms": 0.052638000000000004,
+        "edit_p50_ms": 0.053519,
+        "cancel_ms": 25.753443,
+        "undo_ms": 0.667799,
+        "redo_ms": 0.474344,
+        "save_ms": 13.193912,
+        "peak_rss_mib": 27.3671875
+      },
+      {
+        "open_ms": 40.298218,
+        "open_rss_mib": 19.8203125,
+        "move_p50_ms": 0.0542505,
+        "edit_p50_ms": 0.057278,
+        "cancel_ms": 25.357556,
+        "undo_ms": 0.203625,
+        "redo_ms": 0.213419,
+        "save_ms": 3.02491,
+        "peak_rss_mib": 26.8515625
+      },
+      {
+        "open_ms": 39.276716,
+        "open_rss_mib": 20.359375,
+        "move_p50_ms": 0.055718500000000004,
+        "edit_p50_ms": 0.058609499999999995,
+        "cancel_ms": 25.680403,
+        "undo_ms": 0.520079,
+        "redo_ms": 0.765049,
+        "save_ms": 5.035113,
+        "peak_rss_mib": 27.59375
+      }
+    ]
+  }
+}

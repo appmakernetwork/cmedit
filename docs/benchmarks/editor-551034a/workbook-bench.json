@@ -1,0 +1,58 @@
+{
+  "rows": 10000,
+  "runs": 5,
+  "formulas": 40000,
+  "samples": {
+    "Haskell": [
+      {
+        "elapsed_ms": 412.40609204396605,
+        "peak_mib": 101.609375
+      },
+      {
+        "elapsed_ms": 414.2795028164983,
+        "peak_mib": 101.61328125
+      },
+      {
+        "elapsed_ms": 454.0173930581659,
+        "peak_mib": 101.609375
+      },
+      {
+        "elapsed_ms": 412.3957308474928,
+        "peak_mib": 101.609375
+      },
+      {
+        "elapsed_ms": 422.5585851818323,
+        "peak_mib": 101.609375
+      }
+    ],
+    "Rust": [
+      {
+        "elapsed_ms": 70.82778518088162,
+        "peak_mib": 29.7421875
+      },
+      {
+        "elapsed_ms": 69.4615279790014,
+        "peak_mib": 28.81640625
+      },
+      {
+        "elapsed_ms": 67.4949858803302,
+        "peak_mib": 28.15625
+      },
+      {
+        "elapsed_ms": 70.06554980762303,
+        "peak_mib": 28.296875
+      },
+      {
+        "elapsed_ms": 68.84952681139112,
+        "peak_mib": 28.32421875
+      }
+    ]
+  },
+  "csv_bytes": 345096,
+  "csv_sha256": "7e44cf70c2f62f9240b567857973cb0a65cdf9e46469e5b1b36f454aaaf87239",
+  "binaries": {
+    "Haskell": "3bdc3c429f96a50110a45bc4782b4a2842c697000df9b049cb9a55d55447008a",
+    "Rust": "6c57e5e79ac174db24c838b1c6a18b58f48aa8362fd10364bcd5298b15ad481f"
+  },
+  "platform": "Linux-6.12.74+deb13+1-amd64-x86_64-with-glibc2.41"
+}

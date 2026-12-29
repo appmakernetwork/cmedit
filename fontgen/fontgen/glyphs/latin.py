@@ -15,7 +15,7 @@ terminal font with accented capitals.
 
 import unicodedata
 
-from . import glyph, outline_of, REGISTRY, variant
+from . import glyph, outline_of, REGISTRY, is_fine_variant, _variant_chain
 from ..geom import line, cubic, sarc, ellipse_path
 from ..params import SQ_DOT, M
 
@@ -28,18 +28,34 @@ DOT_R = 50.0
 # CMeDit Fine has its own zones (a taller x-height), rounder dots and pens
 # in its own weight; Mono and Sans share the defaults
 STYLE = {
-    None: dict(low=LOW, cap=CAP, dot=DOT_R, sqdot=SQ_DOT, pk=(1.0, 1.0), axis={}, ogonek={},
+    # tall: over ascenders (ĥ ĺ), which reach 740, so the mark clears them
+    None: dict(low=LOW, cap=CAP, tall=(770.0, 72.0), dot=DOT_R, sqdot=SQ_DOT, pk=(1.0, 1.0),
+               axis={}, ogonek={},
                comma=(0.70, 146.0)),
     'fine': dict(low=(648.0, 132.0), cap=(796.0, 104.0), tall=(878.0, 90.0), dot=54.0, sqdot=2.6, pk=(0.92, 1.25),
                  axis={'j': 340.0, 'dotlessj': 340.0, 'r': 236.0},   # r's visual centre is left of 300
-                 ogonek={'a': 498, 'e': 430, 'u': 498, 'A': 530, 'E': 470, 'I': 300, 'i': 300,
+                 # each ogonek's top sits wholly inside the foot it hangs from
+                 ogonek={'a': 498, 'e': 410, 'u': 498, 'A': 536, 'E': 450, 'I': 300, 'i': 300,
                          'U': 400, 'o': 400, 'O': 420},
                  comma=(0.64, 156.0)),
 }
+# Fine Italic's a and i end in an exit flick: their ogoneks hang from the
+# flick, right of the stem, and start a little higher (x, top) so the
+# ogonek's top is inside the curve as it lifts
+STYLE['fine_italic'] = dict(STYLE['fine'], ogonek=dict(STYLE['fine']['ogonek'],
+                                                       a=(510, 60), i=(312, 60)))
+
+# Sans's I and i are plain stems on the axis (Mono's have slab feet)
+STYLE['prop'] = dict(STYLE[None], ogonek={'I': 300, 'i': 300})
 
 
 def st():
-    return STYLE.get(variant(), STYLE[None])
+    # the first variant in the chain with its own style: Fine Italic
+    # ('fine_italic', 'fine') takes Fine's zones, not Mono's
+    for v in _variant_chain():
+        if v in STYLE:
+            return STYLE[v]
+    return STYLE[None]
 
 
 def P(w, h):
@@ -79,7 +95,7 @@ def m_tilde(g, cx, y0, h):
     mid = y0 + h / 2
     g.chain(sarc(cx - 77.5, mid, 77.5, a, 2.5, 180, 0),
             sarc(cx + 77.5, mid, 77.5, a, 2.5, 180, 360),
-            pen=(74, 54) if variant() == 'fine' else P(84, 52))
+            pen=(74, 54) if is_fine_variant() else P(84, 52))
 
 
 def m_macron(g, cx, y0, h):
@@ -117,8 +133,12 @@ def m_cedilla(g, cx, y0, h):
 
 
 def m_ogonek(g, cx, y0, h):
-    # hangs from the base's foot at cx: a curl down and back to the right
-    g.chain(line((cx, 40), (cx, -60)),
+    # hangs from the base's foot at cx: a curl down and back to the right;
+    # cx may be (x, top) where the foot is not a level bar
+    top = 40
+    if isinstance(cx, tuple):
+        cx, top = cx
+    g.chain(line((cx, top), (cx, -60)),
             sarc(cx + 80, -60, 80, 90, 2.0, 180, 270),
             line((cx + 80, -150), (cx + 130, -150)), pen=P(84, 56))
 
@@ -128,6 +148,21 @@ def m_commabelow(g, cx, y0, h):
     # Ș ș Ț ț): a comma, not a cedilla's hook
     k, top = st()['comma']
     g.use('uni002C', dx=cx - 300.0, dy=-top, scale=k, about=(300.0, 0.0))
+
+
+def m_turned_comma(g, cx, y0, h):
+    # Latvian ģ: its cedilla is a turned comma above (there is no room
+    # below for one under g's descender), sized and placed in the zone
+    k, _ = st()['comma']
+    before = len(g.contours)
+    g.use('uni002C', scale=k, about=(300.0, 0.0))
+    pts = [p for c in g.contours[before:] for p in c]
+    x0, x1 = min(p[0] for p in pts), max(p[0] for p in pts)
+    b0, b1 = min(p[1] for p in pts), max(p[1] for p in pts)
+    g.rotate(180, (x0 + x1) / 2, (b0 + b1) / 2, since=before)
+    dx, dy = cx - (x0 + x1) / 2, y0 + (h - (b1 - b0)) / 2 - b0
+    g.contours[before:] = [[(x + dx, y + dy, on) for x, y, on in c]
+                           for c in g.contours[before:]]
 
 
 MARKS = {
@@ -163,10 +198,14 @@ TALL_LOWER = set('bdfhklt')
 BASE_NAME = {'i': 'dotlessi', 'j': 'dotlessj'}
 # letters whose visual axis is not the cell centre
 AXIS = {'j': 380.0, 'dotlessj': 380.0}
-# where an ogonek hangs (the right foot of the letter)
-OGONEK_X = {'a': 470, 'e': 420, 'i': 330, 'u': 470, 'A': 500, 'E': 470, 'I': 330, 'U': 380, 'o': 400, 'O': 400}
-# below-marks that must avoid a centred stem
-CEDILLA_X = {}
+# where an ogonek hangs (the right foot of the letter, its top inside it)
+OGONEK_X = {'a': 470, 'e': 420, 'i': 330, 'u': 470, 'A': 480, 'E': 470, 'I': 330, 'U': 380, 'o': 400, 'O': 400}
+# Latvian (and Livonian) letters whose 'cedilla' is drawn as a comma below:
+# a hook under N or K's diagonal foot crashes into it
+COMMA_CEDILLA = set('GKLNRklnr')
+# below-marks that must avoid a centred stem; a cedilla drops at x + 20,
+# so Ţ's is moved onto its stem's axis (it stood out on the right)
+CEDILLA_X = {'T': 280}
 COMMA_X = {}
 # letters whose caron is drawn as an apostrophe-like stroke at the right: left out
 SKIP = {0x010F, 0x0165, 0x013E, 0x013D}
@@ -207,6 +246,7 @@ def _register_composite(cp):
     def fn(g, base=base, marks=marks, tall=tall, upper=upper):
         zone = (st()['cap'] if upper else st().get('tall', st()['cap'])) if tall else st()['low']
         above = [mk for mk in marks if mk not in BELOW]
+        turned = base == 'g' and 0x0327 in marks
         # i and j lose their dot only under a mark above (į keeps it)
         bname = base if (base in BASE_NAME and not above) else _glyph_name_for(base)
         if bname is None:
@@ -217,10 +257,14 @@ def _register_composite(cp):
         for k, mk in enumerate(above):
             # a second mark above (e.g. a macron over a diaeresis) stacks higher
             MARKS[mk](g, cx, y0 + k * (h + 30), h)
+        if turned:
+            m_turned_comma(g, cx, y0, h)
         for mk in marks:
             if mk == 0x0328:
                 MARKS[mk](g, st()['ogonek'].get(base, OGONEK_X.get(base, 300)), 0, 0)
-            elif mk == 0x0327:
+            elif mk == 0x0327 and base in COMMA_CEDILLA:
+                MARKS[0x0326](g, COMMA_X.get(base, 300), 0, 0)
+            elif mk == 0x0327 and not turned:
                 MARKS[mk](g, CEDILLA_X.get(base, 300), 0, 0)
             elif mk == 0x0326:
                 MARKS[mk](g, COMMA_X.get(base, 300), 0, 0)

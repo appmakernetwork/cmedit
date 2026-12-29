@@ -1,0 +1,89 @@
+pub(crate) fn base64(bytes: &[u8], s: &mut String) {
+    const CHARS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let encode = |a: u8, b: u8, c: u8| {
+        [
+            CHARS[(a >> 2) as usize],
+            CHARS[(((a & 3) << 4) | (b >> 4)) as usize],
+            CHARS[(((b & 15) << 2) | (c >> 6)) as usize],
+            CHARS[(c & 63) as usize],
+        ]
+    };
+    // Work in bounded blocks, including the 3072-byte Kitty packets. One
+    // checked ASCII append per block avoids four String pushes per triple.
+    let mut out = [0u8; 4096];
+    s.reserve(4 * bytes.len().div_ceil(3));
+    for block in bytes.chunks(3072) {
+        let (triples, tail) = block.as_chunks::<3>();
+        for (src, dest) in triples.iter().zip(out.as_chunks_mut::<4>().0) {
+            *dest = encode(src[0], src[1], src[2]);
+        }
+        let mut len = triples.len() * 4;
+        if !tail.is_empty() {
+            let mut last = encode(tail[0], tail.get(1).copied().unwrap_or(0), 0);
+            last[tail.len() + 1..].fill(b'=');
+            out[len..len + 4].copy_from_slice(&last);
+            len += 4;
+        }
+        s.push_str(std::str::from_utf8(&out[..len]).unwrap());
+    }
+}
+
+pub(crate) fn decode64(s: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    append64(s, &mut out)?;
+    Some(out)
+}
+
+/// Append one independently padded packet. The caller discards the
+/// transfer on error, so no per-packet temporary allocation is needed.
+pub(crate) fn append64(s: &str, out: &mut Vec<u8>) -> Option<()> {
+    let s = s.trim_end_matches('=');
+    if s.len() % 4 == 1 {
+        return None;
+    }
+    out.reserve(s.len() * 3 / 4);
+    let mut acc = 0u32;
+    let mut bits = 0;
+    for b in s.bytes() {
+        let n = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        acc = acc << 6 | u32::from(n);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8)
+        }
+    }
+    Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn append_padding_and_transport_boundaries() {
+        for (bytes, encoded) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            let mut target = "prefix".to_string();
+            base64(bytes.as_bytes(), &mut target);
+            assert_eq!(target, format!("prefix{encoded}"));
+        }
+        for n in [1, 2, 3, 4, 3071, 3072, 3073, 3074, 6144, 65535, 65536] {
+            let input = (0..n).map(|i| (i * 179 + 37) as u8).collect::<Vec<_>>();
+            let mut text = String::new();
+            base64(&input, &mut text);
+            assert_eq!(decode64(&text), Some(input));
+        }
+    }
+}

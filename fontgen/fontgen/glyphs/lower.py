@@ -8,6 +8,7 @@ from ..params import SQ_LOWER as NL, SQ_DOT, M, PEN
 from .common import scaled, SW, HW, LS, RS, XT, XB, XH, ASC, DSC, right_bowl, n_arch
 
 SLAB = 'slab'
+SH = PEN['slab'][1] / 2      # half a slab as drawn (29 Regular, 39 Bold): flush slabs
 from .common import MIDY
 
 
@@ -82,8 +83,8 @@ def r(g):
 @glyph('dotlessi', 0x0131)
 def dotlessi(g):
     g.chain(line((300, XH), (300, 0)))
-    g.chain(line((150, XH - 30), (300, XH - 30)), pen=SLAB)
-    g.chain(line((130, 30), (470, 30)), pen=SLAB)
+    g.chain(line((150, XH - SH), (300, XH - SH)), pen=SLAB)
+    g.chain(line((130, SH), (470, SH)), pen=SLAB)
 
 
 @glyph('i', ord('i'))
@@ -101,7 +102,7 @@ def dotlessj(g):
     g.chain(line((x, XH), (x, -60)),
             sarc(250, -60, x - 250, -60 - (DSC + HW), NL, 360, 270),
             line((250, DSC + HW), (110, DSC + HW)))
-    g.chain(line((200, XH - 30), (x, XH - 30)), pen=SLAB)
+    g.chain(line((200, XH - SH), (x, XH - SH)), pen=SLAB)
 
 
 @glyph('j', ord('j'))
@@ -113,8 +114,8 @@ def j(g):
 @glyph('l', ord('l'))
 def l(g):
     g.chain(line((300, ASC), (300, 0)))
-    g.chain(line((150, ASC - 30), (300, ASC - 30)), pen=SLAB)
-    g.chain(line((130, 30), (470, 30)), pen=SLAB)
+    g.chain(line((150, ASC - SH), (300, ASC - SH)), pen=SLAB)
+    g.chain(line((130, SH), (470, SH)), pen=SLAB)
 
 
 @glyph('f', ord('f'))
@@ -184,8 +185,9 @@ def y(g):
 def z(g):
     g.chain(line((95, XH - HW), (505, XH - HW)))
     g.chain(line((95, HW), (510, HW)))
-    # the cut ends sit inside the bars and the diagonal's corners stay within their ends
-    g.chain(line((440, XH - HW), (160, HW)), pen=DIAG, caps=('h', 'h'))
+    # the diagonal's outer edges end on the bars' outer corners, as Z's
+    # (cut inside the bars its corners stood out of their ends in Bold)
+    g.z_diagonal((505, XH), (95, 0), 280, pen=DIAG)
 
 
 @glyph('s', ord('s'))

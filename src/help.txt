@@ -1,0 +1,43 @@
+CMeDit Rust — modeless terminal editor
+
+Usage: cmedit-rs [OPTIONS] [+LINE] [FILE ...]
+
+  -h, --help                 Show this help
+  -v, --version              Show the Rust port version
+  -t, --tab-width N          Tab width in cells (1–16, default 4)
+      --tabs / --spaces      Insert tabs (default) or spaces
+      --theme NAME           Set the colour theme (default auto)
+      --line-numbers         Show line numbers
+      --no-line-numbers      Hide line numbers
+      --no-auto-indent       Do not copy indentation on Enter
+      --wrap                 Start with word wrap on
+      --gui                  Open a native Linux window (Wayland or X11)
+      --prose / --no-prose   Enable or disable proportional text and Markdown
+      --text-font NAME       builtin, system, or a font family for graphical text
+      --text-render MODE     terminal (default) or kitty for graphical rows
+      --readonly             Open read-only
+      --restore              Reopen the previous session
+      --no-journal           Disable recovery files and recovery prompts
+      --convert              Print document text to stdout
+      --sheet N              Export workbook sheet N as CSV (default 1)
+      --nested               Start a separate editor inside the panel
+  -w, --wait                 In the panel, wait for the file tab to close
+      --stats-on-exit        Report frames, bytes and graphics transport
+      debug-stats = on       Show live frame times, memory and jobs in the status bar
+      --                     Treat remaining arguments as paths
+
+Ctrl+S Save   Ctrl+Shift+S Save As   Ctrl+O Open   Ctrl+N New
+Ctrl+Z Undo   Ctrl+Y Redo   Ctrl+X/C/V Cut/Copy/Paste   Ctrl+A Select all
+Ctrl+G Go to line   Alt+L Line numbers   Alt+Z Wrap   Ctrl+D Duplicate
+Alt+Up/Down Move lines   Alt+J Join   Ctrl+Shift+K Delete lines
+Ctrl+` Terminal   Ctrl+Shift+` New terminal   Shift+F9 Terminal activity
+Alt+, / Alt+. Switch file   Ctrl+W Close   Ctrl+Q Quit
+
+Set pdf-view or docx-view to auto, page or reflow. Use pdf-fit = page|width
+and pdf-drag = zoom|select for the page layout and mouse tool.
+Set svg-view = picture (default) or source to choose how SVG files open.
+The terminal panel supports terminal-shell, terminal-height (30%),
+terminal-scrollback (10000), terminal-integration (on), terminal-key
+(ctrl+`, alt+`, ctrl+shift+t, F12 or Shift+F5) and terminal-notify-after
+(seconds, default 10). Set terminal-shell to an empty value to use $SHELL.
+Settings are read from $XDG_CONFIG_HOME/cmedit-rs/config or ~/.config/cmedit-rs/config.

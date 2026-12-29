@@ -54,7 +54,7 @@ def _comma_at(g, cx, cy, r=None, tail_drop=215.0, tail_left=78.0):
     _dot(g, cx, cy, r=r)
     pen = (84, 70)
     # Start tucked flush inside the right edge of the head (r - pen[0]/2)
-    sx = cx + r - pen[0] / 2.0 - 2.0
+    sx = cx + r - g.pen_size(pen)[0] / 2.0 - 2.0
     g.chain(
         cubic(
             (sx, cy + 4.0),
@@ -519,8 +519,10 @@ def intersection(g):
 
 @glyph('uni221A', 0x221A, variant=V)
 def radical(g):
-    g.chain(line((22, 236), (114, 336)), pen=DIAG, caps=('v', 'v'))
-    g.chain(line((104, 336), (226, 0)), pen=DIAG, caps=('h', 'h'))
+    # the tick turns into the long stroke at one mitred corner (a vertical
+    # cut meeting a level one left a flag there)
+    g.corner(line((22, 236), (108, 336)), line((108, 336), (226, 0)), pen=DIAG,
+             caps=('v', 'h'))
     g.chain(line((226, 0), (422, CAP)), pen=DIAG, caps=('h', 'h'))
     g.chain(line((390, FT), (588, FT)), pen=DIAG)
 
@@ -697,7 +699,7 @@ def registered(g):
     lx, rx = 200.0, 414.0
     top, bot, mid = cy + 162.0, cy - 154.0, cy - 12.0
     g.chain(line((lx, bot), (lx, top)), pen=pen)
-    btop = top - pen[1] / 2.0
+    btop = top - g.pen_size(pen)[1] / 2.0
     bcy = (btop + mid) / 2.0
     g.chain(
         line((lx, btop), (312, btop)),

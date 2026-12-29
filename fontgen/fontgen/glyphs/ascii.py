@@ -8,7 +8,7 @@ delimiters ()[] matching {} in height (-150..700) and pen ('brace').
 
 import math
 
-from . import glyph
+from . import glyph, drawn_pen
 from ..geom import line, cubic, sarc, ellipse_path
 from ..params import (
     M, PEN, BOX_MID,
@@ -28,7 +28,7 @@ BRH = PEN['brace'][1] / 2.0            # 29
 
 def _hx(dx, dy, pen):
     """Half horizontal span of a straight stroke (dx, dy) cut horizontally."""
-    wv, wh = PEN[pen] if isinstance(pen, str) else pen
+    wv, wh = drawn_pen(pen)
     a, b = wv / 2.0, wh / 2.0
     return math.hypot(a, b * (dx / dy))
 
@@ -577,10 +577,11 @@ def registered(g):
     lx, rx = 224.0, 386.0
     top, bot, mid = cy + 132.0, cy - 132.0, cy + 4.0
     g.chain(line((lx, bot), (lx, top)), pen=pen)
-    bcy = (top - 21 + mid) / 2.0
+    hh = g.pen_size(pen)[1] / 2            # the bowl's top flush with the stem's
+    bcy = (top - hh + mid) / 2.0
     g.chain(
-        line((lx, top - 21), (300, top - 21)),
-        sarc(300, bcy, rx - 300, (top - 21) - bcy, 3.0, 90, -90),
+        line((lx, top - hh), (300, top - hh)),
+        sarc(300, bcy, rx - 300, (top - hh) - bcy, 3.0, 90, -90),
         line((300, mid), (lx, mid)),
         pen=pen,
     )
@@ -624,22 +625,27 @@ def guillemotright(g):
         g.chain(line((x0, OP_MID), (x0 + 206, OP_MID - dy)).mx(), pen=pen, caps=('v', 'v'))
 
 
-NOT_TOP = line((80, OP_MID + 58), (520, OP_MID + 58))
-NOT_DROP = line((520 - 48, OP_MID + 58 + 32), (520 - 48, OP_MID - 134))
+def _not_strokes(g, pen):
+    # the drop is flush with the bar's end and top as drawn (Bold widens
+    # the pen: placed by the nominal half pen it stood out of the corner)
+    wv, wh = g.pen_size(pen)
+    top = line((80, OP_MID + 58), (520, OP_MID + 58))
+    drop = line((520 - wv / 2, OP_MID + 58 + wh / 2), (520 - wv / 2, OP_MID - 134))
+    return top, drop
 
 
 @glyph('uni00AC', 0x00AC)
 def logicalnot(g):
     pen = (96, 64)
-    g.chain(NOT_TOP, pen=pen)
-    g.chain(NOT_DROP, pen=pen)
+    for s in _not_strokes(g, pen):
+        g.chain(s, pen=pen)
 
 
 @glyph('uni2310', 0x2310)
 def revlogicalnot(g):
     pen = (96, 64)
-    g.chain(NOT_TOP.mx(), pen=pen)
-    g.chain(NOT_DROP.mx(), pen=pen)
+    for s in _not_strokes(g, pen):
+        g.chain(s.mx(), pen=pen)
 
 
 @glyph('uni00BF', 0x00BF)
@@ -669,7 +675,7 @@ def divide(g):
 # ---------------------------------------------------------------------------
 
 def _mini_1(g, x0, y0, x1, y1, pen):
-    sw, hw = pen[0] / 2.0, pen[1] / 2.0
+    sw, hw = (w / 2.0 for w in drawn_pen(pen))
     cx = (x0 + x1) / 2.0 + 10.0
     g.chain(line((cx, y0), (cx, y1)), pen=pen)
     g.chain(line((x0 + 6, y0 + hw), (x1 - 6, y0 + hw)), pen=pen)
@@ -679,7 +685,7 @@ def _mini_1(g, x0, y0, x1, y1, pen):
 
 
 def _mini_2(g, x0, y0, x1, y1, pen):
-    sw, hw = pen[0] / 2.0, pen[1] / 2.0
+    sw, hw = (w / 2.0 for w in drawn_pen(pen))
     cx = (x0 + x1) / 2.0
     rx = (x1 - x0) / 2.0 - sw
     h = y1 - y0
@@ -699,7 +705,7 @@ def _mini_2(g, x0, y0, x1, y1, pen):
 
 
 def _mini_3(g, x0, y0, x1, y1, pen):
-    sw, hw = pen[0] / 2.0, pen[1] / 2.0
+    sw, hw = (w / 2.0 for w in drawn_pen(pen))
     cx = (x0 + x1) / 2.0
     rx_b = (x1 - x0) / 2.0 - sw
     rx_t = rx_b - 8.0
@@ -723,7 +729,7 @@ def _mini_3(g, x0, y0, x1, y1, pen):
 
 
 def _mini_4(g, x0, y0, x1, y1, pen):
-    sw, hw = pen[0] / 2.0, pen[1] / 2.0
+    sw, hw = (w / 2.0 for w in drawn_pen(pen))
     sx = x1 - 0.25 * (x1 - x0)
     y_bar = y0 + 0.34 * (y1 - y0)
     g.chain(line((sx, y0), (sx, y1)), pen=pen)
@@ -757,7 +763,7 @@ def threesuperior(g):
 @glyph('uni207F', 0x207F)
 def nsuperior(g):
     # Dedicated mini-n with SUP_PEN so weight matches 1/2/3 superiors cleanly.
-    sw, hw = SUP_PEN[0] / 2.0, SUP_PEN[1] / 2.0
+    sw, hw = (w / 2.0 for w in drawn_pen(SUP_PEN))
     lx, rx = 144 + sw, 456 - sw
     top = 696 - hw
     bot = 356.0
@@ -816,7 +822,7 @@ def threequarters(g):
 def peseta(g):
     # CP437 Pt ligature in one cell.
     pen = (72, 50)
-    sw, hw = pen[0] / 2.0, pen[1] / 2.0
+    sw, hw = (w / 2.0 for w in drawn_pen(pen))
     # Left: compact P (outer x = 44..310, y = 0..CAP)
     plx, prx = 44 + sw, 310 - sw
     pmid = 336.0
@@ -845,7 +851,7 @@ def peseta(g):
 def florin(g):
     # CP437 florin / Latin small f with hook: sweeping S-curve from descender to ascender.
     pen = (102, 62)
-    hw = pen[1] / 2.0
+    hw = drawn_pen(pen)[1] / 2.0
     top = ASC + 8 - hw                     # 717
     bot = DSC - 8 + hw                     # -187
     g.chain(
@@ -868,10 +874,13 @@ def radical(g):
     # Square root radical with short top bar on the right.
     pen = (90, 62)
     # Small left hook up-right, sharp drop down to baseline, tall rise to cap
-    g.chain(line((50, 286), (126, 344)), pen=(82, 58), caps=('v', 'v'))
-    g.chain(line((116, 344), (222, 0)), pen=pen, caps=('h', 'h'))
+    # (the hook turns into the drop at one mitred corner: a vertical cut
+    # meeting a level one left a flag there)
+    g.corner(line((50, 286), (120, 344)), line((120, 344), (222, 0)), pen=(82, 58),
+             pen_b=pen, caps=('v', 'h'))
     g.chain(line((222, 0), (394, CAP)), pen=pen, caps=('h', 'h'))
-    g.chain(line((364, CAP - 31), (558, CAP - 31)), pen=pen)
+    hh = g.pen_size(pen)[1] / 2            # the bar's top on the cap line
+    g.chain(line((364, CAP - hh), (558, CAP - hh)), pen=pen)
 
 
 @glyph('uni221E', 0x221E)

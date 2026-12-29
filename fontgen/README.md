@@ -2,10 +2,11 @@
 
 A sub-project that builds an original monospaced TrueType font, a
 proportional, kerned variant of it, and CMeDit Fine, a humanist text face
-drawn for reading at small sizes on a screen (plan
-[0048](../docs/plans/incomplete/0048-cmedit-mono-font.md)). It is not part of
-the editor's build. It needs Python 3 (standard library only) and, for the
-sheets, `resvg`.
+drawn for reading at small sizes on a screen (plan 0048 in the Haskell
+CMeDit project, where this generator started; this copy is the one the
+Rust editor's fonts are built from). It is not part of the editor's
+build. It needs Python 3 (standard library only) and, for the sheets,
+`resvg`. `check_joins.py` also needs NumPy and Pillow for its sheets.
 
 ```sh
 python3 fontgen/build.py            # font + sheets into fontgen/out/
@@ -26,27 +27,26 @@ Output in `fontgen/out/` (not tracked):
 | `sans-dark.png`, `sans-light.png` | the same for CMeDit Sans, with kerning test lines |
 | `fine-dark.png`, `fine-light.png` | CMeDit Fine at 11–48 px: text, confusable letters, kerning, symbols |
 
-CMeDit Fine and Mono are embedded in the editor. Both families share
+CMeDit Fine, Mono and Sans are embedded in the editor. Both families share
 the editor symbols `⇅ ∕ ⊞ ⌕ □ ▦ ▪ ▰ ▴ ▸ ▾ ◆ ◩ ☰ ⚠ ⚡ ✕ ✦ ❏` and the ten
 spinner frames `⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏`. The controls stay upright in italic
 styles. Each spinner frame has the same advance and dot positions.
 
-After changing a shared glyph, rebuild and embed all eight faces from
-the repository root with Bash.
+After changing a glyph, check the joins and rebuild and embed all nine
+faces from the repository root:
 
-```bash
-python3 fontgen/build.py --no-sheets
-for family in Fine Mono; do
-    prefix=${family,,}
-    python3 fontgen/embed_hs.py "fontgen/out/CMeDit$family-Regular.ttf" \
-        "src/Cmedit/Font${family}Data.hs" "Cmedit.Font${family}Data" "${prefix}TTF"
-    python3 fontgen/embed_hs.py --deflate-bundle "src/Cmedit/Font${family}StylesData.hs" \
-        "Cmedit.Font${family}StylesData" \
-        "${prefix}BoldTTF=fontgen/out/CMeDit$family-Bold.ttf" \
-        "${prefix}ItalicTTF=fontgen/out/CMeDit$family-Italic.ttf" \
-        "${prefix}BoldItalicTTF=fontgen/out/CMeDit$family-BoldItalic.ttf"
-done
+```sh
+make check-joins     # python3 fontgen/check_joins.py --all
+make fonts           # check-joins, then rebuild into target/fontgen and
+                     # replace the faces in assets/ (tools/fonts.py --write)
+make check-fonts     # check-joins, then rebuild and compare with assets/
 ```
+
+The build is byte-reproducible: `tools/fonts.py` fixes `SOURCE_DATE_EPOCH`
+(bump its `EPOCH` when the glyphs change). The Regular faces are embedded
+as TrueType files and the six Bold, Italic and BoldItalic faces of Fine
+and Mono as raw Deflate streams. `embed_hs.py` writes the Haskell project's
+byte-string modules and is kept for it.
 
 ## Layout
 
@@ -83,6 +83,43 @@ stroke's **centre line**; the pen adds half a stem (48) either side of
 vertical strokes and half a hairline (36) above and below horizontal ones.
 A tangent break inside one stroke is an error: draw a corner as two strokes.
 So is a curve too tight for the pen, whose inner side would fold back.
+(In Bold, `G.chain` then retries with a pen up to 28% thinner, so the
+stroke comes out lighter than its neighbours: give the curve more room.)
+
+## Joins
+
+A glyph is a union of overlapping strokes, so wherever one stroke ends in
+another its flat end (butt, square, or an `h` or `v` cut) must lie wholly
+inside the other stroke, or wholly outside it with its corners on the
+other's edges. An end that is partly covered leaves a spur poking out of
+the join or a notch beside it: visible large, and a blurred join small.
+`check_joins.py` samples just beyond every flat end of every glyph in every
+variant and reports those with more than 4 units exposed beside a covered
+part, with the drawing function's source line. Its `ALLOWED` table lists
+the few that are deliberate, each with its reason and how many ends: the
+overshoot step where a round springs from a stem (n, b, Bold r) and ẞ's
+diagonal lying flush along its bowl's bar. A glyph that cannot be drawn
+is reported as an error.
+
+```sh
+python3 fontgen/check_joins.py --all                    # both weights, every variant
+CMEDIT_FONT_WEIGHT=bold python3 fontgen/check_joins.py --variant Fine \
+    --only Z z uni0032 --sheet /tmp/joins.png            # draw named glyphs, ends marked
+```
+
+Helpers on `G` for exact joins (all measure the strokes as drawn):
+- `span(*segs, pen, caps, y)`: where a would-be stroke crosses height y.
+- `fit_end(make, target, side, y, lo, hi)`: solve for the parameter that
+  puts a stroke's left or right edge on `target` at height y.
+- `z_diagonal(top, bottom, run)`: Z, z and ẞ's diagonal, cut level with
+  the bars' outer edges, its outer edges ending on the bars' corners.
+- `corner(a, b)`: two straight strokes meeting at an angle (√'s tick),
+  mitred, or bevelled when the angle is sharp.
+- `poly(*points)`: a filled mitre (Σ's apex).
+- `pen_size(pen)`, and `glyphs.drawn_pen` / `tuple_pen` outside a glyph:
+  the widths a pen draws with. Bold scales tuple pens on text glyphs
+  (×1.24 and ×1.22, Fine ×1.32 and ×1.24), so a corner placed by half the
+  nominal tuple lands short of the edge it should meet.
 
 ## The proportional variant (CMeDit Sans)
 
@@ -166,5 +203,6 @@ Checked with FreeType 2.13 (through Pillow):
 Without bytecode, FreeType falls back to its autohinter. That misjoins box
 drawing at every size and loses i's dot at 13 px in the Sans.
 
-cmedit's own TrueType reader (`Cmedit.FontTT`) skips the instructions and
-draws the outlines unhinted.
+The Haskell editor's TrueType reader (`Cmedit.FontTT`) skips the
+instructions and draws the outlines unhinted. The Rust editor runs them
+with its own bounded interpreter (`src/vector/font/hint/`).

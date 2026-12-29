@@ -1,0 +1,31 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R  >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << /XObject << /F 10 0 R /G 11 0 R >> /ColorSpace << /C [/Indexed /DeviceRGB 0 <FF0000>] >> >> /Contents 4 0 R  >>
+endobj
+4 0 obj
+<<  /Length 11 >>
+stream
+/F Do /G Do
+endstream
+endobj
+10 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Length 23 >>
+stream
+/C cs 0 sc 0 0 1 1 re f
+endstream
+endobj
+11 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Resources << /XObject << /F 10 0 R >> /ColorSpace << /C [/Indexed /DeviceRGB 0 <00FF00>] >> >> /Length 5 >>
+stream
+/F Do
+endstream
+endobj
+trailer
+<< /Root 1 0 R >>
+%%EOF

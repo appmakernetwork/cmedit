@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CMeDit benchmark comparison</title>
+<style>
+:root{--rust:var(--chart-1,#087e82);--hs:var(--chart-3,#ac5c2d);--ink:var(--foreground,#202d3c);--quiet:var(--muted-foreground,#52647a);--divider:var(--border,#d6dee6)}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;color:var(--ink);font:14px/1.43 var(--font-sans,system-ui,sans-serif)}
+main{max-width:810px;margin:auto}
+header,nav,.legend,.line{display:flex;align-items:center}
+header{justify-content:space-between;flex-wrap:wrap;gap:8px}
+.legend{font-weight:600;gap:15px}
+i{display:inline-block;width:10px;height:10px;background:var(--rust);border-radius:2px;margin-right:5px}
+.hs{background:var(--hs)}
+nav{display:grid;width:100%;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}
+select{background:var(--background,#fff);color:inherit;border:1px solid var(--divider);border-radius:var(--radius,5px);font:inherit;padding:4px}
+[hidden]{display:none!important}
+button{font:inherit;font-size:12px;font-weight:500;cursor:pointer;padding:5px 2px;border:1px solid var(--divider);background:transparent;color:inherit;border-radius:var(--radius,5px)}
+button[aria-pressed=true]{background:var(--secondary,#e6f0f5);color:var(--secondary-foreground,#142936);border-color:var(--rust)}
+h2{font-size:16px;margin:0}
+.controls{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:14px 0 8px}
+.controls label{display:flex;align-items:center;font-size:12px;gap:4px;cursor:pointer}
+section{display:grid;grid-template-columns:98px minmax(0,1fr);align-items:center;padding:9px 0;border-top:1px solid var(--divider)}
+section strong{font-size:13px;font-weight:550}
+section strong span{display:block;font-size:11px;font-weight:450;color:var(--quiet);font-variant-numeric:tabular-nums}
+.line{gap:8px;font:12px var(--font-mono,monospace);font-variant-numeric:tabular-nums;margin:2px 0;min-height:16px}
+.line span{flex:1;display:block}
+.line b{display:block;height:11px;border-radius:0 2px 2px 0;min-width:1px}
+.line output{width:72px;text-align:right}
+.rust{background:var(--rust)}
+small{display:block;font-size:12px;line-height:1.5;color:var(--quiet);margin-top:6px}
+@media(max-width:560px){header{display:block}nav{margin-top:8px;grid-template-columns:repeat(3,minmax(0,1fr))}section{grid-template-columns:88px minmax(0,1fr)}.line output{width:61px}button{padding:4px 1px}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="legend"><span><i></i>Rust</span><span><i class="hs"></i><span id="other">Haskell</span></span></div>
+<label id="compare" hidden>Compare with <select id="baseline"><option>Haskell</option><option>Earlier Rust</option></select></label>
+<nav aria-label="Measurement"></nav></header>
+<div class="controls"><h2></h2><select aria-label="Image format" hidden></select><label><input type="checkbox" id="relative" checked>Scale each pair separately</label></div>
+<div id="bars" aria-live="polite"></div>
+<small id="notes"></small>
+</main>
+<script>
+const rows=[["Small text",[[6.457,39.7969],[2.0021,8.0191],[0.0532,0.1778],[0.0704,0.2865],[0.1009,0.3107],[7.1992,42.5039]]],["JavaScript",[[6.9648,41.9922],[2.4641,11.7696],[0.0855,0.1963],[0.1175,0.2969],[0.268,0.571],[7.8281,44.0859]]],["Wide JS",[[7.3281,46.5898],[4.5921,27.5103],[0.1533,0.2056],[0.2076,0.3164],[0.3482,0.4249],[8.3633,48.5625]]],["1 MiB text",[[7.6797,43.418],[3.347,15.2052],[0.1085,0.183],[0.1492,0.2925],[0.465,0.8741],[8.3242,46.2383]]],["8 MiB log",[[15.8711,57.2148],[15.4776,53.835],[0.1105,0.1786],[0.167,0.2955],[2.896,4.8673],[16.1484,59.3242]]],["32 MiB CSV",[[71.5977,238.2422],[252.3951,817.1511],[0.1428,0.8615],[0.2676,1.0187],[12.3772,415.7335],[71.8711,393.418]]]];
+const images=[["Crop + redo",[22.9,86.3]],["20 heals",[20.8,82.4]],["Resize",[23.0,84.1]],["Undo",[23.0,96.3]]];
+const workbook={"rows":10000,"runs":5,"formulas":40000,"size":345096,"values":[[69.4615279790014,414.2795028164983],[28.32421875,101.609375]]};
+const previous=[["Small text",[[6.4219,5.8008],[1.5487,1.5304],[0.0546,0.0533],[0.0625,0.0829],[0.1045,0.1116],[7.168,6.3477]]],["JavaScript",[[6.9961,6.3359],[2.0554,2.0111],[0.0861,0.0746],[0.1044,0.1052],[0.2738,0.2561],[7.9297,7.1211]]],["Wide JS",[[7.3164,6.6133],[4.293,4.2003],[0.1557,0.1352],[0.2149,0.1864],[0.3316,0.3224],[8.2461,7.4258]]],["1 MiB text",[[7.6445,7.0312],[3.1309,3.0928],[0.108,0.1047],[0.1552,0.1414],[0.4728,0.4794],[8.375,7.6797]]],["8 MiB log",[[15.9844,15.1016],[13.7643,13.4067],[0.1099,0.1056],[0.1606,0.1752],[2.8081,2.9484],[16.2188,15.3945]]]];
+const pages=[["SVG",[[23.6569,33.5488],[12.2383,57.6562],[12.2383,59.2461]]],["PDF",[[23.4452,548.2877],[13.9844,63.9141],[13.9844,63.9141]]],["DOCX",[[26.6765,74.5716],[16.2852,70.457],[18.2617,75.7539]]]];
+const codecs=[];
+const metrics=[
+  ["Open RSS","Resident memory after opening (MiB)"],
+  ["Open","Time to first usable frame (ms)"],
+  ["Typing p50","Median key-to-frame latency (ms)"],
+  ["Typing p95","95th percentile key-to-frame latency (ms)"],
+  ["Save","Time to save confirmation (ms)"],
+  ["Peak RSS","Peak resident memory through save (MiB)"]
+];
+if(images.length)metrics.push(["Pictures","Picture editing · peak resident memory (MiB)"]);
+const pageStart=metrics.length;
+if(pages.length)metrics.push(["Page load","First complete Kitty image (ms)"],["Page RSS","Resident memory at first image (MiB)"],["Page peak","Peak resident memory through 500 ms after display (MiB)"]);
+const sheetStart=metrics.length;
+if(workbook)metrics.push(["XLSX to CSV","Complete workbook conversion (ms)"],["XLSX peak","Peak memory during conversion (MiB)"]);
+const codecStart=metrics.length;
+if(codecs.length)metrics.push(["Decode","Image decode time (ms)"],["Decode RSS","Peak decoder memory (MiB)"]);
+const format=document.querySelector(".controls select");
+const baseline=document.querySelector("#baseline");
+baseline.onchange=()=>show(active);
+for(const group of new Set(codecs.map(c=>c[0])))format.add(new Option(group,group));
+format.onchange=()=>show(active);
+const nav=document.querySelector("nav");
+let active=0;
+const relative=document.querySelector("#relative");
+relative.onchange=()=>show(active);
+function show(i){
+  active=i;
+  Array.from(nav.children).forEach((b,j)=>b.setAttribute("aria-pressed",i===j));
+  document.querySelector("h2").textContent=metrics[i][1];
+  const codec=i>=codecStart;
+  format.hidden=!codec;
+  const sheet=i>=sheetStart && !codec;
+  const page=i>=pageStart && i<sheetStart;
+  const compare=document.querySelector("#compare");
+  compare.hidden=i>=6 || !previous.length;
+  const historical=!compare.hidden && baseline.selectedIndex===1;
+  const other=historical ? "Earlier Rust" : "Haskell";
+  document.querySelector("#other").textContent=other;
+  const data=codec ? codecs.filter(r=>r[0]===format.value).map(([,name,values])=>[name,values[i-codecStart]]) :
+    sheet ? [[workbook.rows.toLocaleString("en-US")+" rows",workbook.values[i-sheetStart]]] :
+    page ? pages.map(([name,values])=>[name,values[i-pageStart]]) :
+    i===6 ? images : (historical ? previous : rows).map(([name,values])=>[name,values[i]]);
+  const peak=Math.max(...data.flatMap(r=>r[1]));
+  const graph=document.getElementById("bars");
+  graph.replaceChildren();
+  for(const [name,values] of data){
+    const max=relative.checked ? Math.max(...values) : peak;
+    const group=document.createElement("section");
+    const title=document.createElement("strong");
+    title.textContent=name;
+    const change=document.createElement("span");
+    const delta=100*(values[0]/values[1]-1);
+    const label=Math.abs(delta)<0.05?"Even":Math.abs(delta).toFixed(1)+"% "+(delta<0?"lower":"higher");
+    change.textContent=label;
+    change.title="Rust relative to "+other;
+    change.setAttribute("aria-label","Rust compared with "+other+" is "+label);
+    title.append(change);
+    const pair=document.createElement("div");
+    for(const [j,v] of values.entries()){
+      const line=document.createElement("div");
+      line.className="line";
+      const rail=document.createElement("span");
+      const bar=document.createElement("b");
+      bar.className=j===0?"rust":"hs";
+      bar.style.width=(100*v/max)+"%";
+      rail.append(bar);
+      const amount=document.createElement("output");
+      amount.textContent=v.toFixed(i===2||i===3?4:2);
+      line.setAttribute("aria-label",name+" "+(j===0?"Rust":other)+" "+v);
+      line.append(rail,amount);
+      pair.append(line);
+    }
+    group.append(title,pair);
+    graph.append(group);
+  }
+  const notes=document.querySelector("#notes");
+  notes.textContent=codec ? "Medians of 0 paired runs in fresh processes. Timing excludes file reads and pixel hashing. Peak memory includes the input. All frame hashes match." :
+    sheet ? "Medians of "+workbook.runs+" paired runs after warm-up, including process startup. Both programs evaluated "+workbook.formulas.toLocaleString("en-US")+" uncached formulas. All "+workbook.size.toLocaleString("en-US")+" output bytes matched the expected CSV." :
+    historical ? "Medians of 15 paired runs against the earlier Rust release. Each text run has 60 keys. This comparison uses a separate set of samples." :
+    page ? "Medians of 5 paired runs. Identical 120 × 40 PTYs, 8 × 16 px cells and matching image dimensions. Includes transfer of the complete RGBA payload. Terminal paint time is excluded." :
+    i===6 ? "One run per editor on the same 1280 × 1014 JPEG. The crop session is separate. The other rows are cumulative peaks in a second session with twenty heals, a 50% resize and undo." : "Lower is better. Medians of 9 paired runs per text workload and 5 for CSV in a 120 × 40 Linux PTY."+
+    ((i===2||i===3)?" CSV uses the final cell. Each text run has 60 keys and each CSV cell has 25.":"");
+  notes.textContent+=" Percentages compare Rust with "+(historical ? "the earlier Rust release." : "Haskell.");
+}
+metrics.forEach(([name,label],i)=>{
+  const b=document.createElement("button");
+  b.type="button";b.textContent=name;b.title=label;
+  b.addEventListener("click",()=>show(i));nav.append(b);
+});
+show(codecs.length ? codecStart : 0);
+</script>
+</body>
+</html>

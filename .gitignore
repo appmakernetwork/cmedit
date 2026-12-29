@@ -1,28 +1,5 @@
-# Build outputs (everything `make clean` removes, plus cabal's dist dir)
-dist-*/
-/cmedit
-/cmedit.exe
-/cmedit-test
-/cmedit-test-o0
-/cmedit-soak
-*.deb
-*.rpm
-cmedit-*-linux-*.tar.gz
-*.o
-*.hi
-
-# Local session/build logs
-cmedit_build_history.txt
-
-# Kept local: the website is deployed to https://appmakernetwork.com/cmedit/ and the
-# JPEG is a manual test image for the image viewer
-website/
-Van_Gogh_-_Starry_Night_-_Google_Art_Project.jpg
-animated.gif
-test.htm
-
-# Python bytecode from the bench harnesses (docs/plans/bench)
+/target/
+/cmedit-rs
+/cmedit-rs.exe
 __pycache__/
-
-# fontgen build output (specimen sheets; CMeDit Fine is embedded via src/Cmedit/FontFineData.hs)
-fontgen/out/
+*.pyc

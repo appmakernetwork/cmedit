@@ -1,0 +1,11 @@
+[package]
+name = "cmedit-rs"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "A modeless terminal editor, the Rust port of CMeDit"
+default-run = "cmedit-rs"
+
+[profile.release]
+debug = false
+strip = "debuginfo"

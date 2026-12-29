@@ -1,250 +1,456 @@
-# Cmedit build. Uses `ghc --make` directly so it works with only the GHC boot
-# libraries and no Hackage index (handy on offline machines). A standard
-# `cabal build` also works where the Hackage index cache is present.
-#
-# The platform layer lives in platform/{posix,windows}/Cmedit/{Term,GuiPlatform}.hs —
-# two implementations of the same modules; each target picks one with -i. Only
-# the POSIX side needs the C shims (cbits) and the unix package.
+.DEFAULT_GOAL := all
+CARGO ?= cargo
+REFERENCE ?= ../cmedit
+BENCH_DIR ?= target
+export REFERENCE
+export CARGO_NET_OFFLINE := true
 
-GHC      ?= ghc
-OUTDIR   := dist-build
-TESTDIR  := dist-test
-TESTDIR_FULL := dist-test-o0
+.PHONY: import-artwork check-artwork terminal-artwork terminal-sixel terminal-sizes
+import-artwork:
+	python3 -B tools/artwork.py --write
 
-# Parallel compilation. `ghc --make` compiles independent modules at once
-# with -j; GHC's own larger allocation area (-A64m, for the compiler process,
-# not the editor) saves it collections. Measured on 20 cores: a clean -O2
-# build 451 -> 197 s, an EditorState change 91 -> 39 s. Capped at 8: more
-# jobs gained nothing, as the module graph is narrow near the hub. Override
-# with `make JOBS=1` (e.g. on a small machine short of memory).
-JOBS    ?= $(shell n=$$(nproc 2>/dev/null || echo 4); [ $$n -gt 8 ] && n=8; echo $$n)
-GHCJOBS  = -j$(JOBS) +RTS -A64m -RTS
+check-artwork:
+	python3 -B tools/artwork.py --reference target/artwork-export/reference
+	$(CARGO) test --release --lib icons::tests::reference_artwork -- --ignored --nocapture
 
-# RTS options baked into every shipped binary.
-#
-#   --disable-delayed-os-memory-return
-#       By default the RTS hands freed memory back with MADV_FREE, which leaves
-#       the pages counted in RSS until the kernel needs them. For a long-lived
-#       editor that means "2.5 GB resident" after opening one large CSV, even
-#       though the memory is collected and reusable — alarming in top, and
-#       enough to trip container memory limits. MADV_DONTNEED returns it for
-#       real: measured 2065 MB -> 16 MB after one collection.
-#   -T  Cheap RTS counters, so `debug-stats` / GHC.Stats can report live heap.
-#   -I2 Idle GC every 2s rather than 0.3s; the editor is idle constantly and
-#       schedules its own collection after a quiet stretch (see idleGcDelayUs).
-#   -qm No automatic thread migration between capabilities. Every capability
-#       a thread runs on touches its own allocation area, so threads that hop
-#       made the resident set grow by allocation areas nobody needed. The
-#       threads that should run elsewhere are placed explicitly instead
-#       (Cmedit.Jobs.backgroundCap, Cmedit.JxlPar.workerCap).
-#   -A1m
-#       Allocation area of 1 MiB per capability instead of the default 4. The
-#       UI capability's nursery is touched in full, so this is ~3 MiB of
-#       private memory at idle (9.4 -> 6.5 MiB with one small file open), and
-#       20-30 MiB less peak RSS on big opens (32 MB CSV 258 -> 227). Opening
-#       large CSV/text/PNG/JPEG files takes the same time. The price is more
-#       minor collections while typing: ~0.4 ms more CPU per keystroke in a
-#       6k-line source file (1.8 -> 2.25 ms), latency unchanged. -A2m is the
-#       middle: 7.8 MiB idle, ~0.15 ms per key. Do not go below 1m (-A256k:
-#       +12% CPU opening the CSV, +37% typing, for 0.4 MiB), and do not add
-#       -n: nursery chunks made idle memory worse at every size tried.
-#       Numbers: docs/plans/completed/0045.
-# -rtsopts lets a user add +RTS -s / -hT when chasing a problem.
-RTSOPTS = -rtsopts "-with-rtsopts=--disable-delayed-os-memory-return -T -I2 -qm -A1m"
+# The embedded faces are built from fontgen/: check-fonts rebuilds them and
+# compares them with assets/, fonts replaces them. check-joins looks for
+# stroke ends that poke out of, or notch, the strokes they join.
+.PHONY: fonts check-fonts check-joins
+fonts: check-joins
+	python3 -B tools/fonts.py --write
 
-# Packages shared by every platform; POSIX targets add -package unix.
-PKGS = -package base -package bytestring -package text -package containers \
-       -package array -package process -package stm \
-       -package directory -package filepath -package mtl -package time
-PKGS_POSIX = $(PKGS) -package unix $(if $(filter Linux,$(shell uname -s)),-lrt,)
+check-fonts: check-joins
+	python3 -B tools/fonts.py
 
-EXTS = -XLambdaCase -XOverloadedStrings -XBangPatterns -XTupleSections \
-       -XScopedTypeVariables -XMultiWayIf -XRecordWildCards -XNamedFieldPuns
+check-joins:
+	python3 -B fontgen/check_joins.py --all
 
-WARN = -Wall -Wno-unused-imports -Wno-name-shadowing -Wno-unused-do-bind \
-       -Wno-type-defaults
+terminal-artwork: all
+	python3 -B tools/terminal_artwork.py
 
-SRC = $(wildcard src/Cmedit/*.hs)
-PLATFORM_POSIX   = platform/posix/Cmedit/Term.hs platform/posix/Cmedit/GuiPlatform.hs
-PLATFORM_WINDOWS = platform/windows/Cmedit/Term.hs platform/windows/Cmedit/GuiPlatform.hs
-CBITS_POSIX      = cbits/cmedit_term.c cbits/cmedit_gui.c
+terminal-sixel: all
+	python3 -B tools/terminal_artwork.py --only xterm
 
-# Size-optimization flags: drop unused sections at link time (-split-sections +
-# --gc-sections) and strip symbols (-optl-s). Keeps -O2 so runtime speed is
-# unchanged; produces a smaller but still fully self-contained binary. For a
-# far smaller build that needs the matching GHC shared libs present at
-# runtime, add -dynamic.
-SMALL = -split-sections -optl-Wl,--gc-sections -optl-s
+terminal-sizes: all
+	python3 -B tools/terminal_artwork.py --font-sweep
 
-.PHONY: all small static check test test-full run clean deb rpm release windows windows-check soak soak-long
+.PHONY: gui-test gui-wayland
+gui-test: all
+	python3 -B tools/gui_test.py
+gui-wayland: all
+	python3 -B tools/gui_test.py --only wayland
 
-all: cmedit
+.PHONY: pty-strips pty-picture picture-memory pty-transfer pty-folders pty-terminal all run check test test-full windows-check fmt lint clean inventory
+all:
+	$(CARGO) build --release --bin cmedit-rs
+	@set -e; tmp=target/cmedit-rs.new.$$$$; trap 'rm -f "$$tmp"' EXIT; \
+		cp target/release/cmedit-rs "$$tmp"; mv -f "$$tmp" ./cmedit-rs
 
-cmedit: app/Main.hs $(SRC) $(PLATFORM_POSIX) $(CBITS_POSIX)
-	$(GHC) $(GHCJOBS) --make app/Main.hs -isrc -iplatform/posix $(CBITS_POSIX) -o $@ \
-	    -threaded -O2 $(RTSOPTS) -outputdir $(OUTDIR) $(PKGS_POSIX) $(EXTS) $(WARN)
+run: all
+	./cmedit-rs
 
-# Smallest self-contained binary. Builds into a separate outputdir so it does
-# not clobber the regular `make` objects.
-small: app/Main.hs $(SRC) $(PLATFORM_POSIX) $(CBITS_POSIX)
-	$(GHC) $(GHCJOBS) --make app/Main.hs -isrc -iplatform/posix $(CBITS_POSIX) -o cmedit \
-	    -threaded -O2 $(RTSOPTS) $(SMALL) -outputdir $(OUTDIR)-small $(PKGS_POSIX) $(EXTS) $(WARN)
-
-# Portable release binary: -optl-static also links the C libraries (libc, gmp,
-# ffi, numa) in, so the result has no versioned glibc references and runs on
-# distros older than the build machine (a normal build on trixie/glibc 2.41
-# picks up GLIBC_2.38 symbols from GHC's libs and won't start on bookworm's
-# 2.36). The NSS linker warnings (getpwnam_r etc.) are for functions cmedit
-# never calls. This is what `make deb`, `make rpm` and `make release` ship.
-#
-# It links twice. Pass 1 (unstripped, with a link map and a profiling hook)
-# exists only so packaging/link-order.py can work out which code sections a
-# major GC reads and which ones startup executes; pass 2 links the real binary
-# with those sections packed together (--section-ordering-file, GNU ld 2.43+),
-# which cut the code resident with one text file open from ~39 to ~25 MiB.
-# Without a new enough ld or python3, or if the script fails, pass 2 links in
-# the default order: a bigger resident set, the same program.
-STATIC_OUT   = $(OUTDIR)-static
-STATIC_FLAGS = -threaded -O2 $(RTSOPTS) -optl-static -split-sections \
-               -optl-Wl,--gc-sections -outputdir $(STATIC_OUT) \
-               $(PKGS_POSIX) $(EXTS) $(WARN)
-STATIC_SRCS  = app/Main.hs -isrc -iplatform/posix $(CBITS_POSIX)
-LINK_ORDER   = $(STATIC_OUT)/link-order.ld
-
-static: app/Main.hs $(SRC) $(PLATFORM_POSIX) $(CBITS_POSIX)
-	@mkdir -p $(STATIC_OUT)
-	@rm -f $(LINK_ORDER)
-	@if ld --help 2>/dev/null | grep -q -e --section-ordering-file \
-	    && command -v python3 >/dev/null 2>&1; then \
-	  echo ">> static: pass 1 (link-order profile)"; \
-	  $(GHC) $(GHCJOBS) --make $(STATIC_SRCS) packaging/link-profile-hook.c \
-	      -o $(STATIC_OUT)/cmedit-pass1 $(STATIC_FLAGS) \
-	      -optl-Wl,-Map=$(STATIC_OUT)/cmedit-pass1.map \
-	  && python3 packaging/link-order.py $(STATIC_OUT)/cmedit-pass1 \
-	         $(STATIC_OUT)/cmedit-pass1.map $(LINK_ORDER) $(LINK_ORDER_FLAGS) \
-	  || { echo ">> static: no link order (default section order)"; rm -f $(LINK_ORDER); }; \
-	else \
-	  echo ">> static: ld has no --section-ordering-file (default section order)"; \
-	fi
-	@rm -f $(STATIC_OUT)/cmedit-pass1 $(STATIC_OUT)/cmedit-pass1.map $(STATIC_OUT)/cmedit
-	$(GHC) $(GHCJOBS) --make $(STATIC_SRCS) -o $(STATIC_OUT)/cmedit $(STATIC_FLAGS) -optl-s \
-	    $$(test -f $(LINK_ORDER) && echo -optl-Wl,--section-ordering-file=$(LINK_ORDER))
-	cp $(STATIC_OUT)/cmedit cmedit
-
-# Native Windows build (cmedit.exe). Run it on Windows itself — GHC via
-# ghcup plus make from MSYS2 (GHC's bundled MinGW toolchain does the linking;
-# kernel32 is linked by default, so no extra libraries are needed). There is
-# no cross-compiling GHC targeting Windows, so this target refuses to run
-# elsewhere; use `make windows-check` on POSIX to typecheck the Windows
-# configuration.
-windows: app/Main.hs $(SRC) $(PLATFORM_WINDOWS)
-ifeq ($(OS),Windows_NT)
-	$(GHC) $(GHCJOBS) --make app/Main.hs -isrc -iplatform/windows -o cmedit.exe \
-	    -threaded -O2 $(RTSOPTS) -outputdir $(OUTDIR)-windows $(PKGS) $(EXTS) $(WARN)
-else
-	@echo "make windows builds the native Windows port and must run on Windows"
-	@echo "(GHC via ghcup + make from MSYS2). To typecheck the Windows"
-	@echo "configuration on this machine instead, run: make windows-check"
-	@exit 1
-endif
-
-# Typecheck the whole program against the Windows platform layer, anywhere
-# (-fno-code: no object code, no linking, so no Windows libraries needed).
-# This is what CI runs on Linux to keep the port from rotting.
-windows-check: app/Main.hs $(SRC) $(PLATFORM_WINDOWS)
-	$(GHC) $(GHCJOBS) --make app/Main.hs -isrc -iplatform/windows -fno-code -fwrite-interface \
-	    -outputdir $(OUTDIR)-wincheck $(PKGS) $(EXTS) $(WARN)
-
-# The test suite, two ways. -with-rtsopts=-T turns on the RTS stat counters
-# so the suite's memory-retention guards (GHC.Stats.getRTSStats) can measure
-# live bytes; it costs nothing at runtime and needs no profiling libraries.
-#
-#   make test       built at -O1: the everyday check. The run is dominated by
-#                   a few dozen fuzz, property and big-picture checks, which
-#                   -O1 makes 8x faster (measured: 247 -> 29 s for 7174
-#                   checks), for a slower rebuild after a hub change
-#                   (18 -> 56 s).
-#   make test-full  the same suite built at -O0. Space behaviour must not
-#                   depend on the optimiser (CLAUDE.md: banged writes, strict
-#                   accumulators), and only -O0 shows a lazy accumulator the
-#                   strictness analyser would have rescued, so the retention
-#                   guards mean the most here. Run it before a release and
-#                   after touching histories, caches, editor state or
-#                   background jobs.
-TEST_SRCS = test/Spec.hs $(wildcard test/*Spec.hs) $(SRC) $(PLATFORM_POSIX) $(CBITS_POSIX)
-
-cmedit-test: $(TEST_SRCS)
-	$(GHC) $(GHCJOBS) --make test/Spec.hs -isrc -itest -iplatform/posix $(CBITS_POSIX) -o $@ \
-	    -threaded -O1 -rtsopts "-with-rtsopts=-T" -outputdir $(TESTDIR) \
-	    $(PKGS_POSIX) $(EXTS) $(WARN)
-
-cmedit-test-o0: $(TEST_SRCS)
-	$(GHC) $(GHCJOBS) --make test/Spec.hs -isrc -itest -iplatform/posix $(CBITS_POSIX) -o $@ \
-	    -threaded -O0 -rtsopts "-with-rtsopts=-T" -outputdir $(TESTDIR_FULL) \
-	    $(PKGS_POSIX) $(EXTS) $(WARN)
-
-# Typecheck only (-fno-code, no object code, no link): the editor and the test
-# suite against the POSIX layer, the fastest check while iterating. Interface
-# files are kept (-fwrite-interface), so a re-check after an edit only revisits
-# the modules that depend on it. Not a substitute for `make test`.
 check:
-	$(GHC) $(GHCJOBS) --make app/Main.hs -isrc -iplatform/posix -fno-code -fwrite-interface \
-	    -outputdir $(OUTDIR)-check $(PKGS_POSIX) $(EXTS) $(WARN)
-	$(GHC) $(GHCJOBS) --make test/Spec.hs -isrc -itest -iplatform/posix -fno-code -fwrite-interface \
-	    -outputdir $(OUTDIR)-check $(PKGS_POSIX) $(EXTS) $(WARN)
+	$(CARGO) check --all-targets
 
-test: cmedit-test lint-invariants
-	./cmedit-test
+test:
+	$(CARGO) test
 
-test-full: cmedit-test-o0 lint-invariants
-	./cmedit-test-o0
+# The ordinary Cargo suite checks every ported assertion, including
+# expected mismatches. These targets also write target/original.tsv.
+.PHONY: test-original test-original-strict map-original
+test-original test-original-strict map-original:
+	CMEDIT_ORIGINAL=$@ $(CARGO) test --offline --lib original::reference_assertions -- --exact --nocapture
 
-# Long-session soak (see docs/plans/completed/0005-...). Built at -O2 with the
-# RTS counters on, because it measures memory and cost over time — the opposite
-# of what the -O0 correctness suite needs. Not part of `make test`: it takes
-# tens of seconds, and a slow `make test` is a test people stop running.
-cmedit-soak: soak/Soak.hs $(SRC) $(PLATFORM_POSIX) $(CBITS_POSIX)
-	$(GHC) $(GHCJOBS) --make soak/Soak.hs -isrc -iplatform/posix $(CBITS_POSIX) -o $@ \
-	    -threaded -O2 -rtsopts "-with-rtsopts=-T" -outputdir dist-soak \
-	    $(PKGS_POSIX) $(EXTS) $(WARN)
+# Optional Linux audit. Compare generated fixtures and the numbered
+# calls from a clean build of the pinned Haskell suite.
+.PHONY: check-original-inputs audit-original
+check-original-inputs:
+	python3 -B tools/original_inputs.py --reference "$(REFERENCE)" --check
+	python3 -B tools/original_rows.py --reference "$(REFERENCE)" --check
+	python3 -B tools/original_docx.py --reference "$(REFERENCE)" --check
+	python3 -B tools/original_objects.py --reference "$(REFERENCE)" --check
 
-soak: cmedit-soak
-	./cmedit-soak 60000
+audit-original: test-original
+	python3 -B tools/test_original_summary.py
+	python3 -B tools/original_trace.py --reference "$(REFERENCE)" --check-inputs
+	python3 -B tools/original_summary.py --check --fresh-trace target/haskell-assertions.tsv --html target/original.html
 
-soak-long: cmedit-soak
-	./cmedit-soak 600000
+test-full: test
+	$(CARGO) test --release
 
-# Guard for the first performance invariant in CONTRIBUTING.md: a bounded
-# history must use Cmedit.History.pushHist, never a lazy `take` over a list,
-# which retains everything it claims to drop (measured: 51 MB of undo history
-# live against a nominal 1000-entry cap). Matches the exact idiom that broke —
-# assigning a `take` to one of the history fields.
-.PHONY: lint-invariants
-lint-invariants:
-	@if grep -rnE "(edUndo|edRedo|docUndo|docRedo|csvUndo|csvRedo|edNavBack|edNavFwd|edFindHist|edReplHist) = take" src/ ; then \
-	    echo "ERROR: lazy 'take' used to bound a history — use Cmedit.History.pushHist"; \
-	    echo "       (see CONTRIBUTING.md, Performance invariants #1)"; \
-	    exit 1; \
-	fi
+windows-check:
+	$(CARGO) check --target x86_64-pc-windows-gnu --all-targets
 
-run: cmedit
-	./cmedit
+fmt:
+	$(CARGO) fmt
 
-# Build a Debian package (.deb) into the project root. See packaging/.
-deb:
-	packaging/build-deb.sh
-
-# Build an RPM package (.rpm) into the project root; needs rpmbuild
-# (Debian: apt install rpm). See packaging/.
-rpm:
-	packaging/build-rpm.sh
-
-# Every GitHub release asset (tarball, .deb, .rpm) from one static build.
-# See packaging/RELEASING.md.
-release:
-	packaging/build-release.sh
+lint:
+	$(CARGO) fmt --check
+	$(CARGO) clippy --all-targets -- -D warnings
 
 clean:
-	rm -rf $(OUTDIR) $(OUTDIR)-small $(OUTDIR)-static $(OUTDIR)-windows \
-	    $(OUTDIR)-wincheck $(OUTDIR)-check $(TESTDIR) $(TESTDIR_FULL) dist-soak dist-deb dist-rpm dist-release cmedit \
-	    cmedit.exe cmedit-test cmedit-test-o0 cmedit-soak *.deb *.rpm
+	$(CARGO) clean
+	rm -f cmedit-rs
+
+inventory:
+	python3 tools/inventory.py
+	python3 tools/definitions.py
+
+.PHONY: oracle parity parity-menu parity-activity parity-rtf parity-inflate parity-sixel
+oracle:
+	mkdir -p target/oracle
+	ghc --make -O0 -j4 -threaded -outputdir target/oracle -o target/hs-oracle \
+		-i$(REFERENCE)/src -i$(REFERENCE)/platform/posix \
+		-XLambdaCase -XOverloadedStrings -XBangPatterns -XTupleSections \
+		-XScopedTypeVariables -XMultiWayIf -XRecordWildCards -XNamedFieldPuns \
+		tools/Oracle.hs $(REFERENCE)/cbits/cmedit_term.c $(REFERENCE)/cbits/cmedit_gui.c -lrt
+
+parity-menu: oracle
+	$(CARGO) test --release --test menus --test settings -- --ignored
+
+parity-activity: oracle
+	$(CARGO) test --release --test activity -- --ignored
+
+parity-rtf: oracle
+	$(CARGO) test --release --lib formats::rtf::tests::reference_layout -- --ignored --nocapture
+
+parity-sixel: oracle
+	$(CARGO) test --release --lib graphics::sixel::tests::reference_frames -- --ignored --nocapture
+
+parity-inflate: oracle
+	python3 -B tools/inflate_parity.py
+
+parity: oracle parity-menu parity-activity parity-rtf parity-inflate parity-sixel
+	$(CARGO) build --release --example trace
+	python3 -B tools/input_parity.py
+	python3 tools/parity.py
+	python3 -B tools/viewport_parity.py
+
+.PHONY: pty
+pty-strips: all
+	python3 tools/pty_strips.py
+
+pty-picture: all
+	python3 tools/pty_picture.py
+
+picture-memory: all
+	python3 -B tools/picture_memory.py --output "$(BENCH_DIR)/image-memory.log"
+
+pty-transfer: all
+	python3 tools/pty_transfer.py
+
+pty-folders: all
+	python3 tools/pty_folder.py
+
+pty-terminal: all
+	python3 tools/pty_terminal.py
+	python3 -B tools/pty_term_graphics.py
+
+pty: all
+	python3 tools/pty_test.py
+
+.PHONY: pty-transport
+pty-transport: all
+	python3 -B tools/pty_transport.py
+
+.PHONY: upstream
+upstream: all
+	python3 tools/upstream.py
+
+.PHONY: compare
+compare: all | bench-output
+	python3 -B tools/compare.py --output "$(BENCH_DIR)/compare.json"
+
+.PHONY: bench-table bench-wide
+bench-table: all | bench-output
+	python3 -B tools/table_bench.py --output "$(BENCH_DIR)/table-bench.json"
+
+bench-wide: all | bench-output
+	python3 -B tools/table_bench.py --wide --output "$(BENCH_DIR)/wide-haskell.json"
+
+.PHONY: formats
+formats: all
+	python3 tools/format_test.py
+
+.PHONY: images
+images:
+	$(CARGO) build --release --example raster
+	python3 tools/image_test.py
+
+.PHONY: image-reference jxl-parity jxl-large image-fuzz image-bench
+image-reference:
+	mkdir -p target/images
+	cd "$(REFERENCE)" && sh docs/plans/bench/imgbench.sh build-threaded src "$(CURDIR)/target/images/hs-decode" 4
+
+image-bench: image-reference
+	$(CC) -O2 -Wall -Wextra tools/decoder_rss.c -o target/images/decoder-rss
+	$(CARGO) build --release --example image_decode
+	python3 -B tools/image_compare.py $(IMAGE_BENCH_FLAGS)
+
+.PHONY: png-parity
+png-parity: image-reference
+	$(CARGO) build --release --example image_decode
+	python3 -B tools/png_parity.py
+
+.PHONY: jpeg-bench
+jpeg-bench: all
+	@test -n "$(JPEG_BEFORE)" || { echo 'Set JPEG_BEFORE to the previous image_decode binary'; exit 2; }
+	mkdir -p target/images
+	$(CC) -O2 -Wall -Wextra tools/decoder_rss.c -o target/images/decoder-rss
+	$(CARGO) build --release --example image_decode
+	python3 -B tools/jpeg_bench.py --before "$(JPEG_BEFORE)" $(JPEG_BENCH_FLAGS)
+
+.PHONY: jpeg-parity pty-jpeg
+pty-jpeg: all
+	python3 -B tools/jpeg_parity.py --prepare
+	unset DISPLAY WAYLAND_DISPLAY XDG_RUNTIME_DIR CMEDIT_SOCKET; \
+		CMEDIT_BIN="$(CURDIR)/cmedit-rs" JPEG_PHOTO="$(CURDIR)/target/jpeg/big420.jpg" \
+		REFERENCE="$(REFERENCE)" python3 -B -u tools/pty_jpegview.py
+	python3 -B tools/photo_test.py
+
+jpeg-parity:
+	$(CARGO) build --release --example image_decode
+	python3 -B tools/jpeg_parity.py
+
+jxl-parity: image-reference
+	$(CARGO) build --release --example raster
+	python3 -B tools/jxl_parity.py
+
+jxl-large: image-reference
+	$(CARGO) build --release --example image_decode
+	python3 -B tools/jxl_large.py
+
+image-fuzz: jxl-parity
+	CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true $(CARGO) build --release --example image_fuzz --target-dir target/image-checked
+	target/image-checked/release/examples/image_fuzz 150 target/jxl/samples/*.jxl tests/fixtures/images/*.webp tests/fixtures/images/*.jpg tests/fixtures/images/*.png
+
+# Mutation fuzzing for the document, font, archive, terminal and RTF
+# parsers with overflow checks and debug assertions. FUZZ_START moves to
+# fresh seeds; FUZZ_ONLY=SEED replays one case. Reproducers go to FUZZ_DIR.
+# PDF cases also mutate decompressed content, font and object streams.
+.PHONY: format-fuzz editor-fuzz text-fuzz fuzz
+FUZZ_COUNT ?= 600
+FUZZ_DIR ?= target/fuzz
+format-fuzz:
+	CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true \
+		$(CARGO) build --release --example format_fuzz --target-dir target/fuzz-checked
+	rm -rf "$(FUZZ_DIR)/seeds" && mkdir -p "$(FUZZ_DIR)/seeds"
+	python3 -B -I -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); \
+		[open(sys.argv[2] + "/" + n + ".docx", "wb").write(z.read(n)) for n in z.namelist() if z.read(n)[:2] == b"PK"]' \
+		tests/data/docx/packages.zip "$(FUZZ_DIR)/seeds"
+	ulimit -v 6000000; FUZZ_OUT="$(FUZZ_DIR)" target/fuzz-checked/release/examples/format_fuzz $(FUZZ_COUNT) \
+		"$(FUZZ_DIR)"/seeds/*.docx tests/fixtures/quick_look/two.pdf tests/fixtures/fuzz/* \
+		tests/data/pdf_render/*.pdf tests/data/svg/*.svg assets/icons/*.svg tests/data/font/* \
+		assets/*.ttf tests/data/docx/omml.xml tests/fixtures/vt/*.bin tests/fixtures/images/*.deflate \
+		tests/fixtures/images/*.gif tests/fixtures/images/*.bmp tests/fixtures/images/*.ppm
+
+# Seeded terminal sessions through the input decoder, editor and renderer.
+# Every frame is replayed on the integrated VT and compared with a redraw.
+EDITOR_FUZZ_COUNT ?= 400
+EDITOR_FUZZ_STEPS ?= 500
+editor-fuzz:
+	CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true \
+		$(CARGO) build --release --example editor_fuzz --target-dir target/fuzz-checked
+	ulimit -v 6000000; target/fuzz-checked/release/examples/editor_fuzz $(EDITOR_FUZZ_COUNT) $(EDITOR_FUZZ_STEPS)
+
+# Grammar-driven regex, syntax, CSV, link, width, config, session, journal,
+# formula and terminal-sequence cases. FUZZ_TARGET=NAME runs one target.
+TEXT_FUZZ_COUNT ?= 4000
+text-fuzz:
+	CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true \
+		$(CARGO) build --release --example text_fuzz --target-dir target/fuzz-checked
+	ulimit -v 6000000; target/fuzz-checked/release/examples/text_fuzz $(TEXT_FUZZ_COUNT)
+
+fuzz: format-fuzz editor-fuzz text-fuzz
+
+.PHONY: soak soak-long
+soak:
+	$(CARGO) run --release --example soak -- 60000
+
+soak-long:
+	$(CARGO) run --release --example soak -- 600000
+
+.PHONY: parity-csv verify
+parity-csv: oracle
+	$(CARGO) build --release --example csv_trace
+	python3 tools/csv_parity.py
+	python3 -B tools/table_parity.py
+
+verify: parity-scope parity-definition parity-quick parity-archives parity-syntax parity-formula parity-characters parity-regex parity-retouch pty-transport parity-about parity-width pty-docx pty-pdf pty-svg pty-picture pty-strips pty-transfer pty-folders pty-terminal lint windows-check test-full pty formats images parity parity-csv parity-vt parity-lint parity-links upstream soak soak-long
+
+.PHONY: benchmarks page-bench reader-bench bench-output
+bench-output:
+	mkdir -p "$(BENCH_DIR)"
+
+page-bench: all | bench-output
+	python3 -B tools/page_bench.py --runs 5 --output "$(BENCH_DIR)/page-bench.json"
+
+reader-bench: all | bench-output
+	python3 -B tools/reader_bench.py --runs 5 --output "$(BENCH_DIR)/reader-bench.json"
+
+benchmarks: all | bench-output
+	python3 -B tools/compare.py --runs 9 --keys 60 --output "$(BENCH_DIR)/compare.json"
+	python3 -B tools/table_bench.py --runs 5 --output "$(BENCH_DIR)/table-bench.json"
+	python3 -B tools/page_bench.py --runs 5 --output "$(BENCH_DIR)/page-bench.json"
+	python3 -B tools/reader_bench.py --runs 5 --output "$(BENCH_DIR)/reader-bench.json"
+	python3 -B tools/folder_bench.py --runs 5 --report "$(BENCH_DIR)/folder-bench.json"
+	python3 -B tools/report.py "$(BENCH_DIR)"
+	python3 -B tools/check_benchmarks.py "$(BENCH_DIR)" --binaries
+
+.PHONY: parity-links
+parity-links: oracle
+	$(CARGO) build --release --example link_trace
+	python3 tools/link_parity.py
+
+.PHONY: parity-extended
+parity-extended: parity-scope parity-definition parity-quick parity-archives parity-syntax parity-formula parity-characters parity-regex parity-retouch parity-about parity-width parity parity-csv parity-vt parity-lint parity-links
+	python3 tools/parity.py 5000
+	python3 tools/parity.py 1000 --clipboard
+	python3 -B tools/viewport_parity.py 4000
+	python3 tools/csv_parity.py 10000
+	python3 -B tools/table_parity.py 4000 --sorts 6000
+	python3 tools/vt_parity.py 10000
+	python3 -B tools/vt_graphics.py 5000
+	python3 tools/lint_parity.py 10000
+	python3 tools/link_parity.py 10000
+	python3 -B tools/width_parity.py 10000
+	python3 -B tools/retouch_parity.py 1000
+	python3 -B tools/regex_parity.py 10000
+	python3 -B tools/formula_parity.py 10000
+	python3 -B tools/syntax_parity.py 5000
+	python3 -B tools/archive_parity.py 500
+	python3 -B tools/quick_parity.py 180
+	python3 -B tools/definition_parity.py 10000
+	python3 -B tools/scope_parity.py 10000
+
+.PHONY: parity-scope
+parity-scope: oracle
+	$(CARGO) build --release --example scope_trace
+	python3 -B tools/scope_parity.py
+
+.PHONY: parity-definition
+parity-definition: oracle
+	$(CARGO) build --release --example definition_trace
+	python3 -B tools/definition_parity.py
+
+.PHONY: parity-quick
+parity-quick: oracle
+	$(CARGO) build --release --example picker_bench
+	python3 -B tools/quick_parity.py
+
+.PHONY: parity-archives
+parity-archives: all
+	python3 -B tools/archive_parity.py
+
+.PHONY: parity-syntax
+parity-syntax: oracle
+	python3 -B tools/theme_styles.py --check
+	$(CARGO) build --release --example syntax_trace
+	python3 -B tools/syntax_parity.py
+	$(CARGO) test --release --lib render::theme::syntax::tests -- --ignored
+
+.PHONY: bench-workbook
+bench-workbook: all | bench-output
+	python3 -B tools/workbook_bench.py --json "$(BENCH_DIR)/workbook-bench.json"
+
+.PHONY: parity-formula
+parity-formula: all oracle
+	python3 -B tools/formula_parity.py
+
+.PHONY: parity-characters
+target/hs-chars: tools/CharacterOracle.hs
+	mkdir -p target/char-oracle
+	ghc --make -O2 -outputdir target/char-oracle -o $@ $<
+
+parity-characters: target/hs-chars
+	$(CARGO) test --release --lib characters::tests::all_scalars -- --ignored
+
+.PHONY: parity-regex
+parity-regex: oracle
+	$(CARGO) build --release --example regex_trace
+	python3 -B tools/regex_parity.py
+
+.PHONY: parity-retouch
+parity-retouch: oracle
+	$(CARGO) build --release --example retouch
+	python3 -B tools/retouch_parity.py
+
+.PHONY: parity-about
+parity-about: oracle
+	$(CARGO) test --release --test help -- --ignored
+
+.PHONY: parity-width
+parity-width:
+	mkdir -p target/width-oracle
+	ghc -O2 -XBangPatterns -i$(REFERENCE)/src -outputdir target/width-oracle -o target/hs-width tools/WidthOracle.hs
+	$(CARGO) build --release --example width_trace
+	python3 -B tools/width_parity.py
+
+.PHONY: parity-vt
+parity-vt: oracle
+	$(CARGO) build --release --example vt_trace
+	python3 tools/vt_parity.py
+	python3 -B tools/vt_graphics.py
+
+.PHONY: parity-lint
+parity-lint: oracle
+	$(CARGO) build --release --example lint_trace
+	python3 tools/lint_parity.py
+
+.PHONY: verify-rendering hintcheck
+verify-rendering: check-artwork svg-icons pdf-parity pdf-images pdf-selection docx-charts docx-hostile fontcheck hintcheck
+	python3 -B tools/hint_parity.py --reuse --all
+
+hintcheck:
+	$(CARGO) build --release --example hintcheck
+	python3 -B tools/hint_parity.py
+
+.PHONY: pty-svg svg-parity fontcheck svg-icons
+pty-svg: all
+	python3 tools/pty_svg.py
+
+fontcheck:
+	$(CARGO) run --release --example fontcheck -- /usr/share/fonts assets
+
+svg-icons: svg-parity
+	python3 tools/svg_icons.py
+
+svg-parity:
+	$(CARGO) build --release --example svgcheck
+	python3 tools/svg_parity.py
+.PHONY: pty-pdf pdf-parity pdf-images pdf-selection pdf-raster-bench
+pty-pdf: all
+	python3 tools/pty_pdf.py
+	python3 tools/pty_pdf.py strip
+	python3 -B tools/pty_pdf.py ligature
+
+pdf-parity:
+	$(CARGO) build --release --example pdfcheck
+	python3 tools/pdf_parity.py
+
+pdf-raster-bench:
+	$(CARGO) build --release --example pdfcheck
+	python3 -B tools/pdf_raster_bench.py
+
+pdf-selection: oracle
+	$(CARGO) build --release --example pdfselect
+	python3 -B tools/pdf_selection.py
+pdf-images:
+	$(CARGO) build --release --example pdfimagecheck
+	python3 -B tools/pdf_images.py --generate
+
+.PHONY: pty-docx docx-parity docx-charts docx-hostile
+pty-docx: all
+	python3 -B tools/pty_docx.py
+
+docx-parity:
+	$(CARGO) build --release --example docxcheck
+	python3 -B tools/docx_parity.py
+
+docx-charts: docx-parity
+	python3 -B tools/docx_charts.py
+
+docx-hostile:
+	$(CARGO) build --release --example docxcheck
+	python3 -B tools/docx_hostile.py

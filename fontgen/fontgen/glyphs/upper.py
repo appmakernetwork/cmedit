@@ -8,15 +8,19 @@ superellipse bowls (NC = SQ_CAPS = 3.8), sans-serif except narrow anchors
 
 import math
 
-from . import glyph
+from . import glyph, drawn_pen
 from ..geom import line, sarc
 from ..params import SQ_CAPS as NC, PEN
 from .common import scaled, SW, HW, LO, RO, LS, RS, CAP, CT, CB, FT, FB
 
 
-def _hx(dx, dy, pen):
-    """Half horizontal span of a straight stroke (dx, dy) cut horizontally."""
-    a, b = pen[0] / 2.0, pen[1] / 2.0
+def _hx(dx, dy, pen, drawn=False):
+    """Half horizontal span of a straight stroke (dx, dy) cut horizontally,
+    for the nominal pen: A K R V W X Z are proportioned on these widths,
+    Bold's wider strokes spreading past them (placing Bold's outer edges
+    exactly would close their counters). Joins that must meet an edge
+    exactly pass drawn=True."""
+    a, b = (w / 2.0 for w in (drawn_pen(pen) if drawn else pen))
     return math.hypot(a, b * (dx / dy))
 
 
@@ -275,14 +279,19 @@ def X(g):
 def Y(g):
     arm_pen = scaled(112, 68)
     y_fork = 290
-    hx = _hx(176, CAP - y_fork, arm_pen)
+    hx = _hx(176, CAP - y_fork, arm_pen, drawn=True)
     x_top = LO + hx
     # Meet stem outer edges (300 +/- SW) flush at y_fork
     x_join = 300 - SW + hx
     g.chain(line((300, 0), (300, y_fork)))
-    arm = line((x_top, CAP), (x_join, y_fork))
-    g.chain(arm, pen=arm_pen, caps=('h', 'h'))
-    g.chain(arm.mx(), pen=arm_pen, caps=('h', 'h'))
+    # each arm is cut upright on the centre line, where the two meet: cut
+    # level at the fork, an arm wider than the stem (Bold) left a ledge
+    # out past the stem's other side
+    x_end = 300.0
+    y_end = y_fork - (x_end - x_join) * (CAP - y_fork) / (x_join - x_top)
+    arm = line((x_top, CAP), (x_end, y_end))
+    g.chain(arm, pen=arm_pen, caps=('h', 'v'))
+    g.chain(arm.mx(), pen=arm_pen, caps=('h', 'v'))
 
 
 @glyph('Z', ord('Z'))

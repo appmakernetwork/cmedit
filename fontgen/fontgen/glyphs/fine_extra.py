@@ -56,7 +56,7 @@ def trademark(g):
     # capitals (as ¹ ² ³ are) went grey at text sizes. M splays as Fine's M
     pen, dpen = (68, 58), (62, 54)
     top, bot = CAP, 334
-    hb = pen[1] / 2
+    hb = g.pen_size(pen)[1] / 2
     g.chain(line((0, top - hb), (276, top - hb)), pen=pen)
     g.chain(line((138, top - hb), (138, bot)), pen=pen)
     l0, l1, r1, r0 = 340, 350, 626, 636
@@ -110,13 +110,18 @@ def ij(g):
 @glyph('uni1E9E', 0x1E9E, variant=V)
 def Germandbls(g):
     # flat-topped capital sharp s: stem, top bar, a diagonal into the lower bowl
-    g.chain(line((LSTEM, 0), (LSTEM, FT)))
+    g.chain(line((LSTEM, 0), (LSTEM, CAP)))
     jy, xr = 440, 548
     x_tr = xr - 52
     g.chain(line((LSTEM, FT), (x_tr, FT)))
-    g.chain(line((x_tr, CAP), (300, jy)), pen=DIAG, caps=('h', 'h'))
+    # the diagonal's outer edges end on the top bar's right corner and on
+    # the bowl's top bar's lower left corner (as Z's do), and that bar
+    # starts on the diagonal's left edge: a centred cut left a notch under
+    # the join, a bar starting at the corner a ledge over it
+    diag = g.z_diagonal((x_tr, CAP), (262, jy - HW), x_tr - 300, pen=DIAG)
+    bx = g.span(diag, pen=DIAG, caps=('h', 'h'), y=jy + HW)[0] + 1
     cx = 320
-    g.chain(line((280, jy), (cx, jy)),
+    g.chain(line((bx, jy), (cx, jy)),
             sarc(cx, (jy + CB) / 2, 206, (jy - CB) / 2, SQC, 90, -90),
             line((cx, CB), (240, CB)))
 

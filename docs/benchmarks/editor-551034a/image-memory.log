@@ -1,0 +1,33 @@
+551034aceb41ad8706ccc1d7c13c382f8a6f04d4
+6c57e5e79ac174db24c838b1c6a18b58f48aa8362fd10364bcd5298b15ad481f  cmedit-rs
+3bdc3c429f96a50110a45bc4782b4a2842c697000df9b049cb9a55d55447008a  ../cmedit/cmedit
+a2759458dbc9cf1150ddc8b5d16453aba4790ed6fe826c29f4cf59471d07e629  ../cmedit/Van_Gogh_-_Starry_Night_-_Google_Art_Project.jpg
+PTY picture cropmem
+  open + edit mode + frame: VmHWM 18.5 MiB, VmRSS 18.5 MiB
+  crop 1199x950 3.1°: VmHWM 22.9 MiB, VmRSS 22.9 MiB
+  undo: VmHWM 22.9 MiB, VmRSS 22.9 MiB
+  redo: VmHWM 22.9 MiB, VmRSS 22.9 MiB
+  crop + undo + redo raised the peak by 4.4 MiB
+  after the idle collection: VmRSS 22.9 MiB
+PTY picture retouchmem
+  open + edit mode: VmHWM 18.7 MiB, VmRSS 18.7 MiB
+  after 20 heals: VmHWM 20.8 MiB, VmRSS 19.1 MiB
+  after 50% resize: VmHWM 23.0 MiB, VmRSS 23.0 MiB
+  after undo (resize + 5 heals): VmHWM 23.0 MiB, VmRSS 23.0 MiB
+  delta VmHWM: +4.3 MiB
+Picture tests passed
+Haskell reference
+PTY picture cropmem
+  open + edit mode + frame: VmHWM 76.6 MiB, VmRSS 76.6 MiB
+  crop 1199x950 3.1°: VmHWM 85.9 MiB, VmRSS 85.9 MiB
+  undo: VmHWM 86.2 MiB, VmRSS 86.2 MiB
+  redo: VmHWM 86.3 MiB, VmRSS 86.3 MiB
+  crop + undo + redo raised the peak by 9.8 MiB
+  after the idle collection: VmRSS 86.3 MiB
+PTY picture retouchmem
+  open + edit mode: VmHWM 67.3 MiB, VmRSS 67.3 MiB
+  after 20 heals: VmHWM 82.4 MiB, VmRSS 82.4 MiB
+  after 50% resize: VmHWM 84.1 MiB, VmRSS 84.1 MiB
+  after undo (resize + 5 heals): VmHWM 96.3 MiB, VmRSS 96.3 MiB
+  delta VmHWM: +29.0 MiB
+Picture tests passed

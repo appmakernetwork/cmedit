@@ -1,0 +1,20 @@
+# Preserve the raw PTY control bytes and CR/LF sequences on every checkout.
+tests/fixtures/vt/* binary
+tests/fixtures/images/* binary
+tests/data/font/* binary
+tests/data/pdf_image/* binary
+tests/data/pdf_render/* binary
+tests/fixtures/quick_look/*.pdf binary
+tests/data/docx/*.zip binary
+tests/data/docx/*.zlib binary
+assets/*.ttf binary
+
+# Keep exact labels, fixture checksums and byte offsets on CRLF checkouts.
+tests/data/docx/omml.xml text eol=lf
+tests/data/svg/*.svg text eol=lf
+tests/original/*.tsv text eol=lf
+src/help.txt text eol=lf
+
+# These files are embedded verbatim and sourced by POSIX shells.
+src/shell/** text eol=lf
+tests/fixtures/fuzz/* binary

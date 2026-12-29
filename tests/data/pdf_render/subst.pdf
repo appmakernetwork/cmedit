@@ -1,0 +1,25 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R  >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << /Font << /F 10 0 R >> >> /Contents 4 0 R  >>
+endobj
+4 0 obj
+<<  /Length 31 >>
+stream
+BT /F 10 Tf 20 50 Td (AB) Tj ET
+endstream
+endobj
+10 0 obj
+<< /Type /Font /Subtype /TrueType /BaseFont /Arial,Bold /FirstChar 65 /LastChar 66 /Widths [1000 600] /FontDescriptor 11 0 R >>
+endobj
+11 0 obj
+<< /Type /FontDescriptor /FontName /Test /Flags 262176 /FontBBox [0 -200 1000 800] /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 >>
+endobj
+trailer
+<< /Root 1 0 R >>
+%%EOF
