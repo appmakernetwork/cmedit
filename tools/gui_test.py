@@ -20,7 +20,7 @@ import zipfile
 from PIL import Image, ImageGrab, ImageChops
 
 ROOT = Path(__file__).resolve().parents[1]
-BIN = ROOT / 'cmedit-rs'
+BIN = ROOT / 'cmedit'
 
 
 def until(what, check, timeout=4.0):

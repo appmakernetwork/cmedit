@@ -1,5 +1,5 @@
 //! Compare logical ragged rows, fields, column widths and row heights.
-use cmedit_rs::{
+use cmedit::{
     buffer::Buffer,
     csv::{Cell, Table},
     document::Document,

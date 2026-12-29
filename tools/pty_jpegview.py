@@ -2,7 +2,7 @@
 """PTY verification of reduced-scale JPEG viewing (plan 0035, D2-D4).
 
 Adapted from CMeDit docs/plans/bench/pty_jpegview.py (GPL-3.0-only) to run
-cmedit-rs without changing the reference checkout. Differences from the
+cmedit without changing the reference checkout. Differences from the
 original:
 
   - The reference harness (pty_journal, pty_svg) is imported from
@@ -71,12 +71,12 @@ from PIL import Image as PILImage
 from PIL import ImageOps
 
 sys.dont_write_bytecode = True
-BENCH = os.path.join(os.path.abspath(os.environ.get("REFERENCE", "../cmedit")), "docs", "plans", "bench")
+BENCH = os.path.join(os.path.abspath(os.environ.get("REFERENCE", "../cmedit-haskell")), "docs", "plans", "bench")
 sys.path.insert(0, BENCH)
 import pty_journal as pj  # noqa: E402
 import pty_svg as ps  # noqa: E402
 
-pj.BINARY = os.path.abspath(os.environ.get("CMEDIT_BIN", "cmedit-rs"))
+pj.BINARY = os.path.abspath(os.environ.get("CMEDIT_BIN", "cmedit"))
 
 ROWS, COLS = 40, 120
 CELL = (8, 16)                       # the harness's TIOCSWINSZ pixel size per cell

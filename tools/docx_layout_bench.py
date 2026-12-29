@@ -43,7 +43,7 @@ def main():
     if args.previous:
         binaries["before"] = args.previous.resolve()
     binaries["current"] = Path("target/release/examples/docxcheck").resolve()
-    ref = Path(os.getenv("REFERENCE", "../cmedit")).resolve()
+    ref = Path(os.getenv("REFERENCE", "../cmedit-haskell")).resolve()
     generator = ref / "docs/plans/bench/docx/gen_hostile.py"
     report = {"runs": args.runs, "sha256": {k: sha(v) for k, v in binaries.items()}, "fixtures": {}}
     with tempfile.TemporaryDirectory(prefix="cmedit-docx-data-") as tmp:

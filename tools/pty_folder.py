@@ -6,7 +6,7 @@ import sys
 import tempfile
 
 sys.dont_write_bytecode=True
-ref=Path(os.environ.get("REFERENCE","../cmedit")).resolve()
+ref=Path(os.environ.get("REFERENCE","../cmedit-haskell")).resolve()
 # The upstream PTY inherits the caller's display even with a private
 # HOME. Never let it read or replace the desktop clipboard.
 for key in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "CMEDIT_SOCKET"):
@@ -15,14 +15,12 @@ sys.path.insert(0,str(ref/"docs/plans/bench"))
 import pty_folderview as fv
 import pty_journal as pj
 
-pj.BINARY=str(Path("cmedit-rs").resolve())
+pj.BINARY=str(Path("cmedit").resolve())
 make_home=fv.new_home
 
 def link_config(root):
     config=Path(root)/".config"
     config.mkdir(exist_ok=True)
-    if not (config/"cmedit-rs").is_symlink():
-        (config/"cmedit-rs").symlink_to("cmedit",target_is_directory=True)
 
 def home():
     root=Path(make_home())

@@ -11,7 +11,7 @@
 //! Usage: editor_fuzz CASES [STEPS]. FUZZ_START moves to fresh seeds,
 //! FUZZ_ONLY=SEED replays one case, FUZZ_TRACE prints its input and frames,
 //! and FUZZ_SECS limits each case.
-use cmedit_rs::{
+use cmedit::{
     buffer::Buffer,
     config::Config,
     document::Document,

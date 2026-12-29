@@ -247,8 +247,7 @@ mod rename_tests {
     use super::*;
     #[test]
     fn no_replace_even_for_files_and_directories() {
-        let dir =
-            std::env::temp_dir().join(format!("cmedit-rs-test-rename-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cmedit-test-rename-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let a = dir.join("one");
         let b = dir.join("two");

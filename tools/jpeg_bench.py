@@ -158,7 +158,7 @@ if __name__ == "__main__":
     mode.add_argument("--check", type=Path, help="validate an existing report")
     p.add_argument("--after", type=Path, default=Path("target/release/examples/image_decode"))
     p.add_argument("--before-editor", type=Path, help="also compare first preview in two editors")
-    p.add_argument("--after-editor", type=Path, default=Path("cmedit-rs"))
+    p.add_argument("--after-editor", type=Path, default=Path("cmedit"))
     p.add_argument("--large", action="store_true", help="include both 4096² GNOME Adwaita JPEGs")
     p.add_argument("--scans", action="store_true", help="include seven more 28 MP layouts and scan orders")
     p.add_argument("--runs", type=int, default=10)

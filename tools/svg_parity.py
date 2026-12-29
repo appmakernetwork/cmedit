@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-ref = Path(os.getenv("REFERENCE", "../cmedit")).resolve()
+ref = Path(os.getenv("REFERENCE", "../cmedit-haskell")).resolve()
 source = ref / "docs/plans/bench"
 build = Path("target/svgcheck-hs").resolve()
 build.mkdir(parents=True, exist_ok=True)

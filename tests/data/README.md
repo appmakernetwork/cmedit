@@ -1,7 +1,7 @@
 # Inputs for the original assertions
 
 Run `make check-original-inputs` at the Rust repository root on Linux
-to compare these files with the Haskell working tree in `../cmedit`.
+to compare these files with the Haskell working tree in `../cmedit-haskell`.
 Use `make audit-original` to verify both fixtures and assertions against
 the same pinned Git archive. It builds the fixture tools from scratch in
 a disposable directory. Cargo tests use the committed copies directly

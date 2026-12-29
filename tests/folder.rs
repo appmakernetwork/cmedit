@@ -1,4 +1,4 @@
-use cmedit_rs::{
+use cmedit::{
     config::Config,
     editor::{Editor, Effect},
     folder::{Entry, Folder, Order, Visit, details, location::Request},
@@ -107,7 +107,7 @@ fn path_field_owns_paste_and_edits_cancel_inspection() {
 
 #[test]
 fn inline_name_is_only_an_operation_on_commit_and_survives_refresh() {
-    use cmedit_rs::{browser::Operation, folder::Action as F, input::Nav, menu::Action};
+    use cmedit::{browser::Operation, folder::Action as F, input::Nav, menu::Action};
     let mut e = Editor::new(30, 108, Config::default());
     let dir = PathBuf::from("/home/editor/proj");
     e.folder_ready(dir.clone(), entries(), Visit::Open);
@@ -141,7 +141,7 @@ fn inline_name_is_only_an_operation_on_commit_and_survives_refresh() {
 }
 #[test]
 fn focus_and_unrelated_keys_never_commit_an_incomplete_name() {
-    use cmedit_rs::{input::Nav, menu::Action};
+    use cmedit::{input::Nav, menu::Action};
     let mut e = Editor::new(30, 108, Config::default());
     let dir = PathBuf::from("/home/editor/proj");
     e.folder_ready(dir.clone(), entries(), Visit::Open);
@@ -184,7 +184,7 @@ fn focus_and_unrelated_keys_never_commit_an_incomplete_name() {
 
 #[test]
 fn renamed_directories_retarget_inactive_views_history_and_clipboard() {
-    use cmedit_rs::browser::Operation;
+    use cmedit::browser::Operation;
     let mut e = Editor::new(25, 92, Config::default());
     let dir = PathBuf::from("/home/editor/proj");
     let (src, dst) = (dir.join("alpha"), dir.join("beta"));
@@ -224,12 +224,12 @@ fn multiple_marks_remove_single_file_rename_everywhere() {
     let mut e = Editor::new(32, 210, Config::default());
     e.folder_ready("/home/editor/proj".into(), entries(), Visit::Open);
     e.update(Key::Ctrl('a'));
-    assert!(!cmedit_rs::editor::hint_positions(&e).any(|(_, _, label)| label == "Rename"));
+    assert!(!cmedit::editor::hint_positions(&e).any(|(_, _, label)| label == "Rename"));
     assert!(e.update(Key::Function(2, Default::default())).is_empty());
     assert!(e.doc().folder.as_ref().unwrap().naming.is_none());
     e.update(Key::Esc);
     e.update(Key::Char('a'));
-    assert!(cmedit_rs::editor::hint_positions(&e).any(|(_, _, label)| label == "Rename"));
+    assert!(cmedit::editor::hint_positions(&e).any(|(_, _, label)| label == "Rename"));
 }
 
 #[test]
@@ -267,7 +267,7 @@ fn name_prefix_cycles_repeated_letters_and_owns_spaces_in_quick_look() {
 
 #[test]
 fn search_field_owns_clipboard_and_a_clear_query_restores_the_listing() {
-    use cmedit_rs::workspace::Discovery;
+    use cmedit::workspace::Discovery;
     let mut e = Editor::new(30, 108, Config::default());
     let dir = PathBuf::from("/home/editor/proj");
     e.folder_ready(dir.clone(), entries(), Visit::Open);
@@ -302,7 +302,7 @@ fn search_field_owns_clipboard_and_a_clear_query_restores_the_listing() {
 
 #[test]
 fn ranked_hits_keep_selected_paths_on_arrival_and_rename_in_their_own_parent() {
-    use cmedit_rs::{browser::Operation, input::Nav, workspace::Discovery};
+    use cmedit::{browser::Operation, input::Nav, workspace::Discovery};
     let mut e = Editor::new(31, 97, Config::default());
     let dir = PathBuf::from("/home/editor/proj");
     e.folder_ready(dir.clone(), entries(), Visit::Open);
@@ -344,7 +344,7 @@ fn ranked_hits_keep_selected_paths_on_arrival_and_rename_in_their_own_parent() {
 
 #[test]
 fn parked_search_drops_candidates_before_switching_and_navigation_clears_it() {
-    use cmedit_rs::workspace::Discovery;
+    use cmedit::workspace::Discovery;
     let mut e = Editor::new(31, 97, Config::default());
     let dir = PathBuf::from("/home/editor/proj");
     e.folder_ready(dir.clone(), entries(), Visit::Open);
@@ -371,7 +371,7 @@ fn parked_search_drops_candidates_before_switching_and_navigation_clears_it() {
 
 #[test]
 fn search_refresh_waits_for_renamed_path_until_the_user_moves() {
-    use cmedit_rs::workspace::Discovery;
+    use cmedit::workspace::Discovery;
     let dir = PathBuf::from("/home/editor/proj");
     let target = dir.join("deep/target-new.txt");
     for navigate in [false, true] {
@@ -398,7 +398,7 @@ fn search_refresh_waits_for_renamed_path_until_the_user_moves() {
 
 #[test]
 fn sixel_folder_redraws_only_the_tile_overwritten_by_a_focus_change() {
-    use cmedit_rs::render::Renderer;
+    use cmedit::render::Renderer;
     let mut e = Editor::new(39, 106, Config::default());
     e.caps.receive("[?62;4;22c");
     e.caps.receive("[6;19;9t");
@@ -417,7 +417,7 @@ fn sixel_folder_redraws_only_the_tile_overwritten_by_a_focus_change() {
 
 #[test]
 fn kitty_folder_repopulates_after_erase_and_keeps_shared_icons_on_selection() {
-    use cmedit_rs::{
+    use cmedit::{
         input::{Mods, Nav},
         render::Renderer,
     };
@@ -480,7 +480,7 @@ fn kitty_folder_repopulates_after_erase_and_keeps_shared_icons_on_selection() {
 
 #[test]
 fn kitty_label_reuse_tracks_listing_cell_size_and_visibility() {
-    use cmedit_rs::{
+    use cmedit::{
         input::{Mods, Nav},
         render::Renderer,
     };
@@ -527,7 +527,7 @@ fn kitty_label_reuse_tracks_listing_cell_size_and_visibility() {
 
 #[test]
 fn kitty_menu_bar_preserves_exposed_artwork_and_reuses_the_upload() {
-    use cmedit_rs::render::Renderer;
+    use cmedit::render::Renderer;
     let mut e = Editor::new(39, 106, Config::default());
     e.caps.receive("_Gi=31;OK");
     e.caps.receive("[6;18;9t");
@@ -557,7 +557,7 @@ fn kitty_menu_bar_preserves_exposed_artwork_and_reuses_the_upload() {
 
 #[test]
 fn clipped_and_uncovered_folder_labels_keep_the_cell_fallback() {
-    use cmedit_rs::render::Renderer;
+    use cmedit::render::Renderer;
     let mut e = Editor::new(24, 80, Config::default());
     e.caps.receive("_Gi=31;OK");
     e.caps.receive("[6;16;8t");

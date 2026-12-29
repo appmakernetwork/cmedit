@@ -17,7 +17,7 @@ root = Path("target/jxl")
 samples = root / "samples"
 lib = root / "lib"
 hs = root / "hs"
-reference = Path(os.environ.get("REFERENCE", "../cmedit"))
+reference = Path(os.environ.get("REFERENCE", "../cmedit-haskell"))
 decode = Path(os.environ.get("RASTER", "target/release/examples/raster"))
 hsdecode = Path("target/images/hs-decode")
 

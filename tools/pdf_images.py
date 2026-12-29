@@ -8,7 +8,7 @@ import sys
 import numpy as np
 from pdf_parity import reference
 
-bench = Path(os.getenv("REFERENCE", "../cmedit")).resolve() / "docs/plans/bench"
+bench = Path(os.getenv("REFERENCE", "../cmedit-haskell")).resolve() / "docs/plans/bench"
 directory = Path("target/pdf-images").resolve()
 reader = Path("target/release/examples/pdfimagecheck").resolve()
 if "--generate" in sys.argv:

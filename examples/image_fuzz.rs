@@ -1,7 +1,7 @@
 //! Reproduce the reference ImageFuzz.hs mutation sequence. This test driver
 //! reads local fixtures, never writes a mutant, and reports the first panic
 //! or excessively slow case with the path and seed needed to reproduce it.
-use cmedit_rs::formats::image;
+use cmedit::formats::image;
 use std::{
     fs,
     path::PathBuf,

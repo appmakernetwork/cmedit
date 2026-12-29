@@ -1,5 +1,10 @@
 # CMeDit improvement plans
 
+> These plans were written for the Haskell editor (CMeDit 0.17.0 and
+> earlier) and name its modules. The code, the architecture notes and the
+> `bench/` harnesses they link to are on the `haskell` branch. The plans
+> under `incomplete/` are still open ideas for CMeDit.
+
 Work-plan proposals for performance, long-session stability and capability.
 Each file is self-contained: problem, evidence, design, implementation steps,
 test plan, risks.

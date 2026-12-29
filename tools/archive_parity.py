@@ -11,7 +11,7 @@ import tempfile
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED, ZIP_STORED
 
 ROOT = Path(__file__).resolve().parents[1]
-REF = Path(os.environ.get("REFERENCE", ROOT.parent/"cmedit")).resolve()
+REF = Path(os.environ.get("REFERENCE", ROOT.parent/"cmedit-haskell")).resolve()
 
 
 def build(names, seed, comment=b""):
@@ -93,7 +93,7 @@ def main():
         count = 0
         for start in range(0,len(paths),100):
             group = paths[start:start+100]
-            reference, rust = (read(binary,group) for binary in [REF/"cmedit",ROOT/"cmedit-rs"])
+            reference, rust = (read(binary,group) for binary in [REF/"cmedit",ROOT/"cmedit"])
             if reference != rust:
                 diff = difflib.unified_diff(reference.decode().splitlines(True),rust.decode().splitlines(True),
                                             fromfile="Haskell",tofile="Rust",n=2)

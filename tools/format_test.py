@@ -697,7 +697,7 @@ class Formats(unittest.TestCase):
         s.kill(signal.SIGTERM)
         self.assertTrue(s.wait_exit(5))
         self.assertEqual(path.read_bytes(),original)
-        journal=self.home/".cache/cmedit-rs/journal"
+        journal=self.home/".cache/cmedit/journal"
         records=list(journal.glob("*.cmj"))
         self.assertEqual(len(records),1)
         self.assertIn(b"\\pict\\pngblip 00ff1234",records[0].read_bytes())

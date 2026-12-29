@@ -1,4 +1,4 @@
-use cmedit_rs::{
+use cmedit::{
     config::Config,
     editor::{Editor, Effect},
     input::{Button, Key, Mods, Mouse, Nav},
@@ -289,15 +289,12 @@ fn silent_and_native_displays_do_not_advertise_child_graphics() {
     for native in [false, true] {
         let mut e = editor();
         if native {
-            e.caps = cmedit_rs::caps::Caps::window((8, 16));
+            e.caps = cmedit::caps::Caps::window((8, 16));
         }
         e.resize(30, 100);
         let t = e.terminal.tab_mut().unwrap();
         let events = t.feed(b"\x1b[c\x1b_Ga=T,s=1,v=1,i=5;/wAA/w==\x1b\\\x1bPq~\x1b\\");
-        assert_eq!(
-            events,
-            [cmedit_rs::vt::Event::Reply(b"\x1b[?62;22c".to_vec())]
-        );
+        assert_eq!(events, [cmedit::vt::Event::Reply(b"\x1b[?62;22c".to_vec())]);
         assert!(t.vt.pictures(0).is_empty());
     }
 }
@@ -443,7 +440,7 @@ fn shell_keeps_its_keys_while_the_document_is_busy() {
 
 #[test]
 fn saving_other_preferences_preserves_custom_values_and_cancel_restores_panel_height() {
-    use cmedit_rs::settings::{ROWS, rewrite};
+    use cmedit::settings::{ROWS, rewrite};
     let mut cfg = Config::default();
     let text = "terminal-key = F4 # mine\nterminal-shell = /opt/TestShell\nterminal-scrollback = 7601\nterminal-height = 37%\nterminal-notify-after = 47\n";
     assert!(cfg.apply(text).is_empty());

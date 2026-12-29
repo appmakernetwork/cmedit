@@ -194,7 +194,7 @@ impl Drop for Pending {
 }
 
 pub(crate) fn temporary(path: &Path) -> io::Result<(Pending, File)> {
-    temporary_named(path, "cmedit-rs")
+    temporary_named(path, "cmedit")
 }
 /// Copies and received files have their own visible-on-disk staging
 /// convention, distinct from saves, sessions and configuration writes.
@@ -655,7 +655,7 @@ mod tests {
     }
     #[test]
     fn changed_file_requires_explicit_override() {
-        let path = std::env::temp_dir().join(format!("cmedit-rs-test-{}-save", std::process::id()));
+        let path = std::env::temp_dir().join(format!("cmedit-test-{}-save", std::process::id()));
         fs::create_dir(&path).unwrap();
         let file = path.join("test");
         let d = decode(b"original").unwrap();

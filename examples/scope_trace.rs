@@ -1,5 +1,5 @@
 //! Replay workspace file filters and directory pruning against a relative path.
-use cmedit_rs::{
+use cmedit::{
     search_panel::{Query, glob},
     workspace,
 };

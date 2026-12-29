@@ -9,24 +9,17 @@ import sys
 sys.dont_write_bytecode = True
 from pdf_selection import pdf
 
-ref = Path(os.environ.get("REFERENCE", "../cmedit")).resolve()
+ref = Path(os.environ.get("REFERENCE", "../cmedit-haskell")).resolve()
 sys.path.insert(0, str(ref / "docs/plans/bench"))
 for key in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
     os.environ.pop(key, None)
 import pty_pdf as suite
 import pty_pdfstrip as strip
 
-suite.pj.BINARY = str(Path("cmedit-rs").resolve())
-original = strip.setup
+suite.pj.BINARY = str(Path("cmedit").resolve())
+setup = strip.setup
 
 
-def setup(*args, **kwargs):
-    home, path = original(*args, **kwargs)
-    (Path(home) / ".config/cmedit-rs").symlink_to("cmedit", target_is_directory=True)
-    return home, path
-
-
-strip.setup = setup
 
 
 def partial_ligature():

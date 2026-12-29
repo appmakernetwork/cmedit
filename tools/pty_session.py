@@ -11,7 +11,7 @@ import termios
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BINARY = os.path.join(ROOT, "cmedit-rs")
+BINARY = os.path.join(ROOT, "cmedit")
 
 ROWS, COLS = 40, 120
 

@@ -1,4 +1,4 @@
-use cmedit_rs::{
+use cmedit::{
     config::Config,
     dialog::Kind,
     editor::{Editor, Effect},
@@ -167,7 +167,7 @@ fn editor() -> Editor {
 }
 #[test]
 fn picture_menu_offers_transforms_only_on_an_editable_canvas() {
-    use cmedit_rs::{menu::Action as Command, picture::Action};
+    use cmedit::{menu::Action as Command, picture::Action};
     let mut e = editor();
     let original = e.doc().image.as_ref().unwrap().pixels.clone();
     let offered = |e: &Editor, a| {
@@ -207,8 +207,8 @@ fn picture_menu_offers_transforms_only_on_an_editable_canvas() {
 
 #[test]
 fn swatch_hotkeys_do_not_recolour_the_other_slot_or_type_into_a_label() {
-    use cmedit_rs::input::{Button, Mouse};
-    use cmedit_rs::picture::Action;
+    use cmedit::input::{Button, Mouse};
+    use cmedit::picture::Action;
     let mut e = editor();
     e.caps.receive("_Gi=31;OK");
     e.caps.receive("[6;16;8t");
@@ -259,8 +259,8 @@ fn swatch_hotkeys_do_not_recolour_the_other_slot_or_type_into_a_label() {
 
 #[test]
 fn picture_toolbar_stays_inside_the_view_at_every_width() {
-    use cmedit_rs::picture::Action;
-    use cmedit_rs::width;
+    use cmedit::picture::Action;
+    use cmedit::width;
     let mut e = editor();
     e.caps.receive("_Gi=31;OK");
     e.caps.receive("[6;16;8t");
@@ -639,8 +639,8 @@ fn reset_crop_does_not_consume_history_and_failed_resize_keeps_the_dialog() {
     let pic = e.doc().picture.as_ref().unwrap();
     assert!(!pic.cropping && pic.editing);
     assert_eq!(pic.depth(), (0, 0));
-    e.action(cmedit_rs::menu::Action::Picture(
-        cmedit_rs::picture::Action::Resize,
+    e.action(cmedit::menu::Action::Picture(
+        cmedit::picture::Action::Resize,
     ));
     for c in "999".chars() {
         e.update(Key::Char(c));
@@ -728,7 +728,7 @@ fn text_outline_is_an_even_stroke_under_every_letter() {
             Point::new(30., 20.),
         );
         s.text = "oo".into();
-        cmedit_rs::picture::paint::Canvas::new(&mut img).shape(&s, None);
+        cmedit::picture::paint::Canvas::new(&mut img).shape(&s, None);
         img.pixels
     };
     let (plain, outlined) = (draw(0), draw(2));
@@ -792,7 +792,7 @@ fn number_badges_contrast_with_their_disc_and_ignore_the_text_outline() {
             Point::new(50., 50.),
         );
         s.text = "12".into();
-        cmedit_rs::picture::paint::Canvas::new(&mut img).shape(&s, None);
+        cmedit::picture::paint::Canvas::new(&mut img).shape(&s, None);
         img.pixels
     };
     let white = [255; 4];
@@ -815,8 +815,8 @@ fn number_badges_contrast_with_their_disc_and_ignore_the_text_outline() {
 
 #[test]
 fn the_number_card_sets_the_next_number_and_its_own_outline() {
-    use cmedit_rs::input::{Button, Mouse};
-    use cmedit_rs::picture::{Action, palette::Card};
+    use cmedit::input::{Button, Mouse};
+    use cmedit::picture::{Action, palette::Card};
     let mut e = editor();
     e.caps.receive("_Gi=31;OK");
     e.caps.receive("[6;16;8t");
@@ -899,7 +899,7 @@ fn the_number_card_sets_the_next_number_and_its_own_outline() {
 
 #[test]
 fn the_number_tool_previews_its_stamp_and_resizes_with_the_wheel() {
-    use cmedit_rs::input::{Button, Mouse};
+    use cmedit::input::{Button, Mouse};
     let mut e = editor();
     e.caps.receive("_Gi=31;OK");
     e.caps.receive("[6;16;8t");

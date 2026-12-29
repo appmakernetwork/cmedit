@@ -18,9 +18,9 @@ import time
 import pty_session as pty
 
 ROOT = Path(__file__).resolve().parents[1]
-REF = Path(os.environ.get("REFERENCE", ROOT.parent/"cmedit")).resolve()
+REF = Path(os.environ.get("REFERENCE", ROOT.parent/"cmedit-haskell")).resolve()
 FRAME = b"\x1b[?2026l"
-BINS = {"Haskell": REF/"cmedit", "Rust": ROOT/"cmedit-rs"}
+BINS = {"Haskell": REF/"cmedit", "Rust": ROOT/"cmedit"}
 
 def until_frame(session, start, want):
     deadline = time.monotonic()+20

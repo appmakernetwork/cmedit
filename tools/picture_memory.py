@@ -32,8 +32,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, default=Path("target/image-memory.log"))
     args = parser.parse_args()
-    ref = Path(os.environ.get("REFERENCE", "../cmedit"))
-    files = (Path("cmedit-rs"), ref / "cmedit", ref / FIXTURE)
+    ref = Path(os.environ.get("REFERENCE", "../cmedit-haskell"))
+    files = (Path("cmedit"), ref / "cmedit", ref / FIXTURE)
     report = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True)
     for path in files:
         report += f"{sha256(path.read_bytes()).hexdigest()}  {path}\n"

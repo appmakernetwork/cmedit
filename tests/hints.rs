@@ -1,4 +1,4 @@
-use cmedit_rs::{
+use cmedit::{
     buffer::Buffer,
     config::Config,
     dialog::Kind,
@@ -29,7 +29,7 @@ fn position(e: &Editor, label: &str) -> usize {
     let (x, k, _) = hint_positions(e)
         .find(|(_, _, l)| l == label)
         .unwrap_or_else(|| panic!("{label} absent in {text}"));
-    let start = x + cmedit_rs::width::cells(&k) + 1;
+    let start = x + cmedit::width::cells(&k) + 1;
     assert!(
         text.chars()
             .skip(start)

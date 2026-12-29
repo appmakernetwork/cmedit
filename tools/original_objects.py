@@ -78,7 +78,7 @@ def capture(ref, spec_name, start, stop):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reference", type=Path, default=Path("../cmedit"))
+    parser.add_argument("--reference", type=Path, default=Path("../cmedit-haskell"))
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     records = capture(args.reference, "DocxChartSpec", 10192, 10240)

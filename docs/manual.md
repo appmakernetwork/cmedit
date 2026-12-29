@@ -1,6 +1,6 @@
 # The CMeDit Manual
 
-This guide is built into CMeDit Rust. Read it like any other document.
+This guide is built into CMeDit. Read it like any other document.
 Use Ctrl+F to search for a key, a file format or the name of a setting.
 F3 finds the next match. Shift+F3 goes back. Ctrl+W closes the manual.
 
@@ -54,10 +54,10 @@ Open a path a second time to return to its existing document. A path
 that does not yet exist becomes a new file when you save it. For example,
 
 ```sh
-cmedit-rs +20 notes.txt
-cmedit-rs README.md src/main.rs
-cmedit-rs --readonly report.txt
-cmedit-rs .
+cmedit +20 notes.txt
+cmedit README.md src/main.rs
+cmedit --readonly report.txt
+cmedit .
 ```
 
 Text files use UTF-8. A byte order mark (BOM), the line ending style and
@@ -73,8 +73,8 @@ carefully. Use Save As to keep both versions.
 
 ## Crash recovery and sessions
 
-The Rust port keeps its own settings and session data. On Linux it uses
-`$XDG_CONFIG_HOME/cmedit-rs` and `$XDG_CACHE_HOME/cmedit-rs`. With the
+CMeDit keeps its settings and session data apart from your files. On Linux it uses
+`$XDG_CONFIG_HOME/cmedit` and `$XDG_CACHE_HOME/cmedit`. With the
 usual defaults these are under `~/.config` and `~/.cache`.
 
 A journal stores text drafts as you work. After an unexpected exit you
@@ -83,7 +83,7 @@ saving recovered work, especially if it has been edited elsewhere.
 The first checkpoint takes about two seconds. A crash can lose recent
 edits. Image edits have no text journal. Export them as you go.
 
-Use `cmedit-rs --restore` to reopen the previous workspace. You can
+Use `cmedit --restore` to reopen the previous workspace. You can
 also enable `restore-session` to restore when starting without paths.
 A clean exit can keep snapshots of eligible text files. When a file
 has changed since the last session, you can choose the latest version
@@ -594,9 +594,9 @@ the CSV without an extra final line break. Interactive Export As adds
 a final line break and suggests a filename containing the sheet name.
 
 ```sh
-cmedit-rs report.docx > report.txt
-cmedit-rs --convert report.pdf > report.txt
-cmedit-rs --convert --sheet 2 budget.xlsx > budget.csv
+cmedit report.docx > report.txt
+cmedit --convert report.pdf > report.txt
+cmedit --convert --sheet 2 budget.xlsx > budget.csv
 ```
 
 ## Configuration
@@ -604,7 +604,7 @@ cmedit-rs --convert --sheet 2 budget.xlsx > budget.csv
 Use File → Settings or Ctrl+, to open the settings page. Move with Up and
 Down. Use Left and Right to cycle a value. Alt+Down opens a list.
 Enter selects a list entry or saves the page. Esc closes a list or
-cancels the page. You can also edit `~/.config/cmedit-rs/config`.
+cancels the page. You can also edit `~/.config/cmedit/config`.
 Command-line options take precedence at startup. Here is a sample.
 
 ```ini
@@ -657,5 +657,5 @@ Examples of terminal keys include Alt plus backtick,
 `ctrl+shift+t`, `f12` and `shift+f5`. Notification time is in seconds.
 Zero disables it.
 
-Run `cmedit-rs --help` for launch options. Use `--gui` on Linux for a
+Run `cmedit --help` for launch options. Use `--gui` on Linux for a
 native window or start under a terminal for the cell interface.

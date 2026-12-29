@@ -7,7 +7,7 @@ import tempfile
 import termios
 
 sys.dont_write_bytecode = True
-ref = Path(os.environ.get("REFERENCE", "../cmedit")).resolve()
+ref = Path(os.environ.get("REFERENCE", "../cmedit-haskell")).resolve()
 sys.path.insert(0, str(ref / "docs/plans/bench"))
 # Never overwrite the invoking user's desktop clipboard.
 for key in ("DISPLAY", "WAYLAND_DISPLAY", "PTY_IMAGEEDIT_KEEP", "XDG_RUNTIME_DIR",
@@ -16,7 +16,7 @@ for key in ("DISPLAY", "WAYLAND_DISPLAY", "PTY_IMAGEEDIT_KEEP", "XDG_RUNTIME_DIR
 reference = sys.argv[1:2] == ["--reference"]
 if reference:
     del sys.argv[1]
-os.environ["CMEDIT_BIN"] = str(ref / "cmedit" if reference else Path("cmedit-rs").resolve())
+os.environ["CMEDIT_BIN"] = str(ref / "cmedit" if reference else Path("cmedit").resolve())
 import pty_imageedit as ie
 
 

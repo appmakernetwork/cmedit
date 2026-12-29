@@ -1,7 +1,7 @@
 //! Test adapter. Input is an encoded fixture, output is the decoded RGBA stream.
 use std::io::{self, Read, Write};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    use cmedit_rs::formats::image;
+    use cmedit::formats::image;
     let mut data = Vec::new();
     io::stdin()
         .lock()

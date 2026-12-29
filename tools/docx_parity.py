@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image
 
 root = Path("target/docx").resolve()
-ref = Path(os.getenv("REFERENCE", "../cmedit")).resolve()
+ref = Path(os.getenv("REFERENCE", "../cmedit-haskell")).resolve()
 fixtures = root / "fixtures"
 bench = ref / "docs/plans/bench/docx"
 ours = Path("target/release/examples/docxcheck").resolve()

@@ -1,7 +1,7 @@
 # Releasing CMeDit
 
 Every GitHub release ships the same three binary assets, built from one
-static executable on the Debian build host:
+static executable on the Debian build host (`-C target-feature=+crt-static`):
 
 | Asset | For | Built by |
 |---|---|---|
@@ -21,14 +21,15 @@ sudo apt install fakeroot rpm     # dpkg-deb is already there; rpm provides rpmb
 
 ## Steps
 
-1. Bump `version:` in `cmedit.cabal` (the scripts read it from there) and
-   `versionNumber` in `src/Cmedit/Help.hs` (`--version` and the About box
-   read it), and commit as `Version X.Y.Z`.
-2. Run the full suite, which builds the tests at `-O0` (`make test` uses
-   `-O1`), and check it prints `failed 0`:
+1. Bump `version` in `Cargo.toml` (the scripts, `--version` and the About box
+   read it), run `cargo check --offline` so `Cargo.lock` follows, and commit
+   as `Version X.Y.Z`.
+2. Run the gate. `make test-full` runs the suite in debug and release mode;
+   the PTY suites drive the real binary:
 
    ```sh
-   make test-full
+   make lint windows-check test-full
+   make pty pty-terminal pty-picture pty-folders pty-transfer pty-pdf pty-docx pty-svg
    ```
 
 3. Build the assets from a clean tree:

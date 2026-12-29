@@ -1,6 +1,6 @@
 //! Replay window damage into a separate framebuffer. Every frame, including
 //! popup removal and a fractional scroll, must agree with a full redraw.
-use cmedit_rs::{
+use cmedit::{
     caps::Caps,
     config::Config,
     editor::Editor,
@@ -48,7 +48,7 @@ fn paint(e: &Editor, s: &mut Surface, pixels: &mut Vec<[u8; 4]>) -> usize {
 }
 #[test]
 fn both_graphical_tracks_are_damage_tracked_through_drags_and_popup_removal() {
-    use cmedit_rs::buffer::Buffer;
+    use cmedit::buffer::Buffer;
     let mut e = editor();
     e.config.wrap = false;
     e.config.vertical_bar = true;
@@ -212,7 +212,7 @@ fn configured_font_roundtrips_and_repaints_without_touching_text() {
     e.config.set("text-font", "CMeDit Mono").unwrap();
     assert_eq!(e.config.text_font, "builtin");
     e.config.set("text-font", "Fira Code").unwrap();
-    let config = cmedit_rs::settings::rewrite("text-font = builtin # current\n", &e.config);
+    let config = cmedit::settings::rewrite("text-font = builtin # current\n", &e.config);
     assert!(config.contains("text-font = Fira Code # current"));
     let mut cfg = Config::default();
     assert!(cfg.apply(&config).is_empty());
@@ -222,7 +222,7 @@ fn configured_font_roundtrips_and_repaints_without_touching_text() {
     e.update(Key::Paste("Book 1234".into()));
     paint(&e, &mut s, &mut pixels);
     let before = pixels.clone();
-    e.faces.primary = Some(cmedit_rs::vector::font::bundled("fine"));
+    e.faces.primary = Some(cmedit::vector::font::bundled("fine"));
     e.faces.version += 1;
     paint(&e, &mut s, &mut pixels);
     assert!(before != pixels);

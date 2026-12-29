@@ -1,6 +1,6 @@
 # Third-party notices
 
-CMeDit Rust includes the probability and quantisation tables specified in
+CMeDit includes the probability and quantisation tables specified in
 RFC 6386 for VP8, and a subset of the Adobe Glyph List for mapping glyph
 names. The following notices and terms accompany the corresponding data
 in the Haskell implementation.

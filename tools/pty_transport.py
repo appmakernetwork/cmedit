@@ -7,14 +7,14 @@ import tempfile
 import zlib
 
 sys.dont_write_bytecode = True
-reference = Path(os.environ.get("REFERENCE", "../cmedit")).resolve()
+reference = Path(os.environ.get("REFERENCE", "../cmedit-haskell")).resolve()
 sys.path.insert(0, str(reference / "docs/plans/bench"))
 for key in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "CMEDIT_SOCKET",
             "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "DBUS_SESSION_BUS_ADDRESS"):
     os.environ.pop(key, None)
 import pty_gfx_transport as suite
 
-suite.pj.BINARY = str(Path("cmedit-rs").resolve())
+suite.pj.BINARY = str(Path("cmedit").resolve())
 
 
 def roundtrip():

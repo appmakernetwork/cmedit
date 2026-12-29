@@ -98,7 +98,7 @@ def export(ref):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reference", type=Path, default=Path("../cmedit"))
+    parser.add_argument("--reference", type=Path, default=Path("../cmedit-haskell"))
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     data = export(args.reference)

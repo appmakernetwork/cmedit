@@ -186,7 +186,7 @@ def numbered(output, sites):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--reference", type=Path, default=Path(os.environ.get("REFERENCE", "../cmedit"))
+        "--reference", type=Path, default=Path(os.environ.get("REFERENCE", "../cmedit-haskell"))
     )
     parser.add_argument(
         "--output", type=Path, default=ROOT / "target/haskell-assertions.tsv"

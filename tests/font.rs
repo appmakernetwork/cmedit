@@ -1,5 +1,5 @@
 //! The small binary files here are the synthetic fonts built by FontSpec.hs.
-use cmedit_rs::vector::{
+use cmedit::vector::{
     Point, Verb,
     font::{
         Face, face_count,

@@ -1,5 +1,5 @@
 //! End-to-end in-memory ranking over the file cap. Excludes discovery.
-use cmedit_rs::picker::Picker;
+use cmedit::picker::Picker;
 use std::{hint::black_box, path::PathBuf, time::Instant};
 
 fn main() {

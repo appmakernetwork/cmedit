@@ -7,7 +7,7 @@
 //! to keep each failing mutant and the case in progress. Run under `ulimit -v`
 //! to catch unbounded allocation. `FUZZ_START` sets the first seed, and
 //! `FUZZ_ONLY=SEED` replays one case.
-use cmedit_rs::{
+use cmedit::{
     formats::{deflate, docx::Book, image, inflate, office, pdf, rtf, svg, xml, zip},
     vector::{self, Matrix, font, pages::Source},
     vt::Vt,

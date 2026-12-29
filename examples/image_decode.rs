@@ -1,6 +1,6 @@
 //! Decode timing harness. Keep input reads, output validation and optional
 //! dumps outside the timer, as in the reference ImageDecode.hs.
-use cmedit_rs::formats::image;
+use cmedit::formats::image;
 use std::{env, fs, path::PathBuf, time::Instant};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

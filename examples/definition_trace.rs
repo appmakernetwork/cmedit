@@ -1,5 +1,5 @@
 //! Replay the first declaration selected by the editor on each input line.
-use cmedit_rs::definition::Language;
+use cmedit::definition::Language;
 use std::io::{self, BufRead, Write};
 use std::path::Path;
 

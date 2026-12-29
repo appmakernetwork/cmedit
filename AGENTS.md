@@ -1,8 +1,9 @@
-# Working on CMeDit Rust
+# Working on CMeDit
 
-- The sibling Haskell repository is a read-only reference. Check its tests,
-  architecture notes and completed plans before porting a subsystem. Keep the
-  port independently buildable with Cargo offline. Preserve direct ANSI/VT
+- CMeDit was written in Haskell up to 0.17.0. That version is kept on the
+  `haskell` branch and is a read-only reference: check its tests and
+  architecture notes when behaviour is in question. Keep the editor
+  buildable with Cargo offline, with no third-party crates. Preserve direct ANSI/VT
   terminal handling, a deterministic editor core and typed IO effects.
 - Use character indexes for buffer positions, byte offsets at UTF-8 boundaries,
   cell coordinates for terminal layout. Share geometry with mouse hit testing.

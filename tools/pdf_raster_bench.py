@@ -15,7 +15,7 @@ import numpy as np
 from pdf_parity import reference
 
 ROOT = Path("target/pdf-raster")
-REF = Path(os.getenv("REFERENCE", "../cmedit"))
+REF = Path(os.getenv("REFERENCE", "../cmedit-haskell"))
 RUST = Path("target/release/examples/pdfcheck")
 HASKELL = (ROOT / "reference/driver").resolve()
 

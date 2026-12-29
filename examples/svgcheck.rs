@@ -1,5 +1,5 @@
 //! Job protocol used by CMeDit's docs/plans/bench/svgcheck.sh.
-use cmedit_rs::{
+use cmedit::{
     formats::svg,
     vector::{self, Matrix},
 };
@@ -18,7 +18,7 @@ fn run(path: &str, w: &str, h: &str, out: &str) -> Result<(), Box<dyn std::error
     let scene = svg::parse_with_fonts(
         &svg::decode(&data)?,
         &|_| None,
-        &cmedit_rs::platform::fonts::resolve,
+        &cmedit::platform::fonts::resolve,
         &|| false,
     )?;
     let parsed = start.elapsed().as_secs_f64() * 1000.;

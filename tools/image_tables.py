@@ -3,7 +3,7 @@ from pathlib import Path
 import os
 import re
 
-ref = Path(os.environ.get("REFERENCE", "../cmedit"))
+ref = Path(os.environ.get("REFERENCE", "../cmedit-haskell"))
 src = (ref / "src/Cmedit/Image.hs").read_text()
 spec = (ref / "test/Spec.hs").read_text()
 out = Path("src/formats/image/webp/tables.rs")

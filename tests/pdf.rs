@@ -1,6 +1,6 @@
 //! Synthetic PDF pages exercise the same object, text, image and drawing
 //! paths as the interactive reader. No external renderer or fonts needed.
-use cmedit_rs::{
+use cmedit::{
     formats::pdf::{Pdf, read},
     vector::{self, Matrix, Rect, Scene},
 };
@@ -165,7 +165,7 @@ fn recursive_forms_and_hostile_repetition_are_bounded() {
     ));
     assert!(s.warnings.iter().any(|n| n.contains("Recursive")));
     for name in ["formbomb10.pdf", "t3bomb.pdf"] {
-        let root = std::env::var("REFERENCE").unwrap_or_else(|_| "../cmedit".into());
+        let root = std::env::var("REFERENCE").unwrap_or_else(|_| "../cmedit-haskell".into());
         if let Ok(bytes) = std::fs::read(format!("{root}/docs/plans/bench/pdf/hostile/{name}")) {
             let s = page(bytes);
             assert!(!s.warnings.is_empty(), "{name}");
@@ -178,7 +178,7 @@ fn recursive_forms_and_hostile_repetition_are_bounded() {
 fn flate_content_survives_a_stale_stream_length() {
     // Found by examples/format_fuzz.rs: with a wrong /Length the data runs
     // to `endstream`, so the EOL before it followed the Adler-32 trailer.
-    let mut z = cmedit_rs::formats::deflate::Zlib::default();
+    let mut z = cmedit::formats::deflate::Zlib::default();
     let mut packed = z.feed(b"BT /F1 12 Tf 10 50 Td (Stale length) Tj ET");
     packed.extend(z.finish());
     let n = packed.len();
@@ -527,8 +527,8 @@ fn placements(content: &str, attrs: &str) -> Scene {
     ))
 }
 
-fn retained_images(scene: &Scene) -> Vec<&cmedit_rs::formats::image::Image> {
-    use cmedit_rs::{
+fn retained_images(scene: &Scene) -> Vec<&cmedit::formats::image::Image> {
+    use cmedit::{
         formats::image::Image,
         vector::{Kind, Node},
     };

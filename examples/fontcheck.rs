@@ -1,6 +1,6 @@
 //! Exercise every glyph in a directory tree. Compare decoded control
 //! points to each glyf header, with the original fontcheck tolerances.
-use cmedit_rs::vector::font::{self, Face};
+use cmedit::vector::font::{self, Face};
 use std::{fs, path::Path, sync::Arc};
 #[derive(Default)]
 struct Counts {

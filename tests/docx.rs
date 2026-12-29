@@ -1,5 +1,5 @@
 //! Hermetic DOCX fixtures. No office suite, fonts or archive writer required.
-use cmedit_rs::{
+use cmedit::{
     formats::{Kind, docx::Book, inflate::crc32, office},
     vector::{Matrix, Scene, pages::Source, render, selection},
 };
@@ -54,8 +54,8 @@ fn page(book: &Book, i: usize) -> Scene {
 fn text(s: &Scene) -> String {
     selection::text_in(&s.glyphs, s.view_box()).0
 }
-fn contents(s: &Scene) -> &[cmedit_rs::vector::Node] {
-    let cmedit_rs::vector::Kind::Group(group) = &s.nodes[0].op else {
+fn contents(s: &Scene) -> &[cmedit::vector::Node] {
+    let cmedit::vector::Kind::Group(group) = &s.nodes[0].op else {
         panic!("expected a clipped page")
     };
     &group.children
@@ -227,7 +227,7 @@ fn tall_inline_shape_does_not_merge_lines_or_hide_double_letters() {
 
 #[test]
 fn shared_table_edges_choose_width_then_style_then_darker_ink() {
-    use cmedit_rs::vector::{Brush, Kind::Stroke};
+    use cmedit::vector::{Brush, Kind::Stroke};
     let s = page(
         &open(&docx(
             r#"
@@ -285,7 +285,7 @@ fn shared_table_edges_choose_width_then_style_then_darker_ink() {
 
 #[test]
 fn split_cells_close_at_the_page_edge_and_resume_without_repeating_text() {
-    use cmedit_rs::vector::{Kind::Stroke, Rect};
+    use cmedit::vector::{Kind::Stroke, Rect};
     let lines = (0..120).map(|i| format!("Row{i:03}")).collect::<Vec<_>>();
     let data = docx(&format!(
         r#"
@@ -330,7 +330,7 @@ fn split_cells_close_at_the_page_edge_and_resume_without_repeating_text() {
 
 #[test]
 fn merge_ends_at_a_gap_or_changed_span_and_inherits_the_table_bottom() {
-    use cmedit_rs::vector::{Brush, Kind::Stroke};
+    use cmedit::vector::{Brush, Kind::Stroke};
     let start = r#"<w:tr><w:tc><w:tcPr><w:vMerge w:val="restart"/></w:tcPr><w:p/></w:tc></w:tr>"#;
     let continued = |span: &str| {
         format!(
@@ -383,7 +383,7 @@ fn vertical_table_selection_keeps_the_order_of_closed_cells() {
             .iter()
             .filter(|g| g.direction() == dir)
             .map(|g| g.bounds)
-            .reduce(cmedit_rs::vector::Rect::union)
+            .reduce(cmedit::vector::Rect::union)
             .unwrap();
         assert_eq!(selection::text_in(&scene.glyphs, r).0, word);
     }
@@ -772,7 +772,7 @@ fn note_numbers_follow_references_and_unreferenced_notes_stay_hidden() {
 
 #[test]
 fn ordinary_spacing_list_indentation_and_colours_use_the_shared_reader() {
-    use cmedit_rs::{
+    use cmedit::{
         document::Document,
         editor::Editor,
         input::Key,
@@ -799,7 +799,7 @@ fn ordinary_spacing_list_indentation_and_colours_use_the_shared_reader() {
 
 #[test]
 fn reader_places_recover_soft_rows_and_separators_without_saving_display_indices() {
-    use cmedit_rs::{
+    use cmedit::{
         config::Config,
         document::{Document, Place},
         editor::Editor,
@@ -849,7 +849,7 @@ fn reader_places_recover_soft_rows_and_separators_without_saving_display_indices
 
 #[test]
 fn reflow_at_a_short_last_page_returns_to_that_page() {
-    use cmedit_rs::{
+    use cmedit::{
         config::{Config, PageMode},
         document::Document,
         editor::Editor,
@@ -942,7 +942,7 @@ fn chart_point_limit_is_shared_by_all_plots() {
 
 #[test]
 fn word_decoration_patterns_keep_ink_colour_and_selectable_text_independent() {
-    use cmedit_rs::vector::{Brush, Join, Kind};
+    use cmedit::vector::{Brush, Join, Kind};
     let scene = page(
         &open(&docx(
             r#"<w:p>

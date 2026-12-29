@@ -1,5 +1,5 @@
-//! Per-workspace sessions and input history. All private state lives under
-//! cmedit-rs so a development build cannot disturb the Haskell user's session.
+//! Per-workspace sessions and input history. The directories and formats are
+//! the ones CMeDit 0.17 and earlier used, so an upgrade keeps its state.
 use crate::{
     editor::Editor,
     file,
@@ -28,7 +28,7 @@ pub fn cache_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
         .or_else(|| env::var_os("LOCALAPPDATA").map(PathBuf::from))
-        .map(|dir| dir.join("cmedit-rs"))
+        .map(|dir| dir.join("cmedit"))
 }
 
 pub fn private_dir(path: &Path) -> io::Result<()> {

@@ -1,5 +1,5 @@
 //! Same byte/event and state wire format as tools/Oracle.hs.
-use cmedit_rs::{
+use cmedit::{
     config::Config,
     editor::{Editor, Effect},
     input::{Decoder, Key, Mods},

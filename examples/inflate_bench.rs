@@ -1,6 +1,6 @@
 //! Read a trusted fixture bundle from inflate_bench.py. One Linux process
 //! per sample so peaks include allocator behaviour across a batch.
-use cmedit_rs::formats::inflate::{crc32, raw, zlib};
+use cmedit::formats::inflate::{crc32, raw, zlib};
 use std::{env, fs, hint::black_box, time::Instant};
 
 fn kib(path: &str, field: &str) -> usize {

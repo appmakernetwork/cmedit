@@ -7,7 +7,7 @@
 //! Usage: text_fuzz CASES. FUZZ_START moves to fresh seeds, FUZZ_ONLY=SEED
 //! replays one case, FUZZ_TARGET limits the run to one target and
 //! FUZZ_SECS limits each case. FUZZ_TRACE prints regex cases as they run.
-use cmedit_rs::{
+use cmedit::{
     buffer::{Buffer, Pos},
     config::Config,
     csv::Table,
@@ -365,7 +365,7 @@ fn csv(r: &mut Rng) -> Result<bool, String> {
     for row in 0..table.rows().min(50) {
         let _ = std::hint::black_box(table.row_text(&buf, row));
         for col in 0..table.row_len(row).min(10) {
-            let _ = std::hint::black_box(table.value(&buf, cmedit_rs::csv::Cell::new(row, col)));
+            let _ = std::hint::black_box(table.value(&buf, cmedit::csv::Cell::new(row, col)));
         }
     }
     let _ = table.cols();

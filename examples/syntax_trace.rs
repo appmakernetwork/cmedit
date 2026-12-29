@@ -1,5 +1,5 @@
 //! Differential lexer replay. Blank lines start a fresh document.
-use cmedit_rs::syntax::{Lang, State, lex};
+use cmedit::syntax::{Lang, State, lex};
 use std::{
     fmt::Write,
     io::{self, BufRead},

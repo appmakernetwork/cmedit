@@ -1,28 +1,52 @@
-# CMeDit Rust
+# CMeDit
 
-A working, experimental Rust port of Benjamin Marsh's modeless terminal text
-editor. It runs beside CMeDit 0.17.0 under a separate name and keeps its own
-settings, history, sessions and recovery files. Use a copy of important work
-while evaluating it. The [coverage map](docs/parity/README.md) lists known
-differences and remaining features.
+*A play on **CMD** and "**C Me Edit**".*
+
+A terminal text editor written **from first principles in Rust**, with no
+third-party crates. It is modeless: you type and the characters appear.
+There is a menu bar across the top, a row of shortcut hints along the
+bottom, real mouse support and the system clipboard behind Ctrl+C/X/V. It
+also reads CSV, images, SVG, PDF, Word, spreadsheets, e-books and archives.
+
+No TUI framework is used. Raw-mode terminal control, the input parser, the
+renderer, the menus and every file decoder are part of this project.
+
+**Website:** <https://appmakernetwork.com/cmedit/> ·
+**White paper:** [*CMeDit: A Text Editor That Exists*](https://appmakernetwork.com/cmedit/whitepaper.html)
+
+## Coming from 0.17 or earlier
+
+Versions up to 0.17.0 were written in Haskell. From 0.18.0 CMeDit is the
+Rust port of that editor. It reads the same settings, recent files, sessions,
+bookmarks and crash drafts from the same places, and takes the same
+command-line options. The [coverage map](docs/parity/README.md) lists where
+the two differ.
+
+The Haskell editor is kept at tag
+[`v0.17.0`](https://github.com/appmakernetwork/cmedit/releases/tag/v0.17.0)
+and on the `haskell` branch:
+
+```sh
+git switch haskell                              # in this checkout, or
+git worktree add ../cmedit-haskell haskell      # beside it
+```
 
 ## Run it
 
 On Linux, use Rust and Cargo with edition 2024 support, a C compiler, `ar`
 and Make. The tested toolchain is Rust 1.99.0 on x86-64 Linux. Cargo has no
-third-party dependencies. The binary needs neither GHC nor a Haskell checkout.
+third-party dependencies.
 
 ```sh
-cd ~/work/cmedit_rust
 make
-./cmedit-rs
-./cmedit-rs +18 src/editor.rs
-./cmedit-rs README.md Cargo.toml
-./cmedit-rs --line-numbers --wrap .
-./cmedit-rs --restore
-./cmedit-rs --text-render=kitty src/main.rs
-./cmedit-rs --gui --prose README.md
-./cmedit-rs --help
+./cmedit
+./cmedit +18 src/editor.rs
+./cmedit README.md Cargo.toml
+./cmedit --line-numbers --wrap .
+./cmedit --restore
+./cmedit --text-render=kitty src/main.rs
+./cmedit --gui --prose README.md
+./cmedit --help
 ```
 
 `cargo run --release -- README.md` also works. The default interface needs
@@ -32,8 +56,8 @@ converted text. Use
 `--convert` for explicit conversion and `--sheet N` for a one-based sheet.
 
 ```sh
-./cmedit-rs --convert report.docx > report.txt
-./cmedit-rs --convert --sheet 2 budget.xlsx > sheet2.csv
+./cmedit --convert report.docx > report.txt
+./cmedit --convert --sheet 2 budget.xlsx > sheet2.csv
 ```
 
 ## A quick tour
@@ -49,7 +73,7 @@ While the menu bar has focus, the underlined letters open menus and
 choose commands. Arrow keys skip separators. **File** lists up to six
 recently closed files, checking for external changes when it opens.
 Reopening a recent text file restores the last saved cursor position.
-The editor also reads earlier Rust lists that contain paths alone.
+The editor also reads lists that contain paths alone.
 **Revert** appears for unsaved changes or a change on disk. **Window**
 lists open documents with a tick on the active one and a dot on edits.
 On narrow screens, the command name gets priority over the shortcut.
@@ -607,13 +631,13 @@ and Git marks follow the terminal's background and 16 ANSI colours. The
 editor reads them again on focus return. Missing replies use CMeDit's
 fallback colours. The four named themes keep their own RGB palettes.
 
-- Config and history use `$XDG_CONFIG_HOME/cmedit-rs` or
-  `~/.config/cmedit-rs`. The settings file is named `config`.
-- Draft journals and session snapshots use `$XDG_CACHE_HOME/cmedit-rs` or
-  `~/.cache/cmedit-rs`. They may contain plaintext. Recovery is best effort.
+- Config and history use `$XDG_CONFIG_HOME/cmedit` or
+  `~/.config/cmedit`. The settings file is named `config`.
+- Draft journals and session snapshots use `$XDG_CACHE_HOME/cmedit` or
+  `~/.cache/cmedit`. They may contain plaintext. Recovery is best effort.
   The first checkpoint waits about two seconds. A sudden crash can lose
   edits made since the last checkpoint. Saving a recovered draft asks
-  before overwriting a file that changed on disk. As in the reference, a
+  before overwriting a file that changed on disk. As in earlier versions, a
   draft containing a NUL character is not recovered. One can arrive by
   paste or in a file whose first NUL comes after 8 KiB.
 - During a clean session restore, **As You Left Them** opens snapshots
@@ -699,7 +723,7 @@ formats in a Linux PTY and verifies the exported paragraphs first.
 
 To measure folder browsing on Linux, build both editors and run
 `python3 -B tools/folder_bench.py --runs 5 --output target/folders.json`.
-Add `--baseline /path/to/previous/cmedit-rs` to compare a previous Rust
+Add `--baseline /path/to/previous/cmedit` to compare a previous Rust
 build. The test opens 100 directories in a 120×40 PTY and measures
 60 selection changes after six warm-up keys. It acknowledges Kitty
 graphics and compression. Timings end at the terminal frame boundary

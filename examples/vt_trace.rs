@@ -1,5 +1,5 @@
 //! Read the same rows, columns and wire bytes as the Haskell VT oracle.
-use cmedit_rs::vt::{Event, Vt, text};
+use cmedit::vt::{Event, Vt, text};
 use std::io::{self, BufRead, Write};
 fn main() -> io::Result<()> {
     let pictures = std::env::args().nth(1).as_deref() == Some("--graphics");

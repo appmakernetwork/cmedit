@@ -1,4 +1,4 @@
-use cmedit_rs::{
+use cmedit::{
     config::Config,
     dialog::Kind,
     document::Document,
@@ -11,7 +11,7 @@ use cmedit_rs::{
 const MANUAL: &str = include_str!("../docs/manual.md");
 const F1: Key = Key::Function(
     1,
-    cmedit_rs::input::Mods {
+    cmedit::input::Mods {
         ctrl: false,
         shift: false,
         alt: false,
@@ -156,7 +156,7 @@ fn about_fits_short_screens_and_restarts_on_open() {
     let mut e = Editor::new(24, 80, Config::default());
     run(&mut e, [Key::Alt('h'), Key::Char('a')]);
     assert_eq!(e.dialog.as_ref().unwrap().kind, Kind::About(0));
-    assert!(lines(&e).contains(concat!("CMeDit Rust ", env!("CARGO_PKG_VERSION"))));
+    assert!(lines(&e).contains(concat!("CMeDit ", env!("CARGO_PKG_VERSION"))));
     e.dialog.as_mut().unwrap().kind = Kind::About(126);
     let settled = lines(&e);
     assert!(settled.contains("██ █ ██"));
@@ -164,7 +164,7 @@ fn about_fits_short_screens_and_restarts_on_open() {
     assert_eq!(settled, lines(&e));
     e.resize(7, 40);
     assert!(!lines(&e).contains('█'));
-    assert!(lines(&e).contains("CMeDit Rust"));
+    assert!(lines(&e).contains("CMeDit"));
     run(&mut e, [Key::Enter, Key::Alt('h'), Key::Char('a')]);
     assert_eq!(e.dialog.as_ref().unwrap().kind, Kind::About(0));
 }
@@ -172,7 +172,7 @@ fn about_fits_short_screens_and_restarts_on_open() {
 #[test]
 #[ignore = "make parity-about builds a reference executable from the sibling Haskell checkout"]
 fn about_positions_glyphs_and_foreground_colors_match_haskell() {
-    use cmedit_rs::render::Style;
+    use cmedit::render::Style;
     use std::fmt::Write;
     let reference = std::process::Command::new("target/hs-oracle")
         .arg("about")
@@ -193,7 +193,7 @@ fn about_positions_glyphs_and_foreground_colors_match_haskell() {
         let frame = fields.next().unwrap().parse::<u8>().unwrap();
         let cols = width + 4;
         e.resize(24, cols);
-        let mut d = cmedit_rs::dialog::Dialog::about();
+        let mut d = cmedit::dialog::Dialog::about();
         d.kind = Kind::About(frame);
         let r = d.rect(e.rows, e.cols);
         e.dialog = Some(d);

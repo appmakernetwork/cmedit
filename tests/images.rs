@@ -1,6 +1,6 @@
 //! The small byte arrays come from test/Spec.hs. Keep the regressions usable
 //! with an empty Cargo cache, without the Haskell tree or system decoders.
-use cmedit_rs::formats::image::{read, recognized};
+use cmedit::formats::image::{read, recognized};
 
 const LL: &[u8] = include_bytes!("fixtures/images/WebPLL.webp");
 const LLA: &[u8] = include_bytes!("fixtures/images/WebPLLA.webp");
@@ -225,7 +225,7 @@ fn png_piece(out: &mut Vec<u8>, name: &[u8; 4], bytes: &[u8]) {
     let start = out.len();
     out.extend(name);
     out.extend(bytes);
-    out.extend(cmedit_rs::formats::inflate::crc32(&out[start..]).to_be_bytes());
+    out.extend(cmedit::formats::inflate::crc32(&out[start..]).to_be_bytes());
 }
 #[test]
 fn png_all_depths_match_reference_even_with_one_byte_idat_chunks() {

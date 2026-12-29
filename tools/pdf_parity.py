@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-ref = Path(os.getenv("REFERENCE", "../cmedit")).resolve()
+ref = Path(os.getenv("REFERENCE", "../cmedit-haskell")).resolve()
 bench = ref / "docs/plans/bench"
 flags = "LambdaCase OverloadedStrings BangPatterns TupleSections ScopedTypeVariables MultiWayIf RecordWildCards NamedFieldPuns"
 build = Path("target").resolve()

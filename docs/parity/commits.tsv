@@ -1,0 +1,486 @@
+original	commit	subject
+ee0746b	b16a4f6	Start offline Rust port with UTF-8 rope, cell geometry, input decoder and Haskell test oracle
+ecbb285	e1796b5	Implement modeless editing, selections, line actions and differential replay
+2bc0aee	966c219	Run a portable terminal editor with atomic saves, document switching and PTY tests
+2c5e620	a754b1f	Match multiline searches and replacement actions, with live counts and history
+202a988	35fdf0a	Wire menu and mouse commands, scrollbars, bookmarks, file properties and help
+dec209f	b8eab6a	Lex source lines into cached token runs, toggle comments and complete words
+ee953ba	c1fb9be	Add fuzzy file and command pickers, cancellable walking and navigation history
+c7813b9	ffa0b50	Share a path-anchored tree between the explorer and Open browser, add file operations
+101e47e	a0fa694	Reload stable clean files on a worker and preserve one whole-file undo boundary
+35a4d5d	77c5529	Benchmark paired PTY sessions and avoid repeated ASCII display scans
+30b59e9	2b56737	Journal dirty buffers on a single worker and restore CMeDit v2 sessions
+d82689b	342ff27	Restore per-workspace sessions and validate clean-exit snapshot stamps
+e90a928	961a187	Edit indexed CSV and TSV tables with multiline cells, sorting, selection and live save
+4ee4127	ea4b46d	Save document snapshots in the background without losing newer edits
+89fab91	fe2a490	Search open and on-disk workspace files, with bounded regex and staged replacement
+2e93f14	630e759	Index huge files into a bounded read-only pager with persistent bookmarks
+5ed4d8c	da8b3b7	Read ZIP, RTF, DOCX, EPUB, OpenDocument and Excel files with bounded native decoders
+c466e34	c9b7397	Read bounded PDF text streams with page navigation and portable layout thumbnails
+1d14d62	f88dd8e	Add read-only PNG, GIF, BMP and PNM views with persistent pan and zoom
+760e4bb	50540f0	Decode baseline and progressive JPEGs with EXIF rotation and integer upsampling
+9117a4a	1b5b2b1	Build live settings, config persistence and six themes with automatic background detection
+a2d95dc	ee678d7	Bridge clipboard effects to bounded desktop helpers and native Unicode on Windows
+9bc6556	c13c682	Find definitions in open snapshots and on disk with a cancellable F12 picker
+bc67748	904acc4	Measure long sessions and keep row splices and undo from rebuilding CSV grids
+408baf5	4939d6c	Lay out wrapped text lazily and seek via bounded display-column checkpoints
+bba7b7f	5917e6c	Prevent clobbering concurrent moves and clean up independent journal leases
+24e9e40	e617902	Retain vertical target column on blocked line operations and check it against Haskell
+1adaf67	57699fe	Negotiate Kitty and sixel image views and switch cleanly between pixels, ASCII and colour
+235cb77	55d158d	Compare CSV fields and dimensions with Haskell and preserve stray suffixes
+6b8988c	e63ca0d	Record alternating runs, fixture hashes and verified eight MiB text and table benchmarks
+c9d61eb	07ff3c7	Document how to run the port, feature boundaries, limits and next parity checks
+b1fcba0	ba4af32	Add a reproducible offline benchmark viewer and record both reference test builds
+6fb89e1	2c9caa8	Record paired PTY results and both long-session growth checks
+cfbca14	6943ac0	Compare clipboard state and match reference cut behavior at the last line
+fcb2c5f	d04af40	Validate every benchmark sample and refresh the report against the final executable
+918006a	eabfff8	Exercise mixed CSV and BOM-preserving text edits across a real terminal restart
+9080706	e8a65d0	Port the incremental VT emulator, scrollback and child key encodings with reference replays
+c02ad1f	c9f12bf	Connect a bounded, multi-tab POSIX terminal and foreground job activity to the editor
+0533e1c	39464f7	Support private editor clients, wait-on-close and piped text and tables from panel shells
+269b575	98e4b0d	Track shell command blocks, authenticate reruns and jump through prompt history
+b7835b3	557a4b5	Filter text through bounded child processes with single-step undo and stale-result checks
+e9106fd	a6c82b5	Port the linter and terminal diagnostic parsers with cross-language comparisons
+cc92bde	9e84869	Attach terminal diagnostics to text, follow locations and cycle problems across files
+703f645	2df82c5	Supervise cancellable lint passes for six tools, settings and save-time checks
+38228f0	ba60695	Stream UTF-8 into indexed rope leaves and handle split CRLF without whole-file copies
+9740bda	395e1cf	Load and index large documents asynchronously in order, with cancellation
+63b017c	d434507	Open pixel folder documents with thumbnails, linked explorer selection and multi-file gestures
+86f4bfd	c82cba2	Stage cancellable copies, arbitrate conflicts and preserve originals during interrupted replacement
+67be8a3	25a3d47	Stream consent-gated Kitty file transfers with zlib, flow control and atomic no-clobber uploads
+b7611b5	186e812	Write streaming RGBA PNG and baseline 4:4:4 JPEG without third-party codecs
+eb4f6fe	d8ed577	Edit, annotate and retouch pictures with bounded history, pixel input, live previews and cancellable export
+d60b25f	def553e	Probe repeat support, verify regional scrolling and carry safe clickable links through cell diffs
+6446c74	c2c6971	Exercise cancellable picture export on a cell-only terminal
+df8d0cd	f221d86	Add opt-in Kitty text strips, cached glyph masks, graphical menus and zoom with a cell fallback
+4c88366	ef0775e	Synchronize copy cancellation at the publication boundary and exercise simultaneous transfers on disk
+a0233a1	a024e77	Compare escaped links, offsets, file URIs and OSC 8 IDs with the Haskell implementation
+935b00e	2b7c075	Document the terminal, workspace, picture editor, graphics and remaining parity gaps
+0d27635	ec64ffc	Collect large-image memory traces and add pair scaling to the offline chart
+088d3fd	1ed268e	Keep terminal recordings byte-exact across checkout line ending policies
+7f8c3c2	6cdf82d	Record validated paired PTY benchmarks, image memory and retention results
+0bde4f3	1739ebe	Preserve LF in embedded shell integration scripts
+11f938d	e71709b	Rasterise clipped vector scenes with bounded layers, paths, paints, filters and blend modes
+8208914	1b01a4c	Compile static SVG and SVGZ into bounded scenes and compare reference drawings
+6f9b725	d21b7b9	Preview editable SVGs with cancellable cell and pixel renders, zoom, source toggle and thumbnails
+6108f33	98a6948	Read TrueType collections, match local fonts and verify SVG text and glyph outlines
+6da143c	cf59598	Correct SVG arcs, local style entities, ink bounds, round joins and isolate layers by their own extent
+869b44b	c6878c8	Decode OpenType CFF, CID-keyed dictionaries and Type 1 charstrings with strict work limits
+d07fed5	22f29e9	Render PDF page trees with forms, fonts, patterns, meshes, colour functions, masks, JPEG and fax images
+7a28c58	5f6e376	Navigate PDF pages with asynchronous pixel and portable rendering and selectable text
+c0975eb	8cabd20	Scroll and select across fit-width pages with cached Kitty bands, sixel and cell fallbacks
+5323a95	768d227	Share PDF glyph maps, styles, column order and line clustering between reflow and page selections
+5947825	21ac2a7	Typeset DOCX with resumable layout, fonts, sections, tables and shared graphical page controls
+885a3d8	f62b355	Evaluate DrawingML preset guides, grouped text boxes, charts and Office Math boxes
+b7464ef	3a4edbe	Hint TrueType outlines in a bounded interpreter and share their coverage across the graphical views
+3b7fc49	8c82869	Resolve Word body and note references consistently and refine equation and chart layout
+7b99bc0	21260d1	Run the Rust editor in an X11 or Wayland window with sparse damage and the original native wire clients
+3379e98	dc56b90	Load true text styles and bounded fallback families and honor OpenType pair positioning
+c59d7a5	0fc278d	Add proportional editing, live Markdown, graphical dialogs and workspace rows to both display paths
+aee3923	88e8e7e	Complete paths and navigate breadcrumbs asynchronously, add sortable folder columns and marked totals
+5f6bc46	c1883b0	Draw folder labels and context menus in Fine and retain covered Kitty tiles
+26c119c	d82716f	Preview folder selections and first-page thumbnails with bounded cancellable readers
+e0d3777	3465a41	Edit names on folder tiles and details rows with exclusive create and rename
+4e13d40	db105e7	Separate copy and transfer parts from save files and test slow cancellation cleanup
+ccff5f8	d408898	Show bounded, read-only Git status on folder tiles and details rows
+61b3729	8cca873	Follow active local shell directory reports and verify folder to text pixel transitions
+2f0c1d2	aa5a1e6	Keep partial names and preview selection in sync and validate native document views
+c966fca	c682f74	Wake the terminal on render completion and stream prepared Kitty pixels directly
+f2b00d3	32ca180	Fit the full page to the nearest cell in both the raster and hit testing
+f090040	a4f90df	Measure time and memory through the first full SVG, PDF and DOCX upload
+c8a3330	04ce778	Drain final PTY bytes even when the editor has already exited
+eb30cc0	8833360	Record rendering and workflow coverage and enforce direct comparison tolerances
+0f75727	42aac74	Keep the renderer comparison script clean under a full-range whitespace check
+a69f2db	631d6c7	Restore the PTY read import for full-page measurements
+7cf1e54	2a96bd5	Match Unicode cell widths, clipping and word breaks with an exhaustive reference check
+15ab9db	f7db5b7	Check Unicode cursor positions through mouse edits and document the isolated Haskell baseline
+5213de9	ac5418f	Validate rendered page samples and record paired release timings, memory and session costs
+cd78cc8	7f9bbb6	Decode WebP lossless, VP8 key frames and alpha with bounded, cancellable image readers
+cfb4145	e25de8c	Decode JPEG XL modular streams, prediction trees, colour transforms, palettes and reference patches
+8665efc	af29cbd	Render JPEG XL VarDCT, progressive frames, filters, noise and splines with bounded work and independent pixel checks
+7f35afa	aec6f10	Compose GIF timelines and play them in cells, sixel, kitty and native windows
+4a5d711	0f86d0c	Measure paired image decode time and per-process peak RSS after validating all frame hashes
+874ef98	af82633	Bound JPEG XL worker memory, parallelize independent bands and reuse colour storage
+a32f12f	376722f	Stream sequential JPEG rows, decode all four IDCT scales and match the original JPEG corpus
+d20b100	49a02d3	Open large photos at a bounded scale, refine crops asynchronously and keep streams and stale work isolated
+13fcdca	b8ee3fc	Pipeline JPEG reconstruction into disjoint oriented strips with bounded coefficient storage
+06dd93f	5342819	Stream PNG scanlines over segmented DEFLATE, decode packed bitmaps and match high-depth sample scaling
+2275dcd	d1922af	Share bounded workers for progressive JPEG components and display bands
+8c7fcec	3ad2000	Stream large PNG files, round-trip full-size JPEG exports and exercise desktop GIF playback
+3c9e226	2049f94	Keep common DEFLATE prefixes hot and verify large PNG checksums alongside reconstruction
+4625e45	d3f5736	Verify paired decoder samples, match revisions and include image formats in the comparison chart
+2b0ae35	a06f340	Preserve the PNG chunk error when DEFLATE needs more data
+c28151e	cbec22d	Use a unique staging file for concurrent builds and initialize standalone wallpaper checks
+0efa996	0007a54	Match CMeDit row and palette recovery and compare all three upstream PNG stress sets
+a382a56	0a754ff	Use fixed-size RGB arrays when expanding the PNG palette
+8aacfaa	d76bfca	Disconnect upstream terminal fixtures from the calling desktop clipboard and control sockets
+82120d3	4ddff75	Document image limits, terminal workflows and reproducible pixel comparisons
+1bed7de	5fc9ccb	Record verified editor, page and decoder release samples with comparable peak memory and time
+69145ef	082bffd	Decode JPEG coefficients from a signed prefix table and accelerate inverse transforms and colour rows on AVX2
+6fd46da	e1b15e7	Skip empty progressive JPEG coefficients with a per-block mask and keep short prefix lookups in registers
+460e92d	b61e2b6	Convert grayscale, oriented and embedded JPEG data a row at a time
+1ad9de1	ce92e60	Compare paired Rust JPEG releases and record decode and first-preview results
+bf7d0a8	876b158	Use host cell size and mode fences in the terminal panel, match keyboard stacks and render sanitized cursor hints
+5b97774	619a23a	Decode and render bounded Kitty and sixel pictures in terminal tabs, with cross-language graphics replays
+3ca7ddb	44398c7	Restore terminal focus across menus and busy documents and expose the panel settings and shortcut
+2e069f5	880bb03	Preview View menu themes and share wrapping button geometry with mouse hit testing
+8f7fc11	66df912	Port the F1 shortcut card and embed a searchable read-only Markdown manual
+6f7b4bf	002d375	Animate the original CMeDit wordmark and compare all frames with Haskell
+b67e2a2	1e3a716	Recover GIFs with late LZW width changes while bounding invalid prefix chains
+96f751a	f82db30	Probe and send Kitty graphics over bounded local objects or dynamic zlib streams
+fed8a9b	7f91bf1	Share negotiated graphics uploads across overlays and cache compressed worker rasters
+5b92e7e	7013ad5	Replay CSV sessions and port typed sorts, rectangular pastes and transactional cell history
+3d5441b	8c739e7	Highlight visible Find hits and share CSV count, row and resize geometry with the mouse
+3199be2	4cb3777	Switch PDF and Word pages between pixels and cells while retaining visible Kitty bands
+33b6380	130ae67	Drive context-sensitive footer labels and click targets from the same typed shortcuts
+516cc00	3ea6ff7	Match retouch pixels with swept clone masks, spot search, multigrid healing and separable filters
+46426b1	1ef671d	Composite retouch samples on demand and swap only changed drawing blocks on undo
+cb8b8ac	e92d527	Show sampled retouch previews on drag and upload only covered Kitty cells
+b3f2cb7	344ed0b	Search inside PDFs, books, formatted documents and workbook cells with read-only result targets
+34fe5a5	dbcab62	Match reference character classes and regex priorities, trim scan state and interrupt long matches
+51c206a	342cd76	Fill missing XLSX and ODS answers under a shared work budget and remember each sheet view
+58d9fe1	1fe7e43	Match workbook CSV exports, skip conversion-only table indexes and benchmark the full commands
+7146c4d	642669a	Match all 17 reference lexers and six token palettes in the editor and Quick Look
+4e1e2ed	5be8ab2	Recover exact syntax context after deep jumps without scanning the whole buffer in a frame
+8ee757e	dcf221e	Show bounded ZIP trees with folder totals, compression, timestamps and encryption notes
+e46633a	17cf2d0	Narrow streamed Quick Open rankings, follow selection and restore document and cell history
+183e369	366a0a3	Anchor word completion at the typed prefix and support cycling, clicks and wheel scrolling
+db3befe	b7f085f	Keep recursive folder search inline with ranked, path-stable tiles and text clipboard focus
+102b780	4d9ddca	Stream workspace rows, keep giant literal searches cancellable and expose all bounded F12 results
+c167fd4	34c3ddc	Restrict workspace search and replacement to the selected root and match reference file filters
+551034a	8811ddc	Reuse checked syntax transitions below an edit without trusting stale line-start states
+59d6892	86b42d6	Record verified feature coverage and compare the final editor with Haskell and the previous Rust release
+0eafcd3	3b0c03b	Allow seeded key replays and preserve a six-key selection discrepancy after outdent and cut
+1daebbe	5ad8bfa	Restore Kitty graphics after a screen erase and retain shared folder placements on selection
+c40850b	b6118dc	Restore SGR mouse reporting on pixel mode exit and consume legacy motion bytes as input events
+2874667	959b13b	Refresh measured cell dimensions after terminal font and DPI changes
+4740f6f	2887937	Import the original CMeDit SVGs, Git badges and Workshop atlas with a repeatable offline exporter
+960caf8	efa5639	Scale large Kitty uploads independently of picture editing and page geometry
+0225103	2ca33fa	Use original CMeDit artwork and measured text across the editor, folders and picture tools
+033bd25	d2ed805	Exercise artwork, page visibility and mouse transitions in real terminals and add the folder benchmark
+1834192	5c1c3e7	Stress-test mouse reporting between the picture, menu, new document and Find in Kitty and Ghostty
+0511f54	bbdaf2c	Add a draggable folder scrollbar and explain Git badges on hover and selection
+86cd1db	1f13e4d	Match wrapped navigation, scroll offsets and final-line cuts across editor sizes
+8990bf3	e743eae	Respect selected links, verify caret paste availability and anchor keyboard menus to the displayed text
+529563d	718e62b	Restore saved CSV quotes when values return to the original row
+4f65f47	6da028e	Match mixed CSV column sorting and Unicode case folding
+1212af7	97e273e	Bound rectangular clipboard work and protect unterminated CSV records
+29a019f	58a021f	Keep CSV navigation, neighbouring edits and undo independent of giant field copies
+4d32a44	6c48701	Pan within CSV columns and keep table scrollbar drags on their tracks
+b1e017d	d930e34	Share graphical scroll tracks across text, search, tables and specialised readers
+7ad8207	255cf79	Match folder navigation, path completion, zoom and footer controls to the original
+b3d418e	d83fd42	Keep fragmented mouse reports out of documents and restore terminal input on focus
+38bd90d	548b3b7	Size graphical cells from text area replies on hosts without direct metrics
+579fa27	508234a	Use the original UI palettes and the host's reported colours across cells and graphics
+e1f37c9	3a62b76	Layer diagnostics over selections and syntax with capability-gated coloured underlines
+9e25c3a	02a4e7b	Match dynamic menus, shortcuts, group separators and dropdown layout
+cdeb39f	fa0b235	Honor an in-flight Escape before publishing image or load results
+2b6d07f	617b342	Match Settings choices, focus, graphical switches and anchored lists
+54e8ea4	1542e37	Resolve Word list numbering, style links, levels and restarts before pagination
+77a9661	f58ce49	Fit and justify Word lines on the original 1/64 twip grid
+abd2733	0cb9dfb	Resolve default character styles and toggle inherited Word emphasis once per layer
+ec42902	7ba7af4	Align Word equations, scripts, operator limits and scalable marks
+49b356a	cdc9465	Separate Word line selections from font geometry and share repeated glyph runs
+b72ed2d	8079581	Render Word borders, column dividers and note rules as adjusted strokes
+695f3ac	ab3dc4f	Select PDF ligatures by letter, preserve source lines and respect stroke adjustment
+f21fcd9	261fd3d	Open Terminal Activity as a live report and track shell commands across tabs
+896e158	9a41973	Keep RTF markup authoritative through preview, editing, saves and recovery
+67098ef	d899b41	Lay out RTF paragraphs and keep selection, search and copying aligned
+ce2c321	0787cf0	Share paragraph reflow with Word and preserve reading positions at soft breaks
+b4b2174	78d4426	Read styled OpenDocument text and continuous EPUB chapters
+1666c48	ebc8b0b	Wake the terminal on resize and preserve split input across signals
+332d65c	6acef5e	Accelerate PNG predictors and checksums with runtime CPU detection
+e8703fe	4f5166f	Decode short DEFLATE literals together and replay the original stress corpus
+d4c24c6	5d425a9	Integrate PDF mesh edges and interpolate function parameters before shading
+8a480a0	2fcea36	Preserve scanned page detail while reducing PDF image storage and render work
+9d7642e	53d793f	Match SVG text path placement, anchor spans and fall back per character
+22a4c43	136216d	Place ellipse dashes in perimeter order and join wrapped strokes
+0e07c8e	3354b2e	Keep graphical rows and carets aligned through missing glyphs, zoom and scroll
+37d9134	0783e13	Keep folder icons intact across dropdowns, focus changes and Sixel redraws
+8a251f0	a3970aa	Draw cached Word charts with measured axes, labels, markers and combined plots
+e36be02	e7a13c7	Paint Word run shading, patterned underlines and double strike at font metrics
+5d065f6	c110cac	Include validated reader paging, resize and memory measurements in the offline report
+c2e011d	72d609c	Resolve Word page-number switches and internal document properties
+985c127	6763baf	Validate PNG decoder measurements and record paired results for seven inputs
+814b3da	2456440	Exercise terminal font sizes and publish verified editor and reader benchmarks
+894986d	df15c99	Track the 10,412 original assertions and replay search, buffer, file and pager checks
+3961281	1b8d8af	Port input and paste checks, match the truncation message and record EOF loss
+1a2213f	5646ddf	Replay all 228 VT encoding checks and 226 original icon checks
+0ba094a	fa9a07c	Port all 67 Sixel assertions including adversarial stream bounds
+3331b8d	764fd1a	Port 197 VT assertions and match link acceptance and progress filtering
+6010983	a30c61e	Replay original VT recordings, fuzz streams and review regressions
+39ca28a	be6814e	Compare lexer runs against original token streams and test highlight cache edits
+c383b0d	938c9e5	Port CSV parsing, edit history, line indexing, resizing and pager selections
+ba11c21	346a2a3	Exercise the workbook evaluator and reader with 138 original assertions
+845d601	5231a08	Port image recognition, WebP, JPEG XL, PNG and GIF assertions
+d067cd5	d17d22e	Replay 166 JPEG probes, marker edits, pixel fingerprints and input limits
+1ca0510	c9d049c	Cover original DEFLATE limits, corruption and segmented input
+15b1ad5	35fa669	Cover modeless keys, fields, editing, search, reopens and CSV selection
+22a6fb9	d28f7ab	Check explorer actions, focus, tree merges and selection through the model and file loader
+1c73b83	f3b2cda	Check asynchronous reloads, history, disk changes and CSV refresh through the Rust poller
+fde37bc	7096d04	Port randomized word, wrap, wide character and combining mark assertions
+1cf88c0	f40f994	Test all declaration columns and lengths and the F12 worker-to-picker path
+c2795a4	8c8c40f	Match 400 random reference glob cases and test workspace scope decisions
+af73c82	b05bddd	Drive file search, replacement, stale worker and batch-save assertions
+5d123f1	f046d1f	Port dialog, selection, multiline table, regex and bulk quit regressions
+c92b54a	0fd2ef6	Exercise original image playback, wheel zoom, reader menus and filename lexers
+58e1d4b	09957d0	Test JPEG decode scales, stale requests, refinements and parked images
+2578126	efd3e5d	Exercise all 62 original encoder assertions and parameterize JPEG quantization
+73fe5bf	559a65e	Port turn, resampling and resize validation checks
+006653e	240e7da	Port original annotation, toolbar and mouse-mode assertions
+918699f	d7f4204	Exercise real picture writes, cancellation, dirty drafts and quit prompts
+cfd083e	5d1e188	Cover config, Help, live matches, line commands, and save fixups
+f81ea8f	cd71429	Trace fuzzy ranking, navigation, file operations, search history and completion
+9f59adf	e78d921	Verify picker previews, RGB theme rendering and live Settings against Spec.hs
+943cecd	d17c2cf	Exercise text and table scrollbars, typed CSV sorting and the command palette
+254ffab	5abf986	Port the diagnostic parsers, lint scheduling, settings and underline tests
+43def59	1061cd4	Cover original formatted search, workbook addresses and document landing
+6c06890	e7e8852	Exercise journal serialization, live revisions, recovery, locks and the write budget
+b2eabb9	18536f0	Port workspace sessions, recent files and changed-file snapshot assertions
+e7594bc	4b2aa9a	Exercise all original RTF decoding, wrapping, scroll cost and mouse assertions
+b5d58a7	a423c89	Test ZIP metadata and member extraction plus the original XML stream cases
+18efc99	13743d0	Exercise Word reflow, spreadsheet import and EPUB with original XML bodies
+736d51c	aa7b9b5	Check container actions, chapter changes and formatted selection and guard hidden actions
+d461fac	36292ef	Test all 45 OpenDocument assertions including style inheritance and repeated cells
+10641df	25c1889	Run the original conversion fixtures and byte-limited 5,000 chapter spine
+df0fc88	a56cebe	Verify Save As through the driver and default new overwrite targets to Cancel
+82374fb	253e514	Test table find wrapping, case, live counts and highlighting on small and large grids
+e66606d	d3059b0	Run the PDF filter, hostile-input and document-wide budget cases
+756a1e7	aa5fdff	Exercise all 126 original PDF checks including text selection and reading history
+bd118d7	ed5c90c	Replay frame diffs, hardware scrolling and links through the VT and test probes and mouse menus
+ac06e32	200c6c3	Port graphics transport assertions with DEFLATE symbol inspection and private shm lifetimes
+25f6d02	ebf655e	Exercise all 158 VtGfx checks, multi-byte chunks, image budgets and ID ranges
+f36a281	40214f5	Port panel focus, mouse, notifications, clipboard and synchronized output assertions
+e5c8246	811a43f	Port command accounting, 100k-sample retention, report, CSV and control packet checks
+2df25e8	ce80ec4	Test the control socket and real Bash hooks with isolated startup files
+aaf2703	17beb97	Cover Linux PTY resize, exit, job control, transfer and process sampling
+14fbd1e	e1ada81	Port 216 terminal integration checks and stop entire filter pipelines on cancellation
+ce6f83d	b57f064	Check 155 Terminal Activity assertions, including stale confirmations and CSV handoff
+369b335	b6cc25a	Port all 70 hint bar assertions and keep image drags from activating footer controls
+83e20c5	b9095fd	Port folder order, marks, columns, navigation and status totals; preserve the encrypted PDF CLI diagnostic
+8f6a983	96e3903	Distinguish an already saved picture and click the visible image mode hint in PTY tests
+e7b3df6	a7b902e	Check 155 inline name, Git badge and type-ahead assertions and sort placeholders as their final names
+6c80eef	e4c73a5	Port path completion and folder history checks and align the order of Tab candidates
+3fc0ac0	15a81c8	Exercise path and breadcrumb replies, latest-wins folder follow and live listings
+76afc50	06c1da3	Check grid geometry, graphical menus, marks and filesystem deletion against DirViewSpec
+722a576	c244bf0	Port file-transfer wire, drop, zlib, timeout, and menu assertions
+1610409	52d4db8	Test Quick Look navigation, stale answers, paging, marks and cell output
+c887f40	6dc5c2f	Publish per-module Linux assertion results and validate reports against the Haskell trace
+50d569d	702a5d6	Port all 135 RasterSpec checks including clipped areas, memory limits and seeded scenes
+9e4dee0	69d7255	Replay TrueType, CFF and Type 1 outlines, raw metrics, GPOS and malformed program tests
+947b332	fad81d8	Finish FontSpec and exercise discovery under cancellation, timeouts and idle startup
+a0a70a1	89514ba	Port all 140 PDF object, function, colour and image checks
+8f3b7b4	9e750bf	Exercise all 225 SvgSpec assertions on the parser and scene graph
+04594b9	f1a6701	Port all 117 SVG view and driver checks
+c0d9001	fefd219	Exercise every PdfViewSpec page state, job and cache assertion
+24e8ea1	b7dcb4b	Port the 65 PDF text selection assertions
+acbab35	d1b126c	Cover all 95 continuous page layout assertions
+e11f129	68f562c	Port all 97 PdfRenderSpec assertions and measure allocation budgets in tests
+46e03d9	0ee336a	Cover all 135 DOCX viewer assertions and deobfuscate short font streams
+d199773	acb2e4b	Complete ImageTransformSpec using the worker’s actual pixel and filter work
+410d949	5fa79bd	Run all 82 retouch assertions and validate brush and patch bounds before editing
+bc5f9a9	2d5768e	Exercise image geometry, annotation faces and stale save or copy replies
+eb3057b	11d3434	Port image label, caret, palette, selection and filter assertions
+44d807c	579ab19	Exercise crop geometry, rotation gestures and bounded image resampling
+f0e0ffd	50ac7ab	Cover crop integration, toolbar hit testing and Sixel damage across redraws
+659165b	df78720	Check mixed image histories, real job lifetimes, resize validation and image menus
+fda3bfc	d440eec	Exercise brush caps, queued retouch jobs, preview resize and async inverse turns
+6e8a32d	9cbbff7	Compare presented retouches and undo against flattened images and keep fills inside their edges
+46233fe	851b805	Complete ImageEditSpec and align the brush sprite centre at odd diameters
+b10fe21	a4f928c	Port core dialog, menu, cache, retention and lexer cost assertions
+ff7a143	ce8e828	Check every seeded CSV operation and the original worksheet budgets
+629b47f	4856cc5	Test discovery, large replace and recovery against original persistence cases
+5cc125f	b388ffc	Exercise the original JPEG and JPEG XL worker, filter and interruption assertions
+f50adf0	bf4baea	Port all DEFLATE split, window and output checkpoint comparisons, including partial errors
+dd87db9	4fe99aa	Complete Spec.hs with streamed PNG, palette, checksum and fallback checks
+cc43502	d4efa43	Finish VT, terminal panel and process assertions and bound glyph repair on insert
+fc4a7e6	c3566d9	Run the Terminal Activity clock and sampler assertions using disposable PTYs
+742372a	fbeb069	Cover terminal links, filter generations, safe typing, PTY slices and control socket limits
+5bba455	a1482ab	Port RenderCacheSpec with reproducible reference cells and preserve clipped wide styles
+051a6c1	886fbcf	Exercise all graphical text, Kitty, proportional editing and native surface assertions
+71f0b7a	5b37e75	Port the 163 thumbnail assertions with the original compressed inputs
+2a5b8ef	66f7015	Finish Quick Look loader, cache, document and graphical overlay assertions
+5ccb3de	a6b9206	Exercise folder listing order, history, search, delete results and time zones
+280870c	78005d4	Finish folder menu, clipping and occlusion checks and restore damaged Sixel menus
+6a7d177	7e24f04	Complete folder polish checks with disposable Git, hard-link and rename fixtures
+fda7b7d	57f1bd8	Exercise file clipboard, tile and explorer drags without touching real paths
+8627545	030be18	Exercise file batch decisions, progress, cancellation, reports and replaced documents
+28eb910	3046c29	Exercise staged copies, rollback, links, cross-device moves and directory safety
+ee9bcab	728937a	Finish transfer assertions against a local Kitty peer and check quit at the driver
+5d063ee	14d168f	Exercise all 73 namespace, structure, truncation and OOXML unit assertions
+227e548	2749b70	Check Word unit precision, section bounds, numbering and resolved document traversal
+d43b365	6f95fdd	Replay Word page checkpoints, model limits, package reads and paint ordering
+147f203	70d17ed	Port Word shaping, mock and installed font, break and seeded property assertions
+66c7723	e8d26b4	Exercise all 131 Word page layout assertions and stabilize cold resume
+97df4ab	b384945	Port all 115 Word package, parser and corpus checks
+07a1906	6d1b41d	Port 51 original equation assertions with deterministic TrueType ink metrics
+b2ad145	6219cb3	Exercise all 55 Word chart checks and capture the original object inputs
+908e4a8	ac5f227	Exercise all 130 Word presets and custom path limits across 30 original checks
+0e5e284	d0597f5	Port the last 33 drawing assertions and preserve Word image fallback and text direction
+073a193	6fb4176	Check Word declarations as the reader consumes them
+a43df6b	ea1b7f3	Require one result per mapped assertion and distinguish missing dependencies
+c24a78e	cd3aab7	Rebuild the numbered Haskell trace, verify inputs and report all 10,412 results
+a7c6fc7	4605c4e	Preserve plain table cells in abbreviated Word body fragments
+e5afb93	54efa1c	Document complete ID coverage, audit commands, adaptations and remaining discrepancies
+a18d29b	79655f4	Exercise the conditional STIX metrics and unavailable shared-memory branches
+5e4e6b5	f13185d	Trace Haskell source lines and make every assertion searchable offline
+df788b3	4f7d296	Align save fixtures, DEFLATE partial writes and reader checks with Spec.hs
+507c738	fbd59dd	Keep the private test socket below Linux's pathname limit
+8e012bf	de4484d	Build the fixture audit and numbered trace from the same pinned source
+c3941ce	02a97aa	Match the complete JPEG decode and parking tuples
+605c532	df2d50d	Write opaque PNGs as RGB and keep alpha for translucent exports
+9cac60b	dc6d073	Split eighth-scale JPEG thumbnails at restart-aligned MCU rows
+549ba64	43ad85d	Support bounded DEFLATE prefixes and fixed output lengths
+1b2f2bf	130fa06	Recognize abbreviated Word documents in reflow and supply missing heading sizes
+c6f7c70	036dfd7	Use four-byte pixel arrays for the PNG Sub filter
+e86ee19	26adc6d	Read Word lengths, percentages and angles without premature narrowing
+c962650	841790e	Fit Word page margins, gutter and text columns within section bounds
+e6ba454	a16bbc3	Index Word paragraphs before choosing markup branches in both readers
+19d347a	4865c97	Bound and join Word text runs and honor line clearance and page breaks
+c635e4a	da835d9	Round scaled glyph advances before widening font measurements
+f1849c6	1a5a850	Keep impossible sheet coordinates and wide titles out of grid and status geometry
+34a82d9	651e7f2	Bound XML attributes and namespaces and recover unfinished reading-view scopes
+6fd84c7	38b91ca	Restore compact file sizes and disk-change markers to explorer rows
+2be9804	b2da7b4	Restore crop handles, zoom-aware rotation, toolbar and bounded resizes
+73a0d7e	d469e83	Keep explorer focus, zoom around the pointer and protect pending photo writes
+d796505	98d4703	Drain bracketed paste at EOF and reject malformed OSC palette replies
+901043c	d4c5c33	Use explorer file tints and shared hit targets for pointer feedback
+5017037	09f1ad6	Include the workspace Replace All button in keyboard navigation
+c6226a0	ed745ed	Restore bounded recent file positions and migrate paths-only histories
+02c08fe	9ddae7b	Keep folder selections anchored and align details columns with mouse targets
+5c8e4e0	fc1beb2	Keep folder refreshes and breadcrumbs tied to the correct document
+f6ccf14	cb7920e	Filter recent workspace menus and check file state when the bar gains focus
+0382752	fcde279	Show a single diagnostic summary and offer navigation on supported files
+fa6b0ae	b244af3	Keep terminal history across restart and guard activity controls at dispatch
+636ded8	63c39be	Review staged CSV changes as text and surface Save All errors without losing edits
+fc2df7f	bab118a	Support keyboard and mouse value choices in mixed dialogs
+8ad24dd	b39b266	Report encrypted documents consistently across PDF readers and the CLI
+7c32528	5667591	Check the rotation as well as both endpoints when drawing a tilted crop
+3f140f9	5e7ffce	Return to live terminal output and disambiguate duplicate pipe titles
+354e9c4	822d1bf	Keep shaping warnings across page toggles and surface failed picture writes
+8c4590f	959b837	Separate picture clipboard feedback from failed file writes
+ac81832	c670e4d	Use the folder document name once in the Window menu
+ca8f1d0	e02902c	Restore picture palette controls, constrained drags and brush feedback
+33dbe12	cebc140	Keep the brush outline anchored through zoom and show the size between − and +
+79788f9	a02a81c	Publish the 9,652 passing reference checks and updated interaction notes
+e1612a6	08016d2	Preserve keys after interrupted Kitty transfers and cap dropped lists at 100
+125d49e	ceb3387	Record 447 resolved assertions and the verified transfer limits
+460a387	57f507b	Mark a sampled colour as active on both compact and wide picture toolbars
+d08578f	48fe6b0	Plan file collisions, track job progress and route Escape to the next cancellable task
+a0fa803	2ec8b88	Stage folder replacements and move across filesystems without losing the original
+a0cbbc1	4290ddd	Unify folder drop targets, edge scrolling and explorer highlighting
+c79ecbe	83fafcb	Transfer valid siblings and report skipped or unreadable names
+7589381	cdd3d16	Keep folder marks across refresh and require explicit confirmation for recursive deletion
+d657412	e1a7364	Keep Quick Look on the selected path and reuse its active PDF across pages
+88651ec	e59d28e	Preserve explorer selection during folder visits and restore closed folder stops
+104f166	bc85440	Respect whole-tile menu coverage and cap thumbnail and glyph retention
+3a5690d	4fdc10e	Carry caret and undercurl colours through text rasters and clip rows under cell completions
+0f64463	69e14c8	Size picture tools in source pixels and preserve label edits through navigation and history
+5dcaf75	96a2f16	Guard retouch history by layer identity and restore animation state on undo
+9986ef4	565d852	Promote early JPEG drawings with their history and coalesce touching Sixel markers
+86fc612	dedf35d	Use bounded camera previews and sample folder thumbnails at the requested size
+023112e	077230c	Align Kitty probes, compressed frames and local image uploads with the wire protocol
+e705633	0b8ade4	Prepare label fonts on edit and protect text from destructive retouch without a face
+3bb341d	23c745e	Coordinate cancellation with clipboard publication and protect reduced JPEG sources
+636e20c	4f28928	Shape Word runs by font slot and cluster, implement paragraph break rules and resolve theme settings
+9fe766e	d31af98	Resolve notes after Word sections and recover bounded XML and table content
+a8377b1	5fa4ab0	Rank the Word XML part index and preserve relationship metadata in source order
+f534be7	f213325	Compose bounded Word equations with aligned arrays, script alphabets and operator wrapping
+f3372f7	f800ca5	Format Word chart dates, bound labels and report unsupported chart features
+b9b9d23	344777b	Resolve themed Word drawings, grouped pictures, SmartArt and bounded text boxes
+b989b0d	0aaf075	Read bounded VML paths, shapes, text and watermarks alongside Word drawings
+330873e	e6336da	Preflight Word picture sizes, share box reduction and name complex scripts
+0e2a55c	865a0df	Validate Word page checkpoints, bound inactive layouts and restore reader mode
+ce9c803	d863809	Measure Word tables, split merged rows, reflow around floats and balance columns
+f57d514	f5635dc	Resume long footnotes across pages and bound the pending queue
+8bf3c44	a9ceb57	Share equal Word paragraph styles and formatted fonts within the parser
+bbb49e9	b93a75b	Measure distinct vector allocations while metering all drawing work
+2b544bc	ae38980	Bound inactive vector scenes, preview simple cells and prefetch PDF pages in both directions
+711574c	948d3bd	Resolve SVG font styles, qualified XML, clip masks and filter fallbacks
+fff9542	9d625a8	Resolve PDF image filters, masks, embedded fonts and multi-component colour functions
+f22f5ae	d793b98	Respect PDF visibility settings, clip and text budgets and full unsigned CID widths
+a4e40b4	eeceba2	Index wrapped PDF text across pages and preserve selection on scroll
+698e202	b566f37	Align continuous page navigation, zoom, cell bands and live selection
+81fb4fc	3f1c204	Respect regional and symbol fonts, PostScript metrics and bounded face IDs
+745c98e	168e1a3	Retain wrapped spaces and underline colour, conceal text and fence child notifications
+98c4cc5	4dd4441	Bound activity sampling and PTY writes, retain ranked processes and order report trees
+c9eacc9	cda11e9	Acknowledge bounded control requests in order and atomically replace private hooks
+164ecb2	f033278	Resolve terminal links on the worker, route commands, and check PTYs before close
+6c47813	0cc92eb	Keep the caret on horizontal wheel pans and track the leading thumb edge
+91b0f97	472e1a6	Cache visible cells and preserve logical wide glyphs, styles and links before clipping
+c0e0242	a66ce86	Close excess control connections before reading a frame
+8ea55d6	8c7d694	Show optional live frame statistics and separate standard settings from advanced controls
+d5b7ec1	099cb58	Restore journal baselines, private drafts and CSV state without silently overwriting drifted files
+2a75a27	be27037	Track parked documents and bound bookmarks separately from reading positions
+247ec6b	e9599b5	Provide streaming CSV records and normalized export coordinates alongside lossless source editing
+0ada6f5	76efb0d	Keep usable spreadsheet prefixes, replace computed fields and size EPUB headings
+f412391	a60ebf5	Warm the graphical font index and respect scoped Git filter settings
+f1b3091	853385e	Track delivered lint results by document and bound installed-tool version checks
+d9faad3	d00f1f6	Give SVG navigation a virtual grid, expose worker completion and draw graphical loading cards
+cc3c3e0	2def060	Separate writable sources, validate snapshot suffixes and bound JPEG scratch leases
+1925826	9d772a5	Confirm large workspace rewrites and preserve the first staged version on undo
+0c5d457	0d7a648	Integrate thin edges at their actual endpoints and bound live raster layers
+8383a6d	6025503	Composite overlapping patterns, non-isolated PDF forms and antialiased knockout edges
+67aff59	e5f1fb3	Recover read-only ZIP views with missing CRCs and preview OpenDocument text
+00dfb2a	b699c21	Handle partial PDF content predictor rows and report unverified Adler seeds
+d0f6d8b	4365a73	Ignore cancelled picture promotions even when the finer pixels would fit
+7e8b074	bbcf7ef	Handle late indexed PNG palettes and explicitly mark unverified views as copy-only
+62fe6f6	1619def	Bound JPEG scan recovery, verify selector pixels and clear the last eight exceptions
+4d444e9	ce15ae1	Regenerate theme paints with the default underline colour
+7611036	f996fb5	Exercise confirmed disk replacements and recovered image saves through an editor PTY
+fcae7c3	9730db2	Publish the strict assertion results and document the recovery and overwrite rules
+5d7ad12	2a843a6	Keep partial folder icons intact around dropdowns on real terminals
+bf498e4	50c95b7	Share canonical CSV serialization with bounded rectangular copy
+7e421f4	fd97462	Measure EPUB heading size directly and preserve reflow and selection rows
+54431a3	9388b6d	Keep PDF page separators exact in conversion and Save As
+56be39f	a1b28ab	Distinguish reviewed session snapshots from crash recovery on Save
+ebe5dbf	47b3b6a	Reuse SVG filter outputs after their last consumer within the live layer limit
+4aea834	203465e	Exercise the standalone viewer on rejected JPEG and PNG mutations
+0fed132	74ae9de	Restore image and reader warnings after opening multiple files or switching tabs
+23024f7	c57dc56	Document explorer renaming, confirmed folder deletion and session overwrite checks
+b82d557	1197139	Record reproducible offline builds and the extended geometry and terminal checks
+406535a	e6d341d	Publish three-run picture memory measurements and current malformed Word counts
+fa9e1b2	7c1c816	Control the font worker handoff in the SVG and PDF arrival tests
+d3ce2f2	c5e5c36	Add Claude Code guidance pointing at AGENTS.md and the architecture
+e472537	e5b9287	Fuzz editor sessions, text parsers and decompressed PDF streams
+c26b3e7	67cd0db	Measure raw and zlib throughput, peak RSS and retained output on editor fixtures
+af1a22c	c79a813	Exercise DEFLATE length, history, cap, truncation and tree boundaries
+f848f71	9572a89	Share the two fixed DEFLATE tables across streams
+431aa3c	10a2e5d	Bound output reservations by remaining space and size small streams from actual input
+224262c	ccf4f9c	Cross-check Linux peak RSS with live output pages and isolate literal-only decoding
+35f046e	c0daf57	Bucket canonical symbols once and pack only literal-heavy trees
+395e380	b1a13dd	Bound long-code tables with eight-slot suffixes and adapt literal packing to wider trees
+5844863	fb10160	Update whole-stream Adler-32 at existing cancellation checkpoints
+7d2cd7a	91fae3f	Gate four-literal lookahead on code density and test every match length
+9c73aaf	d6a7170	Compare exact DEFLATE errors in the Haskell corpus differential suite
+972fdb8	f7821b0	Split stored data at PNG delivery boundaries to keep a single history buffer
+38c9303	1840574	Document paired DEFLATE throughput, memory and allocator sensitivity
+9b9e37a	a4c7aba	Add reproducible ZIP container benchmark example
+ebbf7d1	ab5999c	Stream ZIP central directory and replace HashMap with compact NameIndex
+9120abe	5b0c7a5	Optimize ZIP member extraction with single-read fast path and bounded scratch
+c55f0aa	0a1de81	Optimize ZIP listing tree with intrusive children, compact index and zero-alloc rows
+4fda4bb	eb841a1	Avoid duplicate ZIP scans/reads and free office member buffers early
+992b960	17ce24a	Stream ZIP and office previews directly from File instead of buffering whole archive
+1f6ce92	e4e1559	Avoid index build on plain ZIP listings, cap member scratch, and drop Archive before rope build
+be5966e	a8ccf06	Add directory-prefix cache and direct row formatting to ZIP listing
+de42107	b653f55	Fix UTF-8 char-boundary slicing in docx package ends_with_ci
+0f8dbd7	8317006	Document paired ZIP container benchmarks
+32ad35a	6a15797	Merge branch 't3/optimize-zip-container' into perf-integration
+0b33df3	32852a7	Share XML part allocations in docx packages and clamp ZIP probe in u64
+7f5829a	8502689	Merge branch 't3/optimize-zip-container' into perf-integration
+1802c22	3b7b9d3	Run the JPEG transform and colour conversion in 16-bit AVX2 lanes
+6388a38	918c09b	Decode short JPEG coefficient codes with one comparison each
+90ff519	ed710c7	Read JPEG scans on several cores and free coefficients by band
+580cf6b	2797607	Add more 28 MP layouts and scan orders to the JPEG benchmark
+b2443b8	90563e7	Skip the JPEG survey when all components share their tables
+18a4f18	1cf96c0	Reduce JPEG blocks to half and quarter size in AVX2 lanes
+759ffdc	7e212f3	Record JPEG decoder timings on four cores and one core
+a948081	60f9863	Merge branch 't3/jpeg-decode-performance' into perf-integration
+318e427	b6f703f	Run a local copy of the large-photo PTY script that reads captured frames
+5bb1ce0	e201400	Merge branch 't3/jpeg-decode-performance' into perf-integration
+d49b4ad	b521d71	Keep polling for cancellation while the calling JPEG thread waits
+b1e54ee	9fe315d	Merge branch 't3/jpeg-decode-performance' into perf-integration
+855be56	c3def55	Build the embedded faces from a local font generator
+72b94d1	be61255	Draw text outlines as one stroke and add number badge properties
+da65c3d	11fc876	Rasterise zoomed-in drawings at the picture's own resolution
+2a33d92	99f3401	Apply rectangular PDF clips without a scratch layer

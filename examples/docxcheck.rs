@@ -1,6 +1,6 @@
 //! Headless trace of displayed glyph boxes. Accepts only local fixtures.
 //! Set DOCX_PNG to write the rendered pages for visual comparisons.
-use cmedit_rs::{
+use cmedit::{
     formats::{
         docx::{Book, Placement},
         image::Encoding,

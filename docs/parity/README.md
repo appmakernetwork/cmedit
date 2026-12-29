@@ -1,7 +1,10 @@
 # Port coverage and verification
 
-The reference is the sibling CMeDit 0.17.0 checkout at
-[378ba67](reference.txt). The [source inventory](inventory.tsv) records
+The reference is the Haskell editor, CMeDit 0.17.0, at
+[378ba67](reference.txt). `make reference` checks it out beside this
+repository as `../cmedit-haskell` and builds it. Commit names of the port
+recorded before 0.18.0, here and in the benchmarks, are those of its
+original repository; [commits.tsv](commits.tsv) maps them to this one. The [source inventory](inventory.tsv) records
 SHA-256 hashes and direct CMeDit imports for the source and test inputs.
 [checks.tsv](checks.tsv) indexes 7,711 statically named assertions. It omits
 generated cases, and a label alone conveys no result. Run `make inventory`
@@ -99,7 +102,7 @@ The separate table and Word replays document these differences.
 | EditorState, EditorEdit, EditorDoc, Editor | [editor](../../src/editor.rs), [lifecycle](../../src/editor/lifecycle.rs), [batch](../../src/editor/batch.rs) | Modeless editing, documents, menus, wrapping dialogs, live theme previews, F1 help and manual, Save All, navigation history, bookmarks, completion and common line operations. Some menu items and keyboard variants remain to be mapped. |
 | Term, Input, Caps, Render | [platform](../../src/platform/mod.rs), [input](../../src/input.rs), [caps](../../src/caps.rs), [screen](../../src/render/screen.rs), [links](../../src/link.rs) | Raw mode, batching, resize, SGR mouse with pixel-mode fences, bracketed paste, extended keys, cell diffs, Unicode continuations, themes, REP after the cursor probe, regional scrolling verified against actual cells, OSC 8 and clickable HTTP(S) links. Some terminal capability and theme probes remain open. |
 | App, Clipboard, FileOps | [app](../../src/app.rs), [stream](../../src/file/stream.rs), [loader](../../src/app/loader.rs), [file operations](../../src/file_ops.rs) | Streaming UTF-8 with split BOM, CRLF and scalar handling. Ordered cancellable loads for large files, table indexing and selected decoders. Disk-change checks and staged saves. Some file operations still run synchronously. Windows has a compile check only. |
-| ConfigFile, Journal, sessions | [settings](../../src/settings.rs), [store](../../src/app/store.rs), [journal](../../src/app/journal.rs) | Live preview, atomic config writing, per-workspace sessions, changed-file snapshots, search history and crash recovery. Separate cmedit-rs state paths. No automatic migration of existing CMeDit settings. |
+| ConfigFile, Journal, sessions | [settings](../../src/settings.rs), [store](../../src/app/store.rs), [journal](../../src/app/journal.rs) | Live preview, atomic config writing, per-workspace sessions, changed-file snapshots, search history and crash recovery. Separate cmedit state paths. No automatic migration of existing CMeDit settings. |
 | Syntax, Definition, Lint | [syntax](../../src/syntax/mod.rs), [definition](../../src/definition.rs), [diagnostics](../../src/lint/mod.rs), [worker](../../src/app/lint.rs) | Lexical highlighting, bounded context, definition picker, F8 navigation, six external linter adapters and terminal diagnostics. Highlighting and declaration rules are heuristic. Tool availability, versions and project configuration can affect output. |
 | EditorFind, Search, QuickOpen | [local search](../../src/search.rs), [workspace](../../src/app/search.rs), [regex](../../src/regex.rs), [picker](../../src/picker.rs) | Literal and multiline local searches, fuzzy file and command lookup, workspace globs, regular expressions, captures and staged replacement. [Alt+D](../../src/search_panel/documents.rs) includes seven reader formats with selection by section, paragraph or sheet cell. Read-only document hits cannot be staged. Plain files are searched line by line. |
 | Explorer and folder views | [tree](../../src/editor/tree.rs), [folder](../../src/editor/folder.rs), [navigation](../../src/app/location.rs), [naming](../../src/folder/naming.rs) | Grid and details layouts, sort, totals, marks, history, path completion, linked selection, drags, in-place rename and creation, collision handling and cancellable copies. The explorer uses dialogs. Inline [folder search](../../src/folder/search.rs) shares the Quick Open walker and relevance scores. It shows up to 256 files with their parent folders. Nested renames use a dialog. Deleting a folder and its contents requires explicit confirmation. |
@@ -500,7 +503,7 @@ documents, or reading complex files can still consume significant memory.
 ## What the tests establish
 
 Run these commands in the Rust checkout. The default `REFERENCE` is
-`../cmedit`. For a different checkout export `REFERENCE` before running
+`../cmedit-haskell`. For a different checkout export `REFERENCE` before running
 the reference-dependent commands. Linux is the tested host.
 
 | Command | Evidence |
@@ -629,7 +632,7 @@ linked with MinGW-w64 on Linux. Reproduce with a Windows GNU linker
 on `PATH` and the corresponding Rust target installed.
 
 ```sh
-cargo build --release --offline --frozen --target x86_64-pc-windows-gnu --bin cmedit-rs
+cargo build --release --offline --frozen --target x86_64-pc-windows-gnu --bin cmedit
 cargo test --release --offline --frozen --target x86_64-pc-windows-gnu --no-run
 ```
 
@@ -740,7 +743,7 @@ table operations.
 The reference suite picks up extra checks when its generated Word fixtures
 are present. The following commands use a disposable checkout, configuration
 and cache. Run them in Bash from the root of the Rust repository with the
-reference in `../cmedit`. Both builds can take several minutes.
+reference in `../cmedit-haskell`. Both builds can take several minutes.
 
 ```bash
 (
@@ -749,7 +752,7 @@ reference in `../cmedit`. Both builds can take several minutes.
     trap 'rm -rf -- "$work"' EXIT
     mkdir -p "$work/src" "$work/home" "$work/tmp" "$work/runtime"
     chmod 700 "$work/runtime"
-    git -C ../cmedit archive "$(cat docs/parity/reference.txt)" | tar -xC "$work/src"
+    git -C ../cmedit-haskell archive "$(cat docs/parity/reference.txt)" | tar -xC "$work/src"
     export HOME="$work/home" TMPDIR="$work/tmp" XDG_RUNTIME_DIR="$work/runtime"
     export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache"
     unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS XAUTHORITY SSH_AUTH_SOCK

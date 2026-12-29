@@ -7,7 +7,7 @@
 #   cmedit_<version>-<rev>_<debarch>.deb   Debian / Ubuntu  (build-deb.sh)
 #   cmedit-<version>-<rel>.<arch>.rpm      Fedora / RHEL / openSUSE (build-rpm.sh)
 #
-# The binary is linked once (`make static`, which links twice internally) and
+# The binary is linked once (`make static`) and
 # the package scripts reuse it with NO_BUILD=1, so all three assets carry the
 # identical executable. Needs dpkg-deb + fakeroot and rpmbuild (Debian: `sudo
 # apt install fakeroot rpm`); it checks for them before the long build.
@@ -22,14 +22,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$ROOT"
 
-VERSION="$(sed -n 's/^version: *\([0-9.]*\).*/\1/p' cmedit.cabal | head -1)"
+VERSION="$(sed -n 's/^version = "\([0-9.]*\)".*/\1/p' Cargo.toml | head -1)"
 ARCH="$(uname -m)"
 DEBARCH="$(dpkg --print-architecture)"
 DEB_REVISION="${DEB_REVISION:-1}"
 RPM_RELEASE="${RPM_RELEASE:-1}"
 
 if [ -z "$VERSION" ]; then
-    echo "error: could not read version from cmedit.cabal" >&2
+    echo "error: could not read version from Cargo.toml" >&2
     exit 1
 fi
 
@@ -53,7 +53,7 @@ RPM="cmedit-${VERSION}-${RPM_RELEASE}.${ARCH}.rpm"
 
 echo ">> Release $VERSION: building the static binary"
 make -C "$ROOT" static
-if ! file "$ROOT/cmedit" | grep -q 'statically linked'; then
+if ! file "$ROOT/cmedit" | grep -Eq 'statically linked|static-pie linked'; then
     echo "error: make static did not produce a static ./cmedit" >&2
     exit 1
 fi

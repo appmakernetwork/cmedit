@@ -1,5 +1,5 @@
 //! Emit page selection data for the differential test in tools/pdf_selection.py.
-use cmedit_rs::{
+use cmedit::{
     formats::pdf::Pdf,
     platform::fonts,
     vector::{Rect, selection},

@@ -1,5 +1,5 @@
 //! Cross-check the shared layout against keyboard, mouse and both renderers.
-use cmedit_rs::{
+use cmedit::{
     buffer::{Buffer, Pos},
     caps::Caps,
     config::Config,
@@ -65,8 +65,7 @@ fn menu_toggle_config_and_silent_terminal() {
     assert!(e.config.prose && e.config.graphics && e.config.prose_preview);
     assert!(e.prose_view().is_some());
     let mut cfg = Config::default();
-    let text =
-        cmedit_rs::settings::rewrite("prose-mode = off\nprose-live-preview = on\n", &e.config);
+    let text = cmedit::settings::rewrite("prose-mode = off\nprose-live-preview = on\n", &e.config);
     assert!(cfg.apply(&text).is_empty() && cfg.prose && cfg.prose_preview);
     assert!(r.frame(&e).contains("i=210"));
     assert!(!r.frame(&e).contains("Ga=t,"));

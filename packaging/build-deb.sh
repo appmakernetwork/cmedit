@@ -20,13 +20,13 @@ cd "$ROOT"
 
 # --- package identity --------------------------------------------------------
 PKG=cmedit
-VERSION="$(sed -n 's/^version: *\([0-9.]*\).*/\1/p' cmedit.cabal | head -1)"
+VERSION="$(sed -n 's/^version = "\([0-9.]*\)".*/\1/p' Cargo.toml | head -1)"
 REVISION="${DEB_REVISION:-1}"
 ARCH="$(dpkg --print-architecture)"
 MAINTAINER="Benjamin Marsh <benmarshnz@gmail.com>"
 
 if [ -z "$VERSION" ]; then
-    echo "error: could not read version from cmedit.cabal" >&2
+    echo "error: could not read version from Cargo.toml" >&2
     exit 1
 fi
 
@@ -37,7 +37,7 @@ echo ">> Building $PKG $VERSION-$REVISION for $ARCH"
 
 # --- build the optimized binary ----------------------------------------------
 # Fully static so the package installs on distros with an older glibc than the
-# build machine (a dynamic build on trixie needs GLIBC_2.38, which bookworm's
+# build machine (a dynamic build on trixie needs GLIBC_2.39, which bookworm's
 # glibc 2.36 doesn't have). NO_BUILD=1 (set by build-release.sh, which builds
 # once for every package) skips the rebuild.
 if [ -z "${NO_BUILD:-}" ]; then
@@ -66,7 +66,7 @@ install -m 0644 "$ROOT/README.md" "$STAGE/usr/share/doc/$PKG/README.md"
 cat > "$STAGE/usr/share/doc/$PKG/changelog.Debian" <<EOF
 $PKG ($VERSION-$REVISION) unstable; urgency=low
 
-  * Initial Debian packaging of cmedit.
+  * New upstream release: https://github.com/appmakernetwork/cmedit/releases
 
  -- $MAINTAINER  $(date -R)
 EOF
@@ -92,12 +92,12 @@ resolve_deps() {
 # A statically linked binary has no runtime library dependencies; the control
 # file then carries no Depends field at all (an empty one is invalid). Only
 # fall back to the default set when a *dynamic* binary defeats resolution.
-if file "$STAGE/usr/bin/$PKG" | grep -q 'statically linked'; then
+if file "$STAGE/usr/bin/$PKG" | grep -Eq 'statically linked|static-pie linked'; then
     DEPS=""
     DEPENDS_LINE=""
 else
     DEPS="$(resolve_deps "$STAGE/usr/bin/$PKG" | sort -u | paste -sd, - | sed 's/,/, /g')"
-    [ -z "$DEPS" ] && DEPS="libc6, libgmp10, libffi8"
+    [ -z "$DEPS" ] && DEPS="libc6, libgcc-s1"
     DEPENDS_LINE="Depends: $DEPS
 "
 fi
@@ -116,9 +116,9 @@ Architecture: $ARCH
 ${DEPENDS_LINE}Installed-Size: $INSTALLED_KB
 Maintainer: $MAINTAINER
 Homepage: https://github.com/appmakernetwork/cmedit
-Description: from-scratch terminal text editor in Haskell
+Description: from-scratch terminal text editor in Rust
  CMeDit is a modeless terminal text editor written from first principles in
- Haskell, a cross between Microsoft's Edit (msedit) and GNU nano. It offers a
+ Rust, a cross between Microsoft's Edit (msedit) and GNU nano. It offers a
  drop-down menu bar, real mouse support, system-clipboard integration, syntax
  highlighting and a CSV/TSV table view.
  .

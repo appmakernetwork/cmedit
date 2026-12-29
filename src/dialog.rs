@@ -247,7 +247,7 @@ impl Dialog {
             Kind::About(0),
             "About CMeDit",
             concat!(
-                "CMeDit Rust ",
+                "CMeDit ",
                 env!("CARGO_PKG_VERSION"),
                 "\n",
                 "A modeless terminal editor\n",

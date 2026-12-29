@@ -1,6 +1,6 @@
 //! Measure a compiled expression against a fixed workload. Each sample
 //! reports its observed count as well as elapsed time.
-use cmedit_rs::regex::Regex;
+use cmedit::regex::Regex;
 use std::{hint::black_box, time::Instant};
 
 fn main() {

@@ -124,7 +124,7 @@ else:
         tool=self.home/"ruff"
         tool.write_text("#!/bin/sh\necho started > started\n")
         tool.chmod(0o700)
-        config=self.home/".config/cmedit-rs"
+        config=self.home/".config/cmedit"
         config.mkdir(parents=True)
         (config/"config").write_text("lint=off\n")
         self.s=s=Session(str(self.home),[str(source)],24,110,extra_env={"PATH":str(self.home)})
@@ -177,7 +177,7 @@ else:
 
     def test_live_settings_and_comments(self):
         self.file.write_text("Hello\nMore\n")
-        cfg=self.home/".config/cmedit-rs/config"
+        cfg=self.home/".config/cmedit/config"
         cfg.parent.mkdir(parents=True)
         cfg.write_text("# keep this\nline-numbers = off  # side\ncustom-key = keep\n")
         s=self.start(self.file)
@@ -205,7 +205,7 @@ else:
 
     def test_settings_text_controls_in_a_short_window(self):
         self.file.write_text("example\n")
-        cfg = self.home / ".config/cmedit-rs/config"
+        cfg = self.home / ".config/cmedit/config"
         self.s = s = Session(str(self.home), [str(self.file)], rows=14, cols=61)
         self.addCleanup(s.close)
         self.expect("example")
@@ -239,7 +239,7 @@ else:
         self.exit()
 
     def test_configured_panel_key_survives_settings_and_drives_a_real_shell(self):
-        cfg = self.home / ".config/cmedit-rs/config"
+        cfg = self.home / ".config/cmedit/config"
         cfg.parent.mkdir(parents=True)
         cfg.write_text("terminal-key = Shift+F5 # mine\nterminal-shell = /bin/sh\n"
                        "terminal-height = 37%\nterminal-integration = off\n"
@@ -282,7 +282,7 @@ else:
         self.assertEqual(self.file.read_text(), "document\n")
 
     def test_theme_preview_wrapped_mouse_and_cancel(self):
-        cfg = self.home / ".config/cmedit-rs/config"
+        cfg = self.home / ".config/cmedit/config"
         cfg.parent.mkdir(parents=True)
         cfg.write_text("theme = auto\n")
         s = self.start(rows=24,cols=80)
@@ -490,7 +490,7 @@ else:
         self.file.write_text("original\n")
         s=self.start(self.file)
         self.send(b"one","oneoriginal")
-        journal=self.home/".cache/cmedit-rs/journal"
+        journal=self.home/".cache/cmedit/journal"
         self.assertEqual(len(list(journal.glob("*.lock"))),1)
         other=Session(str(self.home),[self.file.name])
         self.addCleanup(other.close)
@@ -516,7 +516,7 @@ else:
 
     def test_snapshot_path_cannot_delete_through_link(self):
         self.file.write_text("actual\n")
-        snaps=self.home/".cache/cmedit-rs/snapshots"
+        snaps=self.home/".cache/cmedit/snapshots"
         snaps.mkdir(parents=True)
         unrelated=self.home/"unrelated"
         unrelated.mkdir()
@@ -547,7 +547,7 @@ else:
         self.expect("17")
         self.send(b"\x1b,","Testing the editor — 完了")
         self.exit()
-        self.assertFalse(list((self.home/".cache/cmedit-rs/journal").glob("*.cmj")))
+        self.assertFalse(list((self.home/".cache/cmedit/journal").glob("*.cmj")))
 
     def test_exit_drains_the_terminal_after_reaping(self):
         s=self.start()
@@ -703,7 +703,7 @@ else:
         self.assertEqual(self.file.read_text(), "newer disk version\n")
 
     def test_live_stats_and_status_clicks(self):
-        cfg = self.home/".config/cmedit-rs"
+        cfg = self.home/".config/cmedit"
         cfg.mkdir(parents=True, exist_ok=True)
         (cfg/"config").write_text("debug-stats = on\n")
         self.start(self.file)
@@ -780,7 +780,7 @@ else:
         self.assertTrue(s.wait_exit(2))
 
     def test_file_menu_rechecks_revert_and_hides_open_recents(self):
-        cfg = self.home / ".config/cmedit-rs/config"
+        cfg = self.home / ".config/cmedit/config"
         cfg.parent.mkdir(parents=True)
         cfg.write_text("auto-reload = off\n")
         self.file.write_text("original")
@@ -821,7 +821,7 @@ else:
     def test_about_animation_settles_and_dismisses(self):
         s = self.start()
         self.send(b"\x1bha", "About CMeDit")
-        self.expect("CMeDit Rust")
+        self.expect("CMeDit")
         self.assertTrue(s.until(lambda: "✦".encode() in s.received, 8), s.screen.text())
         self.expect("██ █ ██")
         s.pump(1.35)

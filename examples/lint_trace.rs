@@ -1,5 +1,5 @@
 //! Compare normalized diagnostic records from the same input lines.
-use cmedit_rs::lint::{Diagnostic, TOOLS, parse, parse_errors};
+use cmedit::lint::{Diagnostic, TOOLS, parse, parse_errors};
 use std::io::{self, BufRead};
 fn enc(s: &str) -> String {
     s.chars()

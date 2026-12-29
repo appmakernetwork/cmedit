@@ -1,6 +1,6 @@
 //! Dynamic bars and dropdowns. The reference snapshots are rebuilt from
 //! Cmedit.Editor.entriesFor on demand, outside the offline Rust test run.
-use cmedit_rs::{
+use cmedit::{
     buffer::Buffer,
     config::Config,
     document::Document,
@@ -178,7 +178,7 @@ fn separators_are_neither_commands_nor_click_targets() {
 
 #[test]
 fn shortcuts_yield_to_labels_and_mnemonics_use_the_marked_occurrence() {
-    use cmedit_rs::{render::Style, vt::UNDERLINE};
+    use cmedit::{render::Style, vt::UNDERLINE};
     let mut e = scenario("text");
     let mut screen = Screen::default();
     for cols in [8, 9, 12, 13, 15, 18, 28, 80] {
@@ -291,7 +291,7 @@ fn folder_edit_menu_cuts_and_copies_files_without_editing_text() {
         e.update(Key::Alt('e'));
         assert_eq!(e.menu.as_ref().unwrap().bar, Some(1));
         let effects = e.update(Key::Char(key));
-        assert_eq!(effects, vec![cmedit_rs::editor::Effect::Copy]);
+        assert_eq!(effects, vec![cmedit::editor::Effect::Copy]);
         assert_eq!(e.explorer.clip, Some(("/work/alpha".into(), cut)));
         assert_eq!(e.clipboard, "/work/alpha");
         assert!(e.doc().readonly && !e.doc().modified());

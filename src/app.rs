@@ -91,7 +91,7 @@ pub fn config_path() -> Option<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
         .or_else(|| env::var_os("APPDATA").map(PathBuf::from))
-        .map(|dir| dir.join("cmedit-rs/config"))
+        .map(|dir| dir.join("cmedit/config"))
 }
 
 pub fn expand(path: &Path) -> PathBuf {
@@ -833,12 +833,12 @@ pub fn run_display(
     if stats {
         let unit = if native { "window RGBA" } else { "terminal" };
         eprintln!(
-            "CMeDit Rust: {frames} frames, {bytes} {unit} bytes, JPEG decoder ran {} background jobs ({} cancelled)",
+            "CMeDit: {frames} frames, {bytes} {unit} bytes, JPEG decoder ran {} background jobs ({} cancelled)",
             jobs.photo.started, jobs.photo.cancelled
         );
         if gfx.placements > 0 {
             eprintln!(
-                "CMeDit Rust: {} graphics placements, {} wire bytes, last transport {}",
+                "CMeDit: {} graphics placements, {} wire bytes, last transport {}",
                 gfx.placements, gfx.wire, gfx.mode
             );
         }

@@ -1,5 +1,5 @@
 //! An RTF preview and the source editor are views of the same file.
-use cmedit_rs::{
+use cmedit::{
     buffer::{Buffer, Pos},
     document::{Document, Edit, Eol, Format, Stamp},
     editor::{Editor, Effect},
@@ -145,7 +145,7 @@ fn readonly_markup_protects_the_path_and_edit_actions_guard_the_projection() {
     assert!(e.doc().readonly);
 }
 
-use cmedit_rs::{
+use cmedit::{
     input::{Button, Mods, Mouse, Nav},
     render::{Screen, Style, draw},
 };

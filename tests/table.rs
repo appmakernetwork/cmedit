@@ -1,4 +1,4 @@
-use cmedit_rs::{
+use cmedit::{
     buffer::{Buffer, Pos},
     csv::{Cell, Structure, Table, column_name},
     document::{Document, Format},
@@ -135,7 +135,7 @@ fn table_live_edit_cancel_and_save() {
     keys(&mut e, "\x1b[BJane");
     assert_eq!(e.doc().buffer.text(), "name,age\nJane,20");
     let mut bytes = Vec::new();
-    cmedit_rs::file::encode(e.doc(), &mut bytes).unwrap();
+    cmedit::file::encode(e.doc(), &mut bytes).unwrap();
     assert_eq!(bytes, b"name,age\nJane,20\n");
     e.update(Key::Esc);
     assert_eq!(e.doc().buffer.text(), "name,age\nAlex,20");
@@ -491,7 +491,7 @@ fn returning_to_the_saved_grid_restores_optional_quotes_and_history() {
     e.doc_mut().format.bom = true;
     assert!(e.doc().modified());
     let mut encoded = vec![];
-    cmedit_rs::file::encode(e.doc(), &mut encoded).unwrap();
+    cmedit::file::encode(e.doc(), &mut encoded).unwrap();
     assert_eq!(encoded, format!("\u{feff}{initial}\n").as_bytes());
 }
 
@@ -539,7 +539,7 @@ fn saved_quote_positions_are_independent_of_live_line_counts_and_row_sizes() {
 
 #[test]
 fn failed_save_all_cancels_quit_and_respects_new_dialogs() {
-    use cmedit_rs::{dialog::Kind, editor::Effect};
+    use cmedit::{dialog::Kind, editor::Effect};
     for concurrent in [false, true] {
         let mut e = editor("saving.csv", "a,b");
         keys(&mut e, "X\r");
@@ -547,7 +547,7 @@ fn failed_save_all_cancels_quit_and_respects_new_dialogs() {
             panic!()
         };
         if concurrent {
-            e.dialog = Some(cmedit_rs::dialog::Dialog::new(
+            e.dialog = Some(cmedit::dialog::Dialog::new(
                 Kind::GoTo,
                 "Go To",
                 "",
@@ -575,7 +575,7 @@ fn failed_save_all_cancels_quit_and_respects_new_dialogs() {
 
 #[test]
 fn asynchronous_save_uses_the_quotes_and_multiline_rows_of_its_snapshot() {
-    use cmedit_rs::{document::Stamp, editor::Effect};
+    use cmedit::{document::Stamp, editor::Effect};
     let mut e = editor("saving.tsv", "\"1\n2\"\ts\n\"A\"\t\"B\"");
     keys(&mut e, "T\x1b[13;2uV\x1b[13;2uZ\r");
     let saved = e.doc().buffer.text().into_owned();
@@ -683,7 +683,7 @@ fn switching_or_toggling_keeps_the_live_edit_as_a_single_step() {
 
 #[test]
 fn find_counts_decoded_cells_and_marks_each_hit_once() {
-    use cmedit_rs::render::{Screen, Style, draw};
+    use cmedit::render::{Screen, Style, draw};
     let mut e = editor(
         "cities.csv",
         "name,city,notes\nAlice,Paris,\"Paris Paris\"\nBob,Rome,\"ab,cd\"\nCarol,Paris,blue",
@@ -720,7 +720,7 @@ fn find_counts_decoded_cells_and_marks_each_hit_once() {
 
 #[test]
 fn find_in_sparse_tables_skips_the_live_scan_but_keeps_visible_matches() {
-    use cmedit_rs::render::{Screen, Style, draw};
+    use cmedit::render::{Screen, Style, draw};
     let s = format!("head{}x\nneedle\n{}", ",".repeat(100), "row\n".repeat(201));
     let mut e = editor("sparse.csv", &s);
     keys(&mut e, "\x06needle");
@@ -746,7 +746,7 @@ fn find_count_is_capped_but_cell_search_continues() {
 }
 
 fn size_mouse(x: usize, y: usize, pressed: bool, drag: bool, clicks: u8) -> Key {
-    use cmedit_rs::input::{Button, Mouse};
+    use cmedit::input::{Button, Mouse};
     Key::Mouse(Mouse {
         x,
         y,
@@ -788,7 +788,7 @@ fn horizontal_panning_uses_display_widths_and_keeps_an_unclipped_cursor() {
 
 #[test]
 fn table_scrollbar_drags_capture_the_mouse_and_do_not_move_the_horizontal_cursor() {
-    use cmedit_rs::render::{Screen, draw};
+    use cmedit::render::{Screen, draw};
     let mut e = editor("wide.csv", "name,description,end\nx,y,z");
     e.resize(12, 40);
     let t = e.doc_mut().table.as_mut().unwrap();
@@ -825,7 +825,7 @@ fn table_scrollbar_drags_capture_the_mouse_and_do_not_move_the_horizontal_cursor
 
 #[test]
 fn left_clipping_preserves_gutter_wide_heads_marks_separators_and_resize_handles() {
-    use cmedit_rs::render::{Screen, draw};
+    use cmedit::render::{Screen, draw};
     let mut e = editor("clip.csv", "界abc,second,third\n界\u{301}XY,x,y");
     let t = e.doc_mut().table.as_mut().unwrap();
     t.user_widths.insert(0, 5);
@@ -859,7 +859,7 @@ fn left_clipping_preserves_gutter_wide_heads_marks_separators_and_resize_handles
 
 #[test]
 fn vertical_table_scrollbar_reaches_the_last_tall_row_and_keeps_the_header() {
-    use cmedit_rs::render::{Screen, draw};
+    use cmedit::render::{Screen, draw};
     let mut e = editor(
         "tall.csv",
         "frozen\n\"1\n2\n3\"\n\"4\n5\n6\"\n\"7\n8\n9\"\n\"10\n11\n12\"",
@@ -889,7 +889,7 @@ fn vertical_table_scrollbar_reaches_the_last_tall_row_and_keeps_the_header() {
 
 #[test]
 fn tall_row_drag_double_click_and_clamping_share_screen_geometry() {
-    use cmedit_rs::render::{Renderer, Screen, draw};
+    use cmedit::render::{Renderer, Screen, draw};
     let mut e = editor("tall.csv", "a,b\nx,\"1\n2\n3\n4\n5\n6\n7\n8\n9\n10\"\ny,z");
     let marker = |e: &Editor, y: usize| {
         let mut s = Screen::default();
@@ -920,7 +920,7 @@ fn tall_row_drag_double_click_and_clamping_share_screen_geometry() {
 
 #[test]
 fn resize_handles_ignore_cell_hover_and_survive_narrowing_the_view() {
-    use cmedit_rs::{
+    use cmedit::{
         input::{Button, Mouse},
         render::Renderer,
     };

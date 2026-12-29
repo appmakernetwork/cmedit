@@ -9,25 +9,19 @@ import sys
 import tempfile
 
 sys.dont_write_bytecode = True
-bench = Path(os.environ.get("REFERENCE", "../cmedit")).resolve() / "docs/plans/bench"
+bench = Path(os.environ.get("REFERENCE", "../cmedit-haskell")).resolve() / "docs/plans/bench"
 sys.path.insert(0, str(bench))
 for key in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
     os.environ.pop(key, None)
 import pty_docx as suite
 
-suite.pj.BINARY = str(Path("cmedit-rs").resolve())
-original = suite.setup
+suite.pj.BINARY = str(Path("cmedit").resolve())
+setup = suite.setup
 os.environ["TMPDIR"] = tempfile.gettempdir()
 fixtures = Path("target/docx/fixtures").resolve()
 os.environ.setdefault("DOCX_FIXTURES", str(fixtures))
 if not (Path(os.environ["DOCX_FIXTURES"]) / "prose_05p_serif.docx").exists():
     subprocess.run([sys.executable, bench / "docx/gen_docx.py", fixtures], stdout=subprocess.DEVNULL, check=True)
-
-
-def setup(*args, **kwargs):
-    home, path = original(*args, **kwargs)
-    (Path(home) / ".config/cmedit-rs").symlink_to("cmedit", target_is_directory=True)
-    return home, path
 
 
 def idle_close():
@@ -94,7 +88,6 @@ def go_to():
 
 
 if __name__ == "__main__":
-    suite.setup = setup
     suite.SCENARIOS[3] = ("d. idle CPU and RSS through five closes (Rust)", idle_close)
     suite.SCENARIOS.append(("g. Go to Page and return from reflow", go_to))
     if sys.argv[1:]:

@@ -1,5 +1,5 @@
 //! Character offsets and URI bytes from a single logical line.
-use cmedit_rs::link;
+use cmedit::link;
 use std::{
     io::{self, BufRead},
     path::Path,

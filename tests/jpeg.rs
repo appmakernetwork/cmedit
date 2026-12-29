@@ -1,6 +1,6 @@
 //! The JPEG fingerprints and small coefficient streams are CMeDit's own
 //! examples from test/Spec.hs. They exercise complete decoded rasters.
-use cmedit_rs::formats::image::{self, Image, jpeg_dimensions, jpeg_scaled, read};
+use cmedit::formats::image::{self, Image, jpeg_dimensions, jpeg_scaled, read};
 const COLOUR: &[u8] = include_bytes!("fixtures/images/jpegColour420.jpg");
 const RGB: &[u8] = include_bytes!("fixtures/images/jpegRgb.jpg");
 const YCCK: &[u8] = include_bytes!("fixtures/images/jpegYcck420.jpg");

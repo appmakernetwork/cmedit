@@ -9,7 +9,7 @@ import shutil
 from PIL import Image, ImageOps
 
 photo = "Van_Gogh_-_Starry_Night_-_Google_Art_Project.jpg"
-reference = Path(os.environ.get("REFERENCE", "../cmedit"))
+reference = Path(os.environ.get("REFERENCE", "../cmedit-haskell"))
 bench = reference / "docs/plans/bench"
 root = Path("target/jpeg")
 decoder = Path("target/release/examples/image_decode").resolve()

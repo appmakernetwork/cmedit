@@ -1,5 +1,5 @@
 //! Compare the regex engine directly, before workspace result filtering.
-use cmedit_rs::regex::Regex;
+use cmedit::regex::Regex;
 use std::io::{self, BufRead, Write};
 
 fn main() -> io::Result<()> {

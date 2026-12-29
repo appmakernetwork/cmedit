@@ -1,6 +1,6 @@
 //! Compare line access paths with identical matchers in one release process.
 //! The snapshot is built before timing. No file IO or terminal drawing.
-use cmedit_rs::{buffer::Buffer, definition::Language, search::Pattern};
+use cmedit::{buffer::Buffer, definition::Language, search::Pattern};
 use std::{hint::black_box, time::Instant};
 
 fn run(buf: &Buffer, scan: impl Fn(&str) -> Option<usize>, indexed: bool) -> (f64, (usize, usize)) {

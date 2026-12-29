@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 sys.dont_write_bytecode=True
-reference=Path(os.environ.get("REFERENCE","../cmedit")).resolve()
+reference=Path(os.environ.get("REFERENCE","../cmedit-haskell")).resolve()
 # The upstream PTY inherits the caller's display even with a private
 # HOME. Never let it read or replace the desktop clipboard.
 for key in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "CMEDIT_SOCKET"):
@@ -17,27 +17,13 @@ import pty_journal as pj
 import pty_term as term
 import pty_workflows as workflows
 
-pj.BINARY=str(Path("cmedit-rs").resolve())
+pj.BINARY=str(Path("cmedit").resolve())
 make_home=term.new_home
 
 def home():
     path=Path(make_home())
-    config=path/".config"
-    config.mkdir()
-    (config/"cmedit-rs").symlink_to("cmedit",target_is_directory=True)
+    (path/".config").mkdir()
     return str(path)
-
-start_session=term.session
-
-def mapped_session(home):
-    # Allow the restart scenario to create its own permissive cache first.
-    cache=Path(home)/".cache"
-    if (cache/"cmedit").is_dir():
-        (cache/"cmedit").rename(cache/"cmedit-rs")
-        (cache/"cmedit").symlink_to("cmedit-rs",target_is_directory=True)
-    return start_session(home)
-
-term.session=mapped_session
 
 term.new_home=home
 
@@ -97,7 +83,7 @@ def live_report():
         assert s.wait_screen("terminal-activity.csv", 3), s.screen.text()
         s.type("Z\r")
         s.pump(2.3)
-        journal = base / ".cache/cmedit-rs/journal"
+        journal = base / ".cache/cmedit/journal"
         assert not list(journal.glob("*.cmj")) and not list(journal.glob("*.lock"))
         s.send(couple.CTRL_W)
         assert s.wait_screen("Unsaved Changes", 3), s.screen.text()
@@ -105,7 +91,7 @@ def live_report():
         s.pump(0.3)
         couple.quit_editor(s)
         assert private not in path.read_text()
-        for root in [base / ".cache/cmedit-rs", base / ".config/cmedit-rs"]:
+        for root in [base / ".cache/cmedit", base / ".config/cmedit"]:
             for state in root.rglob("*"):
                 if state.is_file() and not state.is_symlink():
                     assert private.encode() not in state.read_bytes(), state

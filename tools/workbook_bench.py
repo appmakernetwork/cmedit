@@ -63,8 +63,8 @@ def main():
     args = parser.parse_args()
     if platform.system() != "Linux" or not 1 <= args.rows <= 12500 or args.runs < 1:
         parser.error("requires Linux, 1 to 12,500 rows and a positive run count")
-    bins = {"Haskell": Path(os.environ.get("REFERENCE", ROOT.parent/"cmedit")).resolve()/"cmedit",
-            "Rust": ROOT/"cmedit-rs"}
+    bins = {"Haskell": Path(os.environ.get("REFERENCE", ROOT.parent/"cmedit-haskell")).resolve()/"cmedit",
+            "Rust": ROOT/"cmedit"}
     samples = {name: [] for name in bins}
     with tempfile.TemporaryDirectory(prefix="cmedit-sheet-") as tmp:
         folder = Path(tmp)

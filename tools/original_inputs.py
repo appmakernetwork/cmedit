@@ -231,7 +231,7 @@ def generate(reference, build, root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--reference", type=Path, default=Path(os.environ.get("REFERENCE", "../cmedit"))
+        "--reference", type=Path, default=Path(os.environ.get("REFERENCE", "../cmedit-haskell"))
     )
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument(

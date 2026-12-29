@@ -1,5 +1,5 @@
 //! Binary scalar properties or numeric string geometry for the Haskell checks.
-use cmedit_rs::{
+use cmedit::{
     buffer::{Buffer, Pos},
     width,
 };

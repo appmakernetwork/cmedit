@@ -1,7 +1,7 @@
 //! Reproducible ZIP container benchmark.
 //! Exercises central-directory open, plain ZIP listing, member extraction,
 //! and office package loading from real files on disk.
-use cmedit_rs::formats::{docx::Book, office, zip::Archive};
+use cmedit::formats::{docx::Book, office, zip::Archive};
 use std::{
     env,
     fs::{self, File},
@@ -155,7 +155,7 @@ fn docx_corpus_book(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let mut pages = 0usize;
     for p in &paths {
         if let Ok(book) = Book::open(File::open(p)?, &|_, _, _| None, &|| false) {
-            let n = cmedit_rs::vector::pages::Source::count(&book);
+            let n = cmedit::vector::pages::Source::count(&book);
             pages += n;
             hash = fnv_u64(hash, n as u64);
             black_box(book);
@@ -202,7 +202,7 @@ fn docx_large_book(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let start = Instant::now();
     let book = Book::open(File::open(path)?, &|_, _, _| None, &|| false)?;
     let elapsed = start.elapsed();
-    let pages = cmedit_rs::vector::pages::Source::count(&book);
+    let pages = cmedit::vector::pages::Source::count(&book);
     let mut hash = FNV_OFFSET;
     hash = fnv_u64(hash, pages as u64);
     hash = fnv_u64(hash, book.retained() as u64);

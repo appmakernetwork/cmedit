@@ -1,10 +1,10 @@
 //! Synchronise at a reported write instead of assuming a particular disk speed.
-use cmedit_rs::{browser::Operation, file, file_ops, jobs::Worker};
+use cmedit::{browser::Operation, file, file_ops, jobs::Worker};
 use std::{fs, sync::mpsc, time::Duration};
 
 #[test]
 fn cancelling_after_the_last_chunk_keeps_both_names_and_cleans_staging() {
-    let root = std::env::temp_dir().join(format!("cmedit-rs-copy-cancel-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("cmedit-copy-cancel-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
     let src = root.join("source");
     let dest = root.join("destination");
@@ -54,7 +54,7 @@ fn cancelling_after_the_last_chunk_keeps_both_names_and_cleans_staging() {
 
 #[test]
 fn replacing_a_tree_never_claims_an_unobserved_target_or_its_own_parent() {
-    use cmedit_rs::document::Stamp;
+    use cmedit::document::Stamp;
     let root = std::env::temp_dir().join(format!("cmedit-tree-swap-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
     let src = root.join("from");

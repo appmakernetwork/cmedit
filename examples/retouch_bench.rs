@@ -1,6 +1,6 @@
 //! Repeatable, display-independent stroke measurement. Time includes queue,
 //! immutable worker, publication and history. Excludes image setup and hash.
-use cmedit_rs::{
+use cmedit::{
     formats::image::{Image, Mode},
     picture::{Picture, Point, Shape, Style, Tool, Work},
 };

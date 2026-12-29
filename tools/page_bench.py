@@ -86,7 +86,7 @@ def sample(exe, name, data):
     with tempfile.TemporaryDirectory(prefix="cm-page-") as temp:
         path = Path(temp, name)
         path.write_bytes(data)
-        for key in ["cmedit", "cmedit-rs"]:
+        for key in ["cmedit"]:
             config = Path(temp, ".config", key)
             config.mkdir(parents=True)
             (config / "config").write_text("docx-view = page\npdf-view = page\n"

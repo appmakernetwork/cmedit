@@ -1,5 +1,5 @@
 //! Same per-point trace as CMeDit's HintCheck.hs, in 26.6 pixel units.
-use cmedit_rs::vector::font::{Face, hint::Size};
+use cmedit::vector::font::{Face, hint::Size};
 use std::{
     env, fs,
     io::{self, Write},

@@ -1,5 +1,5 @@
 //! Adapter for CMeDit's pdfrendercheck.sh. Tab-separated PDF page jobs.
-use cmedit_rs::{
+use cmedit::{
     formats::pdf::Pdf,
     platform::fonts,
     vector::{self, Matrix},

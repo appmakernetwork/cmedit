@@ -1,5 +1,5 @@
 //! Original recording fixtures and behavior examples from CMeDit VtSpec.
-use cmedit_rs::{
+use cmedit::{
     input::{Button, Key, Mods, Mouse, Nav},
     vt::{Event, Paint, REVERSE, Vt, text},
 };

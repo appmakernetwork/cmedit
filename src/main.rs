@@ -1,4 +1,4 @@
-use cmedit_rs::{app, config::Config, file};
+use cmedit::{app, config::Config, file};
 use std::{
     env,
     io::{self, IsTerminal, Write},
@@ -9,7 +9,7 @@ use std::{
 const HELP: &str = include_str!("help.txt");
 
 fn run() -> Result<(), String> {
-    if cmedit_rs::platform::control::client()? {
+    if cmedit::platform::control::client()? {
         return Ok(());
     }
     let mut cfg = Config::default();
@@ -34,7 +34,7 @@ fn run() -> Result<(), String> {
                     return Ok(());
                 }
                 "--version" | "-v" => {
-                    println!("CMeDit Rust {}", env!("CARGO_PKG_VERSION"));
+                    println!("CMeDit {}", env!("CARGO_PKG_VERSION"));
                     return Ok(());
                 }
                 "-t" | "--tab-width" => cfg.set(
@@ -132,7 +132,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("cmedit-rs: {e}");
+            eprintln!("cmedit: {e}");
             ExitCode::FAILURE
         }
     }

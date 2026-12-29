@@ -1,5 +1,5 @@
 //! Terminal Activity is generated from data, never from the rendered grid.
-use cmedit_rs::{
+use cmedit::{
     terminal::{Clock, Panel, Tab},
     vt::Vt,
     width::cells,
@@ -132,7 +132,7 @@ fn report_and_csv_match_the_original_for_marked_commands() {
     }
 }
 
-use cmedit_rs::{
+use cmedit::{
     buffer::Pos,
     config::Config,
     document::Stamp,

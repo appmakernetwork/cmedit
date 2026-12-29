@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 
-ref = Path(os.getenv("REFERENCE","../cmedit")).resolve()
+ref = Path(os.getenv("REFERENCE","../cmedit-haskell")).resolve()
 root = Path("target/hints").resolve()
 hs = root / "reference"
 rs = Path("target/release/examples/hintcheck").resolve()

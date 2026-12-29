@@ -1,5 +1,5 @@
 //! Numerical examples adapted from CMeDit RasterSpec and Geom.
-use cmedit_rs::{formats::image::Image, vector::*};
+use cmedit::{formats::image::Image, vector::*};
 const BLACK: Pixel = [0, 0, 0, 255];
 fn paint(w: usize, h: usize, items: Vec<Node>) -> Image {
     let output = render(
@@ -200,7 +200,7 @@ fn rejects_excess_and_honours_cancellation() {
 
 #[test]
 fn cropped_nearly_quadratic_cubic_keeps_its_apex() {
-    let p = cmedit_rs::formats::svg::path::data("M11.88 2.081 c2.771-2.773 7.267-2.773 10.041 0");
+    let p = cmedit::formats::svg::path::data("M11.88 2.081 c2.771-2.773 7.267-2.773 10.041 0");
     assert!(p.bounds().unwrap().y.abs() < 0.01);
 }
 

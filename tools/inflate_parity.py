@@ -8,7 +8,7 @@ import tempfile
 import zlib
 
 if __name__ == "__main__":
-    source = Path(os.environ.get("REFERENCE", "../cmedit")) / "docs/plans/bench/inflatedyn_fuzz.sh"
+    source = Path(os.environ.get("REFERENCE", "../cmedit-haskell")) / "docs/plans/bench/inflatedyn_fuzz.sh"
     # Reuse only the fixture generator. The rest of the upstream script
     # compares two versions of Haskell and does not invoke the port.
     match = re.search(r"""^python3 - "\$CORPUS" <<[ \t]*'PY'\n(.*?)\nPY$""",

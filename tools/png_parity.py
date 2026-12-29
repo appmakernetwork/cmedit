@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 root = Path("target/png")
-reference = Path(os.environ.get("REFERENCE", "../cmedit"))
+reference = Path(os.environ.get("REFERENCE", "../cmedit-haskell"))
 haskell = Path("target/images/hs-decode")
 rust = Path("target/release/examples/image_decode")
 counts = {"extra": 312, "par": 33, "big": 11}

@@ -6,7 +6,7 @@ from pathlib import Path
 import os
 import subprocess
 
-ref = Path(os.getenv("REFERENCE", "../cmedit")).resolve()
+ref = Path(os.getenv("REFERENCE", "../cmedit-haskell")).resolve()
 root = Path("target/docx/guide-export").resolve()
 root.mkdir(exist_ok=True, parents=True)
 source = (ref / "src/Cmedit/DocxPreset.hs").read_text()

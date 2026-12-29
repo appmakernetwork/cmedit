@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := all
 CARGO ?= cargo
-REFERENCE ?= ../cmedit
+REFERENCE ?= ../cmedit-haskell
 BENCH_DIR ?= target
 export REFERENCE
 export CARGO_NET_OFFLINE := true
@@ -35,6 +35,30 @@ terminal-sixel: all
 terminal-sizes: all
 	python3 -B tools/terminal_artwork.py --font-sweep
 
+.PHONY: static deb rpm release reference
+# A fully static binary, so the packages run on distributions older than the
+# build host. Needs glibc's static library (Debian: libc6-dev has it).
+STATIC_TARGET ?= x86_64-unknown-linux-gnu
+static:
+	RUSTFLAGS="-C target-feature=+crt-static" $(CARGO) build --release --bin cmedit --target $(STATIC_TARGET)
+	@set -e; tmp=target/cmedit.new.$$$$; trap 'rm -f "$$tmp"' EXIT; \
+		cp target/$(STATIC_TARGET)/release/cmedit "$$tmp"; mv -f "$$tmp" ./cmedit
+	@file cmedit | grep -Eq 'statically linked|static-pie linked'
+
+deb:
+	packaging/build-deb.sh
+rpm:
+	packaging/build-rpm.sh
+# Every GitHub release asset. Steps: packaging/RELEASING.md.
+release:
+	packaging/build-release.sh
+
+# The Haskell editor (0.17.0), which the parity and PTY tools compare with.
+reference:
+	@test -e "$(REFERENCE)" || git worktree add "$(REFERENCE)" haskell \
+		|| git worktree add "$(REFERENCE)" -b haskell origin/haskell
+	$(MAKE) -C "$(REFERENCE)"
+
 .PHONY: gui-test gui-wayland
 gui-test: all
 	python3 -B tools/gui_test.py
@@ -43,12 +67,12 @@ gui-wayland: all
 
 .PHONY: pty-strips pty-picture picture-memory pty-transfer pty-folders pty-terminal all run check test test-full windows-check fmt lint clean inventory
 all:
-	$(CARGO) build --release --bin cmedit-rs
-	@set -e; tmp=target/cmedit-rs.new.$$$$; trap 'rm -f "$$tmp"' EXIT; \
-		cp target/release/cmedit-rs "$$tmp"; mv -f "$$tmp" ./cmedit-rs
+	$(CARGO) build --release --bin cmedit
+	@set -e; tmp=target/cmedit.new.$$$$; trap 'rm -f "$$tmp"' EXIT; \
+		cp target/release/cmedit "$$tmp"; mv -f "$$tmp" ./cmedit
 
 run: all
-	./cmedit-rs
+	./cmedit
 
 check:
 	$(CARGO) check --all-targets
@@ -91,7 +115,7 @@ lint:
 
 clean:
 	$(CARGO) clean
-	rm -f cmedit-rs
+	rm -f cmedit
 
 inventory:
 	python3 tools/inventory.py
@@ -205,7 +229,7 @@ jpeg-bench: all
 pty-jpeg: all
 	python3 -B tools/jpeg_parity.py --prepare
 	unset DISPLAY WAYLAND_DISPLAY XDG_RUNTIME_DIR CMEDIT_SOCKET; \
-		CMEDIT_BIN="$(CURDIR)/cmedit-rs" JPEG_PHOTO="$(CURDIR)/target/jpeg/big420.jpg" \
+		CMEDIT_BIN="$(CURDIR)/cmedit" JPEG_PHOTO="$(CURDIR)/target/jpeg/big420.jpg" \
 		REFERENCE="$(REFERENCE)" python3 -B -u tools/pty_jpegview.py
 	python3 -B tools/photo_test.py
 

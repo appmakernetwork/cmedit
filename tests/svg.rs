@@ -1,4 +1,4 @@
-use cmedit_rs::{
+use cmedit::{
     formats::{image::Image, inflate::crc32, svg},
     vector::{self, Kind, Matrix, Pixel, Scene},
 };

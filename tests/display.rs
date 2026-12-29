@@ -1,6 +1,6 @@
 //! Reconstruct output on the software VT, including the effects of a regional
 //! scroll, OSC 8, repeated characters and styled wide-cell continuations.
-use cmedit_rs::{
+use cmedit::{
     buffer::{Buffer, Pos},
     config::Config,
     editor::{Editor, Effect},
@@ -149,7 +149,7 @@ fn optional_graphics_uses_resident_rows_and_falls_back_on_silent_terminals() {
 }
 #[test]
 fn diagnostics_decorate_the_selection_and_every_cell_of_a_wide_glyph() {
-    use cmedit_rs::{
+    use cmedit::{
         lint::{Diagnostic, Severity, Tool},
         render::Style,
     };
@@ -292,7 +292,7 @@ fn missing_glyphs_do_not_expose_an_unrelated_row_during_zoom_or_scroll() {
 
 #[test]
 fn theme_picker_previews_without_writing_and_all_buttons_hit() {
-    use cmedit_rs::{
+    use cmedit::{
         dialog::{Kind, THEME_CHOICES},
         input::Nav,
         menu::Action,
@@ -355,7 +355,7 @@ fn theme_picker_previews_without_writing_and_all_buttons_hit() {
 }
 #[test]
 fn clipped_dialog_keeps_the_selected_button_visible() {
-    use cmedit_rs::dialog::Dialog;
+    use cmedit::dialog::Dialog;
     let mut d = Dialog::theme("auto");
     for rows in [3, 4, 7, 9, 12, 80] {
         for cols in 5..112 {
@@ -375,7 +375,7 @@ fn clipped_dialog_keeps_the_selected_button_visible() {
 
 #[test]
 fn live_find_respects_words_case_and_wide_glyphs_in_the_viewport() {
-    use cmedit_rs::render::Style;
+    use cmedit::render::Style;
     let mut e = editor("abAB abc ab AB 界界\nab aB\n");
     let lit = |e: &Editor| {
         let mut s = Screen::default();
@@ -401,7 +401,7 @@ fn live_find_respects_words_case_and_wide_glyphs_in_the_viewport() {
 
 #[test]
 fn live_find_highlights_a_match_split_by_wrapping_or_scrolled_past_the_left_edge() {
-    use cmedit_rs::render::Style;
+    use cmedit::render::Style;
     let mut e = editor("");
     let width = e.layout().view.width;
     e.doc_mut().buffer = Buffer::new(&format!("{}WORD{}", "x".repeat(width - 2), "y".repeat(128)));
@@ -470,7 +470,7 @@ fn press(x: usize, y: usize, button: Button) -> Key {
 
 #[test]
 fn zoom_keeps_full_height_explorer_and_scrollbar_hit_targets() {
-    use cmedit_rs::browser::{Entry, Target};
+    use cmedit::browser::{Entry, Target};
     let mut e = zoomed_editor(&("x".repeat(160) + "\n").repeat(80));
     e.config.numbers = true;
     e.listed(
@@ -546,7 +546,7 @@ fn graphical_scrollbars_use_one_resident_track_per_axis_and_follow_fractional_sc
         !screen
             .cells
             .iter()
-            .any(|c| c.style == cmedit_rs::render::Style::Scroll)
+            .any(|c| c.style == cmedit::render::Style::Scroll)
     );
     let frame = r.frame(&e);
     assert!(!frame.contains(&vertical));
@@ -554,7 +554,7 @@ fn graphical_scrollbars_use_one_resident_track_per_axis_and_follow_fractional_sc
 
 #[test]
 fn a_dragging_reader_scrollbar_preserves_its_selection_and_stops_on_release() {
-    use cmedit_rs::{
+    use cmedit::{
         document::Document,
         formats::{Kind, Reader, Section},
     };
@@ -593,7 +593,7 @@ fn a_dragging_reader_scrollbar_preserves_its_selection_and_stops_on_release() {
 
 #[test]
 fn workspace_results_have_an_independent_track_below_the_fields() {
-    use cmedit_rs::{
+    use cmedit::{
         render::Style,
         search_panel::{ResultFile, Version},
     };

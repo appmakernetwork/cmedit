@@ -85,7 +85,7 @@ def results(directory, binaries=False, *, png_only=False, previous=None):
     if binaries:
         for lang, exe in zip(LABELS, ("target/release/examples/image_decode", "target/images/hs-decode")):
             assert digest(Path(exe)) == data["binaries"][lang], lang
-        base = Path(os.environ.get("REFERENCE", "../cmedit"))
+        base = Path(os.environ.get("REFERENCE", "../cmedit-haskell"))
         assert digest(base/"Van_Gogh_-_Starry_Night_-_Google_Art_Project.jpg") == data["source_sha256"]
     output = []
     for item, (fmt, label, path, den) in zip(rows, expected):

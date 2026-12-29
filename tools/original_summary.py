@@ -223,7 +223,7 @@ def write_html(report, trace, output):
         revision=(PARITY / "reference.txt").read_text().strip()[:7],
         rows=entries,
         haskell=os.path.relpath(
-            os.environ.get("REFERENCE", ROOT.parent / "cmedit"), output.parent
+            os.environ.get("REFERENCE", ROOT.parent / "cmedit-haskell"), output.parent
         ),
         rust=os.path.relpath(TESTS, output.parent),
     )

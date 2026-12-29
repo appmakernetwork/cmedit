@@ -104,7 +104,7 @@ def main():
             z.writestr("xl/worksheets/sheet1.xml", sheet)
             z.writestr("xl/worksheets/sheet2.xml", lookup)
         hs = subprocess.check_output([ROOT/"target/hs-oracle", "formula", a, b], env=env, text=True, stdin=subprocess.DEVNULL)
-        rust = subprocess.run([ROOT/"cmedit-rs", "--convert", "--sheet", "1", book],
+        rust = subprocess.run([ROOT/"cmedit", "--convert", "--sheet", "1", book],
                               env=env, text=True, capture_output=True, check=True)
     names, counts, *reference = hs.splitlines()
     missing = set(names.split()) - set(re.findall(r"([A-Z0-9]+)\(", "\n".join(formulas)))

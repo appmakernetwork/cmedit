@@ -233,7 +233,7 @@ mod tests {
 
     #[test]
     fn publication_rechecks_stamps_tabs_version_and_permissions() {
-        let temp = std::env::temp_dir().join(format!("cmedit-rs-picture-{}", std::process::id()));
+        let temp = std::env::temp_dir().join(format!("cmedit-picture-{}", std::process::id()));
         fs::create_dir(&temp).unwrap();
         let path = temp.join("out.png");
         let mut e = Editor::new(24, 80, Config::default());

@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 sys.dont_write_bytecode = True
-ref = Path(os.environ.get("REFERENCE", "../cmedit")).resolve()
+ref = Path(os.environ.get("REFERENCE", "../cmedit-haskell")).resolve()
 # The upstream PTY inherits the caller's display even with a private
 # HOME. Never let it read or replace the desktop clipboard.
 for key in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "CMEDIT_SOCKET"):
@@ -19,7 +19,7 @@ import pty_journal
 import pty_autoreload
 import pty_ctxmenu
 
-pty_journal.BINARY = str(Path("cmedit-rs").resolve())
+pty_journal.BINARY = str(Path("cmedit").resolve())
 
 import pty_session as upstream_session
 import pty_workspace
@@ -34,10 +34,7 @@ def isolated_home(make):
         for name in (".cache",".config"):
             base=Path(path)/name
             base.mkdir(exist_ok=True)
-            # Point the reference test's lookup *at* the new program's
-            # directory. The editor is free to create it, or leave it absent.
-            if name==".config": (base/"cmedit-rs").mkdir(exist_ok=True)
-            (base/"cmedit").symlink_to("cmedit-rs",target_is_directory=True)
+            if name==".config": (base/"cmedit").mkdir(exist_ok=True)
         return path
     return create
 
@@ -50,9 +47,6 @@ def reload_cases():
         if pty_autoreload.run_main(home):
             return 1
     with tempfile.TemporaryDirectory() as home:
-        root = Path(home) / ".config"
-        root.mkdir()
-        (root / "cmedit-rs").symlink_to("cmedit", target_is_directory=True)
         return pty_autoreload.run_off(home)
 
 def batch():

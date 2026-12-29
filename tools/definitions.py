@@ -2,7 +2,7 @@
 from pathlib import Path
 import re
 import os
-spec = (Path(os.environ.get("REFERENCE","../cmedit"))/"test/Spec.hs").read_text()
+spec = (Path(os.environ.get("REFERENCE","../cmedit-haskell"))/"test/Spec.hs").read_text()
 ext={"Python":"py","Sql":"sql","Js":"js","Haskell":"hs","Shell":"sh","Go":"go","Ruby":"rb","Php":"php"}
 rows=[]
 for label,lang,name,line,col in re.findall(r'checkEq "([^"]+)"\s+\(defs L(\w+) "([^"]*)" "([^"]*)"\) \[(?:\((\d+),\d+\))?\]',spec):

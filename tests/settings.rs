@@ -1,6 +1,6 @@
 //! Exercise the Settings sheet as a user would, including mouse hit testing
 //! through the editor's modal dispatcher.
-use cmedit_rs::{
+use cmedit::{
     config::Config,
     editor::{Editor, Effect, hint_positions},
     input::{Button, Key, Mods, Mouse, Nav},
@@ -130,7 +130,7 @@ fn sections_values_and_dropdown_share_one_focus() {
 
 #[test]
 fn mixed_dialog_choices_use_cell_widths_for_clicks_and_keyboard_focus() {
-    use cmedit_rs::dialog::{Choice, Dialog, Kind};
+    use cmedit::dialog::{Choice, Dialog, Kind};
     let mut e = Editor::new(20, 90, Config::default());
     let c = Choice {
         label: "字形",

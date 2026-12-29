@@ -245,7 +245,7 @@ def generate(ref, root):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reference", type=Path, default=Path("../cmedit"))
+    parser.add_argument("--reference", type=Path, default=Path("../cmedit-haskell"))
     parser.add_argument("--check", action="store_true")
     options = parser.parse_args()
     TARGET.mkdir(exist_ok=True, parents=True)

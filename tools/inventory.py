@@ -5,7 +5,7 @@ import os
 import re
 import subprocess
 
-root = Path(os.environ.get("REFERENCE", "../cmedit")).resolve()
+root = Path(os.environ.get("REFERENCE", "../cmedit-haskell")).resolve()
 commit = subprocess.check_output(
     ["git", "-C", root, "rev-parse", "HEAD"], text=True).strip()
 out = Path("docs/parity")

@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 
-bench = Path(os.getenv("REFERENCE", "../cmedit")).resolve() / "docs/plans/bench/docx"
+bench = Path(os.getenv("REFERENCE", "../cmedit-haskell")).resolve() / "docs/plans/bench/docx"
 tool = Path("target/release/examples/docxcheck").resolve()
 target = Path("target/docx").resolve()
 target.mkdir(parents=True, exist_ok=True)

@@ -26,13 +26,13 @@ cd "$ROOT"
 
 # --- package identity --------------------------------------------------------
 PKG=cmedit
-VERSION="$(sed -n 's/^version: *\([0-9.]*\).*/\1/p' cmedit.cabal | head -1)"
+VERSION="$(sed -n 's/^version = "\([0-9.]*\)".*/\1/p' Cargo.toml | head -1)"
 RELEASE="${RPM_RELEASE:-1}"
 ARCH="$(uname -m)"          # rpm's spelling: x86_64, aarch64 (not amd64/arm64)
 PACKAGER="Benjamin Marsh <benmarshnz@gmail.com>"
 
 if [ -z "$VERSION" ]; then
-    echo "error: could not read version from cmedit.cabal" >&2
+    echo "error: could not read version from Cargo.toml" >&2
     exit 1
 fi
 if ! command -v rpmbuild >/dev/null 2>&1; then
@@ -52,7 +52,7 @@ BIN="${CMEDIT_BIN:-$ROOT/cmedit}"
 if [ -z "${NO_BUILD:-}" ] && [ -z "${CMEDIT_BIN:-}" ]; then
     make -C "$ROOT" static
 fi
-if ! file -L "$BIN" | grep -q 'statically linked'; then
+if ! file -L "$BIN" | grep -Eq 'statically linked|static-pie linked'; then
     echo "error: $BIN is not statically linked (run: make static)" >&2
     exit 1
 fi
@@ -75,7 +75,7 @@ CHANGELOG_DATE="$(LC_ALL=C date '+%a %b %d %Y')"
 # - AutoReqProv no: a static binary needs nothing, and the dependency scanner
 #   of the *build* host must not decide what the *target* host requires.
 # - __os_install_post empty: the binary and man page are shipped as staged;
-#   brp-strip would run the host's strip over a GHC binary for no gain.
+#   brp-strip would run the host's strip over a finished binary for no gain.
 # - xz payload: readable by every rpm still in service (zstd needs rpm >= 4.14
 #   built with zstd), and about the same size as the .deb.
 cat > "$TOP/SPECS/$PKG.spec" <<EOF
@@ -87,7 +87,7 @@ cat > "$TOP/SPECS/$PKG.spec" <<EOF
 Name:           $PKG
 Version:        $VERSION
 Release:        $RELEASE
-Summary:        From-scratch terminal text editor in Haskell
+Summary:        From-scratch terminal text editor in Rust
 License:        GPL-3.0-only
 URL:            https://github.com/appmakernetwork/cmedit
 Packager:       $PACKAGER
@@ -99,7 +99,7 @@ AutoReqProv:    no
 
 %description
 CMeDit is a modeless terminal text editor written from first principles in
-Haskell, a cross between Microsoft's Edit (msedit) and GNU nano. It offers a
+Rust, a cross between Microsoft's Edit (msedit) and GNU nano. It offers a
 drop-down menu bar, real mouse support, system-clipboard integration, syntax
 highlighting and a CSV/TSV table view.
 

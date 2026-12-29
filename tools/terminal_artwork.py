@@ -531,7 +531,7 @@ def settings_sheet(name, output, path):
         show(mark, 'click Midnight')
         until('Midnight preview', lambda: count(s, (13, 16, 33)) > 30*cw*ch)
         s.key('ctrl+s')
-        cfg = Path(s.env['XDG_CONFIG_HOME']) / 'cmedit-rs/config'
+        cfg = Path(s.env['XDG_CONFIG_HOME']) / 'cmedit/config'
         until('saved choices', lambda: cfg.exists() and 'theme = midnight' in cfg.read_text())
         assert 'word-wrap = on' in cfg.read_text()
         print(name, 'Settings switches, dropdown, preview and save passed', flush=True)

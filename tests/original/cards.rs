@@ -65,7 +65,7 @@ fn logo(t: &mut Checks) {
     t.ok(
         3341,
         d.message
-            .contains(concat!("CMeDit Rust ", env!("CARGO_PKG_VERSION"))),
+            .contains(concat!("CMeDit ", env!("CARGO_PKG_VERSION"))),
     );
 }
 fn card(w: usize) -> (Vec<(usize, usize, Cell)>, bool) {

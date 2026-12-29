@@ -4,7 +4,7 @@ import os
 import re
 import ast
 
-source = Path(os.environ.get("REFERENCE", "../cmedit")) / "src/Cmedit"
+source = Path(os.environ.get("REFERENCE", "../cmedit-haskell")) / "src/Cmedit"
 dest = Path("src/formats/image/jxl")
 modular = (source / "JxlModular.hs").read_text()
 raw = modular.split("deltaPalette =")[1].split("concat")[1].split("inversePalette")[0]

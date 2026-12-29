@@ -1,7 +1,7 @@
 //! Long-session growth test modelled on CMeDit's soak/Soak.hs. Count live
 //! requested bytes, including retained capacities. The instrumented allocator
 //! is linked only into this example, never the editor or timing benchmarks.
-use cmedit_rs::{
+use cmedit::{
     buffer::Buffer,
     config::Config,
     document::Document,

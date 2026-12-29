@@ -1,5 +1,5 @@
 //! Raw PDF image component adapter for the upstream comparison tool.
-use cmedit_rs::formats::pdf::Pdf;
+use cmedit::formats::pdf::Pdf;
 use std::{fs, io::Write, path::Path};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().collect();

@@ -5,13 +5,13 @@ import sys
 import tempfile
 
 sys.dont_write_bytecode = True
-ref = Path(os.environ.get("REFERENCE", "../cmedit")).resolve()
+ref = Path(os.environ.get("REFERENCE", "../cmedit-haskell")).resolve()
 sys.path.insert(0, str(ref / "docs/plans/bench"))
 for key in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
     os.environ.pop(key, None)
 import pty_svg as suite
 
-suite.pj.BINARY = str(Path("cmedit-rs").resolve())
+suite.pj.BINARY = str(Path("cmedit").resolve())
 def edit_roundtrip():
     with tempfile.TemporaryDirectory() as home:
         path = Path(suite.write(home, "drawing.svg", suite.ICON))
@@ -40,7 +40,7 @@ def edit_roundtrip():
 
 def source_fallback():
     with tempfile.TemporaryDirectory() as home:
-        config = Path(home) / ".config" / "cmedit-rs" / "config"
+        config = Path(home) / ".config" / "cmedit" / "config"
         config.parent.mkdir(parents=True)
         config.write_text("svg-view = source\n")
         path = suite.write(home, "draft.svg", "<svg width='5'><circle></svg>")

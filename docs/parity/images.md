@@ -1,4 +1,4 @@
-# Images in CMeDit Rust
+# Images in CMeDit
 
 The [image readers](../../src/formats/image/mod.rs) return upright RGBA
 pixels. They run without external codecs, a network connection or a desktop
@@ -238,7 +238,7 @@ memory and the hashes of the timed inputs and executables.
 The original `cropmem` and `retouchmem` scenarios replayed in a 120 × 40
 Linux PTY with simulated Kitty replies. Both editors opened their own copy
 of the same 1280 × 1014 JPEG. Each value is the median process peak
-(`VmHWM`) from three runs of the release executables, CMeDit Rust
+(`VmHWM`) from three runs of the release executables, CMeDit
 `23024f7` and CMeDit 0.17.0. See the [samples and hashes](picture-memory.log).
 
 | Checkpoint | Rust | Haskell | Reduction |

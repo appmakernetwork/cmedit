@@ -1,6 +1,6 @@
 //! Folder viewport geometry is shared by cells, Kitty, the native window
 //! and pointer dispatch. Exercises use only synthetic directory entries.
-use cmedit_rs::{
+use cmedit::{
     config::Config,
     editor::Editor,
     folder::{Entry, Folder, Visit, git::Marks},
@@ -93,7 +93,7 @@ fn folder_header_zoom_search_and_path_controls_stay_independently_clickable() {
 
 #[test]
 fn folder_hints_offer_a_mouse_layout_button_without_enhanced_keys() {
-    use cmedit_rs::editor::hint_positions;
+    use cmedit::editor::hint_positions;
     let mut e = listing(20);
     e.resize(32, 210);
     let item = |e: &Editor, name: &str| hint_positions(e).find(|(_, _, label)| label == name);
@@ -126,7 +126,7 @@ fn folder_hints_offer_a_mouse_layout_button_without_enhanced_keys() {
 
 #[test]
 fn path_candidates_take_clicks_only_inside_their_visible_box() {
-    use cmedit_rs::folder::location::{Candidate, complete};
+    use cmedit::folder::location::{Candidate, complete};
     let mut e = listing(12);
     let fill = |e: &mut Editor| {
         e.update(Key::Ctrl('l'));

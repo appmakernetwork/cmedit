@@ -5,13 +5,13 @@ import sys
 import tempfile
 
 sys.dont_write_bytecode = True
-ref = Path(os.environ.get("REFERENCE", "../cmedit")).resolve()
+ref = Path(os.environ.get("REFERENCE", "../cmedit-haskell")).resolve()
 # The upstream PTY inherits the caller's display even with a private
 # HOME. Never let it read or replace the desktop clipboard.
 for key in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "CMEDIT_SOCKET"):
     os.environ.pop(key, None)
 sys.path.insert(0, str(ref / "docs/plans/bench"))
-os.environ["CMEDIT_BIN"] = str(Path("cmedit-rs").resolve())
+os.environ["CMEDIT_BIN"] = str(Path("cmedit").resolve())
 import pty_textoverlay as overlay
 
 def folder_roundtrip():
@@ -72,15 +72,6 @@ if __name__ == "__main__":
         import pty_folderview as folder
         for module in (overlay, hints, folder, overlay.ie, overlay.ps):
             module.WORK = root
-        hint_home = hints.new_home
-
-        def config_home(*args, **kwargs):
-            path = Path(hint_home(*args, **kwargs))
-            if (path / ".config/cmedit").is_dir():
-                (path / ".config/cmedit-rs").symlink_to("cmedit", target_is_directory=True)
-            return str(path)
-
-        hints.new_home = config_home
         for name in sys.argv[1:] or ("dumb_fallback", "view_menu_toggle", "kitty_text", "image_chrome", "document_chrome", "folder_chrome", "folder_roundtrip",
                                     "prose_markdown", "prose_lint", "modal_cards", "workspace_graphics",
                                     "stripsix","stripkitty"):

@@ -5,7 +5,7 @@ import sys
 import tempfile
 
 sys.dont_write_bytecode=True
-ref=Path(os.environ.get("REFERENCE","../cmedit")).resolve()
+ref=Path(os.environ.get("REFERENCE","../cmedit-haskell")).resolve()
 # The upstream PTY inherits the caller's display even with a private
 # HOME. Never let it read or replace the desktop clipboard.
 for key in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "CMEDIT_SOCKET"):
@@ -13,17 +13,7 @@ for key in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "CMEDIT_SOCKET"):
 sys.path.insert(0,str(ref/"docs/plans/bench"))
 import pty_transfer as transfer
 
-transfer.pj.BINARY=str(Path("cmedit-rs").resolve())
-# Some peer cases start several editor sessions with a new home for
-# each one. Redirect the configuration at the point each file is written.
-terminal_font=transfer.fv.terminal_font
-def configure(home):
-    terminal_font(home)
-    config=Path(home)/".config"/"cmedit-rs"
-    if not config.is_symlink():
-        config.symlink_to("cmedit",target_is_directory=True)
-
-transfer.fv.terminal_font=configure
+transfer.pj.BINARY=str(Path("cmedit").resolve())
 if __name__=="__main__":
     cases=dict(transfer.SCENARIOS)
     # The combined cancellation test uses a 4 GiB sparse source and sends

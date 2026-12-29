@@ -1,4 +1,4 @@
-use cmedit_rs::{
+use cmedit::{
     buffer::Pos,
     document::Edit,
     editor::{Editor, Effect},
@@ -90,8 +90,8 @@ fn wrap_round_trip_restores_the_horizontal_scroll_position() {
     assert!(left > 0);
     type_keys(&mut e, "\x1bz");
     assert_eq!(e.status, "Word wrap on");
-    let mut screen = cmedit_rs::render::Screen::default();
-    cmedit_rs::render::draw(&e, &mut screen);
+    let mut screen = cmedit::render::Screen::default();
+    cmedit::render::draw(&e, &mut screen);
     assert!(screen.line_text(1).starts_with("0123"));
     type_keys(&mut e, "\x1bz");
     assert_eq!(e.status, "Word wrap off");
@@ -207,9 +207,9 @@ fn reference_completions() {
 
 #[test]
 fn one_whole_file_reload_checkpoint() {
-    let mut d = cmedit_rs::file::decode(b"first\n").unwrap();
+    let mut d = cmedit::file::decode(b"first\n").unwrap();
     for n in 0..30 {
-        let new = cmedit_rs::file::decode(format!("version {n}\r\n").as_bytes()).unwrap();
+        let new = cmedit::file::decode(format!("version {n}\r\n").as_bytes()).unwrap();
         d.reload(new);
         assert_eq!(d.history_depths(), (1, 0));
         assert!(d.undo(false));
@@ -217,7 +217,7 @@ fn one_whole_file_reload_checkpoint() {
         assert!(d.undo(true));
         assert!(!d.modified());
     }
-    d.reload(cmedit_rs::file::decode(b"version 29\r\n").unwrap());
+    d.reload(cmedit::file::decode(b"version 29\r\n").unwrap());
     assert_eq!(d.history_depths(), (1, 0));
 }
 
@@ -273,8 +273,8 @@ fn cutting_a_deleted_line_does_not_select_a_different_row() {
     assert_eq!(e.doc().buffer.text(), "xnext");
 }
 
-fn filter_task(e: &mut Editor) -> cmedit_rs::editor::Filter {
-    e.action(cmedit_rs::menu::Action::Filter);
+fn filter_task(e: &mut Editor) -> cmedit::editor::Filter {
+    e.action(cmedit::menu::Action::Filter);
     e.update(Key::Paste("sort".into()));
     let Some(Effect::Filter(task)) = e.update(Key::Enter).pop() else {
         panic!("filter did not start")
@@ -313,13 +313,13 @@ fn stale_filter_answers_never_replace_another_version_or_view() {
     assert!(
         !e.menu_items(1)
             .iter()
-            .any(|i| i.action == cmedit_rs::menu::Action::Filter)
+            .any(|i| i.action == cmedit::menu::Action::Filter)
     )
 }
 
 #[test]
 fn streaming_rows_match_indexed_reads_and_respect_byte_and_stop_limits() {
-    use cmedit_rs::buffer::Buffer;
+    use cmedit::buffer::Buffer;
     for body in [
         String::new(),
         "\n\n".into(),

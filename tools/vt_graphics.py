@@ -7,7 +7,7 @@ import sys
 import zlib
 from vt_parity import verify
 
-REF = Path(os.environ.get("REFERENCE","../cmedit"))
+REF = Path(os.environ.get("REFERENCE","../cmedit-haskell"))
 ESC = b"\x1b"
 ST = ESC + b"\\"
 CSI = ESC + b"["
