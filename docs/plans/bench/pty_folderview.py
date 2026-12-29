@@ -3554,14 +3554,20 @@ def scenario_quicklook_details_sixel():
 TEXT_UPLOAD = re.compile(rb"\x1b_Ga=t,f=32,(?:o=z,|t=.,)?q=2,i=(\d+)")
 TEXT_PLACE_AT = re.compile(rb"\x1b_Ga=p,q=2,C=1,i=(\d+),p=(\d+),x=\d+,y=\d+,w=\d+,h=\d+,X=\d+,Y=\d+,z=(\d+)")
 TEXT_DELETE_IMG = re.compile(rb"\x1b_Ga=d,d=I,q=2,i=(\d+)")
-TEXT_LO, TEXT_HI = 2100000000, 2400000000
+TEXT_LO, TEXT_HI = 2100000000, 2350000000    # TextOverlay's text strips
+CHROME_LO, CHROME_HI = 2350000000, 2390000000  # its bars, explorer, scroll bars
+
+
+def strips_placed(s, start=0):
+    """Placements of text strips (not chrome) since `start`."""
+    return [m for m in TEXT_PLACE_AT.finditer(s.raw, start) if TEXT_LO <= int(m.group(1)) < TEXT_HI]
 
 
 def scenario_full_graphics():
     """Merge of plan 0049 (Full Graphics Mode) with plan 0050: the folder
-    view and the graphical text view never draw at once. With
-    text-render = kitty, the folder view places only its own pictures (no
-    text strips or graphical chrome); opening a file from it removes the
+    view's tiles and the text view's strips never draw at once. With
+    text-render = kitty, the folder view places its own pictures and the
+    shared graphical chrome, but no text strips; opening a file from it removes the
     tiles and places text strips; coming back removes the strips and
     places the tiles again. The terminal answers DECRQM for 1016 as one
     that knows SGR-Pixels: the text view switches it on (?1016h), the
@@ -3579,8 +3585,10 @@ def scenario_full_graphics():
         check(s.px_answers, "the startup DECRQM for 1016 was never sent (or answered)")
         check(b"\x1b[?1016h" not in s.raw, "the folder view asked for SGR-Pixels")
         txt = [i for i in (int(m.group(1)) for m in TEXT_UPLOAD.finditer(s.raw)) if TEXT_LO <= i < TEXT_HI]
-        check(not txt and not TEXT_PLACE_AT.search(s.raw),
-              "the folder view drew text strips or graphical chrome: %r" % txt[:8])
+        check(not txt and not strips_placed(s),
+              "the folder view drew text strips: %r" % txt[:8])
+        check(any(CHROME_LO <= int(m.group(1)) < CHROME_HI for m in TEXT_PLACE_AT.finditer(s.raw)),
+              "the folder view drew no graphical chrome")
         tiles = {int(m.group(2)) for m in places(s)}
         # open notes.md from the folder view's search
         mark = len(s.raw)
@@ -3607,7 +3615,7 @@ def scenario_full_graphics():
         unpl_text = [m for m in UNPLACE.finditer(s.raw, mark2) if TEXT_LO <= int(m.group(1)) < TEXT_HI] \
             + [m for m in TEXT_DELETE_IMG.finditer(s.raw, mark2) if TEXT_LO <= int(m.group(1)) < TEXT_HI]
         check(unpl_text, "text strips were not removed when the folder view came back")
-        check(not TEXT_PLACE_AT.search(s.raw, mark2), "text strips placed over the folder view")
+        check(not strips_placed(s, mark2), "text strips placed over the folder view")
         off = s.raw.find(b"\x1b[?1016l", mark2)
         check(off >= 0, "SGR-Pixels was not switched off when the folder view came back")
         check(b"\x1b[?1016$p" in s.raw[off:], "no DECRQM fence after ?1016l")
