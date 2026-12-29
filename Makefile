@@ -40,7 +40,7 @@ terminal-sizes: all
 # build host. Needs glibc's static library (Debian: libc6-dev has it).
 STATIC_TARGET ?= x86_64-unknown-linux-gnu
 static:
-	RUSTFLAGS="-C target-feature=+crt-static" $(CARGO) build --release --bin cmedit --target $(STATIC_TARGET)
+	RUSTFLAGS="-C target-feature=+crt-static -C strip=symbols" $(CARGO) build --release --bin cmedit --target $(STATIC_TARGET)
 	@set -e; tmp=target/cmedit.new.$$$$; trap 'rm -f "$$tmp"' EXIT; \
 		cp target/$(STATIC_TARGET)/release/cmedit "$$tmp"; mv -f "$$tmp" ./cmedit
 	@file cmedit | grep -Eq 'statically linked|static-pie linked'

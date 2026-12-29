@@ -51,9 +51,8 @@ install -d "$STAGE/usr/bin"
 install -d "$STAGE/usr/share/doc/$PKG"
 install -d "$STAGE/usr/share/man/man1"
 
-# binary, stripped (mode 0755)
+# binary, stripped by make static (mode 0755)
 install -m 0755 "$ROOT/cmedit" "$STAGE/usr/bin/$PKG"
-strip --strip-unneeded "$STAGE/usr/bin/$PKG"
 
 # man page, gzipped -n (no timestamp -> reproducible)
 gzip -9 -n -c "$SCRIPT_DIR/cmedit.1" > "$STAGE/usr/share/man/man1/$PKG.1.gz"
