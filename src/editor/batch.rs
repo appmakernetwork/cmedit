@@ -106,11 +106,17 @@ impl Editor {
             } else {
                 format!("Save failed: {err}")
             };
+            if workspace {
+                self.notify(message.as_str())
+            }
             self.report_error("Save failed", message);
             return vec![];
         }
         if workspace && self.docs.iter().any(|d| d.modified()) {
             self.status.push_str(" — Open edits are still unsaved");
+        }
+        if workspace {
+            self.notify(format!("Replace All finished: {}", self.status))
         }
         if newer {
             self.status.push_str(" — Newer edits are still unsaved")

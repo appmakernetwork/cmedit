@@ -109,8 +109,54 @@ fn executable(path: &Path) -> bool {
         .and_then(|mut f| f.read(&mut bytes))
         .is_ok_and(|n| !lint::may_fetch(&real, &bytes[..n]))
 }
+/// Yarn Plug'n'Play has no node_modules/.bin. Its loader stands in for the
+/// tool, which `node` then starts through PNP.
+fn is_pnp(path: &Path) -> bool {
+    path.file_name().is_some_and(|n| n == PNP_FILE)
+}
+const PNP_FILE: &str = ".pnp.cjs";
+/// Exit status when the workspace itself does not depend on the tool.
+const PNP_MISSING: i32 = 87;
+const PNP: &str = r#"
+const path=require('path'),fs=require('fs'),mod=require('module');
+const {pathToFileURL}=require('url');
+const file=process.argv[1],tool=process.argv[2],root=path.dirname(file)+path.sep;
+const pnp=require(file);pnp.setup();
+const loader=path.join(root,'.pnp.loader.mjs');
+if(mod.register&&fs.existsSync(loader))mod.register(pathToFileURL(loader));
+let pkg;
+try{pkg=pnp.resolveRequest(tool+'/package.json',root)}catch(e){process.exit(87)}
+let bin=require(pkg).bin;if(typeof bin!=='string')bin=bin[tool];
+const main=path.join(path.dirname(pkg),bin);
+process.argv=[process.argv[0],main,...process.argv.slice(3)];
+if(main.endsWith('.mjs'))import(pathToFileURL(main).href);else require(main);
+"#;
+/// Reads the loader's package list. Nothing from the workspace runs here.
+fn pnp(root: &Path, name: &str, paths: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    let loader = root.join(PNP_FILE);
+    if !loader.is_file() || on_path("node", paths).is_none() {
+        return None;
+    }
+    let quoted = format!("\"{name}\"");
+    let listed = [&loader, &root.join(".pnp.data.json")]
+        .into_iter()
+        .any(|file| {
+            let mut text = Vec::new();
+            File::open(file)
+                .and_then(|f| f.take(32 << 20).read_to_end(&mut text))
+                .is_ok_and(|_| String::from_utf8_lossy(&text).contains(&quoted))
+        });
+    listed.then_some(loader)
+}
+fn on_path(name: &str, paths: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    env::split_paths(paths?)
+        .filter(|p| p.is_absolute())
+        .map(|p| p.join(name))
+        .find(|p| installed(p))
+}
 fn detect(tool: Tool, root: &Path, local: bool) -> Option<PathBuf> {
-    detect_in(tool, root, local, env::var_os("PATH").as_deref()).filter(|p| executable(p))
+    detect_in(tool, root, local, env::var_os("PATH").as_deref())
+        .filter(|p| is_pnp(p) || executable(p))
 }
 fn detect_in(
     tool: Tool,
@@ -124,11 +170,11 @@ fn detect_in(
         if installed(&bin) {
             return Some(bin);
         }
+        if let Some(loader) = pnp(root, name, paths) {
+            return Some(loader);
+        }
     }
-    env::split_paths(paths?)
-        .filter(|p| p.is_absolute())
-        .map(|p| p.join(name))
-        .find(|p| installed(p))
+    on_path(name, paths)
 }
 fn discover(
     root: &Path,
@@ -270,7 +316,18 @@ fn check(
             continue;
         };
         tools[tool as usize] = Some(true);
-        let mut cmd = Command::new(exe);
+        let zipped = is_pnp(&exe);
+        let mut cmd = if zipped {
+            let paths = env::var_os("PATH");
+            let Some(node) = on_path("node", paths.as_deref()) else {
+                continue;
+            };
+            let mut cmd = Command::new(node);
+            cmd.arg("-e").arg(PNP).arg(exe).arg(tool.name());
+            cmd
+        } else {
+            Command::new(exe)
+        };
         cmd.current_dir(&v.cwd)
             .env("NO_COLOR", "1")
             .env("npm_config_offline", "true")
@@ -288,6 +345,10 @@ fn check(
             4 * 1024 * 1024,
             stop,
         ) {
+            if zipped && out.status.code() == Some(PNP_MISSING) {
+                tools[tool as usize] = Some(false);
+                continue;
+            }
             let bytes = if out.stdout.is_empty() {
                 out.stderr
             } else {

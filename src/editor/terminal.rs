@@ -34,7 +34,7 @@ impl Editor {
         }
         self.ensure_visible()
     }
-    fn child_has_keys(&self) -> bool {
+    pub(super) fn child_has_keys(&self) -> bool {
         self.terminal.focused
             && self.terminal.visible
             && self.menu.is_none()
@@ -143,6 +143,7 @@ impl Editor {
         };
         let Some(t) = self.terminal.tab() else {
             add("Terminal &Activity", activity_key, Activity);
+            add(crate::terminal::SPLIT, "", HostSplit);
             return items;
         };
         if !header {
@@ -160,6 +161,7 @@ impl Editor {
                 add("&Copy Selection", "Ctrl+C", Copy);
             }
             add("Open Out&put as Document", "", OpenOutput);
+            add("Open Scrollback as &Document", "", OpenScrollback);
             add("Errors from Output", "", Errors);
             if self.can_send_text() {
                 add(
@@ -256,6 +258,7 @@ impl Editor {
             add("&Hide Panel", "", Hide);
         }
         add("Clear Scrollback", "", Clear);
+        add(crate::terminal::SPLIT, "", HostSplit);
         add("Clo&se Terminal", "", Close);
         if self.terminal.tabs.len() > 1 {
             for (i, t) in self.terminal.tabs.iter().enumerate() {
@@ -280,7 +283,7 @@ impl Editor {
         use Action::*;
         let p = &mut self.terminal;
         p.drag = Drag::None;
-        if p.unsupported && !matches!(a, Activity) {
+        if p.unsupported && !matches!(a, Activity | HostSplit) {
             self.status =
                 "The terminal panel needs a pseudo-terminal, which this platform does not have yet"
                     .into();
@@ -296,6 +299,10 @@ impl Editor {
             }
             Errors => return vec![Effect::ScanErrors],
             Activity => return self.open_activity(),
+            HostSplit => {
+                let dir = p.tab().map_or(&self.root, |t| &t.cwd);
+                return vec![Effect::HostSplit(dir.clone())];
+            }
             Send => {
                 if !self.can_send_text() {
                     self.status = "Send Selection works on a text document".into();
@@ -441,9 +448,16 @@ impl Editor {
                             (t.vt.live_top() + t.vt.rows() - 1, t.vt.cols() - 1),
                         ))
                     }
-                    OpenSelection | OpenOutput => {
+                    OpenSelection | OpenOutput | OpenScrollback => {
+                        let name = if a == OpenScrollback {
+                            format!("Terminal {} scrollback", t.id)
+                        } else {
+                            "Terminal output".into()
+                        };
                         let text = if a == OpenSelection {
                             t.selected().unwrap_or_default()
+                        } else if a == OpenScrollback {
+                            t.vt.all_text()
                         } else {
                             t.last_output(100_000)
                                 .or_else(|| t.selected())
@@ -460,10 +474,10 @@ impl Editor {
                                 ..Default::default()
                             },
                         );
-                        doc.label = Some("Terminal output.txt".into());
+                        doc.label = Some(format!("{name}.txt"));
                         doc.readonly = true;
                         self.loaded(doc);
-                        self.status = "Terminal output".into()
+                        self.status = name
                     }
                     Find => {
                         self.dialog = Some(

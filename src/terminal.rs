@@ -78,6 +78,7 @@ pub enum Request {
     Report,
 }
 
+pub(crate) const SPLIT: &str = "Open Terminal Here (Host Split)";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Open,
@@ -98,6 +99,8 @@ pub enum Action {
     SelectAll,
     OpenSelection,
     OpenOutput,
+    OpenScrollback,
+    HostSplit,
     Errors,
     Send,
     Clear,

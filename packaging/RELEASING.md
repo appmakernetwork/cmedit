@@ -29,7 +29,7 @@ sudo apt install fakeroot rpm     # dpkg-deb is already there; rpm provides rpmb
 
    ```sh
    make lint windows-check test-full
-   make pty pty-terminal pty-picture pty-folders pty-transfer pty-pdf pty-docx pty-svg
+   make pty pty-desktop pty-terminal pty-picture pty-folders pty-transfer pty-pdf pty-docx pty-svg
    ```
 
 3. Build the assets from a clean tree:

@@ -92,6 +92,7 @@ pub enum Effect {
     SaveSettings,
     Filter(Filter),
     Problem(PathBuf, crate::buffer::Pos),
+    HostSplit(PathBuf),
     OpenLink(String),
     ScanErrors,
     Copy,
@@ -164,6 +165,10 @@ pub struct Editor {
     pub follow_override: Option<bool>,
     pub picture_busy: bool,
     pub focused: bool,
+    /// Desktop notifications waiting for the driver. See `notify`.
+    pub(crate) notices: Vec<String>,
+    /// The multiplexer or terminal around us that can split a pane.
+    pub split_host: Option<&'static str>,
     pub hint_hover: bool,
     // A click alone does not tell us that the host reports pointer motion.
     motion_seen: bool,
@@ -199,6 +204,19 @@ pub struct Editor {
 }
 
 impl Editor {
+    /// Tell the desktop about finished work, but only while the user is
+    /// looking at another window. A terminal that never reports focus
+    /// counts as focused and stays quiet.
+    pub(crate) fn notify(&mut self, message: impl Into<String>) {
+        if !self.focused && self.notices.len() < 16 {
+            self.notices.push(message.into())
+        }
+    }
+    /// What the window around the editor is called.
+    pub fn window_title(&self) -> String {
+        let prefix = if self.doc().modified() { "● " } else { "" };
+        format!("{prefix}{} — CMeDit", self.doc().name())
+    }
     pub fn new(rows: usize, cols: usize, config: Config) -> Self {
         Self {
             docs: vec![Document::default()],
@@ -227,6 +245,8 @@ impl Editor {
             follow_override: None,
             picture_busy: false,
             focused: true,
+            notices: vec![],
+            split_host: None,
             hint_hover: false,
             motion_seen: false,
             pointer_alt: false,
@@ -461,6 +481,14 @@ impl Editor {
         }
         if let Key::Focus(on) = key {
             self.focused = on;
+            if on {
+                self.notices.clear();
+                if self.child_has_keys()
+                    && let Some(t) = self.terminal.tab_mut()
+                {
+                    t.attention = false
+                }
+            }
             self.caret_visible = on;
             if !on && let Some(p) = self.doc_mut().picture.as_mut() {
                 p.hover = None

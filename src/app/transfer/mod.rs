@@ -263,6 +263,7 @@ impl Driver {
                             super::list(e, crate::browser::Target::Explorer, dir, false)
                         }
                     }
+                    e.notify(msg.as_str());
                     e.status = msg;
                     changed = true;
                     break;

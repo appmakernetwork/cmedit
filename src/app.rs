@@ -25,6 +25,7 @@ mod graphics;
 #[cfg(test)]
 pub(crate) use graphics::original_graphics_io;
 mod highlight;
+mod host_split;
 mod journal;
 #[cfg(test)]
 pub(crate) use journal::original_journal;
@@ -179,6 +180,7 @@ pub struct Jobs {
     picture: crate::jobs::Worker<picture::Output>,
     raster: crate::jobs::Worker<Result<crate::picture::Product, &'static str>>,
     link: crate::jobs::Worker<Result<(), String>>,
+    split: crate::jobs::Worker<String>,
     store: store::Store,
     file: crate::jobs::Worker<FileEvent>,
     transfer: transfer::Driver,
@@ -272,6 +274,7 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
             Effect::Terminal(req) => jobs.shells.apply(e, req),
             Effect::Problem(path, pos) => jobs.loader.open(e, path, Destination::Problem(pos)),
             Effect::OpenLink(url) => problems::open_url(url, &mut jobs.link),
+            Effect::HostSplit(dir) => host_split::start(e, dir, &mut jobs.split),
             Effect::ScanErrors => {
                 if let Some(t) = e.terminal.tab_mut() {
                     jobs.scans.start(t, true)
@@ -501,6 +504,7 @@ pub fn run_display(
         display.resize(&mut e);
     }
     e.root = env::current_dir()?;
+    e.split_host = host_split::name(native);
     e.home = env::var_os("HOME")
         .or_else(|| env::var_os("USERPROFILE"))
         .map(PathBuf::from);
@@ -543,7 +547,7 @@ pub fn run_display(
         }
         if !registered && (e.doc().vector.is_some() || e.doc().folder.is_some() || e.graphics()) {
             registered = true;
-            if let Display::Tty(term, _) = &mut display
+            if let Display::Tty(term, ..) = &mut display
                 && let Some(notify) = term.notifier()
             {
                 jobs.vectors.notify_on_finish(notify.clone());
@@ -627,6 +631,7 @@ pub fn run_display(
             || jobs.filter.running()
             || jobs.scans.running()
             || jobs.lint.running()
+            || jobs.split.running()
             || jobs.photo.running()
             || jobs.picture.running()
             || jobs.raster.running()
@@ -743,6 +748,10 @@ pub fn run_display(
             e.status = msg;
             repaint = true
         }
+        if let Some(note) = jobs.split.receive() {
+            e.status = note;
+            repaint = true
+        }
         if let Err(err) = jobs.journals.tick(&e) {
             let msg = format!("Journal error: {err}");
             if e.status != msg {
@@ -819,6 +828,14 @@ pub fn run_display(
             repaint = true;
         }
         repaint |= animation.tick(&mut e);
+        // After every worker had its turn. A native window has no terminal
+        // to post these through.
+        for note in std::mem::take(&mut e.notices) {
+            if !native {
+                Terminal::notify(&mut output, &note)?;
+                output.flush()?;
+            }
+        }
     }
     jobs.transfer.shutdown(&mut output);
     drop(jobs.file);

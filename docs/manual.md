@@ -226,7 +226,7 @@ Ruff, Flake8, ESLint, Stylelint, Pyright and ShellCheck when installed.
 Pyright is opt-in and runs on save. Configure the individual tools in
 Settings. `lint = off` disables external checking. Project configuration
 and plugins can affect installed tools. Enable `lint-local` only for
-workspaces you trust. When lint is enabled, Settings can query the
+workspaces you trust. It covers `node_modules/.bin` and Yarn Plug'n'Play. When lint is enabled, Settings can query the
 version of installed PATH tools outside the workspace.
 
 ## The file explorer
@@ -366,7 +366,7 @@ A formatted view is read-only. For PDFs and office documents,
 Ctrl+Shift+S exports text or a sheet to a new file. Check the proposed
 name and extension. Use Ctrl+F
 to find text where supported. Use [ and ] to step between pages, chapters
-or sheets and Ctrl+G to jump to a number.
+or sheets, or p and n for pages and chapters, and Ctrl+G to jump to a number.
 
 ### Large text files
 
@@ -581,7 +581,11 @@ printf 'item,count\napples,2\n' | cmedit -
 
 Bash, Zsh and fish integration can record command boundaries, results
 and working directories. Use the Terminal menu to find output, open a
-selection in a new document, send selected text or collect diagnostics.
+selection or the whole scrollback in a new document, send selected text
+or collect diagnostics. Open Terminal Here (Host Split) asks tmux, zellij,
+WezTerm, kitty or Windows Terminal for a pane in the same folder.
+With the window in the background, a long command, search or load posts
+a desktop notification when it ends, if your terminal supports them.
 Rerun on Save can repeat a recognised command after a save. Enable it
 only for a command you intend to run again.
 

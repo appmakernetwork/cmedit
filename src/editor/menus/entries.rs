@@ -6,7 +6,7 @@ use crate::{
     folder::{Action as Folder, Order},
     input::Mods,
     picture::{Action as Picture, Tool, Turn},
-    terminal::Action as Terminal,
+    terminal::{Action as Terminal, SPLIT},
 };
 
 fn on(b: bool) -> &'static str {
@@ -31,6 +31,14 @@ impl Editor {
     fn file_items(&self) -> Vec<Item> {
         let d = self.doc();
         let mut items = menu::base_items(0);
+        if self.split_host.is_some()
+            && let Some(i) = items
+                .iter()
+                .position(|i| i.action == Action::Terminal(Terminal::Open))
+        {
+            let action = Action::Terminal(Terminal::HostSplit);
+            items.insert(i + 1, Item::new(SPLIT, "", action))
+        }
         items.retain_mut(|item| {
             match item.action {
                 Action::Terminal(Terminal::Open) if self.terminal.unsupported => return false,

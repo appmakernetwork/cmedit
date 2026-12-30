@@ -14,7 +14,8 @@ use std::{
 };
 
 pub(super) enum Display {
-    Tty(Terminal, Box<Renderer>),
+    /// The last member is the window title the terminal was given.
+    Tty(Terminal, Box<Renderer>, String),
     Native {
         window: Window,
         surface: Box<Surface>,
@@ -96,7 +97,7 @@ impl Display {
                 pending: false,
             })
         } else {
-            Ok(Self::Tty(Terminal::enter()?, Box::default()))
+            Ok(Self::Tty(Terminal::enter()?, Box::default(), String::new()))
         }
     }
     /// The ioctl provides a fallback cell size even on a silent host.
@@ -104,7 +105,7 @@ impl Display {
     pub fn resize(&self, e: &mut Editor) -> bool {
         let old = e.caps.cell_size();
         let (rows, cols) = match self {
-            Self::Tty(term, _) => {
+            Self::Tty(term, ..) => {
                 let (grid, cell) = term.geometry();
                 e.caps.set_fallback_cell(cell);
                 grid
@@ -122,25 +123,25 @@ impl Display {
     }
     pub fn invalidate(&mut self) {
         match self {
-            Self::Tty(_, r) => r.invalidate(),
+            Self::Tty(_, r, _) => r.invalidate(),
             Self::Native { expose, .. } => *expose = true,
         }
     }
     pub fn refocus(&mut self) {
         match self {
-            Self::Tty(_, r) => r.refocus(),
+            Self::Tty(_, r, _) => r.refocus(),
             Self::Native { expose, .. } => *expose = true,
         }
     }
     pub fn highlighting(&mut self) -> &mut crate::render::highlight::Highlight {
         match self {
-            Self::Tty(_, r) => &mut r.highlight,
+            Self::Tty(_, r, _) => &mut r.highlight,
             Self::Native { surface, .. } => &mut surface.highlight,
         }
     }
     pub fn needs_glyphs(&self) -> bool {
         match self {
-            Self::Tty(_, r) => r.needs_glyphs(),
+            Self::Tty(_, r, _) => r.needs_glyphs(),
             Self::Native { surface, .. } => surface.needs_glyphs(),
         }
     }
@@ -149,7 +150,7 @@ impl Display {
     }
     pub fn graphics_stats(&self) -> crate::render::transport::Stats {
         match self {
-            Self::Tty(_, r) => r.graphics_stats,
+            Self::Tty(_, r, _) => r.graphics_stats,
             Self::Native { .. } => Default::default(),
         }
     }
@@ -160,7 +161,12 @@ impl Display {
         local: Option<&mut dyn crate::render::transport::Local>,
     ) -> io::Result<usize> {
         match self {
-            Self::Tty(_, r) => {
+            Self::Tty(_, r, shown) => {
+                let title = e.window_title();
+                if *shown != title {
+                    Terminal::title(out, &title)?;
+                    *shown = title;
+                }
                 let bytes = r.frame_with_local(e, local).as_bytes();
                 out.write_all(bytes)?;
                 out.flush()?;
@@ -172,8 +178,7 @@ impl Display {
                 expose,
                 pending,
             } => {
-                let prefix = if e.doc().modified() { "● " } else { "" };
-                window.title(&format!("{prefix}{} — CMeDit", e.doc().name()));
+                window.title(&e.window_title());
                 let size = window.size();
                 let damage = surface.frame(e, size, *expose || *pending);
                 *expose = false;
@@ -188,7 +193,7 @@ impl Display {
         }
     }
     pub fn finish(&self, out: &mut impl Write) {
-        if let Self::Tty(_, r) = self {
+        if let Self::Tty(_, r, _) = self {
             let _ = out.write_all(r.teardown().as_bytes());
         }
     }
@@ -201,7 +206,7 @@ impl Display {
         transferring: bool,
     ) -> io::Result<Batch> {
         match self {
-            Self::Tty(term, _) => {
+            Self::Tty(term, ..) => {
                 if reader.eof {
                     return Ok(Batch::End);
                 }

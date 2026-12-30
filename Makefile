@@ -4,6 +4,8 @@ REFERENCE ?= ../cmedit-haskell
 BENCH_DIR ?= target
 export REFERENCE
 export CARGO_NET_OFFLINE := true
+# Tests must not ask the terminal running them for a pane.
+unexport TMUX ZELLIJ WEZTERM_PANE KITTY_WINDOW_ID KITTY_LISTEN_ON WT_SESSION
 
 .PHONY: import-artwork check-artwork terminal-artwork terminal-sixel terminal-sizes
 import-artwork:
@@ -173,6 +175,10 @@ pty-terminal: all
 
 pty: all
 	python3 tools/pty_test.py
+
+.PHONY: pty-desktop
+pty-desktop: all
+	python3 tools/pty_desktop.py
 
 .PHONY: pty-transport
 pty-transport: all

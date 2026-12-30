@@ -321,6 +321,7 @@ fn writer(t: &mut Checks) {
         pending: Default::default(),
         next_group: 0,
         final_run: None,
+        notice: None,
         size: (24, 80, None),
         sync: None,
         started: Instant::now(),

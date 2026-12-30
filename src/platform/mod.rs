@@ -70,12 +70,30 @@ pub struct Terminal {
     raw: os::Raw,
 }
 
-const ENTER:&[u8]=b"\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[>1u\x1b[?u\x1b_Gi=31,a=q,t=d,f=24,s=1,v=1;AAAA\x1b\\";
+const ENTER:&[u8]=b"\x1b[22;0t\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[>1u\x1b[?u\x1b_Gi=31,a=q,t=d,f=24,s=1,v=1;AAAA\x1b\\";
 const MEASURE: &[u8] =
     b"\x1b[16t\x1b[14t\x1b[?1016$p\x1b[>0q\x1b[H  \x1b[2b\x1b[?6n\x1b[c\x1b[2J\x1b[H";
-const LEAVE:&[u8]=b"\x1b[?2026l\x1b[<u\x1b[?2004l\x1b[?1004l\x1b[?1016l\x1b]22;default\x07\x1b]112\x07\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[0m\x1b[0 q\x1b[?7h\x1b[?25h\x1b[?1049l";
+const LEAVE:&[u8]=b"\x1b[?2026l\x1b[<u\x1b[?2004l\x1b[?1004l\x1b[?1016l\x1b]22;default\x07\x1b]112\x07\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[0m\x1b[0 q\x1b[?7h\x1b[?25h\x1b[?1049l\x1b[23;0t";
+
+/// Text for an OSC string. A control character could end it early.
+fn osc_text(s: &str) -> String {
+    s.chars()
+        .filter(|&c| {
+            !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+        .take(240)
+        .collect()
+}
 
 impl Terminal {
+    /// Enter saved the shell's title and drop restores it.
+    pub(crate) fn title(out: &mut impl Write, s: &str) -> io::Result<()> {
+        write!(out, "\x1b]0;{}\x07", osc_text(s))
+    }
+    /// OSC 9 posts a desktop notification where the terminal supports it.
+    pub(crate) fn notify(out: &mut impl Write, s: &str) -> io::Result<()> {
+        write!(out, "\x1b]9;{}\x07", osc_text(s))
+    }
     pub(crate) fn query_colors(out: &mut impl Write) -> io::Result<()> {
         out.write_all(b"\x1b]11;?\x1b\\")?;
         for index in 0..16 {

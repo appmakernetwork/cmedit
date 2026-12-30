@@ -406,7 +406,7 @@ pub const ADVANCED: &[Row] = &[
     toggle!(
         "lint-local",
         "Workspace linters",
-        "Allow running node_modules/.bin tools in trusted workspaces.",
+        "Allow node_modules/.bin and Yarn PnP tools in trusted workspaces.",
         lint_local
     ),
     Row {

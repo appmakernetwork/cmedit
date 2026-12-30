@@ -54,7 +54,8 @@ fn tree_gap(t: &Tab, report: bool, ramp: &mut usize) -> Option<u64> {
         sample_gap(t, report, ramp)
     }
 }
-fn command_notice(t: &mut Tab, finished: u64, notify: usize, message: &mut String) {
+/// Report a command that ran for the configured time. True if it did.
+fn command_notice(t: &mut Tab, finished: u64, notify: usize, message: &mut String) -> bool {
     if finished < t.stats.finished
         && notify > 0
         && !t.paused
@@ -67,7 +68,9 @@ fn command_notice(t: &mut Tab, finished: u64, notify: usize, message: &mut Strin
     {
         *message = r.notification();
         t.attention = true;
+        return true;
     }
+    false
 }
 fn notification(
     t: &mut Tab,
@@ -214,6 +217,8 @@ struct Live {
     pending: WriteQueue,
     next_group: u64,
     final_run: Option<(u64, u32)>,
+    /// Worth a desktop notification if the window is in the background.
+    notice: Option<String>,
     size: Size,
     sync: Option<Instant>,
     started: Instant,
@@ -287,6 +292,7 @@ impl Live {
             pending: WriteQueue::default(),
             next_group: 0,
             final_run: None,
+            notice: None,
             size,
             sync: None,
             started,
@@ -352,7 +358,10 @@ impl Live {
                         self.enqueue(&bytes);
                     }
                     Event::Notify(title, body) => {
-                        notification(t, visible, status, now.ms, &title, &body);
+                        if let Some(text) = notification(t, visible, status, now.ms, &title, &body)
+                        {
+                            self.notice = Some(text)
+                        }
                     }
                     Event::Bell if !visible => {
                         t.attention = true;
@@ -434,7 +443,9 @@ impl Live {
                 },
             ));
         }
-        command_notice(t, before.finished, notify, message);
+        if command_notice(t, before.finished, notify, message) {
+            self.notice = Some(message.clone())
+        }
         self.due = Some(now());
         self.ramp = 0;
         true
@@ -733,9 +744,11 @@ impl Shells {
         let active = p.tab().map(|t| t.id);
         let status = &mut e.status;
         let mut directories = vec![];
+        let mut notices = vec![];
         self.live.retain(|&id, l| {
             let shown = p.visible && Some(id) == active;
-            let focused = shown && p.focused;
+            // A panel behind another window is out of sight as well.
+            let focused = shown && p.focused && e.focused;
             let Some(t) = p.by_id(id) else { return false };
             (t.vt.foreground, t.vt.background) = colors;
             let dims = size(t);
@@ -776,6 +789,7 @@ impl Shells {
             if let Some(request) = l.request(t, can_sample, report, Instant::now) {
                 requests.push(request);
             }
+            notices.extend(l.notice.take());
             if !message.is_empty() {
                 *status = message;
                 repaint = true
@@ -784,6 +798,9 @@ impl Shells {
             t.exit.is_none()
         });
         self.start_sampler(requests);
+        for text in notices {
+            e.notify(text)
+        }
         for (id, host, path) in directories {
             e.shell_directory(id, host, path, crate::platform::hostname());
             repaint = true

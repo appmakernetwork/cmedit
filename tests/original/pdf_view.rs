@@ -300,6 +300,8 @@ fn navigation(t: &mut Checks) {
         ),
         (2, 2, 1),
     );
+    assert_eq!(run(&[Key::Char('n')]), 2);
+    assert_eq!(run(&[Key::Char('n'), Key::Char('p')]), 1);
     t.eq(4921, [Right, Down].map(|k| run(&[nav(k)])), [2, 2]);
     for (id, goal, want) in [(4922, 4, 4), (4923, 99, 5)] {
         let mut e = driven();

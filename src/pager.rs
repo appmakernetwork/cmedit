@@ -22,6 +22,13 @@ pub struct Pager {
     offsets: Vec<u64>,
 }
 
+/// One byte of tally per lane lets the compiler use vectors.
+fn count(data: &[u8], byte: u8) -> usize {
+    data.chunks(255)
+        .map(|c| usize::from(c.iter().fold(0u8, |n, &b| n + u8::from(b == byte))))
+        .sum()
+}
+
 impl Pager {
     pub fn open(path: &Path) -> io::Result<Document> {
         Self::open_checked(path, None)
@@ -58,23 +65,42 @@ impl Pager {
             if size < 8192 && data[..n.min(8192 - size as usize)].contains(&0) {
                 return Err(io::Error::other("Binary file — cannot page as text"));
             }
-            for (j, &b) in data[..n].iter().enumerate() {
-                let id = match b {
-                    b'\n' => 0,
-                    b'\r' if ends[0] == 0 => 1,
-                    _ => continue,
-                };
-                ends[id] += 1;
-                if ends[id].is_multiple_of(stride[id]) {
-                    if offsets[id].len() >= MAX_INDEX {
-                        let mut keep = false;
-                        offsets[id].retain(|_| {
-                            keep = !keep;
-                            keep
-                        });
-                        stride[id] *= 2;
+            let mut j = 0;
+            while j < n {
+                // Counting is much faster than finding each line, and only
+                // the line that completes a stride needs its offset.
+                let part = &data[j..n.min(j + 1024)];
+                let feeds = count(part, b'\n');
+                let id = usize::from(ends[0] == 0 && feeds == 0);
+                let ahead = if id == 0 { feeds } else { count(part, b'\r') };
+                if (ends[0] > 0 || feeds == 0) && ends[id] % stride[id] + ahead < stride[id] {
+                    ends[id] += ahead;
+                    j += part.len();
+                    continue;
+                }
+                let end = j + part.len();
+                while j < end {
+                    let id = match data[j] {
+                        b'\n' => 0,
+                        b'\r' if ends[0] == 0 => 1,
+                        _ => {
+                            j += 1;
+                            continue;
+                        }
+                    };
+                    j += 1;
+                    ends[id] += 1;
+                    if ends[id].is_multiple_of(stride[id]) {
+                        if offsets[id].len() >= MAX_INDEX {
+                            let mut keep = false;
+                            offsets[id].retain(|_| {
+                                keep = !keep;
+                                keep
+                            });
+                            stride[id] *= 2;
+                        }
+                        offsets[id].push(size + j as u64);
                     }
-                    offsets[id].push(size + j as u64 + 1);
                 }
             }
             last = data[n - 1];
@@ -217,6 +243,29 @@ mod tests {
             assert_eq!((p.total, p.sep), (n, sep))
         }
         assert!(Pager::index(b"\0bin".as_slice()).is_err());
+    }
+    #[test]
+    fn stride_offsets_match_a_byte_by_byte_reader() {
+        // Sizes straddle the counting blocks, the read buffer and strides.
+        let mut seed = 7u32;
+        for (sep, long) in [("\n", 3), ("\r\n", 90), ("\r", 40), ("\n", 700)] {
+            let mut text = String::from("\r");
+            let mut starts = vec![0u64];
+            for i in 1..=5200 {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                text.extend(std::iter::repeat_n('x', (seed >> 16) as usize % long));
+                text.push_str(sep);
+                // A lone CR before the first LF is not a line in LF text,
+                // but it is one where CR is the separator.
+                let line = i + usize::from(sep == "\r");
+                if line.is_multiple_of(STRIDE) {
+                    starts.push(text.len() as u64)
+                }
+            }
+            let p = Pager::index(text.as_bytes()).unwrap();
+            assert_eq!(p.offsets, starts, "{sep:?} {long}");
+            assert_eq!(p.total, 5200 + usize::from(sep == "\r"));
+        }
     }
     #[test]
     fn long_line_and_window_skip_are_bounded() {

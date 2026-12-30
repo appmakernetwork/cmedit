@@ -510,6 +510,7 @@ the reference-dependent commands. Linux is the tested host.
 | --- | --- |
 | `make lint windows-check test-full` | Formatting, Clippy with warnings denied, Windows cross-target type check, then 673 Rust tests in both debug and release. One test runs the 10,412 original assertions. The parity and artwork targets run 13 additional tests that need reference tools and fixtures. |
 | `make pty` | 72 editor tests using a real pseudo-terminal. Includes signals, terminal restoration, screen reconstruction, mouse, clipboard stubs, config, recovery, concurrent instances, undo, workspace changes, mixed text/CSV session restart and a giant wrapped line. |
+| `make pty-desktop` | Eleven sessions: window title and its restoration, control characters in a file name, OSC 9 notes only while unfocused, scrollback as a document, PDF page keys, host splits with a stand-in tmux and Yarn PnP linting with and without `lint-local`. |
 | `make formats images` | 22 file and conversion workflows, plus 86 lossless raster, 88 JPEG and 330 WebP comparisons with Pillow and 28 rejected truncated inputs. |
 | `make png-parity` | 356 synthetic PNGs from the original stress generator, compared with Haskell and on a single core. |
 | `make pty-jpeg jpeg-parity` | Six original large-photo scenarios, three additional PTY tests, 705 pixel checks from the upstream generator and 68 additional checks covering independent strips and turns. Run these targets serially as they share a photo fixture. |

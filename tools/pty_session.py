@@ -255,6 +255,10 @@ class Session:
         env.pop("WAYLAND_DISPLAY", None)
         env.pop("CMEDIT_SOCKET", None)
         env.pop("XDG_RUNTIME_DIR", None)
+        # Never ask the terminal running the tests for another pane.
+        for name in ("TMUX", "ZELLIJ", "WEZTERM_PANE", "KITTY_WINDOW_ID",
+                     "KITTY_LISTEN_ON", "WT_SESSION"):
+            env.pop(name, None)
         env.update(extra_env or {})
         self.screen = Screen(rows, cols)
         self.received = bytearray()

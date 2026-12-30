@@ -24,17 +24,10 @@ bookmarks and crash drafts from the same places, and takes the same
 command-line options. The [coverage map](docs/parity/README.md) lists where
 the two differ.
 
-Not carried over from 0.17:
-
-- desktop notifications when a long search, load or terminal command
-  finishes while the window is in the background;
-- the file name in the terminal window's title;
-- `n` and `p` as page keys in PDFs (`]` and `[` work);
-- **Open Terminal Here (Host Split)** and **Open Scrollback as Document**
-  in the Terminal menu;
-- Yarn Plug'n'Play projects when looking for workspace linters.
-
-Workspace copies of ESLint and Stylelint now run only with `lint-local = on`.
+0.18.0 left out background notifications, the window title, `n` and `p` in
+PDFs, two Terminal menu entries and Yarn Plug'n'Play linting. 0.18.1 has
+them again. One default differs: workspace copies of ESLint and Stylelint
+run only with `lint-local = on`.
 
 The Haskell editor is kept at tag
 [`v0.17.0`](https://github.com/appmakernetwork/cmedit/releases/tag/v0.17.0)
@@ -291,6 +284,7 @@ in a neighbouring cell reuse the surrounding record's index.
 ### Documents and images
 
 Use `[` and `]` to change pages, chapters or sheets, and Ctrl+G to jump.
+`p` and `n` also change pages and chapters.
 Ctrl+Shift+S exports text or a sheet from a read-only container.
 
 **PDF and DOCX.** Alt+T switches between pages and reflowed text. With
@@ -498,7 +492,11 @@ crash journal.** Save working copies as you go.
 
 On POSIX, **File → Open Terminal Panel** starts the configured shell. Use
 the Terminal menu to search scrollback, open output in an editor tab, send a
-selection, collect diagnostics or control a foreground job.
+selection, collect diagnostics or control a foreground job. **Open Scrollback
+as Document** copies everything the terminal still holds into a tab.
+**Open Terminal Here (Host Split)** asks tmux, zellij, WezTerm, kitty or
+Windows Terminal around the editor for a pane in the same folder. It is also
+in the File menu when one of them is detected. kitty needs `allow_remote_control`.
 Bash, Zsh and fish integration tracks command boundaries and exit status.
 For a recognised command, Rerun on Save can repeat it after writing a file.
 Enable this only for a command you intend to repeat.
@@ -553,13 +551,21 @@ The Linux build recognises Ruff, Flake8, ESLint, Stylelint, Pyright and
 ShellCheck. Installed tools run against eligible named files after an idle
 interval or on save. Pyright is opt-in and runs on save. Set `lint = off`
 to disable external checks. Project-local JavaScript tools require
-`lint-local = on`. Enable that option only in trusted workspaces. Even tools
+`lint-local = on`, including the ones a Yarn Plug'n'Play workspace resolves
+through `.pnp.cjs`, which run with `node`. Enable that option only in trusted
+workspaces. Even tools
 on PATH can load project configuration and plugins. With lint enabled,
 Settings can query installed PATH tools outside the workspace for their
 version. Local packages and detected package-manager wrappers remain
 listed with their version unchecked.
 
 ### Terminal display
+
+The terminal window's title names the active document, with a dot for unsaved
+changes, and gets its old text back on exit. While the window is in the
+background, a finished search, background load, disk-wide replacement, file
+transfer or long terminal command posts a desktop notification (OSC 9). That
+needs a terminal that reports focus and supports OSC 9.
 
 A zero-width joiner or variation selector keeps a cell of its own, as in
 the reference. A terminal that draws it with the previous glyph can shift
@@ -686,6 +692,10 @@ CSV, formula, config, session, journal and terminal-sequence inputs. Set
 `make windows-check` checks the preinstalled `x86_64-pc-windows-gnu` Rust
 target. The release executable also linked with MinGW-w64 on Linux.
 Native Windows execution remains unverified.
+`make pty-desktop` checks the window title, notifications, scrollback, PDF page
+keys, host splits and Yarn Plug'n'Play linting against stand-ins for tmux and
+Yarn. ESLint 9 from a real Yarn 4.5 workspace was run once by hand. Splits in
+real tmux, zellij, WezTerm, kitty and Windows Terminal have not been tried.
 
 The [artwork and fonts](assets/README.md) are embedded, so builds need
 neither the Haskell checkout nor installed fonts. `make check-artwork`

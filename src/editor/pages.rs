@@ -388,8 +388,8 @@ impl Editor {
             } else {
                 last
             }),
-            Key::Char(']') => Some(index + 1),
-            Key::Char('[') => Some(index.saturating_sub(1)),
+            Key::Char(']' | 'n') => Some(index + 1),
+            Key::Char('[' | 'p') => Some(index.saturating_sub(1)),
             Key::Nav(Nav::PageDown | Nav::PageUp, m) if m.ctrl => return None,
             Key::Nav(Nav::PageDown, _) | Key::Char(' ') if !width => Some(index + 1),
             Key::Nav(Nav::PageUp, _) if !width => Some(index.saturating_sub(1)),

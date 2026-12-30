@@ -233,6 +233,16 @@ impl Loader {
                     || file::stamp(path).ok() == Some(loaded.doc.stamp) =>
             {
                 e.explorer.focused &= loaded.doc.image.is_some();
+                if !matches!(target, Target::Pipe) {
+                    let verb = if loaded.doc.pager.is_some() {
+                        "indexing"
+                    } else if loaded.doc.reader.is_some() {
+                        "reading"
+                    } else {
+                        "loading"
+                    };
+                    e.notify(format!("Finished {verb} {}", loaded.doc.name()));
+                }
                 if let Target::Revert(id) = *target {
                     if e.doc().is_word() {
                         e.word_reloaded(loaded.doc, id);

@@ -486,6 +486,11 @@ pub(super) fn receive(e: &mut Editor, event: Event) -> Vec<Effect> {
         Event::Done(truncated) => {
             e.panel.running = false;
             e.panel.truncated = truncated;
+            let n = e.panel.total;
+            e.notify(format!(
+                "Search finished: {n} match{}",
+                if n == 1 { "" } else { "es" }
+            ));
         }
         Event::Error(s) => {
             e.panel.running = false;

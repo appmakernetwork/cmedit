@@ -596,7 +596,8 @@ impl Editor {
                 }
             }
             Key::Char(c @ ('[' | ']' | 'n' | 'p'))
-                if d.unit().is_some() && (matches!(c, '[' | ']') || r.kind == Kind::Epub) =>
+                if d.unit().is_some()
+                    && (matches!(c, '[' | ']') || matches!(r.kind, Kind::Epub | Kind::Pdf)) =>
             {
                 let i = if matches!(c, ']' | 'n') {
                     (r.current + 1).min(r.parts.len() - 1)
