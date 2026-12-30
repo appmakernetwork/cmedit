@@ -10,6 +10,36 @@
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
+#include <sys/resource.h>
+
+#if defined(__linux__) && defined(__GLIBC__)
+#include <malloc.h>
+#include <stdlib.h>
+#include <string.h>
+#endif
+
+/* Run once before worker threads start. Separate glibc arenas can use
+ * more address space than a small VM grants the entire editor, even
+ * with only a few MiB of live allocations. Leave explicit tuning alone. */
+void cm_startup_memory(void) {
+#if defined(__linux__) && defined(__GLIBC__) && defined(M_ARENA_MAX) && defined(RLIMIT_AS)
+    struct rlimit r;
+    if (getrlimit(RLIMIT_AS, &r) != 0 || r.rlim_cur > (rlim_t)256 * 1024 * 1024)
+        return;
+    const char *tuning = getenv("GLIBC_TUNABLES");
+    if (getenv("MALLOC_ARENA_MAX") || getenv("MALLOC_ARENA_TEST") ||
+        (tuning && (strstr(tuning, "glibc.malloc.arena_max=") ||
+                    strstr(tuning, "glibc.malloc.arena_test="))))
+        return;
+    (void)mallopt(M_ARENA_MAX, 1);
+    /* Do not let one closed picture raise the mmap threshold for all
+     * subsequent opens. Large temporary buffers can be returned on free. */
+    if (!getenv("MALLOC_MMAP_THRESHOLD_") && !getenv("MALLOC_TRIM_THRESHOLD_") &&
+        (!tuning || (!strstr(tuning, "glibc.malloc.mmap_threshold=") &&
+                     !strstr(tuning, "glibc.malloc.trim_threshold="))))
+        (void)mallopt(M_MMAP_THRESHOLD, 128 * 1024);
+#endif
+}
 
 long cm_proc_clock_ticks(void) { return sysconf(_SC_CLK_TCK); }
 
@@ -240,7 +270,6 @@ int cm_local_parts(unsigned long long seconds, int *parts) {
 
 /* Only for the automatic git status reader. Called after fork, before
  * exec, with no allocation. Respect an existing stricter resource limit. */
-#include <sys/resource.h>
 int cm_status_limit(void) {
 #ifdef RLIMIT_AS
     struct rlimit r;

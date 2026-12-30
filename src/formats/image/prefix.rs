@@ -140,28 +140,33 @@ impl Prefix {
             long,
         })
     }
-    #[inline]
+    #[inline(always)]
     pub fn symbol(&self, bits: &mut Bits<'_>) -> Result<usize> {
         if self.mask == 0 {
             return Ok((self.quick[0] >> 4) as usize);
         }
-        let window = bits.peek() as usize;
-        let e = self.quick[window & self.mask] as usize;
-        if e == 0 {
-            return self.slow(bits, window);
+        let (symbol, n) = self.lookup(bits.peek())?;
+        bits.skip(n)?;
+        Ok(symbol)
+    }
+    /// Decode from at least 15 bits of lookahead. A singleton zero
+    /// symbol is also a valid entry with no bits to consume.
+    #[inline(always)]
+    pub fn lookup(&self, window: u64) -> Result<(usize, usize)> {
+        let e = self.quick[window as usize & self.mask] as usize;
+        if e == 0 && self.mask != 0 {
+            return self.slow(window as usize);
         }
-        bits.skip(e & 15)?;
-        Ok(e >> 4)
+        Ok((e >> 4, e & 15))
     }
     #[inline(never)]
-    fn slow(&self, bits: &mut Bits<'_>, window: usize) -> Result<usize> {
+    fn slow(&self, window: usize) -> Result<(usize, usize)> {
         let map = self.long.as_ref().ok_or("Invalid prefix code")?;
         let rev = window.reverse_bits();
         for n in QUICK + 1..=15 {
             let i = (rev >> (usize::BITS as usize - n)).wrapping_sub(map.first[n]);
             if i < map.count[n] {
-                bits.skip(n)?;
-                return Ok(map.symbols[map.offset[n] + i] as usize);
+                return Ok((map.symbols[map.offset[n] + i] as usize, n));
             }
         }
         Err("Invalid prefix code")
@@ -192,6 +197,26 @@ pub(super) fn distance(w: usize, d: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unaligned_lookahead_covers_three_long_codes_and_checks_the_tail() {
+        let tree = Prefix::build(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 15]).unwrap();
+        assert_eq!(Prefix::single(0).lookup(0), Ok((0, 0)));
+        for length in [6, 7, 8] {
+            let mut bits = Bits::new(&[255; 8][..length]);
+            bits.skip(7).unwrap();
+            let word = bits.peek();
+            let mut used = 0;
+            for _ in 0..3 {
+                let (symbol, n) = tree.lookup(word >> used).unwrap();
+                used += n;
+                if length >= 7 {
+                    assert_eq!((symbol, n), (15, 15));
+                }
+            }
+            assert_eq!(bits.skip(used).is_ok(), length >= 7);
+        }
+    }
+
     #[test]
     fn prefix_single_short_and_long() {
         let mut empty = Bits::new(&[]);

@@ -49,7 +49,8 @@ impl Span {
         self.pen = m * self.pen;
         self
     }
-    pub(super) fn append(mut self, out: &mut Vec<Self>, letters: &mut usize) {
+    #[inline]
+    pub(super) fn append(self, out: &mut Vec<Self>, letters: &mut usize) {
         // Common case retains the decoder's allocation. A code mapping to
         // several characters shares its actual advance evenly, including
         // tracking and word spacing. Nonspacing marks stay with their base.
@@ -59,6 +60,9 @@ impl Span {
             out.push(self);
             return;
         }
+        self.expand(out, letters);
+    }
+    fn expand(mut self, out: &mut Vec<Self>, letters: &mut usize) {
         if self
             .text
             .chars()

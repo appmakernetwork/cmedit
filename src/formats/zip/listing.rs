@@ -455,8 +455,15 @@ pub(super) fn render(
         } else {
             e.name.as_str()
         };
-        let parent = if !last_dir.is_empty()
-            && let Some((dir, file)) = name.rsplit_once('/')
+        let split = name.rsplit_once('/');
+        let parent = if split.is_none() && !name.is_empty() {
+            let Some(id) = index.get_or_insert(&mut nodes, 0, name) else {
+                cut = true;
+                break 'entry;
+            };
+            id
+        } else if !last_dir.is_empty()
+            && let Some((dir, file)) = split
             && !file.is_empty()
             && dir == last_dir
             && last_depth < MAX_DEPTH
@@ -469,7 +476,9 @@ pub(super) fn render(
         } else {
             let mut parent = 0u32;
             let components = || name.split('/').filter(|s| !s.is_empty());
-            if components().nth(MAX_DEPTH).is_some() {
+            // More than MAX_DEPTH non-empty names require at least
+            // that many separators. Avoid a second walk on short paths.
+            if name.len() > 2 * MAX_DEPTH && components().nth(MAX_DEPTH).is_some() {
                 cut = true;
                 continue;
             }
@@ -481,7 +490,7 @@ pub(super) fn render(
                 parent = id;
             }
             if parent != 0
-                && let Some((dir, file)) = name.rsplit_once('/')
+                && let Some((dir, file)) = split
                 && !dir.is_empty()
                 && !file.is_empty()
             {
@@ -527,7 +536,8 @@ pub(super) fn render(
         nodes[p].files += n;
         nodes[p].size += b;
     }
-    let estimated = nodes.len().saturating_mul(64).clamp(256, MAX_LISTING);
+    let row = columns.name + columns.size + columns.date + 24;
+    let estimated = nodes.len().saturating_mul(row).clamp(256, MAX_LISTING);
     let mut text = String::with_capacity(estimated);
     let _ = write!(
         text,
@@ -619,12 +629,22 @@ pub(super) fn render(
             }
             if kids.len() > 1 {
                 if kids.iter().all(|&k| nodes[k as usize].name.is_ascii()) {
+                    let folded = kids.iter().all(|&k| {
+                        !nodes[k as usize]
+                            .name
+                            .bytes()
+                            .any(|c| c.is_ascii_uppercase())
+                    });
                     kids.sort_unstable_by(|&a, &b| {
                         let na = &nodes[a as usize];
                         let nb = &nodes[b as usize];
-                        (!na.dir())
-                            .cmp(&(!nb.dir()))
-                            .then_with(|| cmp_ascii_fold(na.name, nb.name))
+                        (!na.dir()).cmp(&(!nb.dir())).then_with(|| {
+                            if folded {
+                                na.name.cmp(nb.name)
+                            } else {
+                                cmp_ascii_fold(na.name, nb.name)
+                            }
+                        })
                     });
                 } else {
                     kids.sort_by_cached_key(|&k| {
@@ -692,6 +712,24 @@ mod tests {
         assert!(list.ends_with("Listing truncated\n"));
         assert!(list.len() < 1024);
         assert!(render("x", 128, &items, "", &|| true).is_err());
+    }
+
+    #[test]
+    fn short_and_flat_paths_keep_depth_limits_and_directory_order() {
+        let prefix = "a/".repeat(MAX_DEPTH - 1);
+        let entries = [
+            entry("z.txt", 1),
+            entry("b.txt", 1),
+            entry(&format!("{prefix}x"), 1),
+            entry(&format!("{prefix}u/v"), 1),
+            entry("b.txt", 4),
+        ];
+        let list = render("x", 128, &entries, "", &|| false).unwrap();
+        assert!(list.contains("└── x "));
+        assert!(!list.contains("u/"));
+        assert_eq!(list.matches("b.txt").count(), 1);
+        assert!(list.find("a/") < list.find("b.txt") && list.find("b.txt") < list.find("z.txt"));
+        assert!(list.ends_with("Listing truncated\n"));
     }
 
     #[test]

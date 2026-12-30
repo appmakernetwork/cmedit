@@ -63,6 +63,14 @@ struct State {
     color: Option<Color>,
     para: Paragraph,
 }
+impl State {
+    fn style(self) -> Emphasis {
+        Emphasis {
+            bold: self.heading || self.emphasis.bold,
+            ..self.emphasis
+        }
+    }
+}
 #[derive(Default)]
 struct Colors {
     entries: Vec<Option<Color>>,
@@ -100,11 +108,7 @@ impl Output {
             c = '\n'
         }
         self.breaks += usize::from(c == '\n');
-        let style = Emphasis {
-            bold: s.heading || s.emphasis.bold,
-            ..s.emphasis
-        };
-        self.body.tinted(c, style, s.color)
+        self.body.tinted(c, s.style(), s.color)
     }
     fn flush_high(&mut self) {
         if let Some((_, state)) = self.high.take() {
@@ -143,13 +147,13 @@ impl Output {
             self.breaks,
         ));
         self.breaks = 0;
-        self.body.push('\n', Emphasis::default());
+        self.body.paragraph_end();
         if rule {
             self.formats.push(Paragraph {
                 rule: true,
                 ..Default::default()
             });
-            self.body.push('\n', Emphasis::default());
+            self.body.paragraph_end();
         }
         self.start = self.body.count;
     }
@@ -303,6 +307,22 @@ pub fn read(text: &str) -> Result<Section, &'static str> {
         if input.starts_with(['\r', '\n']) {
             input = &input[1..];
             continue;
+        }
+        // Only literal text has no per-token side effects. Leave fallback
+        // characters, starred destinations and color tables to the tokenizer.
+        if skip == 0 && matches!(state.dest, Destination::Text | Destination::Skip) {
+            let n = input
+                .bytes()
+                .position(|b| matches!(b, b'\\' | b'{' | b'}' | b'\r' | b'\n'))
+                .unwrap_or(input.len());
+            if n != 0 {
+                if state.dest == Destination::Text && !state.hidden {
+                    out.flush_high();
+                    out.body.run(&input[..n], state.style(), state.color);
+                }
+                input = &input[n..];
+                continue;
+            }
         }
         let Some(t) = token(&mut input) else { break };
         match t {

@@ -1,4 +1,6 @@
 //! Job protocol used by CMeDit's docs/plans/bench/svgcheck.sh.
+//! Append "viewport" for a fitted 8x16 terminal view. In that mode
+//! the two dimensions are the available columns and rows of the canvas.
 use cmedit::{
     formats::svg,
     vector::{self, Matrix},
@@ -8,7 +10,13 @@ use std::{
     io::{self, BufRead, Read, Write},
     time::Instant,
 };
-fn run(path: &str, w: &str, h: &str, out: &str) -> Result<(), Box<dyn std::error::Error>> {
+fn run(
+    path: &str,
+    w: &str,
+    h: &str,
+    out: &str,
+    viewport: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
     let (w, h) = (w.parse::<usize>()?, h.parse::<usize>()?);
     let mut data = vec![];
     fs::File::open(path)?
@@ -22,9 +30,26 @@ fn run(path: &str, w: &str, h: &str, out: &str) -> Result<(), Box<dyn std::error
         &|| false,
     )?;
     let parsed = start.elapsed().as_secs_f64() * 1000.;
-    let scale = w as f32 / scene.width.round().max(1.);
+    let (w, h, transform) = if viewport {
+        if w == 0 || h == 0 || w > 512 || h > 256 || w * h > 1_200_000 / (8 * 16) {
+            return Err("viewport exceeds the unsampled Kitty budget".into());
+        }
+        let mut view = vector::view::View::svg(false);
+        view.scene = Some(scene.clone().into());
+        let grid = vector::view::Grid {
+            w,
+            h,
+            cw: 8,
+            ch: 16,
+        };
+        let target = view.geometry(grid).ok_or("invalid viewport")?.target(true);
+        (target.width, target.height, target.transform)
+    } else {
+        let scale = w as f32 / scene.width.round().max(1.);
+        (w, h, Matrix::scale(scale, scale))
+    };
     let start = Instant::now();
-    let result = vector::render(&scene, w, h, Matrix::scale(scale, scale), [0; 4], &|| false)?;
+    let result = vector::render(&scene, w, h, transform, [0; 4], &|| false)?;
     let elapsed = start.elapsed().as_secs_f64() * 1000.;
     let mut file = fs::File::create(out)?;
     writeln!(
@@ -48,9 +73,13 @@ fn run(path: &str, w: &str, h: &str, out: &str) -> Result<(), Box<dyn std::error
 fn main() -> io::Result<()> {
     for line in io::stdin().lock().lines() {
         let line = line?;
-        if let [p, w, h, dest] = line.split_whitespace().collect::<Vec<_>>().as_slice()
-            && let Err(e) = run(p, w, h, dest)
-        {
+        let job = line.split_whitespace().collect::<Vec<_>>();
+        let (p, w, h, dest, viewport) = match job.as_slice() {
+            [p, w, h, dest] => (p, w, h, dest, false),
+            [p, w, h, dest, "viewport"] => (p, w, h, dest, true),
+            _ => continue,
+        };
+        if let Err(e) = run(p, w, h, dest, viewport) {
             println!("LEFT {p} {e}")
         }
     }

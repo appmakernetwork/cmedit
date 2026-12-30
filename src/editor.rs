@@ -1027,7 +1027,10 @@ impl Editor {
             right = format!("{}%   {right}", self.text_zoom)
         }
         let message = self.status_message();
-        if d.laid_out()
+        // A graphical Word page can still have a cached reflow layout.
+        // Shorten only the text reader's diagnostics for a long message.
+        if !d.showing_vector()
+            && d.laid_out()
             && !message.is_empty()
             && crate::width::cells(&left)
                 + crate::width::cells(&right)

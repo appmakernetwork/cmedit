@@ -1,0 +1,20 @@
+# This standalone comparison is built in a temporary directory, outside CMeDit.
+[package]
+name = "codec-comparison"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+heap = []
+png-peers = []
+
+[dependencies]
+cmedit = { path = @CMEDIT@ }
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "rayon"] }
+zune-core = "=0.5.6"
+zune-jpeg = "=0.5.19"
+jpeg-decoder = "=0.3.2"
+
+[profile.release]
+strip = "debuginfo"

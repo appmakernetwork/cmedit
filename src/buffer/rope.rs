@@ -4,9 +4,12 @@
 use std::{borrow::Cow, sync::Arc};
 
 const LEAF: usize = 4096;
-// A short CSV can fit thousands of line offsets into a single tiny leaf.
-// Avoid copying those offsets into every retained undo checkpoint.
+// Avoid copying many offsets into every retained undo checkpoint.
 const EDIT_BREAKS: usize = 96;
+// On leaves with very short lines, direct offsets can cost twice as
+// much as the text. Keep cumulative counts per block in those leaves.
+const DIRECT: usize = 256;
+const BLOCK: usize = 32;
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Size {
@@ -50,16 +53,73 @@ fn simple(text: &str) -> bool {
         .all(|b| (b' '..=b'~').contains(&b) || b == b'\n')
 }
 
+fn newline_mask(bytes: &[u8; BLOCK]) -> u32 {
+    let mut mask = 0;
+    for (i, &b) in bytes.iter().enumerate() {
+        mask |= u32::from(b == b'\n') << i;
+    }
+    mask
+}
+
+fn dense_start(text: &str, ends: &[u16], line: usize) -> usize {
+    let block = ends.partition_point(|&n| (n as usize) < line);
+    let prior = if block == 0 {
+        0
+    } else {
+        ends[block - 1] as usize
+    };
+    let start = block * BLOCK;
+    // Block boundaries can fall inside UTF-8. Split only at a newline.
+    let bytes = &text.as_bytes()[start..];
+    let mut mask = if let Some(group) = bytes.first_chunk::<BLOCK>() {
+        newline_mask(group)
+    } else {
+        let mut last = [0; BLOCK];
+        last[..bytes.len()].copy_from_slice(bytes);
+        newline_mask(&last)
+    };
+    for _ in prior + 1..line {
+        mask &= mask - 1;
+    }
+    start + mask.trailing_zeros() as usize + 1
+}
+
 fn index(text: &str, breaks: &mut Vec<u16>) -> (Size, bool) {
     debug_assert!(text.len() <= LEAF);
-    breaks.clear();
+    // Classify each block once, then allocate only the needed index.
+    let (groups, tail) = text.as_bytes().as_chunks::<BLOCK>();
+    let mut masks = [0u32; LEAF / BLOCK];
     let mut plain = true;
-    for (i, b) in text.bytes().enumerate() {
-        if !(b' '..=b'~').contains(&b) {
-            if b == b'\n' {
-                breaks.push(i as u16)
-            } else {
-                plain = false
+    for (mask, bytes) in masks.iter_mut().zip(groups) {
+        *mask = newline_mask(bytes);
+        plain &= bytes.iter().fold(true, |ok, &b| {
+            ok & ((b' '..=b'~').contains(&b) | (b == b'\n'))
+        });
+    }
+    for (i, &b) in tail.iter().enumerate() {
+        if b == b'\n' {
+            masks[groups.len()] |= 1 << i;
+        } else {
+            plain &= (b' '..=b'~').contains(&b);
+        }
+    }
+    let count = masks.iter().map(|x| x.count_ones()).sum::<u32>() as usize;
+    breaks.clear();
+    if count > DIRECT {
+        // Extend to the leaf limit. Appending a run without any new
+        // lines can still reuse the index when it crosses a block.
+        let mut sum = 0u16;
+        breaks.extend(masks.iter().map(|bits| {
+            sum += bits.count_ones() as u16;
+            sum
+        }));
+    } else if count > 0 {
+        breaks.reserve_exact(count);
+        for (block, &bits) in masks[..text.len().div_ceil(BLOCK)].iter().enumerate() {
+            let mut mask = bits;
+            while mask != 0 {
+                breaks.push((BLOCK * block + mask.trailing_zeros() as usize) as u16);
+                mask &= mask - 1;
             }
         }
     }
@@ -70,7 +130,7 @@ fn index(text: &str, breaks: &mut Vec<u16>) -> (Size, bool) {
         } else {
             text.chars().count()
         },
-        breaks: breaks.len(),
+        breaks: count,
     };
     (size, plain)
 }
@@ -83,16 +143,20 @@ fn balanced(nodes: &[Rope]) -> Rope {
     Rope::branch(balanced(a), balanced(b))
 }
 
+fn leaf_end(text: &str) -> usize {
+    let end = text.floor_char_boundary(LEAF);
+    text[..end]
+        .rfind('\n')
+        .map(|n| n + 1)
+        .filter(|&n| n >= LEAF / 2)
+        .unwrap_or(end)
+}
+
 // Leave at most one leaf pending. This makes the leaf boundaries independent
 // of the filesystem's read sizes, including for a split multi-byte character.
 fn full_leaves<'a>(mut text: &'a str, leaves: &mut Vec<Rope>) -> &'a str {
     while text.len() > LEAF {
-        let end = text.floor_char_boundary(LEAF);
-        let cut = text[..end]
-            .rfind('\n')
-            .map(|n| n + 1)
-            .filter(|&n| n >= LEAF / 2)
-            .unwrap_or(end);
+        let cut = leaf_end(text);
         leaves.push(Rope::leaf(&text[..cut]));
         text = &text[cut..];
     }
@@ -104,20 +168,37 @@ pub(super) struct Builder {
     pending: String,
 }
 impl Builder {
-    pub(super) fn push(&mut self, s: &str) {
-        self.pending.push_str(s);
-        let remaining = full_leaves(&self.pending, &mut self.leaves).len();
-        self.pending.drain(..self.pending.len() - remaining);
+    pub(super) fn push(&mut self, mut s: &str) {
+        // Join only the carry across reads. The rest of a large input
+        // goes straight to its final leaves, without a second full copy.
+        while !self.pending.is_empty() && self.pending.len() + s.len() > LEAF {
+            let old = self.pending.len();
+            let n = s.floor_char_boundary(LEAF - old);
+            self.pending.push_str(&s[..n]);
+            let cut = leaf_end(&self.pending);
+            self.leaves.push(Rope::leaf(&self.pending[..cut]));
+            if cut >= old {
+                self.pending.clear();
+                s = &s[cut - old..];
+            } else {
+                self.pending.drain(..cut);
+                s = &s[n..];
+            }
+        }
+        self.pending.push_str(full_leaves(s, &mut self.leaves));
     }
     pub(super) fn finish(mut self) -> (Rope, bool) {
         let final_newline = self.pending.ends_with('\n');
         if final_newline {
             self.pending.pop();
         }
+        (self.into_rope(), final_newline)
+    }
+    pub(super) fn into_rope(mut self) -> Rope {
         if !self.pending.is_empty() || self.leaves.is_empty() {
             self.leaves.push(Rope::leaf(&self.pending))
         }
-        (balanced(&self.leaves), final_newline)
+        balanced(&self.leaves)
     }
 }
 
@@ -329,7 +410,11 @@ impl Rope {
         loop {
             match &tree.0.content {
                 Content::Leaf(s, breaks) => {
-                    let bytes = breaks[line - 1] as usize + 1;
+                    let bytes = if tree.size().breaks > DIRECT {
+                        dense_start(s, breaks, line)
+                    } else {
+                        breaks[line - 1] as usize + 1
+                    };
                     let chars = if tree.size().bytes == tree.size().chars {
                         bytes
                     } else {
@@ -467,4 +552,51 @@ impl Rope {
             _ => 0,
         }
     }
+}
+
+#[test]
+fn dense_leaves_bound_storage_and_find_exact_utf8_line_starts() {
+    fn check(rope: &Rope, text: &str) {
+        rope.check();
+        let mut pos = Size::default();
+        assert_eq!(rope.line_start(0), pos);
+        for ch in text.chars() {
+            pos.bytes += ch.len_utf8();
+            pos.chars += 1;
+            if ch == '\n' {
+                pos.breaks += 1;
+                assert_eq!(rope.line_start(pos.breaks), pos);
+            }
+        }
+        assert_eq!(rope.line_start(pos.breaks + 1), pos);
+        assert_eq!(rope.size(), pos);
+    }
+    for n in [DIRECT - 1, DIRECT, DIRECT + 1, LEAF] {
+        let text = "\n".repeat(n);
+        let rope = Rope::new(&text);
+        let Content::Leaf(_, index) = &rope.0.content else {
+            panic!("expected a single leaf")
+        };
+        assert!(index.capacity() <= DIRECT);
+        assert_eq!(index.len(), if n > DIRECT { LEAF / BLOCK } else { n });
+        check(&rope, &text);
+    }
+    // A block starts inside a four-byte scalar. The last break is in a short tail.
+    let mut text = format!("{}🐚\n{}雪\n", "x".repeat(BLOCK - 1), "é\n".repeat(DIRECT));
+    let mut rope = Rope::new(&text);
+    let saved = rope.clone();
+    let original = text.clone();
+    let suffix = "abc".repeat(BLOCK);
+    rope.replace(text.len(), text.len(), &suffix);
+    text.push_str(&suffix);
+    check(&rope, &text);
+    // Removing lines switches back to offsets in the edited copy.
+    let cut = rope.line_start(2).bytes;
+    rope.replace(0, cut, "");
+    text.drain(..cut);
+    check(&rope, &text);
+    check(&saved, &original);
+    rope.replace(0, 0, &"x\n".repeat(LEAF));
+    text.insert_str(0, &"x\n".repeat(LEAF));
+    check(&rope, &text);
 }

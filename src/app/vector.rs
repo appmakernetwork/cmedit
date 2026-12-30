@@ -208,7 +208,8 @@ impl Driver {
                     if let Some(image) = &sheet.sheet.composite
                         && plan.protocol == Some(crate::caps::Protocol::Kitty)
                     {
-                        let packed = Packed::prepare(image.pixels.as_flattened(), true);
+                        let packed =
+                            Packed::prepare(image.pixels.as_flattened(), true, &|| stop.stopped());
                         sheet.sheet.packed = if packed.len() <= budget {
                             packed
                         } else {
@@ -220,7 +221,10 @@ impl Driver {
                             return;
                         }
                         if matches!(band.packed, Packed::Untried) {
-                            band.packed = Packed::prepare(band.image.pixels.as_flattened(), true);
+                            band.packed =
+                                Packed::prepare(band.image.pixels.as_flattened(), true, &|| {
+                                    stop.stopped()
+                                });
                         }
                         if band.packed.len() > budget {
                             band.packed = Packed::Raw;
@@ -242,8 +246,11 @@ impl Driver {
                     });
                 if !stop.stopped() {
                     let _ = tx.send(result.map(|output| {
-                        let packed =
-                            Packed::prepare(output.image.pixels.as_flattened(), pack && t.pixels);
+                        let packed = Packed::prepare(
+                            output.image.pixels.as_flattened(),
+                            pack && t.pixels,
+                            &|| stop.stopped(),
+                        );
                         Product::Surface(output, packed)
                     }));
                 }
@@ -286,6 +293,7 @@ impl Driver {
                                 packed: Packed::prepare(
                                     output.image.pixels.as_flattened(),
                                     pack && pixels,
+                                    &|| stop.stopped(),
                                 ),
                                 image: output.image,
                                 target,
@@ -681,6 +689,39 @@ mod tests {
         );
         assert!(request(&e).is_none());
     }
+    #[test]
+    fn streaming_the_first_vector_picture_preserves_the_entire_frame_and_stats() {
+        for zip in [false, true] {
+            let mut e = Editor::new(40, 120, Config::default());
+            for reply in ["_Gi=31;OK", "[6;16;8t"] {
+                e.update(Key::Reply(reply.into()));
+            }
+            if zip {
+                e.update(Key::Reply("_Gi=33;OK".into()));
+            }
+            let mut driver = Driver::default();
+            e.loaded(doc(DOC));
+            settle(&mut driver, &mut e);
+            let mut buffered = crate::render::Renderer::default();
+            let mut streamed = crate::render::Renderer::default();
+            for key in [Key::Unknown, Key::Char('+'), Key::Unknown, Key::Char('0')] {
+                e.update(key);
+                settle(&mut driver, &mut e);
+                let frame = buffered.frame(&e);
+                let mut received = vec![];
+                let n = streamed.write_frame(&e, &mut received, None).unwrap();
+                assert_eq!(n, frame.len());
+                assert!(received == frame.as_bytes());
+                let (a, b) = (buffered.graphics_stats, streamed.graphics_stats);
+                assert_eq!(
+                    (a.wire, a.placements, a.mode),
+                    (b.wire, b.placements, b.mode)
+                );
+                assert!(a.wire > 0);
+            }
+        }
+    }
+
     #[test]
     fn compressed_surface_follows_the_current_raster_only() {
         use crate::formats::inflate;

@@ -123,13 +123,63 @@ pub fn quote(s: &str, sep: char) -> Cow<'_, str> {
     }
 }
 
+// Packing the field array into short records avoids a heap allocation
+// per row. Wider rows still have random access to the same packed u32s.
+const INLINE: usize = 7;
+
+#[derive(Debug, PartialEq, Eq)]
+enum Fields {
+    Short { len: u8, data: [u32; INLINE] },
+    Wide(Box<[u32]>),
+}
+
+impl Default for Fields {
+    fn default() -> Self {
+        Self::from(&[][..])
+    }
+}
+
+impl std::ops::Deref for Fields {
+    type Target = [u32];
+    fn deref(&self) -> &[u32] {
+        match self {
+            Self::Short { len, data } => &data[..*len as usize],
+            Self::Wide(v) => v,
+        }
+    }
+}
+impl std::ops::DerefMut for Fields {
+    fn deref_mut(&mut self) -> &mut [u32] {
+        match self {
+            Self::Short { len, data } => &mut data[..*len as usize],
+            Self::Wide(v) => v,
+        }
+    }
+}
+
+impl From<&[u32]> for Fields {
+    fn from(ends: &[u32]) -> Self {
+        if ends.len() <= INLINE {
+            let mut data = [0; INLINE];
+            data[..ends.len()].copy_from_slice(ends);
+            Self::Short {
+                len: ends.len() as u8,
+                data,
+            }
+        } else {
+            Self::Wide(ends.into())
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct Record {
     unclosed: bool,
     optional_quotes: u16,
-    fields: Vec<u32>,
-    lines: usize,
-    height: usize,
+    fields: Fields,
+    // Both are bounded by the number of bytes in the record plus one.
+    lines: u32,
+    height: u32,
 }
 
 fn optional_quotes(raw: &str, sep: char) -> bool {
@@ -159,50 +209,94 @@ fn measure(chars: impl Iterator<Item = char>) -> (usize, usize) {
     (widest.max(width).clamp(3, 32), lines)
 }
 
-impl Record {
-    fn field(&mut self, s: &str, lo: usize, hi: usize, sep: char) -> Result<()> {
-        if self.fields.len() >= MAX_FIELDS {
+// Reuse one set of end offsets for the scan. Only an editable table
+// needs to measure the decoded values or retain a copy of those offsets.
+#[derive(Default)]
+struct Offsets {
+    ends: Vec<u32>,
+    quoted: bool,
+}
+impl Offsets {
+    fn field(&mut self, end: usize) -> Result<()> {
+        if self.ends.len() == MAX_FIELDS {
             return Err("Too many columns for table view");
         }
-        let raw = &s[lo..hi];
-        self.optional_quotes += u16::from(optional_quotes(raw, sep));
-        let (w, lines) = if raw.len() > 4096 && raw.starts_with('"') {
-            measure(decoded(raw.chars()))
-        } else {
-            dimensions(&unquote(raw))
-        };
-        self.height = self.height.max(lines);
-        self.fields.push(hi as u32 | ((w as u32) << 24));
+        self.ends.push(end as u32);
         Ok(())
+    }
+
+    // Continue at a physical line boundary, never partway through an
+    // escaped pair of quotes. Field offsets are relative to the full record.
+    fn scan(&mut self, s: &str, from: usize, sep: char, last: bool) -> Result<()> {
+        let mut start = self.ends.last().map_or(0, |&i| i as usize + 1);
+        let mut quoted = self.quoted;
+        let bytes = s.as_bytes();
+        let mut i = from;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if b == b'"' && (quoted || i == start) {
+                if quoted && bytes.get(i + 1) == Some(&b'"') {
+                    i += 2;
+                    continue;
+                }
+                quoted = !quoted;
+            } else if b == sep as u8 && !quoted {
+                self.field(i)?;
+                start = i + 1;
+            }
+            i += 1;
+        }
+        self.quoted = quoted;
+        if !quoted || last {
+            self.field(s.len())?;
+        }
+        Ok(())
+    }
+
+    fn indexed(&self, s: &str, sep: char, lines: usize) -> Record {
+        let mut record = Record {
+            unclosed: self.quoted,
+            optional_quotes: 0,
+            fields: Fields::from(self.ends.as_slice()),
+            lines: lines as u32,
+            height: 1,
+        };
+        let mut start = 0;
+        let ascii = lines == 1 && s.is_ascii();
+        for end in record.fields.iter_mut() {
+            let raw = &s[start..*end as usize];
+            start = *end as usize + 1;
+            if ascii && !raw.starts_with('"') {
+                *end |= (raw.len().clamp(3, 32) as u32) << 24;
+                continue;
+            }
+            record.optional_quotes += u16::from(optional_quotes(raw, sep));
+            let (w, height) = if raw.len() > 4096 && raw.starts_with('"') {
+                measure(decoded(raw.chars()))
+            } else {
+                dimensions(&unquote(raw))
+            };
+            record.height = record.height.max(height as u32);
+            *end |= (w as u32) << 24;
+        }
+        record
+    }
+}
+
+impl Record {
+    fn lines(&self) -> usize {
+        self.lines as usize
+    }
+    fn height(&self) -> usize {
+        self.height as usize
     }
     fn parse(s: &str, sep: char, lines: usize) -> Result<Self> {
         if s.len() > MAX_RECORD {
             return Err("Record exceeds 16 MiB table limit");
         }
-        let mut rec = Self {
-            unclosed: false,
-            optional_quotes: 0,
-            fields: vec![],
-            height: 1,
-            lines,
-        };
-        let mut start = 0;
-        let mut quoted = false;
-        let mut bytes = s.bytes().enumerate().peekable();
-        while let Some((i, b)) = bytes.next() {
-            if b == b'"' && (quoted || i == start) {
-                if quoted && bytes.next_if(|&(_, v)| v == b'"').is_some() {
-                    continue;
-                }
-                quoted = !quoted;
-            } else if b == sep as u8 && !quoted {
-                rec.field(s, start, i, sep)?;
-                start = i + 1;
-            }
-        }
-        rec.unclosed = quoted;
-        rec.field(s, start, s.len(), sep)?;
-        Ok(rec)
+        let mut offsets = Offsets::default();
+        offsets.scan(s, 0, sep, true)?;
+        Ok(offsets.indexed(s, sep, lines))
     }
 
     fn end(&self, col: usize) -> usize {
@@ -227,61 +321,68 @@ fn records(
     buf: &Buffer,
     sep: char,
     stop: impl Fn() -> bool,
-    mut visit: impl FnMut(usize, &str, Record) -> bool,
+    mut visit: impl FnMut(usize, &str, &Offsets, usize) -> bool,
 ) -> Result<()> {
-    let mut i = 0;
-    let mut row = 0;
-    let mut cells = 0;
-    while i < buf.lines() {
-        if row >= MAX_ROWS {
-            return Err("Too many records for table view");
+    let mut offsets = Offsets::default();
+    let mut first = 0;
+    let mut partial = String::new();
+    let (mut row, mut line, mut from, mut cells) = (0, 0usize, 0, 0);
+    // A synthetic terminator finishes the last line, even in an empty
+    // buffer. Borrow each complete row, joining only records split by a
+    // leaf boundary or a newline inside quotes.
+    for chunk in buf.chunks().chain(["\n"]) {
+        if stop() {
+            return Err("Table indexing cancelled");
         }
-        let first = i;
-        let mut open = false;
-        let begin = buf.line_start_byte(first);
-        let mut start = begin;
-        let s = loop {
-            if i.is_multiple_of(512) && stop() {
-                return Err("Table indexing cancelled");
+        for piece in chunk.split_inclusive('\n') {
+            if row >= MAX_ROWS {
+                return Err("Too many records for table view");
             }
-            let end = buf.line_end_byte(i);
-            if end - begin > MAX_RECORD {
+            let end = piece.strip_suffix('\n');
+            let data = end.unwrap_or(piece);
+            if partial.len() + data.len() > MAX_RECORD {
                 return Err("Record exceeds 16 MiB table limit");
             }
-            let s = buf.byte_range(start, end);
-            if s.contains('"') {
-                let mut start = !open;
-                let mut chars = s.bytes().peekable();
-                while let Some(c) = chars.next() {
-                    if c == b'"' && (start || open) {
-                        if open && chars.next_if_eq(&b'"').is_some() {
-                            continue;
-                        }
-                        open = !open;
-                    }
-                    start = c == sep as u8 && !open;
+            if end.is_none() {
+                partial.push_str(data);
+                continue;
+            }
+            let s = if partial.is_empty() {
+                data
+            } else {
+                partial.push_str(data);
+                &partial
+            };
+            line += 1;
+            if line.is_multiple_of(512) && stop() {
+                return Err("Table indexing cancelled");
+            }
+            let last = line == buf.lines();
+            offsets.scan(s, from, sep, last)?;
+            if offsets.quoted && !last {
+                if partial.is_empty() {
+                    partial.push_str(data);
                 }
+                partial.push('\n');
+                from = partial.len();
+                continue;
             }
-            i += 1;
-            if !open || i == buf.lines() {
-                // Reuse the borrowed line for the common one-line record.
-                break if i == first + 1 {
-                    s
-                } else {
-                    buf.byte_range(begin, end)
-                };
+            cells += offsets.ends.len();
+            if cells > MAX_CELLS {
+                return Err("Too many cells for table view");
             }
-            start = end + 1;
-        };
-        let record = Record::parse(&s, sep, i - first)?;
-        cells += record.fields.len();
-        if cells > MAX_CELLS {
-            return Err("Too many cells for table view");
+            if !visit(row, s, &offsets, line - first) {
+                return Ok(());
+            }
+            row += 1;
+            first = line;
+            from = 0;
+            offsets.ends.clear();
+            partial.clear();
+            if partial.capacity() > 64 * 1024 {
+                partial = String::new();
+            }
         }
-        if !visit(row, &s, record) {
-            break;
-        }
-        row += 1;
     }
     Ok(())
 }
@@ -311,12 +412,13 @@ pub fn scan(
     if buf.is_empty() && !final_newline {
         return Ok(());
     }
-    records(buf, sep, &stop, |row, s, record| {
-        for col in 0..record.fields.len() {
-            let (a, b) = record.bounds(col);
-            if !visit(Cell::new(row, col), &unquote(&s[a..b])) {
+    records(buf, sep, &stop, |row, s, offsets, _| {
+        let mut start = 0;
+        for (col, &end) in offsets.ends.iter().enumerate() {
+            if !visit(Cell::new(row, col), &unquote(&s[start..end as usize])) {
                 return false;
             }
+            start = end as usize + 1;
         }
         !stop()
     })
@@ -347,6 +449,8 @@ pub struct Table {
     pub user_heights: BTreeMap<usize, usize>,
     pub(crate) dragging: Option<Resize>,
     records: Vec<Record>,
+    // Fenwick tree of line breaks *within* records. Single-line tables
+    // need no index. Their record and physical line numbers coincide.
     line_index: Vec<usize>,
     counts: Vec<[u32; 33]>,
     cells: usize,
@@ -381,7 +485,12 @@ impl Table {
             quoted_rows: 0,
             spelling: None,
         };
-        records(buf, sep, stop, |_, _, record| {
+        // A physical line ends at most one record. Reserve gradually in
+        // case most newlines belong to a single quoted field. Leave some
+        // room for row insertions when capping the last growth step.
+        let bound = buf.lines().saturating_add(32).min(MAX_ROWS);
+        records(buf, sep, stop, |_, s, offsets, lines| {
+            let record = offsets.indexed(s, sep, lines);
             t.cells += record.fields.len();
             t.quoted_rows += usize::from(record.optional_quotes != 0);
             t.counts
@@ -389,6 +498,7 @@ impl Table {
             for (col, hist) in t.counts.iter_mut().enumerate().take(record.fields.len()) {
                 hist[record.width(col)] += 1
             }
+            t.reserve_row(bound);
             t.records.push(record);
             true
         })?;
@@ -397,15 +507,16 @@ impl Table {
             .iter()
             .map(|hist| hist.iter().rposition(|&v| v > 0).unwrap_or(3))
             .collect();
-        t.line_index = t.records.iter().map(|r| r.lines).collect();
-        for i in 0..t.line_index.len() {
-            let parent = i | (i + 1);
-            if parent < t.line_index.len() {
-                t.line_index[parent] += t.line_index[i]
-            }
-        }
+        t.index_breaks(buf.lines());
         t.spelling = t.save_spelling(buf);
         Ok(t)
+    }
+
+    fn reserve_row(&mut self, bound: usize) {
+        let n = self.rows();
+        if n == self.records.capacity() && 2 * n > bound {
+            self.records.reserve_exact(bound - n);
+        }
     }
 
     pub fn rows(&self) -> usize {
@@ -417,8 +528,26 @@ impl Table {
     pub fn row_len(&self, row: usize) -> usize {
         self.records[row].fields.len()
     }
+    fn index_breaks(&mut self, physical: usize) {
+        if physical == self.rows() {
+            self.line_index = Vec::new();
+            return;
+        }
+        self.line_index.clear();
+        self.line_index
+            .extend(self.records.iter().map(|r| r.lines() - 1));
+        for i in 0..self.line_index.len() {
+            let parent = i | (i + 1);
+            if parent < self.line_index.len() {
+                self.line_index[parent] += self.line_index[i];
+            }
+        }
+    }
     pub fn first_line(&self, mut row: usize) -> usize {
-        let mut n = 0;
+        if self.line_index.is_empty() {
+            return row;
+        }
+        let mut n = row;
         while row > 0 {
             n += self.line_index[row - 1];
             row &= row - 1;
@@ -461,6 +590,9 @@ impl Table {
         buf.byte_pos(buf.line_start_byte(start) + self.records[row].bounds(col).0)
     }
     fn row_at_line(&self, line: usize) -> usize {
+        if self.line_index.is_empty() {
+            return line.min(self.rows() - 1);
+        }
         let mut a = 0;
         let mut b = self.rows();
         while b > a + 1 {
@@ -561,19 +693,26 @@ impl Table {
             self.counts.pop();
             self.widths.pop();
         }
-        (prev.lines, new.lines)
+        (prev.lines(), new.lines())
     }
     fn update_record(&mut self, row: usize, record: Record) {
         let (old, new) = self.account(row, record);
         self.update_lines(row, old, new);
     }
     fn update_lines(&mut self, row: usize, old: usize, new: usize) {
-        if old != new {
-            let mut i = row;
-            while i < self.line_index.len() {
-                self.line_index[i] = self.line_index[i] - old + new;
-                i |= i + 1;
-            }
+        if old == new {
+            return;
+        }
+        if self.line_index.is_empty() {
+            self.line_index = vec![0; self.rows()];
+        } else if old > new && self.first_line(self.rows()) - self.rows() == old - new {
+            self.line_index = Vec::new();
+            return;
+        }
+        let mut i = row;
+        while i < self.line_index.len() {
+            self.line_index[i] = self.line_index[i] + new - old;
+            i |= i + 1;
         }
     }
 
@@ -599,10 +738,15 @@ impl Table {
                 return Err("Too many cells for table view");
             }
             last = row == self.rows();
-            if last {
-                let prefix = before - self.first_line(row & (row + 1));
-                self.line_index.push(prefix + n);
+            if last && (!self.line_index.is_empty() || n > 1) {
+                let start = row & (row + 1);
+                let extra = before - self.first_line(start) - (row - start);
+                if self.line_index.is_empty() {
+                    self.line_index = vec![0; row];
+                }
+                self.line_index.push(extra + n - 1);
             }
+            self.reserve_row(MAX_ROWS);
             self.records.insert(row, Record::default());
             self.account(row, record);
         } else if after < before
@@ -610,7 +754,7 @@ impl Table {
             && self
                 .records
                 .get(row)
-                .is_some_and(|r| r.lines == before - after)
+                .is_some_and(|r| r.lines() == before - after)
         {
             last = row + 1 == self.rows();
             self.account(row, Record::default());
@@ -621,15 +765,8 @@ impl Table {
         } else {
             return Err("Expected an inserted or removed row");
         }
-        if !last {
-            self.line_index.clear();
-            self.line_index.extend(self.records.iter().map(|r| r.lines));
-            for i in 0..self.line_index.len() {
-                let parent = i | (i + 1);
-                if parent < self.line_index.len() {
-                    self.line_index[parent] += self.line_index[i]
-                }
-            }
+        if !last || after == self.rows() {
+            self.index_breaks(after);
         }
         if !self.user_heights.is_empty() {
             self.user_heights = std::mem::take(&mut self.user_heights)
@@ -655,7 +792,7 @@ impl Table {
     }
     pub fn reindex(&mut self, buf: &Buffer, row: usize) -> Result<()> {
         let start = self.first_line(row);
-        let lines = (buf.lines() + self.records[row].lines)
+        let lines = (buf.lines() + self.records[row].lines())
             .checked_sub(self.first_line(self.rows()))
             .filter(|n| *n > 0)
             .ok_or("Stale row index")?;
@@ -668,6 +805,102 @@ impl Table {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capacity_follows_records_without_reserving_for_quoted_newlines() {
+        let buf = Buffer::new(&"a,b\n".repeat(16_384));
+        let table = Table::build(&buf, ',').unwrap();
+        assert_eq!(table.rows(), 16_385);
+        assert!((table.rows()..=table.rows() + 32).contains(&table.records.capacity()));
+        let buf = Buffer::new(&format!("\"{}\",tail", "line\n".repeat(16_384)));
+        let table = Table::build(&buf, ',').unwrap();
+        assert_eq!(table.rows(), 1);
+        assert!(table.records.capacity() <= 32);
+        assert_eq!(table.value(&buf, Cell::new(0, 1)), "tail");
+    }
+
+    #[test]
+    fn single_line_tables_only_retain_an_index_while_needed() {
+        let mut buf = Buffer::new("a,b\nc,d\ne,f");
+        let mut table = Table::build(&buf, ',').unwrap();
+        assert!(table.line_index.is_empty());
+        table.set(&mut buf, Cell::new(1, 1), "d\nx\ny").unwrap();
+        assert_eq!(table.first_line(2), 4);
+        assert_eq!(table.row_at_line(3), 1);
+        table.set(&mut buf, Cell::new(1, 1), "d").unwrap();
+        assert!(table.line_index.is_empty());
+        let appended = Buffer::new("a,b\nc,d\ne,f\n\"g\nh\",i");
+        table.splice_row(&appended, 3).unwrap();
+        assert_eq!(table.first_line(4), 5);
+        assert_eq!(table.value(&appended, Cell::new(3, 1)), "i");
+        table.splice_row(&buf, 3).unwrap();
+        assert_eq!(table.first_line(3), 3);
+        assert!(table.line_index.is_empty());
+    }
+
+    #[test]
+    fn split_quoted_records_match_scan_and_random_access() {
+        for n in [4093, 4094, 4095, 4096, 8191, 8192] {
+            let a = "x".repeat(n);
+            let raw = format!("1,\"{a}\"\"雪\nx\",,4,5,6,7\n8,9,10,11,12,13,14,15\nx,\"open\n");
+            let buf = Buffer::new(&raw);
+            let table = Table::build(&buf, ',').unwrap();
+            assert_eq!(table.rows(), 3);
+            assert!(matches!(table.records[0].fields, Fields::Short { .. }));
+            assert!(matches!(table.records[1].fields, Fields::Wide(_)));
+            assert_eq!(table.first_line(2), 3);
+            assert_eq!(table.value(&buf, Cell::new(0, 1)), format!("{a}\"雪\nx"));
+            assert_eq!(table.value(&buf, Cell::new(2, 1)), "open\n");
+            assert!(table.records[2].unclosed);
+            let mut count = 0;
+            scan(
+                &buf,
+                false,
+                ',',
+                || false,
+                |key, s| {
+                    assert_eq!(table.value(&buf, key), s);
+                    count += 1;
+                    true
+                },
+            )
+            .unwrap();
+            assert_eq!(count, 17);
+        }
+    }
+
+    #[test]
+    fn split_records_stop_before_publishing_an_oversize_row() {
+        let buf = Buffer::new(&format!("one,two\n{}\n", ",".repeat(MAX_FIELDS)));
+        let mut seen = vec![];
+        assert!(
+            scan(
+                &buf,
+                false,
+                ',',
+                || false,
+                |_, s| {
+                    seen.push(s.to_owned());
+                    true
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(seen, ["one", "two"]);
+        let buf = Buffer::new(&format!("\"{}\"\n", "a".repeat(100_000)));
+        let ticks = std::cell::Cell::new(0);
+        let result = scan(
+            &buf,
+            false,
+            ',',
+            || {
+                ticks.set(ticks.get() + 1);
+                ticks.get() > 3
+            },
+            |_, _| panic!("cancelled record"),
+        );
+        assert_eq!(result, Err("Table indexing cancelled"));
+    }
 
     #[test]
     fn streaming_field_decoding_agrees_with_plain_and_malformed_values() {

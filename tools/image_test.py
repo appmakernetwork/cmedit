@@ -114,3 +114,15 @@ for size in [(1, 1), (1, 17), (17, 1), (2, 3), (7, 9), (16, 16), (17, 31),
         img = raw.convert("RGB").quantize(colors=palette).convert("RGB")
         check(encoded(img, "WEBP", lossless=True), ("palette", size, palette))
 print(f"{total-before} WebP RGBA comparisons passed")
+
+# The lossy decoder delays filtering and chroma reconstruction. Cross the
+# four-macroblock window, partial final rows and the 256 Ki-pixel threshold.
+before = total
+for size in [(1, 81), (31, 63), (32, 64), (33, 65), (511, 513), (512, 512), (913, 295)]:
+    raw = Image.frombytes("RGB", size, rng.randbytes(size[0] * size[1] * 3))
+    check(encoded(raw, "WEBP", quality=83), ("VP8 rows", size))
+    alpha = Image.linear_gradient("L").resize(size)
+    raw.putalpha(alpha)
+    check(encoded(raw, "WEBP", quality=37), ("VP8 alpha rows", size))
+    check(encoded(raw, "WEBP", lossless=True, exact=True), ("VP8L rows", size))
+print(f"{total-before} additional WebP row and batch boundary comparisons passed")

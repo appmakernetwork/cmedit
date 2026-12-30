@@ -1,5 +1,12 @@
 # Rendering comparisons
 
+The [30 December picture study](../benchmarks/pictures/README.md)
+reports the newer SVG renderer and its independent comparisons. With
+Haskell `1e53628`, all 17 drawings and 2,403 of 2,404 icon paths were
+within 1%. One icon uses lighting skipped by that reference. Its fallback
+matched Haskell and its filtered rendering passed both independent checks
+at 256 pixels. The table below preserves the earlier comparison.
+
 These results compare Rust with CMeDit [378ba67](reference.txt) on the same
 Linux machine. Haskell and Rust read the same inputs and generate their own
 renderings. The comparison allows antialiasing differences. It is possible

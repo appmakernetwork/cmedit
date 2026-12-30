@@ -6,6 +6,7 @@ use crate::{dialog::Rect as Crop, vector::geom::RowEdge};
 use std::borrow::Cow;
 
 // First/last contributing source texels, with edge weights in 1/256ths.
+#[derive(Clone, Copy)]
 struct Span {
     first: usize,
     last: usize,
@@ -68,6 +69,7 @@ fn reduce<const N: usize>(
     (width, height): (usize, usize),
     (w, h): (usize, usize),
     crop: Crop,
+    scratch: bool,
     stop: &dyn Fn() -> bool,
 ) -> Option<Image> {
     const { assert!(N == 1 || N == 3 || N == 4) };
@@ -76,42 +78,70 @@ fn reduce<const N: usize>(
     let sx = width as f64 / w as f64;
     let sy = height as f64 / h as f64;
     let norm = 1. / (sx * sy * 65536.);
-    let columns: Vec<_> = (crop.x..crop.x + crop.w)
-        .map(|x| Span::new(x, sx, width))
-        .collect();
-    let mut sum = vec![[0u64; 4]; crop.w];
     let mut out = blank(crop.w, crop.h, [0; 4]);
-    for (j, row) in out.pixels.chunks_exact_mut(crop.w).enumerate() {
-        sum.fill([0; 4]);
-        let rows = Span::new(j + crop.y, sy, height);
-        for y in rows.first..=rows.last {
-            if stop() {
-                return None;
-            }
-            let input = &pixels[y * width..][..width];
-            let weight = rows.weight(y);
-            for (s, c) in sum.iter_mut().zip(&columns) {
-                c.add(input, weight, s);
-            }
+    let pixel = |s: [u64; 4]| {
+        let alpha = (s[3] as f64 * norm + 0.5) as u8;
+        if alpha == 0 {
+            return [0; 4];
         }
-        for (p, s) in row.iter_mut().zip(&sum) {
-            let alpha = (s[3] as f64 * norm + 0.5) as u8;
-            if alpha > 0 {
-                let k = 1. / s[3] as f64;
-                let r = (s[0] as f64 * k + 0.5) as u8;
-                *p = if N == 1 {
-                    [r, r, r, alpha]
-                } else {
-                    [
-                        r,
-                        (s[1] as f64 * k + 0.5) as u8,
-                        (s[2] as f64 * k + 0.5) as u8,
-                        alpha,
-                    ]
-                };
-            }
+        let k = 1. / s[3] as f64;
+        let r = (s[0] as f64 * k + 0.5) as u8;
+        if N == 1 {
+            [r, r, r, alpha]
+        } else {
+            [
+                r,
+                (s[1] as f64 * k + 0.5) as u8,
+                (s[2] as f64 * k + 0.5) as u8,
+                alpha,
+            ]
         }
-    }
+    };
+
+    let columns: Vec<_> = if scratch {
+        (crop.x..crop.x + crop.w)
+            .map(|x| Span::new(x, sx, width))
+            .collect()
+    } else {
+        // A clipped scan can leave exactly one layer free. Recompute
+        // the horizontal weights to avoid retaining a second array.
+        Vec::new()
+    };
+    let work = (sx * sy * crop.w as f64) as usize;
+    let rows_per_band = (128 * 1024 / work.max(1)).max(1);
+    // One destination row can cover millions of texels. Poll at least
+    // every ~64K source samples, even when the row is the entire crop.
+    let poll_mask = (32768 / (sx * sy).ceil() as usize).next_power_of_two() - 1;
+    let jobs = out.pixels.chunks_mut(rows_per_band * crop.w).enumerate();
+    crate::formats::image::parallel_bands(
+        jobs,
+        work * crop.h >= 512 * 1024,
+        stop,
+        |(band, part), stopped| {
+            for (j, row) in part.chunks_exact_mut(crop.w).enumerate() {
+                let rows = Span::new(crop.y + band * rows_per_band + j, sy, height);
+                if stopped() {
+                    return Err("Cancelled");
+                }
+                for (i, dest) in row.iter_mut().enumerate() {
+                    let column = columns
+                        .get(i)
+                        .copied()
+                        .unwrap_or_else(|| Span::new(i + crop.x, sx, width));
+                    let mut sum = [0; 4];
+                    for y in rows.first..=rows.last {
+                        if i & poll_mask == 0 && stopped() {
+                            return Err("Cancelled");
+                        }
+                        column.add(&pixels[y * width..][..width], rows.weight(y), &mut sum);
+                    }
+                    *dest = pixel(sum);
+                }
+            }
+            Ok(())
+        },
+    )
+    .ok()?;
     Some(out)
 }
 
@@ -123,7 +153,7 @@ pub(crate) fn prescale<const N: usize>(
     (w, h): (usize, usize),
     stop: &dyn Fn() -> bool,
 ) -> Option<Image> {
-    reduce(src, size, (w, h), Crop { x: 0, y: 0, w, h }, stop)
+    reduce(src, size, (w, h), Crop { x: 0, y: 0, w, h }, true, stop)
 }
 
 /// A picture clamps its taps at the edge of the square. A sampled paint
@@ -204,9 +234,9 @@ impl Context<'_> {
             if crop.w == 0 || crop.h == 0 {
                 return Ok(None);
             }
-            let per_column =
-                (size_of::<Span>() + size_of::<[u64; 4]>()).div_ceil(size_of::<Pixel>());
-            if crop.w * (crop.h + per_column) > self.room {
+            let per_column = size_of::<Span>().div_ceil(size_of::<Pixel>());
+            let scratch = crop.w * (crop.h + per_column) <= self.room;
+            if crop.w * crop.h > self.room {
                 self.skipped += 1;
                 return Ok(None);
             }
@@ -214,7 +244,7 @@ impl Context<'_> {
             {
                 self.remaining = self
                     .remaining
-                    .min(self.room - crop.w * (crop.h + per_column));
+                    .min(self.room - crop.w * (crop.h + if scratch { per_column } else { 0 }));
             }
             let touched =
                 |n: usize, count: usize, size: usize| n.min((count * n).div_ceil(size) + 2);
@@ -226,6 +256,7 @@ impl Context<'_> {
                 (src.width, src.height),
                 (w, h),
                 crop,
+                scratch,
                 self.stop,
             ) else {
                 return Err(());
@@ -303,6 +334,18 @@ impl Context<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancellation_is_checked_inside_a_wide_single_row() {
+        let src = vec![[0; 3]; 8192 * 32];
+        let seen = std::cell::Cell::new(0);
+        let result = prescale(&src, (8192, 32), (1024, 1), &|| {
+            seen.set(seen.get() + 1);
+            seen.get() >= 50
+        });
+        assert!(result.is_none());
+        assert_eq!(seen.get(), 50);
+    }
+
     #[test]
     fn direct_gray_and_rgb_sampling_match_opaque_rgba_at_every_reduction() {
         let (w, h) = (19, 13);

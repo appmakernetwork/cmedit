@@ -350,15 +350,15 @@ impl Placement {
             area.h
         );
     }
-    pub(super) fn draw(
+    pub(super) fn draw<'a>(
         self,
-        img: &Image,
-        packed: &Packed,
+        (img, packed): (&'a Image, &'a Packed),
         e: &Editor,
         live: Option<&Live>,
         tx: &mut Transport,
         out: &mut String,
-    ) {
+        stream: bool,
+    ) -> Option<transport::Inline<'a>> {
         if self.upload != Upload::Still {
             self.draw_animation(img, e, tx, out);
         } else if !self.kitty()
@@ -408,28 +408,52 @@ impl Placement {
             }
             .draw_base(&surface, &Packed::Untried, tx, out);
         } else {
-            self.draw_base(img, packed, tx, out)
+            return self.base(img, packed, tx, out, stream);
         }
+        None
     }
     fn draw_base(self, img: &Image, packed: &Packed, tx: &mut Transport, out: &mut String) {
+        self.base(img, packed, tx, out, false);
+    }
+    fn base<'a>(
+        self,
+        img: &'a Image,
+        packed: &'a Packed,
+        tx: &mut Transport,
+        out: &mut String,
+        stream: bool,
+    ) -> Option<transport::Inline<'a>> {
+        let mut body = None;
         let _ = write!(out, "\x1b7\x1b[{};{}H", self.y + 1, self.x + 1);
         let (w, h) = self.raster_size();
         match self.protocol {
             Protocol::Kitty => {
                 let (w, h) = self.photo.map_or((w, h), |p| p.pixels);
                 tx.begin(1, w, h);
-                self.kitty_payload(
-                    img,
-                    (w, h),
-                    packed,
-                    Command::Display(self.w, self.h),
-                    tx,
-                    out,
-                );
+                let command = Command::Display(self.w, self.h);
+                if stream && img.pixels.len() >= 16384 && self.direct(img, w, h) {
+                    body = tx
+                        .begin_packet(img.pixels.as_flattened(), packed, (w, h), command, out)
+                        .map(|bytes| transport::Inline {
+                            offset: out.len(),
+                            bytes,
+                        });
+                } else {
+                    self.kitty_payload(img, (w, h), packed, command, tx, out);
+                }
             }
             Protocol::Sixel => self.sixel(img, out, w, h),
         }
-        out.push_str("\x1b8")
+        out.push_str("\x1b8");
+        body
+    }
+    fn direct(self, img: &Image, w: usize, h: usize) -> bool {
+        self.photo.is_none()
+            && self.pan_x == 0
+            && self.pan_y == 0
+            && self.full_w == self.w
+            && self.full_h == self.h
+            && (img.width, img.height) == (w, h)
     }
     fn kitty_payload(
         self,
@@ -440,13 +464,7 @@ impl Placement {
         tx: &mut Transport,
         out: &mut String,
     ) {
-        if self.photo.is_none()
-            && self.pan_x == 0
-            && self.pan_y == 0
-            && self.full_w == self.w
-            && self.full_h == self.h
-            && (img.width, img.height) == (w, h)
-        {
+        if self.direct(img, w, h) {
             // The page worker has already rendered at device size.
             tx.send(img.pixels.as_flattened(), packed, (w, h), command, out);
         } else if tx.enabled() {

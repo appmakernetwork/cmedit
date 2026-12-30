@@ -5,7 +5,7 @@ use crate::{
     formats::{deflate, image::Image},
 };
 use deflate::Packed;
-use std::fmt::Write;
+use std::{borrow::Cow, fmt::Write, io};
 
 pub(crate) trait Local {
     fn prepare(&mut self, frames: usize, bytes: usize) -> bool;
@@ -76,6 +76,39 @@ impl Command {
         out.push(if local.is_some() { ';' } else { ',' });
     }
 }
+// The surrounding frame is small even for a large picture. Insert
+// the encoded body at this offset in the final write, keeping the
+// immutable image alive by borrowing it only until the write returns.
+pub(super) struct Inline<'a> {
+    pub offset: usize,
+    pub bytes: Cow<'a, [u8]>,
+}
+impl Inline<'_> {
+    pub fn wire_size(&self) -> usize {
+        // "m=1;" and ST per chunk, plus APC before each continuation.
+        let n = self.bytes.len();
+        4 * n.div_ceil(3) + (9 * n.div_ceil(3072)).saturating_sub(3)
+    }
+    pub fn write(self, frame: &[u8], out: &mut impl io::Write) -> io::Result<usize> {
+        let (prefix, suffix) = frame.split_at(self.offset);
+        out.write_all(prefix)?;
+        // Feed complete protocol chunks in batches. Short writes are
+        // retried by write_all without regenerating or retaining a frame.
+        const CAP: usize = 16 * (4096 + 9);
+        let mut buffer = String::with_capacity(CAP.min(self.wire_size()));
+        let mut data = self.bytes.chunks(3072).peekable();
+        while let Some(part) = data.next() {
+            chunk(&mut buffer, part, data.peek().is_none(), false);
+            if buffer.len() >= CAP - 9 {
+                out.write_all(buffer.as_bytes())?;
+                buffer.clear();
+            }
+        }
+        out.write_all(buffer.as_bytes())?;
+        out.write_all(suffix)?;
+        Ok(frame.len() + self.wire_size())
+    }
+}
 impl Transport<'_> {
     // Reserve an entire animation at once. An over-budget animation must
     // never unlink one of its own earlier frames while still uploading.
@@ -132,6 +165,21 @@ impl Transport<'_> {
         command: Command,
         out: &mut String,
     ) {
+        if let Some(data) = self.begin_packet(pixels, packed, size, command, out) {
+            chunks(out, &data, command.frame());
+        }
+    }
+
+    // Local transports write the short object name immediately. Inline
+    // transfers return their body after the initial command header.
+    pub fn begin_packet<'a>(
+        &mut self,
+        pixels: &'a [u8],
+        packed: &'a Packed,
+        size: (usize, usize),
+        command: Command,
+        out: &mut String,
+    ) -> Option<Cow<'a, [u8]>> {
         if let Some(local) = &mut self.local
             && let Some((kind, name)) = local.store(pixels)
         {
@@ -143,14 +191,12 @@ impl Transport<'_> {
             command.write(out, size, Some(kind), false);
             base64(name.as_bytes(), out);
             out.push_str("\x1b\\");
-            return;
+            return None;
         }
-        let fresh;
         let compressed = match packed {
-            Packed::Zlib(bytes) if self.zlib => Some(bytes.as_ref()),
+            Packed::Zlib(bytes) if self.zlib => Some(Cow::Borrowed(&bytes[..])),
             Packed::Untried if self.zlib && pixels.len() >= 16384 => {
-                fresh = deflate::graphics(pixels);
-                fresh.as_deref()
+                deflate::graphics(pixels).map(Cow::Owned)
             }
             _ => None,
         };
@@ -158,7 +204,7 @@ impl Transport<'_> {
             self.mode = "kitty zlib";
         }
         command.write(out, size, None, compressed.is_some());
-        chunks(out, compressed.unwrap_or(pixels), command.frame());
+        Some(compressed.unwrap_or(Cow::Borrowed(pixels)))
     }
 }
 pub(super) fn chunks(out: &mut String, data: &[u8], frame: bool) {
@@ -193,9 +239,45 @@ mod tests {
     }
 
     #[test]
+    fn streamed_data_preserves_packet_boundaries_even_with_short_writes() {
+        #[derive(Default)]
+        struct Short {
+            output: Vec<u8>,
+            largest: usize,
+        }
+        impl io::Write for Short {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                self.largest = self.largest.max(data.len());
+                let n = data.len().min(113);
+                self.output.extend_from_slice(&data[..n]);
+                Ok(n)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let raw: Vec<_> = (0..500_000).map(|i| (i * 17 + 93) as u8).collect();
+        for len in [1, 2, 2999, 3071, 3072, 3073, 49151, 49152, 49153, 500_000] {
+            let data = &raw[..len];
+            let mut expected = "head".to_string();
+            chunks(&mut expected, data, false);
+            expected.push_str("tail");
+            let inline = Inline {
+                offset: 4,
+                bytes: Cow::Borrowed(data),
+            };
+            let mut dest = Short::default();
+            let count = inline.write(b"headtail", &mut dest).unwrap();
+            assert_eq!(count, expected.len());
+            assert!(dest.output == expected.as_bytes());
+            assert!(dest.largest <= 16 * (4096 + 9));
+        }
+    }
+
+    #[test]
     fn failed_local_writes_use_only_negotiated_inline_paths() {
         let pixels = [36, 51, 80, 255].repeat(10000);
-        let cached = Packed::prepare(&pixels, true);
+        let cached = Packed::prepare(&pixels, true, &|| false);
         for (advertised, prepared, compressed) in [
             (false, &cached, false),
             (true, &cached, true),

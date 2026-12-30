@@ -46,6 +46,19 @@ impl Random {
     }
 }
 
+fn horizontal(line: &[f32], dest: &mut [f32]) {
+    let w = line.len();
+    for x in (0..w.min(2)).chain(w.saturating_sub(2).max(2)..w) {
+        let at = |j: isize| line[mirror(x as isize + j, w)];
+        dest[x] = at(-2) + at(-1) + at(0) + at(1) + at(2);
+    }
+    if w >= 5 {
+        for (sum, p) in dest[2..].iter_mut().zip(line.array_windows::<5>()) {
+            *sum = p[0] + p[1] + p[2] + p[3] + p[4];
+        }
+    }
+}
+
 pub(super) struct Noise([f32; 9]);
 impl Noise {
     pub fn read(b: &mut Bits<'_>) -> Result<Self> {
@@ -58,7 +71,7 @@ impl Noise {
     }
     fn strength(&self, n: f32) -> f32 {
         let t = (n * 3.).max(0.);
-        let i = (t as usize).min(7);
+        let i = usize::from((t as u8).min(7));
         (self.0[i + 1] - self.0[i]) * (t - i as f32) + self.0[i]
     }
     pub fn apply(
@@ -118,27 +131,30 @@ impl Noise {
                         for (state, part) in states.iter_mut().zip(line.chunks_mut(f.group)) {
                             state[k].fill(part);
                         }
-                        for x in 0..w {
-                            let at = |j: isize| line[mirror(x as isize + j, w)];
-                            sums[k][off + x] = if x >= 2 && x + 2 < w {
-                                line[x - 2] + line[x - 1] + line[x] + line[x + 1] + line[x + 2]
-                            } else {
-                                at(-2) + at(-1) + at(0) + at(1) + at(2)
-                            };
-                        }
+                        horizontal(line, &mut sums[k][off..off + w]);
                     }
                 }
                 if row < start + 2 {
                     continue;
                 }
                 let y = row - 2;
-                let rows = [-2, -1, 0, 1, 2].map(|j| mirror(y as isize + j, h) % 5 * w);
+                let [t, u, v, l, m] = [-2, -1, 0, 1, 2].map(|j| mirror(y as isize + j, h) % 5 * w);
+                // Only the horizontal sums are needed by future rows.
+                // Replace this row of random samples with its filtered field.
+                for (field, sum) in fields.iter_mut().zip(&sums) {
+                    let row = &mut field[v..v + w];
+                    let a = &sum[t..t + w];
+                    let b = &sum[u..u + w];
+                    let c = &sum[v..v + w];
+                    let d = &sum[l..l + w];
+                    let e = &sum[m..m + w];
+                    for x in 0..w {
+                        row[x] = 0.16 * (a[x] + b[x] + c[x] + d[x] + e[x]) - row[x] * 4.;
+                    }
+                }
+                let [a, b, c] = fields.each_ref().map(|p| &p[v..v + w]);
                 for x in 0..img.w.min(w) {
-                    let [a, b, c] = [0usize, 1, 2].map(|k| {
-                        let sum = &sums[k];
-                        let [t, u, v, l, m] = rows.map(|i| sum[i + x]);
-                        0.16 * (t + u + v + l + m) - fields[k][y % 5 * w + x] * 4.
-                    });
+                    let (a, b, c) = (a[x], b[x], c[x]);
                     let i = (y - start) * stride + x;
                     let sx = self.strength(px[i] + py[i]);
                     let sy = self.strength(py[i] - px[i]);
@@ -151,5 +167,24 @@ impl Noise {
             }
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn five_sample_sums_mirror_even_on_rows_shorter_than_the_kernel() {
+        for width in 1..=33 {
+            let line: Vec<_> = (0..width).map(|x| x as f32 / 13.).collect();
+            let mut sums = vec![0.; width];
+            horizontal(&line, &mut sums);
+            for (x, &sum) in sums.iter().enumerate() {
+                let expected = (-2..=2)
+                    .map(|dx| line[mirror(x as isize + dx, width)])
+                    .sum::<f32>();
+                assert_eq!(sum.to_bits(), expected.to_bits());
+            }
+        }
     }
 }

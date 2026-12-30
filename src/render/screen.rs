@@ -498,7 +498,23 @@ impl Screen {
                             }
                         }
                         if current != Some(cell.style) {
-                            self.theme.emit(cell.style, self.undercurl, out);
+                            // Consecutive half blocks already have plain
+                            // indexed colours with all flags clear. Leave
+                            // unchanged channels alone, even across runs.
+                            match (current, cell.style) {
+                                (Some(Style::Pixels(a, b)), Style::Pixels(top, bottom))
+                                    if top >= 16 && bottom >= 16 =>
+                                {
+                                    if a == top {
+                                        let _ = write!(out, "\x1b[48;5;{bottom}m");
+                                    } else if b == bottom {
+                                        let _ = write!(out, "\x1b[38;5;{top}m");
+                                    } else {
+                                        let _ = write!(out, "\x1b[38;5;{top};48;5;{bottom}m");
+                                    }
+                                }
+                                _ => self.theme.emit(cell.style, self.undercurl, out),
+                            }
                             current = Some(cell.style);
                         }
                         out.push(cell.ch);
@@ -538,5 +554,55 @@ impl Screen {
             let _ = write!(out, "\x1b[{};{}H\x1b[{shape} q\x1b[?25h", y + 1, x + 1);
         }
         out.push_str("\x1b[?2026l");
+    }
+}
+
+#[cfg(test)]
+mod pixel_tests {
+    use super::*;
+    use crate::vt::Vt;
+    #[test]
+    fn half_block_deltas_round_trip_across_rows_and_text_resets() {
+        let mut screen = Screen::default();
+        screen.reset(3, 6);
+        let mut vt = Vt::new(3, 6, 0);
+        let mut first = String::new();
+        for (y, row) in [
+            [(16, 32), (16, 80), (123, 80), (184, 251)],
+            [(184, 74), (233, 74), (7, 8), (93, 251)],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for (i, (a, b)) in row.into_iter().enumerate() {
+                screen.put(y, i, '▀', Style::Pixels(a, b));
+            }
+        }
+        screen.put(1, 4, 'z', Style::MenuActive);
+        screen.put(1, 5, '▀', Style::Pixels(229, 89));
+        screen.emit(None, &mut first);
+        assert!(first.contains("▀\x1b[48;5;80m▀\x1b[38;5;123m▀"));
+        vt.feed(first.as_bytes());
+        let verify = |vt: &Vt, s: &Screen| {
+            for y in 0..2 {
+                let actual = vt.view(0, y);
+                for (x, c) in s.row(y).iter().enumerate() {
+                    if matches!(c.style, Style::Pixels(..)) {
+                        assert_eq!(actual[x].ch, c.ch);
+                        assert_eq!(actual[x].paint, s.theme.paint(c.style));
+                    }
+                }
+            }
+        };
+        verify(&vt, &screen);
+        let mut second = Screen::default();
+        second.reset(3, 6);
+        second.cells.clone_from(&screen.cells);
+        second.put(0, 0, '▀', Style::Pixels(23, 67));
+        second.put(1, 3, '▀', Style::Pixels(23, 44));
+        let mut update = String::new();
+        second.emit(Some(&screen), &mut update);
+        vt.feed(update.as_bytes());
+        verify(&vt, &second);
     }
 }

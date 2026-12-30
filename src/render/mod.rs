@@ -951,13 +951,39 @@ impl Renderer {
         self.refocused = true;
     }
     pub fn frame(&mut self, editor: &Editor) -> &str {
-        self.frame_with_local(editor, None)
+        self.plan(editor, None, false);
+        &self.out
     }
-    pub(crate) fn frame_with_local(
+    pub(crate) fn write_frame(
         &mut self,
         editor: &Editor,
+        out: &mut impl std::io::Write,
         local: Option<&mut dyn transport::Local>,
-    ) -> &str {
+    ) -> std::io::Result<usize> {
+        let body = self.plan(editor, local, true);
+        let frame = self.out.as_bytes();
+        let result = if let Some(body) = body {
+            body.write(frame, out)
+        } else {
+            out.write_all(frame).map(|_| frame.len())
+        };
+        // No subsequent repaint is guaranteed on an idle connection.
+        self.release_large_frame();
+        result
+    }
+    fn release_large_frame(&mut self) {
+        if self.out.capacity() > 512 * 1024 {
+            self.out = String::new();
+        }
+    }
+    fn plan<'a>(
+        &mut self,
+        editor: &'a Editor,
+        local: Option<&mut dyn transport::Local>,
+        stream: bool,
+    ) -> Option<transport::Inline<'a>> {
+        self.release_large_frame();
+        let mut body = None;
         let popup = folder_menu::plan(editor);
         let pictures = draw_base(editor, &mut self.screen, &mut self.highlight, true);
         // Keep the normal cell fallback even with a menu open, but never
@@ -1006,9 +1032,6 @@ impl Renderer {
         if changed && self.placement.is_some() {
             self.valid = false;
         }
-        if self.out.capacity() > 512 * 1024 {
-            self.out = String::new()
-        }
         if self.tiles.clear_required(&pictures) {
             self.valid = false
         } else if self.valid {
@@ -1040,8 +1063,10 @@ impl Renderer {
             }
             if let (Some(p), Some((img, packed))) = (next, editor.overlay_raster()) {
                 let start = self.out.len();
-                p.draw(img, packed, editor, brush, &mut tx, &mut self.out);
-                tx.record(self.out.len() - start);
+                body = p.draw((img, packed), editor, brush, &mut tx, &mut self.out, stream);
+                tx.record(
+                    self.out.len() - start + body.as_ref().map_or(0, transport::Inline::wire_size),
+                );
             }
             self.out.push_str(END);
         }
@@ -1214,7 +1239,7 @@ impl Renderer {
         self.placement = next;
         std::mem::swap(&mut self.screen, &mut self.previous);
         self.valid = true;
-        &self.out
+        body
     }
 }
 

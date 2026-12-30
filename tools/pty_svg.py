@@ -1,6 +1,7 @@
 """Exercise the original PTY scenarios without changing its checkout."""
 import os
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 
@@ -12,6 +13,36 @@ for key in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", 
 import pty_svg as suite
 
 suite.pj.BINARY = str(Path("cmedit").resolve())
+
+
+def limited_memory():
+    """Exercise startup and worker allocations under a Linux address-space limit."""
+    prlimit = shutil.which("prlimit")
+    if not sys.platform.startswith("linux") or not prlimit:
+        print("Skipping limited-memory PTY (requires Linux prlimit)")
+        return
+    with tempfile.TemporaryDirectory() as home:
+        path = suite.write(home, "limited.svg", suite.big_svg(12000))
+        binary = suite.pj.BINARY
+        suite.pj.BINARY = prlimit
+        try:
+            session = suite.RawSession(home, ["--as=67108864", "--core=0:0", "--", binary, path],
+                                       rows=suite.ROWS, cols=suite.COLS)
+        finally:
+            suite.pj.BINARY = binary
+        try:
+            # Leave every probe unanswered until the portable frame is visible.
+            assert session.until(lambda: suite.picture_cells(session.screen) > 50, 20)
+            assert not suite.PLACE.search(session.raw)
+            suite.kitty_replies(session)
+            assert session.until(lambda: suite.PLACE.search(session.raw) is not None, 20)
+            session.send(suite.CTRL_Q)
+            assert session.wait_exit(5) and session.status == 0
+        finally:
+            session.close()
+        print("SVG fallback and graphics under a 64 MiB address-space limit passed")
+
+
 def edit_roundtrip():
     with tempfile.TemporaryDirectory() as home:
         path = Path(suite.write(home, "drawing.svg", suite.ICON))
@@ -65,4 +96,5 @@ if __name__ == "__main__":
         failures = suite.main()
         edit_roundtrip()
         source_fallback()
+        limited_memory()
         sys.exit(failures)

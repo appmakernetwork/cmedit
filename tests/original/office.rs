@@ -530,7 +530,7 @@ fn odf(t: &mut Checks) {
             g.width,
             g.pending
                 .iter()
-                .map(|p| (p.row, p.col, p.source.as_str()))
+                .map(|p| (p.row, p.col, p.source(&g)))
                 .collect::<Vec<_>>(),
         ),
         (2, vec![(0, 1, "SUM(A1:B1)")]),

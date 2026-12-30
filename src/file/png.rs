@@ -8,9 +8,16 @@ use crate::formats::{
     },
     inflate::{Segments, crc_update},
 };
-use std::io::{BufReader, Read};
+use std::io::{BufRead, BufReader, Read};
 
 type Result<T> = std::result::Result<T, &'static str>;
+const BLOCK: usize = 64 * 1024;
+
+pub(super) fn streamable(signature: &[u8], size: u64) -> bool {
+    // Once the file exceeds two input blocks, keep the compressed bytes
+    // out of the document allocation even on ordinary photographs.
+    signature.starts_with(png::MAGIC) && size >= 2 * BLOCK as u64
+}
 struct Input<'a, R> {
     file: BufReader<R>,
     stop: &'a (dyn Fn() -> bool + Sync),
@@ -39,21 +46,35 @@ impl<R: Read> Input<'_, R> {
         self.index += 1;
         Ok(chunk)
     }
-    fn block(&mut self) -> Result<Vec<u8>> {
+    fn block(&mut self, bytes: &mut Vec<u8>) -> Result<()> {
         if (self.stop)() {
             return Err("Image decoding cancelled");
         }
-        let mut bytes = vec![0; self.left.min(65536)];
+        let n = self.left.min(BLOCK);
+        bytes.reserve_exact(n.saturating_sub(bytes.len()));
+        bytes.resize(n, 0);
         self.file
-            .read_exact(&mut bytes)
+            .read_exact(bytes)
             .map_err(|_| "Truncated PNG chunk")?;
         self.left -= bytes.len();
-        self.crc = crc_update(self.crc, &bytes);
-        Ok(bytes)
+        self.crc = crc_update(self.crc, bytes);
+        Ok(())
     }
     fn finish(&mut self) -> Result<()> {
+        // Hash skipped metadata directly out of the reader. An ancillary
+        // chunk between IDATs must not allocate a second input block.
         while self.left != 0 {
-            self.block()?;
+            if (self.stop)() {
+                return Err("Image decoding cancelled");
+            }
+            let slice = self.file.fill_buf().map_err(|_| "Truncated PNG chunk")?;
+            let n = self.left.min(slice.len());
+            if n == 0 {
+                return Err("Truncated PNG chunk");
+            }
+            self.crc = crc_update(self.crc, &slice[..n]);
+            self.file.consume(n);
+            self.left -= n;
         }
         let expected = u32::from_be_bytes(self.get()?);
         if self.index == 1 && self.viewing && expected == 0 {
@@ -66,10 +87,11 @@ impl<R: Read> Input<'_, R> {
     }
     // Enter and leave with an open IDAT. On the final call the inflater
     // asks for one more segment to check for trailing compressed bytes.
-    fn data(&mut self) -> Result<Option<Vec<u8>>> {
+    fn data(&mut self, bytes: &mut Vec<u8>) -> Result<bool> {
         loop {
             if self.left != 0 {
-                return self.block().map(Some);
+                self.block(bytes)?;
+                return Ok(true);
             }
             self.finish()?;
             loop {
@@ -78,7 +100,7 @@ impl<R: Read> Input<'_, R> {
                     Chunk::Skip => self.finish()?,
                     Chunk::End => {
                         self.finish()?;
-                        return Ok(None);
+                        return Ok(false);
                     }
                     _ => return Err("Unexpected PNG chunk after image data"),
                 }
@@ -89,15 +111,9 @@ impl<R: Read> Input<'_, R> {
 /// None asks the caller to rewind and try the bounded in-memory reader.
 /// The streaming path cannot resolve out-of-order headers or palettes.
 pub(super) fn try_stream<R: Read + Send>(
-    signature: &[u8],
-    size: u64,
-    min_size: u64,
     source: R,
     stop: &(dyn Fn() -> bool + Sync),
 ) -> Option<Result<Viewed>> {
-    if !signature.starts_with(png::MAGIC) || size < min_size {
-        return None;
-    }
     match stream(source, stop, true) {
         Err("Missing PNG header" | "PNG palette image without PLTE") => None,
         result => Some(result),
@@ -130,9 +146,9 @@ fn stream<R: Read + Send>(
     let (mut header, mut palette, mut alpha) = (vec![], vec![], vec![]);
     loop {
         match stream.next(false)? {
-            Chunk::Header => header = stream.block()?,
-            Chunk::Palette => palette = stream.block()?,
-            Chunk::Alpha => alpha = stream.block()?,
+            Chunk::Header => stream.block(&mut header)?,
+            Chunk::Palette => stream.block(&mut palette)?,
+            Chunk::Alpha => stream.block(&mut alpha)?,
             Chunk::Data => break,
             Chunk::Skip => (),
             Chunk::End => return Err("Missing PNG image data"),
@@ -140,12 +156,11 @@ fn stream<R: Read + Send>(
         stream.finish()?;
     }
     let missing = stream.missing_crcs;
-    let parts = std::iter::from_fn(move || stream.data().transpose()).fuse();
     png::decode(
         &header,
         &palette,
         &alpha,
-        Segments::Stream(Box::new(parts)),
+        Segments::Stream(Box::new(move |buf| stream.data(buf))),
         stop,
         missing,
     )
@@ -159,6 +174,53 @@ fn stream<R: Read + Send>(
 mod tests {
     use super::*;
     use crate::formats::image;
+
+    #[test]
+    fn ordinary_photographs_use_a_single_reusable_input_block() {
+        assert!(!streamable(png::MAGIC, 2 * BLOCK as u64 - 1));
+        assert!(streamable(png::MAGIC, 2 * BLOCK as u64));
+        assert!(!streamable(b"not a png", u64::MAX));
+        let raw = vec![0x6d; 3 * BLOCK + 47];
+        let mut input = Input {
+            file: BufReader::new(&raw[..]),
+            stop: &|| false,
+            index: 1,
+            left: raw.len(),
+            crc: !0,
+            viewing: false,
+            missing_crcs: false,
+        };
+        let mut scratch = vec![0; BLOCK - 128];
+        input.data(&mut scratch).unwrap();
+        assert!(scratch.capacity() <= BLOCK);
+        let address = scratch.as_ptr();
+        for n in [BLOCK, BLOCK, 47] {
+            input.data(&mut scratch).unwrap();
+            assert_eq!(scratch.len(), n);
+            assert_eq!(scratch.as_ptr(), address);
+        }
+        assert_eq!(input.crc, crc_update(!0, &raw));
+    }
+
+    #[test]
+    fn streamed_ancillary_data_is_checked_even_when_it_spans_many_reads() {
+        let start = include_bytes!("../../tests/fixtures/images/ct3-bd4-adam1.png");
+        let end = start.len() - 12;
+        let mut file = start[..end].to_vec();
+        let n = 2 * BLOCK + 3;
+        file.extend((n as u32).to_be_bytes());
+        file.extend(b"tEXt");
+        file.extend(std::iter::repeat_n(b'X', n));
+        file.extend((!crc_update(!0, &file[end + 4..])).to_be_bytes());
+        file.extend_from_slice(&start[end..]);
+        assert_eq!(
+            read(&file[..], &|| false).unwrap().pixels,
+            image::read(start).unwrap().pixels
+        );
+        assert!(read(&file[..end + BLOCK], &|| false).is_err());
+        file[end + BLOCK + 1] ^= 1;
+        assert_eq!(read(&file[..], &|| false).unwrap_err(), "Bad PNG checksum");
+    }
 
     #[test]
     fn streaming_validates_even_the_final_crc_and_end_marker() {

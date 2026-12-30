@@ -345,3 +345,12 @@ fn reference_layout_epub() {
             .unwrap()
     });
 }
+
+#[test]
+fn literal_runs_stop_for_groups_hidden_text_fallbacks_and_controls() {
+    let d = read("{\\rtf1\\uc2 {\\b A雪\\u233??x\r\n☀}{\\v hidden}{\\*\\private nope}\\uc0\\u55357 Z\\{end\\}}").unwrap();
+    assert_eq!(d.body.text(), "A雪éx☀�Z{end}");
+    assert_eq!(d.spans.len(), 1);
+    assert!(d.spans[0].style.bold);
+    assert_eq!((d.spans[0].start, d.spans[0].end), (0, 5));
+}

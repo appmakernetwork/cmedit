@@ -49,20 +49,16 @@ impl<'a> Chunks<'a> {
         }
         Ok(result)
     }
-    fn still(&self, stop: &dyn Fn() -> bool) -> Result<Image> {
+    fn still(&self, stop: &(dyn Fn() -> bool + Sync)) -> Result<Image> {
         if let Some(data) = self.lossless {
             return lossless::read(data, stop);
         }
         let data = self.lossy.ok_or("Missing WebP image")?;
-        let mut image = vp8::read(data, stop)?;
-        if let Some(alpha) = self.alpha {
-            apply_alpha(&mut image, alpha, stop)?;
-        }
-        Ok(image)
+        vp8::read(data, self.alpha, stop)
     }
 }
 
-pub(super) fn read(bytes: &[u8], stop: &dyn Fn() -> bool) -> Result<Image> {
+pub(super) fn read(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync)) -> Result<Image> {
     let size = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
     if size < 4 {
         return Err("Invalid WebP container");
@@ -100,45 +96,53 @@ pub(super) fn read(bytes: &[u8], stop: &dyn Fn() -> bool) -> Result<Image> {
     Ok(out)
 }
 
-fn apply_alpha(img: &mut Image, chunk: &[u8], stop: &dyn Fn() -> bool) -> Result<()> {
+// Decode ALPH into the final allocation before VP8 fills RGB. In particular
+// VP8L carries alpha in green. Keep it there until the final colour
+// conversion instead of copying or allocating a second plane.
+fn alpha_plane(w: usize, h: usize, chunk: &[u8], stop: &dyn Fn() -> bool) -> Result<Image> {
     let (&hdr, body) = chunk.split_first().ok_or("Missing WebP alpha header")?;
-    let w = img.width;
-    let out = &mut img.pixels;
-    match hdr & 3 {
+    let mut img = match hdr & 3 {
         0 => {
-            if body.len() < out.len() {
+            if body.len() < w * h {
                 return Err("Truncated WebP alpha");
             }
-            for (p, &v) in out.iter_mut().zip(body) {
-                p[3] = v
+            let mut img = Image::new(w, h, "WebP")?;
+            for (row, alpha) in img.pixels.chunks_exact_mut(w).zip(body.chunks_exact(w)) {
+                if stop() {
+                    return Err("Image decoding cancelled");
+                }
+                for (p, &v) in row.iter_mut().zip(alpha) {
+                    p[1] = v
+                }
             }
+            img
         }
-        1 => {
-            let plane = lossless::stream(body, w, img.height, stop)?;
-            for (p, a) in out.iter_mut().zip(plane.pixels) {
-                p[3] = a[1]
-            }
-        }
+        1 => lossless::stream(body, w, h, stop)?,
         _ => return Err("Unsupported WebP alpha compression"),
-    }
+    };
     let filter = (hdr >> 2) & 3;
     if filter != 0 {
-        for i in 1..out.len() {
-            if i & 65535 == 0 && stop() {
+        let (top, tail) = img.pixels.split_at_mut(w);
+        for x in 1..w {
+            top[x][1] = top[x][1].wrapping_add(top[x - 1][1]);
+        }
+        let mut above: &[_] = top;
+        for row in tail.chunks_exact_mut(w) {
+            if stop() {
                 return Err("Image decoding cancelled");
             }
-            let v = if i < w {
-                out[i - 1][3]
-            } else if filter == 2 || i % w == 0 {
-                out[i - w][3]
-            } else if filter == 1 {
-                out[i - 1][3]
-            } else {
-                (out[i - 1][3] as i16 + out[i - w][3] as i16 - out[i - w - 1][3] as i16)
-                    .clamp(0, 255) as u8
-            };
-            out[i][3] = out[i][3].wrapping_add(v);
+            row[0][1] = row[0][1].wrapping_add(above[0][1]);
+            for x in 1..w {
+                let v = match filter {
+                    1 => row[x - 1][1],
+                    2 => above[x][1],
+                    _ => (row[x - 1][1] as i16 + above[x][1] as i16 - above[x - 1][1] as i16)
+                        .clamp(0, 255) as u8,
+                };
+                row[x][1] = row[x][1].wrapping_add(v);
+            }
+            above = row;
         }
     }
-    Ok(())
+    Ok(img)
 }

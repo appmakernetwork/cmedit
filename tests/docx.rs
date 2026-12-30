@@ -798,6 +798,29 @@ fn ordinary_spacing_list_indentation_and_colours_use_the_shared_reader() {
 }
 
 #[test]
+fn a_long_open_message_keeps_the_graphical_page_count_after_reflow() {
+    use cmedit::{
+        document::Document,
+        editor::Editor,
+        input::Key,
+        render::{Screen, draw},
+    };
+    let bytes = docx(&format!("{}{BR}{}", para("First"), para("Second")));
+    let mut reader = office::open(Cursor::new(&bytes)).unwrap();
+    reader.pages = Some(std::sync::Arc::new(open(&bytes)));
+    let mut e = Editor::new(16, 100, Default::default());
+    e.loaded(Document::reader(reader));
+    assert!(!e.doc().showing_vector());
+    e.update(Key::Alt('t'));
+    e.status = format!("Opened /{}book.docx", "long-directory/".repeat(10));
+    let mut screen = Screen::default();
+    draw(&e, &mut screen);
+    let status = screen.line_text(14);
+    assert!(status.contains("Page 1/2"), "{status}");
+    assert!(status.contains("100%") && !status.contains("Ln 1 of"));
+}
+
+#[test]
 fn reader_places_recover_soft_rows_and_separators_without_saving_display_indices() {
     use cmedit::{
         config::Config,

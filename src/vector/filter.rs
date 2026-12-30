@@ -1,5 +1,7 @@
 //! A small, acyclic image-filter graph. Results are local to a bounded
 //! layer. Unavailable inputs behave as transparent black.
+mod blur;
+mod relief;
 use super::{Blend, Image, Matrix, Pixel, Point, Rect, raster::Budget};
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Source {
@@ -21,6 +23,16 @@ pub enum Op {
 #[derive(Debug, Clone)]
 pub enum Primitive {
     Blur(Point),
+    Morphology {
+        radius: Point,
+        dilate: bool,
+    },
+    Diffuse {
+        surface: f32,
+        constant: f32,
+        light: [f32; 3],
+        color: Pixel,
+    },
     Offset(Point),
     Shadow(Point, Point, Pixel),
     Flood(Pixel),
@@ -93,75 +105,81 @@ fn composite(src: Pixel, dest: Pixel, op: Op) -> Pixel {
     [chan(0), chan(1), chan(2), (alpha * 255.).round() as u8]
 }
 
-fn pass(
-    src: &[Pixel],
-    out: &mut [Pixel],
-    w: usize,
-    h: usize,
-    horizontal: bool,
-    r: usize,
-    budget: &mut Budget<'_>,
-) -> bool {
-    let (size, n, step, skip) = if horizontal {
-        (w, h, 1, w)
-    } else {
-        (h, w, w, 1)
-    };
-    let update = |s: &mut [i64; 4], p: Pixel, sign: i64| {
-        let a = p[3] as i64 * sign;
-        for k in 0..3 {
-            s[k] += p[k] as i64 * a
-        }
-        s[3] += a;
-    };
-    for j in 0..n {
-        if !budget.spend(3 * size) {
+// Offset reads a translated rectangle in the same colour space. Walk
+// away from the overwritten rows so overlapping copies are safe even
+// when the previous result is the only available working layer.
+fn shift(pixels: &mut [Pixel], w: usize, dx: isize, dy: isize, stop: &dyn Fn() -> bool) -> bool {
+    let h = pixels.len() / w;
+    if dx == 0 && dy == 0 {
+        return true;
+    }
+    let count = w.saturating_sub(dx.unsigned_abs());
+    let from = (-dx).max(0) as usize;
+    let to = dx.max(0) as usize;
+    for row in 0..h {
+        if stop() {
             return false;
         }
-        let first = j * skip;
-        let mut sum = [0i64; 4];
-        for i in 0..size.min(r) {
-            update(&mut sum, src[first + i * step], 1)
-        }
-        for x in 0..size {
-            if x + r < size {
-                update(&mut sum, src[first + (x + r) * step], 1)
-            }
-            if x > r {
-                update(&mut sum, src[first + (x - r - 1) * step], -1)
-            }
-            let a = sum[3];
-            let chan = |i: usize| ((sum[i] + a / 2) / a.max(1)) as u8;
-            out[first + x * step] = [
-                chan(0),
-                chan(1),
-                chan(2),
-                ((a + r as i64) / (2 * r + 1) as i64) as u8,
-            ];
+        let y = if dy > 0 { h - row - 1 } else { row };
+        let at = y * w;
+        if count > 0
+            && let Some(src) = y.checked_add_signed(-dy).filter(|&i| i < h)
+        {
+            let start = src * w + from;
+            pixels.copy_within(start..start + count, at + to);
+            pixels[at..at + to].fill([0; 4]);
+            pixels[at + to + count..at + w].fill([0; 4]);
+        } else {
+            pixels[at..at + w].fill([0; 4]);
         }
     }
     true
 }
-fn blur(data: &mut Vec<Pixel>, w: usize, h: usize, radius: Point, budget: &mut Budget<'_>) -> bool {
-    let mut tmp = vec![[0; 4]; data.len()];
-    // Three sliding windows approximate a Gaussian in linear time.
-    for (horizontal, sigma) in [(true, radius.x), (false, radius.y)] {
-        let sigma = sigma.abs().min(512.);
-        let r = ((4. * sigma * sigma + 1.).sqrt() - 1.) * 0.5;
-        let low = r.floor();
-        let n = (3. * (sigma * sigma - low * (low + 1.)) / (2. * (low + 1.))).round() as usize;
-        for k in 0..3 {
-            let radius = low as usize + usize::from(k < n);
-            if radius == 0 {
-                continue;
-            }
-            if !pass(data, &mut tmp, w, h, horizontal, radius, budget) {
-                return false;
-            }
-            std::mem::swap(data, &mut tmp);
+
+fn clip(data: &mut [Pixel], w: usize, r: Rect, stop: &dyn Fn() -> bool) -> bool {
+    let h = data.len() / w;
+    // Membership is tested at the pixel centre with an exclusive end.
+    let edge = |v: f32, n: usize| (((v as f64 - 0.5).ceil()) as usize).min(n);
+    let (left, right) = (edge(r.x, w), edge(r.right(), w));
+    let (top, bottom) = (edge(r.y, h), edge(r.bottom(), h));
+    if left == 0 && right == w && top == 0 && bottom == h {
+        return true;
+    }
+    for (i, row) in data.chunks_exact_mut(w).enumerate() {
+        if stop() {
+            return false;
+        }
+        if i < top || i >= bottom || left >= right {
+            row.fill([0; 4]);
+        } else {
+            row[..left].fill([0; 4]);
+            row[right..].fill([0; 4]);
         }
     }
     true
+}
+
+fn scale(p: Point, m: Matrix) -> Point {
+    Point::new(p.x * m.0.hypot(m.1), p.y * m.2.hypot(m.3))
+}
+
+// Include the unmodified input (possibly sampled at an offset) and
+// every primitive's output. Each primitive is clipped before the next
+// starts. Give box filters enough space for their intermediate passes,
+// even when the centre of a shadow would lie outside its final bounds.
+// The caller pads by one additional pixel for AA and Sobel neighbours.
+pub(super) fn layer_bounds(filters: &[Filter], m: Matrix, source: Rect) -> Option<Rect> {
+    let mut total = source;
+    for f in filters {
+        let mut area = f.region?.map(m);
+        if let Primitive::Blur(r) | Primitive::Shadow(_, r, _) = f.op {
+            let r = scale(r, m);
+            let reach = r.x.abs().max(r.y.abs()).min(512.).ceil();
+            area = area.pad(3. * reach);
+        }
+        total = total.union(area);
+    }
+    Some(total)
 }
 pub(super) fn apply(
     img: &mut Image,
@@ -198,11 +216,20 @@ pub(super) fn apply(
     let mut spare = None;
     let mut results: Vec<Vec<Pixel>> = vec![];
     let mut spaces = Vec::new();
-    let scale = |q: Point| Point::new(q.x * m.0.hypot(m.1), q.y * m.2.hypot(m.3));
+    let mut alpha_only = [false; MAX_FILTERS];
     for (step, f) in filter.iter().enumerate() {
         let live = results.iter().filter(|r| !r.is_empty()).count();
-        let scratch = usize::from(matches!(f.op, Primitive::Blur(_) | Primitive::Shadow(..)));
-        if live + 1 + scratch > capacity || !budget.spend(w * h) {
+        // Pointwise operations can consume their last input in place.
+        // A shadow still needs the unmodified input after blurring.
+        let recycle = if matches!(f.op, Primitive::Shadow(..)) {
+            None
+        } else {
+            results
+                .iter()
+                .enumerate()
+                .position(|(i, src)| !src.is_empty() && last_use[i] == step)
+        };
+        if (live >= capacity && recycle.is_none()) || !budget.spend(w * h) {
             return false;
         }
         let working = |src: Source| match src {
@@ -214,11 +241,28 @@ pub(super) fn apply(
         } else {
             f.linear_rgb
         };
-        let input = |src: Source, i: usize| {
+        // Offset, morphology and blur preserve the black RGB channels
+        // of SourceAlpha even when a named result is reused later.
+        let mask = match f.input {
+            Source::Alpha | Source::Clear => true,
+            Source::Graphic => false,
+            Source::Result(i) => alpha_only.get(i).copied().unwrap_or(false),
+        };
+        alpha_only[step] = mask
+            && matches!(
+                f.op,
+                Primitive::Blur(_) | Primitive::Morphology { .. } | Primitive::Offset(_)
+            );
+        let mut out = match recycle {
+            Some(n) => std::mem::take(&mut results[n]),
+            None => spare.take().unwrap_or_else(|| vec![[0; 4]; w * h]),
+        };
+        let input = |src: Source, i: usize, old: Pixel| {
             let p = match src {
                 Source::Graphic => img.pixels[i],
                 Source::Alpha => return [0, 0, 0, img.pixels[i][3]],
                 Source::Clear => return [0; 4],
+                Source::Result(n) if Some(n) == recycle => old,
                 Source::Result(n) => results.get(n).map_or([0; 4], |r| r[i]),
             };
             if linear != working(src) {
@@ -228,80 +272,137 @@ pub(super) fn apply(
             }
         };
         let from_rgb = |p| if linear { convert(p, true) } else { p };
-        let mut out = spare.take().unwrap_or_else(|| vec![[0; 4]; w * h]);
-        let first = |i| input(f.input, i);
-        let offset = |pt: Point, i: usize| {
-            let delta = m.map(pt) - m.map(Point::default());
-            let x =
-                (i % w).checked_add_signed(-(delta.x.round().clamp(-65536., 65536.) as isize))?;
-            let y =
-                (i / w).checked_add_signed(-(delta.y.round().clamp(-65536., 65536.) as isize))?;
-            (x < w && y < h).then(|| first(y * w + x))
+        let (dx, dy) = match f.op {
+            Primitive::Offset(p) | Primitive::Shadow(p, ..) => {
+                let d = m.map(p) - m.map(Point::default());
+                let coord = |v: f32| v.round().clamp(-65536., 65536.) as isize;
+                (coord(d.x), coord(d.y))
+            }
+            _ => (0, 0),
+        };
+        let offset = |i: usize| {
+            let x = (i % w).checked_add_signed(-dx)?;
+            let y = (i / w).checked_add_signed(-dy)?;
+            (x < w && y < h).then(|| input(f.input, y * w + x, [0; 4]))
         };
         if let Primitive::Merge(s) = &f.op
-            && !budget.spend(w * h * s.len())
+            && !budget.spend((w * h).saturating_mul(s.len()))
         {
             return false;
         }
-        for (i, dst) in out.iter_mut().enumerate() {
-            if i % 65536 == 0 && (budget.stop)() {
-                return false;
+        match f.op {
+            Primitive::Offset(_) if recycle.is_some() => {
+                if !shift(&mut out, w, dx, dy, budget.stop) {
+                    return false;
+                }
             }
-            let src = first(i);
-            *dst = match &f.op {
-                Primitive::Blur(_) => src,
-                Primitive::Offset(d) => offset(*d, i).unwrap_or([0; 4]),
-                Primitive::Shadow(d, _, c) => {
-                    let mut color = from_rgb(*c);
-                    let a = offset(*d, i).map_or(0, |p| p[3]);
-                    color[3] = ((a as u16 * c[3] as u16 + 127) / 255) as u8;
-                    color
-                }
-                Primitive::Flood(c) => from_rgb(*c),
-                Primitive::Blend(other, b) => {
-                    let mut p = input(*other, i);
-                    b.over(&mut p, src, 1.);
-                    p
-                }
-                Primitive::Composite(other, op) => composite(src, input(*other, i), *op),
-                Primitive::Merge(nodes) => {
-                    let mut p = [0; 4];
-                    for &node in nodes {
-                        Blend::Normal.over(&mut p, input(node, i), 1.)
+            Primitive::Blur(_) | Primitive::Morphology { .. } | Primitive::Diffuse { .. }
+                if recycle.is_some() && (mask || linear == working(f.input)) => {}
+            Primitive::Blur(_) | Primitive::Morphology { .. } | Primitive::Diffuse { .. }
+                if f.input == Source::Graphic && !linear =>
+            {
+                out.copy_from_slice(&img.pixels)
+            }
+            Primitive::Flood(c) => out.fill(from_rgb(c)),
+            _ => {
+                for (i, dst) in out.iter_mut().enumerate() {
+                    if i % 65536 == 0 && (budget.stop)() {
+                        return false;
                     }
-                    p
+                    let old = *dst;
+                    let src = input(f.input, i, old);
+                    *dst = match &f.op {
+                        Primitive::Blur(_)
+                        | Primitive::Morphology { .. }
+                        | Primitive::Diffuse { .. } => src,
+                        Primitive::Offset(_) => offset(i).unwrap_or([0; 4]),
+                        Primitive::Shadow(_, _, c) => {
+                            let mut color = from_rgb(*c);
+                            let a = offset(i).map_or(0, |p| p[3]);
+                            color[3] = ((a as u16 * c[3] as u16 + 127) / 255) as u8;
+                            color
+                        }
+                        Primitive::Flood(_) => unreachable!(),
+                        Primitive::Blend(other, b) => {
+                            let mut p = input(*other, i, old);
+                            b.over(&mut p, src, 1.);
+                            p
+                        }
+                        Primitive::Composite(other, op) => {
+                            composite(src, input(*other, i, old), *op)
+                        }
+                        Primitive::Merge(nodes) => {
+                            let mut p = [0; 4];
+                            for &node in nodes {
+                                Blend::Normal.over(&mut p, input(node, i, old), 1.)
+                            }
+                            p
+                        }
+                        Primitive::Matrix(table) => std::array::from_fn(|k| {
+                            let row = &table[5 * k..];
+                            (row[4] * 255. + (0..4).map(|j| row[j] * src[j] as f32).sum::<f32>())
+                                .round() as u8
+                        }),
+                        Primitive::Transfer(table) => {
+                            std::array::from_fn(|k| table[k][src[k] as usize])
+                        }
+                    }
                 }
-                Primitive::Matrix(table) => std::array::from_fn(|k| {
-                    let row = &table[5 * k..];
-                    (row[4] * 255. + (0..4).map(|j| row[j] * src[j] as f32).sum::<f32>()).round()
-                        as u8
-                }),
-                Primitive::Transfer(table) => std::array::from_fn(|k| table[k][src[k] as usize]),
             }
         }
         if let Primitive::Blur(r) | Primitive::Shadow(_, r, _) = f.op {
-            if !blur(&mut out, w, h, scale(r), budget) {
+            let alpha = alpha_only[step] || matches!(f.op, Primitive::Shadow(_, _, [0, 0, 0, _]));
+            let radius = scale(r, m);
+            let done = if alpha {
+                blur::run::<true>(&mut out, w, h, radius, budget)
+            } else {
+                blur::run::<false>(&mut out, w, h, radius, budget)
+            };
+            if !done {
                 return false;
             }
             if matches!(f.op, Primitive::Shadow(..)) {
                 for (i, dst) in out.iter_mut().enumerate() {
-                    Blend::Normal.over(dst, first(i), 1.)
+                    if i % 65536 == 0 && (budget.stop)() {
+                        return false;
+                    }
+                    Blend::Normal.over(dst, input(f.input, i, [0; 4]), 1.)
                 }
             }
         }
-        if let Some(region) = f.region {
-            let rect = region.map(m);
-            for (i, dst) in out.iter_mut().enumerate() {
-                if !rect.contains(Point::new((i % w) as f32 + 0.5, (i / w) as f32 + 0.5)) {
-                    *dst = [0; 4]
-                }
-            }
+        if let Primitive::Morphology { radius, dilate } = f.op
+            && !relief::morphology(&mut out, w, scale(radius, m), dilate, mask, budget)
+        {
+            return false;
+        }
+        if let Primitive::Diffuse {
+            surface,
+            constant,
+            light,
+            color,
+        } = f.op
+            && !relief::diffuse(
+                &mut out,
+                w,
+                surface,
+                constant,
+                light,
+                from_rgb(color),
+                budget,
+            )
+        {
+            return false;
+        }
+        if let Some(region) = f.region
+            && !clip(&mut out, w, region.map(m), budget.stop)
+        {
+            return false;
         }
         results.push(out);
         spaces.push(linear);
         if step + 1 < filter.len() {
             for (n, result) in results.iter_mut().enumerate() {
-                if last_use[n] == step {
+                if last_use[n] == step && !result.is_empty() {
                     spare = Some(std::mem::take(result));
                 }
             }
@@ -343,6 +444,71 @@ mod tests {
     }
 
     #[test]
+    fn recycled_offsets_move_rows_in_both_directions_and_keep_named_inputs() {
+        let (w, h) = (7, 11);
+        let mut src = blank(w, h, [0; 4]);
+        for (i, p) in src.pixels.iter_mut().enumerate() {
+            *p = [i as u8, 129, 23, 187];
+        }
+        for dy in [-15, -3, 0, 4, 11] {
+            for dx in [-7, -2, 0, 3, 19] {
+                let graph = [
+                    step(Source::Graphic, Primitive::Offset(Point::default())),
+                    step(
+                        Source::Result(0),
+                        Primitive::Offset(Point::new(dx as f32, dy as f32)),
+                    ),
+                    step(
+                        Source::Clear,
+                        Primitive::Merge(vec![
+                            Source::Result(1),
+                            Source::Graphic,
+                            Source::Result(1),
+                        ]),
+                    ),
+                ];
+                let mut result = src.clone();
+                let mut fuel = 100000;
+                assert!(apply(
+                    &mut result,
+                    &graph,
+                    Matrix::ID,
+                    w * h,
+                    &mut Budget {
+                        fuel: &mut fuel,
+                        stop: &|| false
+                    }
+                ));
+                for (i, p) in result.pixels.iter().enumerate() {
+                    let x = (i % w) as i32 - dx;
+                    let y = (i / w) as i32 - dy;
+                    let moved = if x >= 0 && x < w as i32 && y >= 0 && y < h as i32 {
+                        src.pixels[y as usize * w + x as usize]
+                    } else {
+                        [0; 4]
+                    };
+                    let mut want = moved;
+                    Blend::Normal.over(&mut want, src.pixels[i], 1.);
+                    Blend::Normal.over(&mut want, moved, 1.);
+                    assert_eq!(*p, want, "({dx},{dy}) at {i}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rectangular_regions_clip_exactly_at_pixel_centres() {
+        for x in [-1., 0.5f32.next_down(), 0.5, 0.5f32.next_up(), 1.25, 5.5] {
+            let r = Rect::new(x, 0.5, 2., 3.);
+            let mut pixels = [[255; 4]; 20];
+            assert!(clip(&mut pixels, 5, r, &|| false));
+            for (i, p) in pixels.iter().enumerate() {
+                let pos = Point::new((i % 5) as f32 + 0.5, (i / 5) as f32 + 0.5);
+                assert_eq!(*p, if r.contains(pos) { [255; 4] } else { [0; 4] });
+            }
+        }
+    }
+    #[test]
     fn long_chains_reuse_dead_results_and_preserve_named_inputs() {
         let red = [255, 0, 0, 255];
         let mut graph = vec![
@@ -360,7 +526,8 @@ mod tests {
             Primitive::Merge(vec![Source::Result(29), Source::Result(0)]),
         ));
         assert_eq!(run(&graph, 3), (true, red));
-        assert_eq!(run(&graph, 2), (false, [1, 2, 3, 255]));
+        assert_eq!(run(&graph, 2), (true, red));
+        assert_eq!(run(&graph, 1), (false, [1, 2, 3, 255]));
         graph[30] = step(
             Source::Result(29),
             Primitive::Composite(Source::Result(0), Op::Out),
@@ -374,16 +541,16 @@ mod tests {
     }
 
     #[test]
-    fn blur_reserves_scratch_and_failed_filters_preserve_the_original() {
+    fn blur_uses_one_result_and_failed_filters_preserve_the_original() {
         let mut graph = vec![step(Source::Graphic, Primitive::Blur(Point::new(1., 1.)))];
-        assert_eq!(run(&graph, 1), (false, [1, 2, 3, 255]));
-        assert!(run(&graph, 2).0);
+        assert_eq!(run(&graph, 0), (false, [1, 2, 3, 255]));
+        assert!(run(&graph, 1).0);
         graph.push(step(
             Source::Result(0),
             Primitive::Shadow(Point::default(), Point::default(), [0; 4]),
         ));
-        assert_eq!(run(&graph, 2), (false, [1, 2, 3, 255]));
-        assert!(run(&graph, 3).0);
+        assert_eq!(run(&graph, 1), (false, [1, 2, 3, 255]));
+        assert!(run(&graph, 2).0);
         let forward = [step(
             Source::Result(usize::MAX),
             Primitive::Offset(Point::default()),

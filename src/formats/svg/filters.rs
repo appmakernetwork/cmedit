@@ -201,8 +201,45 @@ impl<'a> Builder<'a, '_, '_> {
                 color(p.get("flood-color"), st.current).unwrap_or(BLACK),
                 opacity(p.get("flood-opacity")),
             );
-            let op = match p.tag.as_str() {
+            let op = match p.tag {
                 "feGaussianBlur" => Primitive::Blur(radius(0.)),
+                "feMorphology" => {
+                    let v = path::list(p.get("radius"), 2);
+                    let a = v.first().copied().unwrap_or(0.);
+                    let b = v.get(1).copied().unwrap_or(a);
+                    if a <= 0. || b <= 0. {
+                        Primitive::Offset(Point::default())
+                    } else {
+                        Primitive::Morphology {
+                            radius: Point::new(sx * a, sy * b),
+                            dilate: p.get("operator") == "dilate",
+                        }
+                    }
+                }
+                "feDiffuseLighting" => {
+                    let light = p.children.first().map(|&i| self.get(i));
+                    let Some(light) = light.filter(|l| {
+                        l.tag == "feDistantLight"
+                            && p.children.len() == 1
+                            && p.get("kernelUnitLength").is_empty()
+                            && !local
+                    }) else {
+                        self.work
+                            .warn("Unsupported SVG diffuse lighting source or kernel");
+                        return Some(vec![]);
+                    };
+                    let (y, x) = value_or(light, "azimuth", 0.).to_radians().sin_cos();
+                    let (z, xy) = value_or(light, "elevation", 0.).to_radians().sin_cos();
+                    let col = p
+                        .attr("lighting-color")
+                        .unwrap_or_else(|| e.get("lighting-color"));
+                    Primitive::Diffuse {
+                        surface: value_or(p, "surfaceScale", 1.),
+                        constant: value_or(p, "diffuseConstant", 1.).max(0.),
+                        light: [x * xy, y * xy, z],
+                        color: color(col, st.current).unwrap_or(WHITE),
+                    }
+                }
                 "feOffset" => Primitive::Offset(offset(0.)),
                 "feDropShadow" => Primitive::Shadow(offset(2.), radius(2.), c),
                 "feFlood" => Primitive::Flood(c),

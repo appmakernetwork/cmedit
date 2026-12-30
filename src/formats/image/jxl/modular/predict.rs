@@ -5,19 +5,22 @@ use super::{Bits, Channel, Code, Result, Stop, check, signed};
 
 pub(super) type Params = [i64; 11];
 
+// Encoded properties are unsigned 32-bit symbols, thresholds and
+// offsets are signed 32-bit values. The tree and multiplier limits
+// below fit the same storage. Widen before doing prediction arithmetic.
 #[derive(Clone, Copy)]
 struct Leaf {
-    cluster: usize,
-    pred: usize,
-    offset: i64,
-    mul: i64,
+    cluster: u32,
+    pred: u8,
+    offset: i32,
+    mul: i32,
 }
 #[derive(Clone, Copy)]
 enum Node {
     Test {
-        property: usize,
-        threshold: i64,
-        yes: usize,
+        property: u32,
+        threshold: i32,
+        yes: u32,
     },
     Value(Leaf),
 }
@@ -29,6 +32,9 @@ pub(crate) struct Tree {
 impl Tree {
     pub(super) fn small(&self) -> bool {
         self.nodes.len() <= 16384
+    }
+    pub(super) fn small_local(&self) -> bool {
+        self.small() && self.code.small_tables()
     }
     pub(super) fn read(b: &mut Bits<'_>, limit: usize, stop: Stop<'_>) -> Result<Self> {
         let meta = Code::read(b, 6)?;
@@ -51,29 +57,29 @@ impl Tree {
             }
             let p = rd.sym(1, 0)?;
             let node = if p != 0 {
-                let threshold = signed(rd.sym(0, 0)?) as i64;
-                let yes = total;
+                let threshold = signed(rd.sym(0, 0)?);
+                let yes = total as u32;
                 total += 2;
                 Node::Test {
-                    property: p - 1,
+                    property: (p - 1) as u32,
                     threshold,
                     yes,
                 }
             } else {
                 let pred = rd.sym(2, 0)?;
-                let offset = signed(rd.sym(3, 0)?) as i64;
+                let offset = signed(rd.sym(3, 0)?);
                 let shift = rd.sym(4, 0)?;
                 let value = rd.sym(5, 0)?;
                 if pred > 13 || shift > 30 || value as u64 + 1 >= 1u64 << (31 - shift) {
                     return Err("Invalid JPEG XL prediction leaf");
                 }
-                let cluster = contexts;
+                let cluster = contexts as u32;
                 contexts += 1;
                 Node::Value(Leaf {
                     cluster,
-                    pred,
+                    pred: pred as u8,
                     offset,
-                    mul: (value as i64 + 1) << shift,
+                    mul: (value as i32 + 1) << shift,
                 })
             };
             nodes.push(node);
@@ -82,7 +88,7 @@ impl Tree {
         let code = Code::read(b, contexts)?;
         for node in &mut nodes {
             if let Node::Value(leaf) = node {
-                leaf.cluster = code.cluster(leaf.cluster)?;
+                leaf.cluster = code.cluster(leaf.cluster as usize)? as u32;
             }
         }
         Ok(Self { nodes, code })
@@ -101,10 +107,10 @@ impl Tree {
                 let value = match property {
                     0 => channel as i64,
                     1 => stream as i64,
-                    p if p >= 16 + 4 * previous => 0,
+                    p if p as usize >= 16 + 4 * previous => 0,
                     _ => break,
                 };
-                i = yes + usize::from(value <= threshold);
+                i = yes as usize + usize::from(value <= i64::from(threshold));
             }
             i
         };
@@ -116,8 +122,8 @@ impl Tree {
             match &mut node {
                 Node::Test { property, yes, .. } => {
                     wp |= *property == 15;
-                    let idx = *yes;
-                    *yes = queue.len();
+                    let idx = *yes as usize;
+                    *yes = queue.len() as u32;
                     queue.push(resolve(idx));
                     queue.push(resolve(idx + 1));
                 }
@@ -151,13 +157,27 @@ impl Tree {
             let prev: Vec<_> = prev.iter().rev().filter(|p| p.info == dst.info).collect();
             let (tree, weighted) = self.specialize(i, stream, prev.len());
             let mut wp = weighted.then(|| Weighted::new(dst.info.w, *params));
-            self::decode(&mut reader, dm, dst, &prev, &tree, wp.as_mut(), stop)?;
+            let fast = weighted
+                && tree.iter().all(|node| {
+                    matches!(
+                        node,
+                        Node::Test {
+                            property: 9..=12 | 15,
+                            ..
+                        } | Node::Value(Leaf { pred: 5 | 6, .. })
+                    )
+                });
+            if fast {
+                decode::<true>(&mut reader, dm, dst, &prev, &tree, wp.as_mut(), stop)?;
+            } else {
+                decode::<false>(&mut reader, dm, dst, &prev, &tree, wp.as_mut(), stop)?;
+            }
         }
         reader.finish()
     }
 }
 
-fn decode(
+fn decode<const SIMPLE: bool>(
     rd: &mut Symbols<'_, '_, '_>,
     dm: usize,
     ch: &mut Channel,
@@ -174,6 +194,15 @@ fn decode(
             let i = y * width + x;
             let nb = Neighbours::get(buf, width, x, y);
             let err = wp.as_mut().map_or(0, |v| v.predict(&nb, x, y));
+            let simple = [
+                nb.w + nb.n - nb.nw,
+                nb.w - nb.nw,
+                nb.nw - nb.n,
+                nb.n - nb.ne,
+                0,
+                0,
+                err,
+            ];
             let mut index = 0;
             let leaf = loop {
                 match tree[index] {
@@ -183,7 +212,10 @@ fn decode(
                         threshold,
                         yes,
                     } => {
-                        let value = if property < 16 {
+                        let property = property as usize;
+                        let value = if SIMPLE {
+                            simple[property - 9]
+                        } else if property < 16 {
                             nb.property(property, x, y, err)
                         } else {
                             let p = prev[(property - 16) / 4];
@@ -193,17 +225,19 @@ fn decode(
                             }
                             if property & 1 == 0 { val.abs() } else { val }
                         };
-                        index = yes + usize::from(value <= threshold);
+                        index = yes as usize + usize::from(value <= i64::from(threshold));
                     }
                 }
             };
             let prediction = if leaf.pred == 6 {
                 wp.as_ref().unwrap().value()
+            } else if SIMPLE {
+                nb.gradient()
             } else {
-                nb.predict(leaf.pred)
+                nb.predict(leaf.pred as usize)
             };
-            let delta = signed(rd.by_cluster(leaf.cluster, dm)?) as i64;
-            let value = prediction + delta * leaf.mul + leaf.offset;
+            let delta = signed(rd.by_cluster(leaf.cluster as usize, dm)?) as i64;
+            let value = prediction + delta * i64::from(leaf.mul) + i64::from(leaf.offset);
             buf[i] = value as i32;
             if let Some(state) = wp.as_mut() {
                 state.update(x, y, value as i32 as i64);
@@ -224,7 +258,7 @@ pub(super) struct Neighbours {
     nww: i64,
 }
 impl Neighbours {
-    #[inline]
+    #[inline(always)]
     pub fn get(p: &[i32], width: usize, x: usize, y: usize) -> Self {
         let i = y * width + x;
         let at = |i: usize| p[i] as i64;
@@ -354,6 +388,18 @@ const RECIP: [i64; 64] = {
     a
 };
 
+#[inline(always)]
+fn weight(scale: i64, sum: i64) -> i64 {
+    // Most neighbouring residuals are small enough to index the
+    // reciprocal table directly. At 63 the exponent of sum + 1 changes.
+    if sum < 63 {
+        4 + scale * RECIP[sum as usize]
+    } else {
+        let sh = (sum + 1).ilog2() - 5;
+        4 + ((scale * RECIP[(sum >> sh) as usize]) >> sh)
+    }
+}
+
 pub(super) struct Weighted {
     width: usize,
     params: Params,
@@ -372,6 +418,7 @@ impl Weighted {
     pub fn value(&self) -> i64 {
         (self.prediction[4] + 3) >> 3
     }
+    #[inline(always)]
     pub fn predict(&mut self, nb: &Neighbours, x: usize, y: usize) -> i64 {
         let width = self.width;
         let z = width * 2;
@@ -384,15 +431,26 @@ impl Weighted {
         let ww = if x > 1 { cur - 2 } else { z };
         let w2 = if x + 1 < width { z } else { w };
         let [tw, tn, tnw, tne] = [w, n, nw, ne].map(|k| self.errors[k][4]);
+        // On a flat patch with zero neighbouring prediction errors all
+        // four candidates agree. The final clamp also forces this value,
+        // independently of weights and fixed-point reciprocal rounding.
+        if tw | tn | tnw | tne == 0
+            && nb.w == nb.n
+            && nb.w == nb.nw
+            && nb.w == nb.ne
+            && nb.w == nb.nn
+        {
+            self.prediction.fill(nb.w * 8);
+            return 0;
+        }
         let p = &self.params;
-        let mut weight = [0; 4];
-        for (k, v) in weight.iter_mut().enumerate() {
+        let mut weights = [0; 4];
+        for (k, v) in weights.iter_mut().enumerate() {
             let sum = [n, w, nw, ww, ne, w2]
                 .iter()
                 .map(|&j| self.errors[j][k])
                 .sum::<i64>();
-            let sh = (sum + 1).ilog2().saturating_sub(5);
-            *v = 4 + ((p[k + 7] * RECIP[(sum >> sh) as usize]) >> sh);
+            *v = weight(p[k + 7], sum);
         }
         let Neighbours {
             w, n, nw, ne, nn, ..
@@ -404,10 +462,10 @@ impl Weighted {
         pred[3] = n * 8
             - ((tnw * p[2] + tn * p[3] + tne * p[4] + (nn - n) * 8 * p[5] + (nw - w) * 8 * p[6])
                 >> 5);
-        let log = weight.iter().sum::<i64>().ilog2() - 4;
+        let log = weights.iter().sum::<i64>().ilog2() - 4;
         let (mut sum, mut total) = (0, 0);
         for k in 0..4 {
-            let v = weight[k] >> log;
+            let v = weights[k] >> log;
             total += v;
             sum += v * pred[k];
         }
@@ -432,5 +490,16 @@ impl Weighted {
             *e = ((self.prediction[k] - value * 8).abs() + 3) >> 3;
         }
         row[4] = (self.prediction[4] - value * 8).clamp(-(1 << 40), 1 << 40);
+    }
+}
+
+#[test]
+fn weights_match_the_normalized_formula_at_each_exponent_boundary() {
+    for scale in 0..16 {
+        for sum in (0..128).chain((7..48).flat_map(|i| (1i64 << i) - 2..=(1i64 << i) + 1)) {
+            let shift = (sum + 1).ilog2().saturating_sub(5);
+            let reciprocal = (1 << 24) / ((sum >> shift) + 1);
+            assert_eq!(weight(scale, sum), 4 + ((scale * reciprocal) >> shift));
+        }
     }
 }

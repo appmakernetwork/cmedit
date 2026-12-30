@@ -2,6 +2,7 @@
 //! straight alpha. No filename, process, terminal or filesystem access here.
 use crate::document::Place;
 mod gif;
+pub(crate) mod packed;
 #[cfg(test)]
 pub(crate) use gif::frames as gif_frames;
 mod jpeg;
@@ -19,6 +20,7 @@ pub use jpeg::{
     stored as jpeg_stored,
 };
 mod parallel;
+pub(crate) use parallel::{cores as parallelism, run_checked as parallel_bands};
 
 /// Pixel and scan estimate for a JPEG or its leading bytes. Like the
 /// original hint, this counts SOS markers without decoding coefficients.
@@ -342,176 +344,13 @@ pub(crate) fn read_with(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync)) -> Resul
         png::read(bytes, stop)
     } else if gif_signature(bytes) {
         gif::read(bytes, stop)
-    } else if bytes.starts_with(b"BM") {
-        bmp(bytes, stop)
-    } else if recognized(bytes) {
-        pnm(bytes, stop)
+    } else if bytes.starts_with(b"BM") || recognized(bytes) {
+        packed::read(bytes, stop)
     } else {
         Err("Unknown image type")
     }
 }
 
-fn bmp(data: &[u8], stop: &dyn Fn() -> bool) -> Result<Image> {
-    if data.len() < 54 {
-        return Err("Incomplete BMP");
-    }
-    let u32at = |n: usize| u32::from_le_bytes(data[n..n + 4].try_into().unwrap());
-    let offset = u32at(10) as usize;
-    let size = u32at(14) as usize;
-    let w = u32at(18) as usize;
-    let rows = u32at(22) as i32;
-    let h = rows.unsigned_abs() as usize;
-    area(w, h)?;
-    if size < 40
-        || offset < 54
-        || size > offset - 14
-        || data[26..28] != [1, 0]
-        || !matches!(u32at(30), 0 | 3)
-        || !matches!(&data[28..30], [1 | 4 | 8 | 24 | 32, 0])
-    {
-        return Err("Unsupported BMP encoding");
-    }
-    let bits = data[28] as usize;
-    let stride = (w * bits).div_ceil(32) * 4;
-    let bytes = data
-        .get(offset..)
-        .and_then(|s| s.get(..stride * h))
-        .ok_or("Truncated BMP")?;
-    let palette = data
-        .get(14 + size..offset)
-        .ok_or("Invalid BMP palette offset")?;
-    let mut img = Image::new(w, h, "BMP")?;
-    for (y, row) in bytes.chunks_exact(stride).enumerate() {
-        if stop() {
-            return Err("Image decoding cancelled");
-        }
-        let y = if rows < 0 { y } else { h - 1 - y };
-        let dest = &mut img.pixels[y * w..(y + 1) * w];
-        if bits <= 8 {
-            // Indexed rasters pack the most significant index first.
-            let mask = (1usize << bits) - 1;
-            for (x, pixel) in dest.iter_mut().enumerate() {
-                let at = x * bits;
-                let index = (row[at / 8] as usize >> (8 - bits - at % 8)) & mask;
-                let p = palette
-                    .get(4 * index..4 * index + 4)
-                    .ok_or("Invalid BMP palette index")?;
-                *pixel = [p[2], p[1], p[0], 255];
-            }
-        } else {
-            for (pixel, p) in dest.iter_mut().zip(row.chunks_exact(bits / 8)) {
-                *pixel = [p[2], p[1], p[0], 255];
-            }
-        }
-    }
-    Ok(img)
-}
-
-fn number(data: &mut &[u8]) -> Result<usize> {
-    while let Some(c) = data.first() {
-        if *c == b'#' {
-            *data = &data[data
-                .iter()
-                .position(|c| *c == b'\n')
-                .ok_or("Incomplete PNM comment")?..];
-        } else if c.is_ascii_whitespace() {
-            *data = &data[1..];
-        } else {
-            break;
-        }
-    }
-    let mut n = 0;
-    let mut len = 0;
-    for b in data.iter().take_while(|c| c.is_ascii_digit()) {
-        if len >= 8 {
-            return Err("Oversize PNM number");
-        }
-        n = n * 10 + (b - b'0') as usize;
-        len += 1;
-    }
-    if len == 0 {
-        return Err("Expected PNM number");
-    }
-    *data = &data[len..];
-    Ok(n)
-}
-
-fn pnm(data: &[u8], stop: &dyn Fn() -> bool) -> Result<Image> {
-    let code = data[1] - b'0';
-    let mut src = &data[2..];
-    let w = number(&mut src)?;
-    let h = number(&mut src)?;
-    let bitmap = matches!(code, 1 | 4);
-    let rgb = matches!(code, 3 | 6);
-    let max = if bitmap { 1 } else { number(&mut src)? };
-    if !(1..=65535).contains(&max) || src.first().is_none_or(|c| !c.is_ascii_whitespace()) {
-        return Err("Invalid PNM header");
-    }
-    src = if src.starts_with(b"\r\n") {
-        &src[2..]
-    } else {
-        &src[1..]
-    };
-    let n = area(w, h)?;
-    let min_len = if code == 4 {
-        w.div_ceil(8) * h
-    } else {
-        n * (if rgb { 3 } else { 1 })
-    };
-    if src.len() < min_len {
-        return Err("Truncated PNM");
-    }
-    let mut img = Image::new(w, h, "PNM")?;
-    if code == 4 {
-        for (y, row) in src.chunks_exact(w.div_ceil(8)).take(h).enumerate() {
-            if stop() {
-                return Err("Image decoding cancelled");
-            }
-            for x in 0..w {
-                let c = if row[x / 8] & (128 >> (x % 8)) == 0 {
-                    255
-                } else {
-                    0
-                };
-                img.pixels[y * w + x] = [c, c, c, 255]
-            }
-        }
-        return Ok(img);
-    }
-    let mut sample = || -> Result<u8> {
-        let v = if code < 4 {
-            number(&mut src)?
-        } else if max > 255 {
-            let (b, tail) = src.split_at_checked(2).ok_or("Incomplete PNM")?;
-            src = tail;
-            u16::from_be_bytes([b[0], b[1]]) as usize
-        } else {
-            let (b, tail) = src.split_first().ok_or("Incomplete PNM")?;
-            src = tail;
-            *b as usize
-        };
-        if v > max {
-            return Err("PNM sample out of range");
-        }
-        Ok(if bitmap {
-            ((1 - v) * 255) as u8
-        } else {
-            (v * 255 / max) as u8
-        })
-    };
-    for (i, p) in img.pixels.iter_mut().enumerate() {
-        if i % 65536 == 0 && stop() {
-            return Err("Image decoding cancelled");
-        }
-        let r = sample()?;
-        *p = if rgb {
-            [r, sample()?, sample()?, 255]
-        } else {
-            [r, r, r, 255]
-        };
-    }
-    Ok(img)
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -549,21 +388,6 @@ mod tests {
             let result = read_with(data, &|| count.fetch_add(1, Ordering::Relaxed) >= 1);
             assert_eq!(result.unwrap_err(), "Image decoding cancelled");
         }
-    }
-    #[test]
-    fn ascii_and_binary_pnm() {
-        let a = read(b"P3\n# test\n2 1 15\n15 0 0   0 8 0").unwrap();
-        assert_eq!(a.pixels, [[255, 0, 0, 255], [0, 136, 0, 255]]);
-        assert_eq!(
-            read(b"P4\n2 1\n\x80").unwrap().pixels,
-            [[0, 0, 0, 255], [255; 4]]
-        );
-        assert_eq!(
-            read(b"P5\n1 1\n65535\n\x80\x00").unwrap().pixels,
-            // The reference scales high-depth samples with integer division.
-            [[127, 127, 127, 255]]
-        );
-        assert!(read(b"P6\n99999 99999\n255\n").is_err());
     }
 }
 

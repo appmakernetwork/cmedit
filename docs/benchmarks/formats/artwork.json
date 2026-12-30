@@ -1,0 +1,2798 @@
+{
+  "schema": 1,
+  "utc": "2026-12-30T07:25:14+00:00",
+  "platform": "Linux-6.12.74+deb13+1-amd64-x86_64-with-glibc2.41",
+  "cpu": "Intel(R) Core(TM) i9-10850K CPU @ 3.60GHz",
+  "cpus": [
+    2,
+    3,
+    4,
+    5
+  ],
+  "python": "3.13.5",
+  "pillow": "11.1.0",
+  "zlib": "1.3.1",
+  "libjpeg_turbo": "2.1.5",
+  "webp": "1.5.0",
+  "rustc": "rustc 1.99.0 (b940084d7 2026-09-28)",
+  "baseline": "b5f9d45f00e0769d8bc342dc9469f5258e8991f8",
+  "checkout": "b5f9d45f00e0769d8bc342dc9469f5258e8991f8",
+  "modified": true,
+  "builds": {
+    "before": {
+      "cmedit_sha256": "6ed84ac93c47ff574812b8bb9969c605d4cb2c92419cf9a0cd00f1bd8379ca40",
+      "adapter_sha256": "6a821abcda31c699ce7fe3dd8db349ef696a5a13bb30b84d5d01004747dfec7b",
+      "source_sha256": "0d166d799dd959d1b069d6f67bf60bfcd4989bdd6e0a7d6924c921de1e2cc480"
+    },
+    "current": {
+      "cmedit_sha256": "05f597d44175bc71270372d4252bb4ccb0d35cb81f6ac0276fcc899c62263616",
+      "adapter_sha256": "365e0bcf8335cf607f512267aeb3cce62520eaadcc31b8310d2031b04e59abb5",
+      "source_sha256": "91bd48063270ab2a1cf5f5ec633d0c9f047678be306932718db3bfab5dfe141d"
+    }
+  },
+  "tools": {
+    "cjpeg": {
+      "version": "libjpeg-turbo version 2.1.5 (build 20250503)",
+      "sha256": "590b3c6c640d2e53112265500823c4967174a2fd11c99120ccc3d598afb1f497"
+    },
+    "cjxl": {
+      "version": "cjxl v0.11.1 [AVX2,SSE4,SSE2]",
+      "sha256": "f42cef2f9baf67c882ce5c1da18f202a042e2ae651aeb52ee753e2dd9caf49e5"
+    },
+    "djpeg": {
+      "version": "libjpeg-turbo version 2.1.5 (build 20250503)",
+      "sha256": "b04116b1b30d74bea2075bb0b1bda22d9ac3b4cc830df3176b974672b7b2259e"
+    },
+    "djxl": {
+      "version": "djxl v0.11.1 [AVX2,SSE4,SSE2]",
+      "sha256": "0915dbfaec8cb02b31fbf81b8d0dbe64918be02c6f85de011de448c072d82944"
+    },
+    "dwebp": {
+      "version": "1.5.0",
+      "sha256": "b186502b0fe1ef806892eba4aa8cf799b2f67cb5fa5d9d35964be5b9e20646b0"
+    },
+    "magick": {
+      "version": "Version: ImageMagick 7.1.1-43 Q16 x86_64 22550 https://imagemagick.org",
+      "sha256": "bac1c2a96f213d92f80f26b70a1bf94d95126160a1be033a76cb27943ba9a5be"
+    },
+    "pngtopnm": {
+      "version": "pngtopnm: Using libnetpbm from Netpbm Version: Netpbm 11.10.2",
+      "sha256": "435d4b20d30d154f4fde86e5c98fd0c983e6e4b5e967a16b8d2dc04f263f9c14"
+    }
+  },
+  "photo": "workshop.png",
+  "photo_sha256": "aaf18a2f70fb93b4fdf4c265df65564e22f088b9c0bdc8554c1d9881d57c9e4c",
+  "adapter_source_sha256": "1c8d93ad7f3333c042a3fe20b1943ada057a04f92a8a9e7a29db1265abb5eaa7",
+  "scripts": {
+    "decoder_rss.c": "bb135be08078ddbe80c12e81f1944b74ddf0b5511a168e36fd271cc466733a2d",
+    "format_bench.py": "c28a1cc47318d859085cfe2a9182b4c9d094ef944647290b2f1a4efa9de8586b",
+    "format_fixtures.py": "7011bfb59689686e0babad2d744622f1b8616fd7ff8d5f9e29cb52b0db962dfc",
+    "format_outputs.py": "a65335af0c832af8bcee7e2134b52a4b7e49f7a2cf9d0e74ecf5907194dfb207"
+  },
+  "filesystem": "tmpfs",
+  "runs": 6,
+  "warmups": 1,
+  "sample_columns": [
+    "wall_ns",
+    "cpu_us",
+    "peak_rss_kib"
+  ],
+  "order": "Rotate listed commands by (workload index + round index) modulo count",
+  "workloads": [
+    {
+      "id": "jpeg",
+      "label": "JPEG 4:2:0",
+      "category": "Decode",
+      "op": "rgba",
+      "file": "photo-420.jpg",
+      "bytes": 152684,
+      "sha256": "634f20ba30eaa5508220e52ad5dd3bf298f5c9a412bca08848e64325b314bc0b",
+      "tools": {
+        "before": {
+          "command": [
+            "format_io",
+            "rgba",
+            "photo-420.jpg"
+          ],
+          "stdin": null,
+          "bytes": 5191680,
+          "sha256": "d1eaf0ce78eae8ab22a2b99e547f44b270f2c47cef65def78524eae30115b09e",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              4719437,
+              9675,
+              9832
+            ],
+            [
+              4522779,
+              9167,
+              10088
+            ],
+            [
+              4817393,
+              10020,
+              9676
+            ],
+            [
+              4880413,
+              9831,
+              9772
+            ],
+            [
+              4798675,
+              10052,
+              9652
+            ],
+            [
+              4681362,
+              9742,
+              9660
+            ]
+          ],
+          "median": {
+            "wall_ms": 4.7591,
+            "cpu_ms": 9.7865,
+            "peak_mib": 9.4961,
+            "q1_ms": 4.6909,
+            "q3_ms": 4.8127
+          }
+        },
+        "current": {
+          "command": [
+            "format_io",
+            "rgba",
+            "photo-420.jpg"
+          ],
+          "stdin": null,
+          "bytes": 5191680,
+          "sha256": "d1eaf0ce78eae8ab22a2b99e547f44b270f2c47cef65def78524eae30115b09e",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              4631461,
+              9800,
+              9760
+            ],
+            [
+              4606324,
+              9554,
+              9516
+            ],
+            [
+              4826429,
+              10208,
+              9656
+            ],
+            [
+              4293827,
+              8735,
+              9424
+            ],
+            [
+              4491088,
+              8878,
+              9452
+            ],
+            [
+              4372773,
+              8893,
+              9696
+            ]
+          ],
+          "median": {
+            "wall_ms": 4.5487,
+            "cpu_ms": 9.2235,
+            "peak_mib": 9.3613,
+            "q1_ms": 4.4024,
+            "q3_ms": 4.6252
+          }
+        },
+        "magick": {
+          "command": [
+            "magick",
+            "photo-420.jpg",
+            "-alpha",
+            "on",
+            "-depth",
+            "8",
+            "rgba:-"
+          ],
+          "stdin": null,
+          "bytes": 5191680,
+          "sha256": "d1eaf0ce78eae8ab22a2b99e547f44b270f2c47cef65def78524eae30115b09e",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              21301063,
+              45761,
+              26432
+            ],
+            [
+              21504859,
+              46192,
+              26404
+            ],
+            [
+              21718682,
+              46890,
+              26312
+            ],
+            [
+              21388379,
+              45982,
+              26340
+            ],
+            [
+              21143722,
+              45570,
+              26420
+            ],
+            [
+              21634207,
+              47083,
+              26432
+            ]
+          ],
+          "median": {
+            "wall_ms": 21.4466,
+            "cpu_ms": 46.087,
+            "peak_mib": 25.793,
+            "q1_ms": 21.3229,
+            "q3_ms": 21.6019
+          }
+        },
+        "djpeg": {
+          "command": [
+            "djpeg",
+            "-pnm",
+            "photo-420.jpg"
+          ],
+          "stdin": null,
+          "bytes": 3893777,
+          "sha256": "0b5405af3397712987454b3d43bafffa6dc17f2d8a718e078e8989a13e5da352",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              4987658,
+              4918,
+              1968
+            ],
+            [
+              4749952,
+              4681,
+              2060
+            ],
+            [
+              4886418,
+              4818,
+              2160
+            ],
+            [
+              4778767,
+              4703,
+              1972
+            ],
+            [
+              4883576,
+              4755,
+              1924
+            ],
+            [
+              4785568,
+              4712,
+              2120
+            ]
+          ],
+          "median": {
+            "wall_ms": 4.8346,
+            "cpu_ms": 4.7335,
+            "peak_mib": 1.9688,
+            "q1_ms": 4.7805,
+            "q3_ms": 4.8857
+          }
+        }
+      }
+    },
+    {
+      "id": "png",
+      "label": "PNG · painting",
+      "category": "Decode",
+      "op": "rgba",
+      "file": "photo.png",
+      "bytes": 751867,
+      "sha256": "a47876c8a50a11ef7bdaa27bbb4737e2a9ca6d8a6585ff00167553d22998befa",
+      "tools": {
+        "before": {
+          "command": [
+            "format_io",
+            "rgba",
+            "photo.png"
+          ],
+          "stdin": null,
+          "bytes": 5191680,
+          "sha256": "bf63403a8db8de7a60243b65221f293a87c9f78545496b9ec08d36135f6f4740",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              7843858,
+              11559,
+              9972
+            ],
+            [
+              7985083,
+              11863,
+              9984
+            ],
+            [
+              7673935,
+              11219,
+              9992
+            ],
+            [
+              7875398,
+              11634,
+              10132
+            ],
+            [
+              8010460,
+              12024,
+              10148
+            ],
+            [
+              7905427,
+              11905,
+              10096
+            ]
+          ],
+          "median": {
+            "wall_ms": 7.8904,
+            "cpu_ms": 11.7485,
+            "peak_mib": 9.8086,
+            "q1_ms": 7.8517,
+            "q3_ms": 7.9652
+          }
+        },
+        "current": {
+          "command": [
+            "format_io",
+            "rgba",
+            "photo.png"
+          ],
+          "stdin": null,
+          "bytes": 5191680,
+          "sha256": "bf63403a8db8de7a60243b65221f293a87c9f78545496b9ec08d36135f6f4740",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              7763700,
+              11464,
+              10188
+            ],
+            [
+              7586859,
+              11356,
+              10140
+            ],
+            [
+              7487651,
+              11148,
+              10080
+            ],
+            [
+              7678129,
+              11515,
+              10280
+            ],
+            [
+              7698337,
+              11570,
+              10076
+            ],
+            [
+              7404286,
+              11092,
+              10244
+            ]
+          ],
+          "median": {
+            "wall_ms": 7.6325,
+            "cpu_ms": 11.41,
+            "peak_mib": 9.9258,
+            "q1_ms": 7.5125,
+            "q3_ms": 7.6933
+          }
+        },
+        "magick": {
+          "command": [
+            "magick",
+            "photo.png",
+            "-alpha",
+            "on",
+            "-depth",
+            "8",
+            "rgba:-"
+          ],
+          "stdin": null,
+          "bytes": 5191680,
+          "sha256": "bf63403a8db8de7a60243b65221f293a87c9f78545496b9ec08d36135f6f4740",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              31373285,
+              56188,
+              26288
+            ],
+            [
+              32562287,
+              58209,
+              26260
+            ],
+            [
+              31676155,
+              55850,
+              26288
+            ],
+            [
+              30883212,
+              54843,
+              26136
+            ],
+            [
+              31624286,
+              56362,
+              26292
+            ],
+            [
+              31504655,
+              56592,
+              26348
+            ]
+          ],
+          "median": {
+            "wall_ms": 31.5645,
+            "cpu_ms": 56.275,
+            "peak_mib": 25.6719,
+            "q1_ms": 31.4061,
+            "q3_ms": 31.6632
+          }
+        },
+        "pngtopnm": {
+          "command": [
+            "pngtopnm",
+            "photo.png"
+          ],
+          "stdin": null,
+          "bytes": 3893777,
+          "sha256": "c4eb4d7240312a7af9f29f33f578358b4f0e7e429480e12a9156a6e317fb9165",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              39877993,
+              39756,
+              6152
+            ],
+            [
+              39829043,
+              39608,
+              6160
+            ],
+            [
+              39185163,
+              39010,
+              6292
+            ],
+            [
+              39030133,
+              38913,
+              6088
+            ],
+            [
+              39503692,
+              39270,
+              6388
+            ],
+            [
+              40839301,
+              40724,
+              6124
+            ]
+          ],
+          "median": {
+            "wall_ms": 39.6664,
+            "cpu_ms": 39.439,
+            "peak_mib": 6.0117,
+            "q1_ms": 39.2648,
+            "q3_ms": 39.8658
+          }
+        }
+      }
+    },
+    {
+      "id": "png-large",
+      "label": "PNG · 10.5 MP",
+      "category": "Decode",
+      "op": "rgba",
+      "file": "large.png",
+      "bytes": 3079715,
+      "sha256": "a122cb65ef626c0b68ec4d21f5a0d3173d9050267dde5e086023bf5b78bb7ef4",
+      "tools": {
+        "before": {
+          "command": [
+            "format_io",
+            "rgba",
+            "large.png"
+          ],
+          "stdin": null,
+          "bytes": 41943040,
+          "sha256": "c41e6fc3902c2af1b0c7e184f32491345029ff74225dc6c784f8d9edc27b7277",
+          "validation": {
+            "width": 4096,
+            "height": 2560,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              49171308,
+              71668,
+              48960
+            ],
+            [
+              49475101,
+              71732,
+              48784
+            ],
+            [
+              50515569,
+              73412,
+              49040
+            ],
+            [
+              49601990,
+              72582,
+              48952
+            ],
+            [
+              52294516,
+              75562,
+              49128
+            ],
+            [
+              50651266,
+              74087,
+              48840
+            ]
+          ],
+          "median": {
+            "wall_ms": 50.0588,
+            "cpu_ms": 72.997,
+            "peak_mib": 47.8086,
+            "q1_ms": 49.5068,
+            "q3_ms": 50.6173
+          }
+        },
+        "current": {
+          "command": [
+            "format_io",
+            "rgba",
+            "large.png"
+          ],
+          "stdin": null,
+          "bytes": 41943040,
+          "sha256": "c41e6fc3902c2af1b0c7e184f32491345029ff74225dc6c784f8d9edc27b7277",
+          "validation": {
+            "width": 4096,
+            "height": 2560,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              49505624,
+              71975,
+              48500
+            ],
+            [
+              49781110,
+              71988,
+              48528
+            ],
+            [
+              49699105,
+              72414,
+              48308
+            ],
+            [
+              48490516,
+              70538,
+              48124
+            ],
+            [
+              48294190,
+              70036,
+              48420
+            ],
+            [
+              48910495,
+              70607,
+              48280
+            ]
+          ],
+          "median": {
+            "wall_ms": 49.2081,
+            "cpu_ms": 71.291,
+            "peak_mib": 47.2305,
+            "q1_ms": 48.5955,
+            "q3_ms": 49.6507
+          }
+        },
+        "magick": {
+          "command": [
+            "magick",
+            "large.png",
+            "-alpha",
+            "on",
+            "-depth",
+            "8",
+            "rgba:-"
+          ],
+          "stdin": null,
+          "bytes": 41943040,
+          "sha256": "c41e6fc3902c2af1b0c7e184f32491345029ff74225dc6c784f8d9edc27b7277",
+          "validation": {
+            "width": 4096,
+            "height": 2560,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              206557292,
+              339163,
+              151876
+            ],
+            [
+              204655431,
+              334791,
+              151892
+            ],
+            [
+              206179275,
+              335879,
+              151696
+            ],
+            [
+              204837470,
+              334169,
+              151880
+            ],
+            [
+              205616241,
+              335989,
+              151836
+            ],
+            [
+              205526408,
+              335124,
+              151860
+            ]
+          ],
+          "median": {
+            "wall_ms": 205.5713,
+            "cpu_ms": 335.5015,
+            "peak_mib": 148.3086,
+            "q1_ms": 205.0097,
+            "q3_ms": 206.0385
+          }
+        },
+        "pngtopnm": {
+          "command": [
+            "pngtopnm",
+            "large.png"
+          ],
+          "stdin": null,
+          "bytes": 31457297,
+          "sha256": "9db2803d424d2f3c8ea0be3f2a1bbea718de207f23d837a4916591a762ac3f44",
+          "validation": {
+            "width": 4096,
+            "height": 2560,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              296647842,
+              296545,
+              33300
+            ],
+            [
+              300072267,
+              299981,
+              33256
+            ],
+            [
+              292229374,
+              291705,
+              33428
+            ],
+            [
+              294121715,
+              293422,
+              33188
+            ],
+            [
+              291312818,
+              290695,
+              33192
+            ],
+            [
+              295165772,
+              295056,
+              33332
+            ]
+          ],
+          "median": {
+            "wall_ms": 294.6437,
+            "cpu_ms": 294.239,
+            "peak_mib": 32.498,
+            "q1_ms": 292.7025,
+            "q3_ms": 296.2773
+          }
+        }
+      }
+    },
+    {
+      "id": "webp",
+      "label": "WebP · lossy",
+      "category": "Decode",
+      "op": "rgba",
+      "file": "photo-lossy.webp",
+      "bytes": 61298,
+      "sha256": "52490848da2dfda6a378663d3847ef4ab5115a8f0b521a4d438e2b6315c4b97c",
+      "tools": {
+        "before": {
+          "command": [
+            "format_io",
+            "rgba",
+            "photo-lossy.webp"
+          ],
+          "stdin": null,
+          "bytes": 5191680,
+          "sha256": "76c049e5d212dda220402c6e140531402ce2288da488138d15add4145f675eea",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              23552692,
+              23490,
+              10108
+            ],
+            [
+              24386319,
+              24291,
+              10052
+            ],
+            [
+              23518848,
+              23417,
+              10192
+            ],
+            [
+              23446977,
+              23334,
+              10208
+            ],
+            [
+              24516412,
+              24428,
+              10168
+            ],
+            [
+              23596928,
+              23510,
+              10344
+            ]
+          ],
+          "median": {
+            "wall_ms": 23.5748,
+            "cpu_ms": 23.5,
+            "peak_mib": 9.9414,
+            "q1_ms": 23.5273,
+            "q3_ms": 24.189
+          }
+        },
+        "current": {
+          "command": [
+            "format_io",
+            "rgba",
+            "photo-lossy.webp"
+          ],
+          "stdin": null,
+          "bytes": 5191680,
+          "sha256": "76c049e5d212dda220402c6e140531402ce2288da488138d15add4145f675eea",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              16608044,
+              20946,
+              9672
+            ],
+            [
+              17184507,
+              21769,
+              9780
+            ],
+            [
+              16959753,
+              21279,
+              9712
+            ],
+            [
+              16160716,
+              20478,
+              9716
+            ],
+            [
+              16712829,
+              21205,
+              9664
+            ],
+            [
+              17078647,
+              21489,
+              9600
+            ]
+          ],
+          "median": {
+            "wall_ms": 16.8363,
+            "cpu_ms": 21.242,
+            "peak_mib": 9.4648,
+            "q1_ms": 16.6342,
+            "q3_ms": 17.0489
+          }
+        },
+        "magick": {
+          "command": [
+            "magick",
+            "photo-lossy.webp",
+            "-alpha",
+            "on",
+            "-depth",
+            "8",
+            "rgba:-"
+          ],
+          "stdin": null,
+          "bytes": 5191680,
+          "sha256": "76c049e5d212dda220402c6e140531402ce2288da488138d15add4145f675eea",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              26055029,
+              51264,
+              26256
+            ],
+            [
+              26373874,
+              50881,
+              26300
+            ],
+            [
+              25705108,
+              49773,
+              26024
+            ],
+            [
+              26323186,
+              50824,
+              26200
+            ],
+            [
+              26320535,
+              50837,
+              26364
+            ],
+            [
+              27293165,
+              52934,
+              26312
+            ]
+          ],
+          "median": {
+            "wall_ms": 26.3219,
+            "cpu_ms": 50.859,
+            "peak_mib": 25.6621,
+            "q1_ms": 26.1214,
+            "q3_ms": 26.3612
+          }
+        },
+        "dwebp": {
+          "command": [
+            "dwebp",
+            "photo-lossy.webp",
+            "-quiet",
+            "-mt",
+            "-pam",
+            "-o",
+            "-"
+          ],
+          "stdin": null,
+          "bytes": 5191751,
+          "sha256": "6fa374a2d605f9c7a6a71d76fc977da714e229502511c9ace9c2b024a683b612",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              7469301,
+              10574,
+              7644
+            ],
+            [
+              7108664,
+              10464,
+              7744
+            ],
+            [
+              6969848,
+              10239,
+              7568
+            ],
+            [
+              7236859,
+              10438,
+              7636
+            ],
+            [
+              7134428,
+              10522,
+              7612
+            ],
+            [
+              7337156,
+              10411,
+              7528
+            ]
+          ],
+          "median": {
+            "wall_ms": 7.1856,
+            "cpu_ms": 10.451,
+            "peak_mib": 7.4453,
+            "q1_ms": 7.1151,
+            "q3_ms": 7.3121
+          }
+        }
+      }
+    },
+    {
+      "id": "webp-ll",
+      "label": "WebP · lossless",
+      "category": "Decode",
+      "op": "rgba",
+      "file": "photo-lossless.webp",
+      "bytes": 492156,
+      "sha256": "0732ec2b3a12e77a5fb3620477eccb8f6a6fab06ad92472d7b4fd03361c974bf",
+      "tools": {
+        "before": {
+          "command": [
+            "format_io",
+            "rgba",
+            "photo-lossless.webp"
+          ],
+          "stdin": null,
+          "bytes": 5191680,
+          "sha256": "bf63403a8db8de7a60243b65221f293a87c9f78545496b9ec08d36135f6f4740",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              27189529,
+              27012,
+              8900
+            ],
+            [
+              26439996,
+              26270,
+              8952
+            ],
+            [
+              26465428,
+              26293,
+              9240
+            ],
+            [
+              26315259,
+              26182,
+              8952
+            ],
+            [
+              26915369,
+              26808,
+              8944
+            ],
+            [
+              27427064,
+              27347,
+              8812
+            ]
+          ],
+          "median": {
+            "wall_ms": 26.6904,
+            "cpu_ms": 26.5505,
+            "peak_mib": 8.7383,
+            "q1_ms": 26.4464,
+            "q3_ms": 27.121
+          }
+        },
+        "current": {
+          "command": [
+            "format_io",
+            "rgba",
+            "photo-lossless.webp"
+          ],
+          "stdin": null,
+          "bytes": 5191680,
+          "sha256": "bf63403a8db8de7a60243b65221f293a87c9f78545496b9ec08d36135f6f4740",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              17392557,
+              17270,
+              9128
+            ],
+            [
+              16842402,
+              16721,
+              9256
+            ],
+            [
+              16820721,
+              16693,
+              9032
+            ],
+            [
+              16603005,
+              16500,
+              9348
+            ],
+            [
+              17632897,
+              17553,
+              9420
+            ],
+            [
+              17733093,
+              17626,
+              9412
+            ]
+          ],
+          "median": {
+            "wall_ms": 17.1175,
+            "cpu_ms": 16.9955,
+            "peak_mib": 9.084,
+            "q1_ms": 16.8261,
+            "q3_ms": 17.5728
+          }
+        },
+        "magick": {
+          "command": [
+            "magick",
+            "photo-lossless.webp",
+            "-alpha",
+            "on",
+            "-depth",
+            "8",
+            "rgba:-"
+          ],
+          "stdin": null,
+          "bytes": 5191680,
+          "sha256": "bf63403a8db8de7a60243b65221f293a87c9f78545496b9ec08d36135f6f4740",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              32679137,
+              57565,
+              26248
+            ],
+            [
+              32454223,
+              57347,
+              26092
+            ],
+            [
+              32621509,
+              57661,
+              26212
+            ],
+            [
+              32489832,
+              57177,
+              26108
+            ],
+            [
+              32560503,
+              57258,
+              26292
+            ],
+            [
+              32032969,
+              56193,
+              26352
+            ]
+          ],
+          "median": {
+            "wall_ms": 32.5252,
+            "cpu_ms": 57.3025,
+            "peak_mib": 25.6152,
+            "q1_ms": 32.4631,
+            "q3_ms": 32.6063
+          }
+        },
+        "dwebp": {
+          "command": [
+            "dwebp",
+            "photo-lossless.webp",
+            "-quiet",
+            "-mt",
+            "-pam",
+            "-o",
+            "-"
+          ],
+          "stdin": null,
+          "bytes": 5191751,
+          "sha256": "b94b30abbfb7402559a1062cd46707c0269c85e33383abfc7e029d097e6dfbb4",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              15536008,
+              15410,
+              12992
+            ],
+            [
+              15615578,
+              15494,
+              12952
+            ],
+            [
+              15530551,
+              15397,
+              12884
+            ],
+            [
+              15577636,
+              15456,
+              13028
+            ],
+            [
+              15570251,
+              15469,
+              12888
+            ],
+            [
+              15367914,
+              15292,
+              12976
+            ]
+          ],
+          "median": {
+            "wall_ms": 15.5531,
+            "cpu_ms": 15.433,
+            "peak_mib": 12.6602,
+            "q1_ms": 15.5319,
+            "q3_ms": 15.5758
+          }
+        }
+      }
+    },
+    {
+      "id": "jxl",
+      "label": "JPEG XL · lossy",
+      "category": "Decode",
+      "op": "rgba",
+      "file": "photo-1.jxl",
+      "bytes": 91251,
+      "sha256": "8295757657e7a2cdca162c51bd3f3efd837df4dbc02caf5ecf15d10beff69b30",
+      "tools": {
+        "before": {
+          "command": [
+            "format_io",
+            "rgba",
+            "photo-1.jxl"
+          ],
+          "stdin": null,
+          "bytes": 5191680,
+          "sha256": "bf310c4425b1b44ff8d6c9bb0fee12a1dde1a02b07731f122ca49fb2490fe960",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 1,
+            "mean_error": 4.2e-05,
+            "psnr_db": 91.9126
+          },
+          "samples": [
+            [
+              55201623,
+              155601,
+              22152
+            ],
+            [
+              54869399,
+              155730,
+              21896
+            ],
+            [
+              55967743,
+              156540,
+              22132
+            ],
+            [
+              54587383,
+              154940,
+              22180
+            ],
+            [
+              54600599,
+              154642,
+              22220
+            ],
+            [
+              55155922,
+              155644,
+              22304
+            ]
+          ],
+          "median": {
+            "wall_ms": 55.0127,
+            "cpu_ms": 155.6225,
+            "peak_mib": 21.6465,
+            "q1_ms": 54.6678,
+            "q3_ms": 55.1902
+          }
+        },
+        "current": {
+          "command": [
+            "format_io",
+            "rgba",
+            "photo-1.jxl"
+          ],
+          "stdin": null,
+          "bytes": 5191680,
+          "sha256": "bf310c4425b1b44ff8d6c9bb0fee12a1dde1a02b07731f122ca49fb2490fe960",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 1,
+            "mean_error": 4.2e-05,
+            "psnr_db": 91.9126
+          },
+          "samples": [
+            [
+              41884773,
+              89511,
+              22268
+            ],
+            [
+              39169402,
+              90028,
+              22364
+            ],
+            [
+              38216565,
+              89167,
+              22360
+            ],
+            [
+              39572334,
+              91155,
+              22340
+            ],
+            [
+              41211068,
+              92614,
+              22600
+            ],
+            [
+              39109476,
+              91225,
+              22600
+            ]
+          ],
+          "median": {
+            "wall_ms": 39.3709,
+            "cpu_ms": 90.5915,
+            "peak_mib": 21.8379,
+            "q1_ms": 39.1245,
+            "q3_ms": 40.8014
+          }
+        },
+        "djxl": {
+          "command": [
+            "djxl",
+            "photo-1.jxl",
+            "-",
+            "--output_format=pam",
+            "--bits_per_sample=8",
+            "--num_threads=4",
+            "--quiet"
+          ],
+          "stdin": null,
+          "bytes": 3893825,
+          "sha256": "6ed91ae7fda7efad407bb4e24c2e659c9938ad4dea3646d186f99eca7fe47eb5",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              17813475,
+              33909,
+              23312
+            ],
+            [
+              18697703,
+              31478,
+              23196
+            ],
+            [
+              20041918,
+              33221,
+              23172
+            ],
+            [
+              18548982,
+              31797,
+              23084
+            ],
+            [
+              19166277,
+              36540,
+              23156
+            ],
+            [
+              17249651,
+              33282,
+              23248
+            ]
+          ],
+          "median": {
+            "wall_ms": 18.6233,
+            "cpu_ms": 33.2515,
+            "peak_mib": 22.6406,
+            "q1_ms": 17.9974,
+            "q3_ms": 19.0491
+          }
+        }
+      }
+    },
+    {
+      "id": "jxl-ll",
+      "label": "JPEG XL · lossless",
+      "category": "Decode",
+      "op": "rgba",
+      "file": "photo-0.jxl",
+      "bytes": 383096,
+      "sha256": "e3017b74b18ac17a751a94029d5b1a11f6589c81661b5b3df4482a5321122201",
+      "tools": {
+        "before": {
+          "command": [
+            "format_io",
+            "rgba",
+            "photo-0.jxl"
+          ],
+          "stdin": null,
+          "bytes": 5191680,
+          "sha256": "bf63403a8db8de7a60243b65221f293a87c9f78545496b9ec08d36135f6f4740",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              84292616,
+              313359,
+              22956
+            ],
+            [
+              84126229,
+              313185,
+              22816
+            ],
+            [
+              83491430,
+              312123,
+              22820
+            ],
+            [
+              85073225,
+              316570,
+              22804
+            ],
+            [
+              84418502,
+              314091,
+              22780
+            ],
+            [
+              84734489,
+              317399,
+              22892
+            ]
+          ],
+          "median": {
+            "wall_ms": 84.3556,
+            "cpu_ms": 313.725,
+            "peak_mib": 22.2832,
+            "q1_ms": 84.1678,
+            "q3_ms": 84.6555
+          }
+        },
+        "current": {
+          "command": [
+            "format_io",
+            "rgba",
+            "photo-0.jxl"
+          ],
+          "stdin": null,
+          "bytes": 5191680,
+          "sha256": "bf63403a8db8de7a60243b65221f293a87c9f78545496b9ec08d36135f6f4740",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              64231141,
+              241647,
+              12632
+            ],
+            [
+              64909367,
+              244256,
+              12612
+            ],
+            [
+              65264390,
+              243727,
+              12632
+            ],
+            [
+              64994839,
+              245773,
+              12568
+            ],
+            [
+              65378133,
+              244305,
+              12608
+            ],
+            [
+              64720911,
+              244279,
+              12528
+            ]
+          ],
+          "median": {
+            "wall_ms": 64.9521,
+            "cpu_ms": 244.2675,
+            "peak_mib": 12.3145,
+            "q1_ms": 64.768,
+            "q3_ms": 65.197
+          }
+        },
+        "djxl": {
+          "command": [
+            "djxl",
+            "photo-0.jxl",
+            "-",
+            "--output_format=pam",
+            "--bits_per_sample=8",
+            "--num_threads=4",
+            "--quiet"
+          ],
+          "stdin": null,
+          "bytes": 3893825,
+          "sha256": "4f4ad5eb79d8a1efdc7d3f741767a041c9c7ee4b2bd06b83bed598ee875efe70",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              91028784,
+              266254,
+              19104
+            ],
+            [
+              89192921,
+              280893,
+              19072
+            ],
+            [
+              91495414,
+              267719,
+              19128
+            ],
+            [
+              88096790,
+              280010,
+              19156
+            ],
+            [
+              92119765,
+              267113,
+              18844
+            ],
+            [
+              87282445,
+              262286,
+              19000
+            ]
+          ],
+          "median": {
+            "wall_ms": 90.1109,
+            "cpu_ms": 267.416,
+            "peak_mib": 18.6406,
+            "q1_ms": 88.3708,
+            "q3_ms": 91.3788
+          }
+        }
+      }
+    },
+    {
+      "id": "jxl-tiles",
+      "label": "JPEG XL · large lossless",
+      "category": "Decode",
+      "op": "rgba",
+      "file": "tiles-0.jxl",
+      "bytes": 1341280,
+      "sha256": "abbcbd0c27114662b5cf116c18797788fe3ed1f7f2d12876ee21600f0fd44102",
+      "tools": {
+        "before": {
+          "command": [
+            "format_io",
+            "rgba",
+            "tiles-0.jxl"
+          ],
+          "stdin": null,
+          "bytes": 27184492,
+          "sha256": "b88790afa5712477e9287bdf4ff033adb5583aeb5abe01c06ffa1515fbf9a2da",
+          "validation": {
+            "width": 3071,
+            "height": 2213,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              1197327784,
+              1265566,
+              86472
+            ],
+            [
+              1199361150,
+              1267686,
+              86140
+            ],
+            [
+              1199056671,
+              1266833,
+              86280
+            ],
+            [
+              1199473867,
+              1267443,
+              86420
+            ],
+            [
+              1215253258,
+              1284559,
+              86156
+            ],
+            [
+              1200530683,
+              1268773,
+              86388
+            ]
+          ],
+          "median": {
+            "wall_ms": 1199.4175,
+            "cpu_ms": 1267.5645,
+            "peak_mib": 84.3105,
+            "q1_ms": 1199.1328,
+            "q3_ms": 1200.2665
+          }
+        },
+        "current": {
+          "command": [
+            "format_io",
+            "rgba",
+            "tiles-0.jxl"
+          ],
+          "stdin": null,
+          "bytes": 27184492,
+          "sha256": "b88790afa5712477e9287bdf4ff033adb5583aeb5abe01c06ffa1515fbf9a2da",
+          "validation": {
+            "width": 3071,
+            "height": 2213,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              252315802,
+              961286,
+              35216
+            ],
+            [
+              252036173,
+              960598,
+              34172
+            ],
+            [
+              250853765,
+              954066,
+              35124
+            ],
+            [
+              259922697,
+              992149,
+              34572
+            ],
+            [
+              251941628,
+              957869,
+              35220
+            ],
+            [
+              253392281,
+              963841,
+              35552
+            ]
+          ],
+          "median": {
+            "wall_ms": 252.176,
+            "cpu_ms": 960.942,
+            "peak_mib": 34.3457,
+            "q1_ms": 251.9653,
+            "q3_ms": 253.1232
+          }
+        },
+        "djxl": {
+          "command": [
+            "djxl",
+            "tiles-0.jxl",
+            "-",
+            "--output_format=pam",
+            "--bits_per_sample=8",
+            "--num_threads=4",
+            "--quiet"
+          ],
+          "stdin": null,
+          "bytes": 20388434,
+          "sha256": "f399279196acaf7251e6a962264c896f521f84fb87f63f587ec703e0f187ee4e",
+          "validation": {
+            "width": 3071,
+            "height": 2213,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              289639411,
+              1099613,
+              55996
+            ],
+            [
+              283797323,
+              1075126,
+              56104
+            ],
+            [
+              296547562,
+              1122595,
+              56100
+            ],
+            [
+              292435562,
+              1113119,
+              55980
+            ],
+            [
+              287399289,
+              1090233,
+              56220
+            ],
+            [
+              295345694,
+              1122870,
+              56272
+            ]
+          ],
+          "median": {
+            "wall_ms": 291.0375,
+            "cpu_ms": 1106.366,
+            "peak_mib": 54.7871,
+            "q1_ms": 287.9593,
+            "q3_ms": 294.6182
+          }
+        }
+      }
+    },
+    {
+      "id": "png-photo-out",
+      "label": "PNG · painting",
+      "category": "Export",
+      "op": "png",
+      "file": "photo.bmp",
+      "bytes": 3893814,
+      "sha256": "d5ed9261c81b5512150809270f552dc3113ea26c1afa65783cfd76fcaeb8e72a",
+      "tools": {
+        "before": {
+          "command": [
+            "format_io",
+            "png",
+            "photo.bmp"
+          ],
+          "stdin": null,
+          "bytes": 1628720,
+          "sha256": "ae95aa426329292f47a2c4f24d2898efc84bbbac232e84f5f69652092c7cfd4a",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null,
+            "rgba_sha256": "bf63403a8db8de7a60243b65221f293a87c9f78545496b9ec08d36135f6f4740"
+          },
+          "samples": [
+            [
+              28549092,
+              28457,
+              12068
+            ],
+            [
+              27827892,
+              27690,
+              12128
+            ],
+            [
+              28059001,
+              27911,
+              11912
+            ],
+            [
+              27859664,
+              27696,
+              11920
+            ],
+            [
+              27346749,
+              27236,
+              11856
+            ],
+            [
+              28107286,
+              28030,
+              11980
+            ]
+          ],
+          "median": {
+            "wall_ms": 27.9593,
+            "cpu_ms": 27.8035,
+            "peak_mib": 11.6699,
+            "q1_ms": 27.8358,
+            "q3_ms": 28.0952
+          }
+        },
+        "current": {
+          "command": [
+            "format_io",
+            "png",
+            "photo.bmp"
+          ],
+          "stdin": null,
+          "bytes": 1628720,
+          "sha256": "ae95aa426329292f47a2c4f24d2898efc84bbbac232e84f5f69652092c7cfd4a",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null,
+            "rgba_sha256": "bf63403a8db8de7a60243b65221f293a87c9f78545496b9ec08d36135f6f4740"
+          },
+          "samples": [
+            [
+              10434739,
+              22628,
+              9276
+            ],
+            [
+              9252481,
+              20925,
+              9352
+            ],
+            [
+              9114956,
+              20447,
+              9512
+            ],
+            [
+              9430730,
+              20986,
+              9144
+            ],
+            [
+              9478593,
+              20965,
+              9464
+            ],
+            [
+              9481428,
+              20839,
+              9472
+            ]
+          ],
+          "median": {
+            "wall_ms": 9.4547,
+            "cpu_ms": 20.945,
+            "peak_mib": 9.1875,
+            "q1_ms": 9.297,
+            "q3_ms": 9.4807
+          }
+        },
+        "magick": {
+          "command": [
+            "magick",
+            "photo.bmp",
+            "-strip",
+            "-depth",
+            "8",
+            "-define",
+            "png:compression-level=1",
+            "PNG24:-"
+          ],
+          "stdin": null,
+          "bytes": 906463,
+          "sha256": "06ecde008ebf61fc5742c015ef461a8a5fb17e2c009bf84a0ae03db80058875a",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null,
+            "rgba_sha256": "bf63403a8db8de7a60243b65221f293a87c9f78545496b9ec08d36135f6f4740"
+          },
+          "samples": [
+            [
+              101758592,
+              155785,
+              24440
+            ],
+            [
+              65694708,
+              108390,
+              24432
+            ],
+            [
+              67439571,
+              110167,
+              24452
+            ],
+            [
+              65499445,
+              107796,
+              24312
+            ],
+            [
+              64770926,
+              107449,
+              24508
+            ],
+            [
+              65081516,
+              108612,
+              24504
+            ]
+          ],
+          "median": {
+            "wall_ms": 65.5971,
+            "cpu_ms": 108.501,
+            "peak_mib": 23.873,
+            "q1_ms": 65.186,
+            "q3_ms": 67.0034
+          }
+        },
+        "magick-default": {
+          "command": [
+            "magick",
+            "photo.bmp",
+            "-strip",
+            "-depth",
+            "8",
+            "PNG24:-"
+          ],
+          "stdin": null,
+          "bytes": 744742,
+          "sha256": "a88a50f6d57a49ee76d40380178df5a9147fe7ab192e56cc14bd434082c10c20",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null,
+            "rgba_sha256": "bf63403a8db8de7a60243b65221f293a87c9f78545496b9ec08d36135f6f4740"
+          },
+          "samples": [
+            [
+              207729395,
+              252693,
+              24428
+            ],
+            [
+              188253470,
+              230492,
+              24336
+            ],
+            [
+              189344074,
+              231898,
+              24484
+            ],
+            [
+              191928479,
+              234363,
+              24328
+            ],
+            [
+              187623915,
+              230217,
+              24452
+            ],
+            [
+              189968712,
+              233068,
+              24328
+            ]
+          ],
+          "median": {
+            "wall_ms": 189.6564,
+            "cpu_ms": 232.483,
+            "peak_mib": 23.8105,
+            "q1_ms": 188.5261,
+            "q3_ms": 191.4385
+          }
+        }
+      },
+      "reopen": {
+        "before": {
+          "command": [
+            "format_io",
+            "rgba",
+            "png-photo-out-before.png"
+          ],
+          "stdin": null,
+          "bytes": 5191680,
+          "sha256": "bf63403a8db8de7a60243b65221f293a87c9f78545496b9ec08d36135f6f4740",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              11598258,
+              13506,
+              10952
+            ],
+            [
+              11555142,
+              13654,
+              10964
+            ],
+            [
+              11763836,
+              14028,
+              11028
+            ],
+            [
+              11440214,
+              13519,
+              11172
+            ],
+            [
+              11249815,
+              13192,
+              11028
+            ],
+            [
+              11281874,
+              13510,
+              11032
+            ]
+          ],
+          "median": {
+            "wall_ms": 11.4977,
+            "cpu_ms": 13.5145,
+            "peak_mib": 10.7695,
+            "q1_ms": 11.3215,
+            "q3_ms": 11.5875
+          }
+        },
+        "current": {
+          "command": [
+            "format_io",
+            "rgba",
+            "png-photo-out-current.png"
+          ],
+          "stdin": null,
+          "bytes": 5191680,
+          "sha256": "bf63403a8db8de7a60243b65221f293a87c9f78545496b9ec08d36135f6f4740",
+          "validation": {
+            "width": 1280,
+            "height": 1014,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              11859350,
+              14244,
+              10936
+            ],
+            [
+              11276111,
+              13437,
+              10872
+            ],
+            [
+              11394629,
+              13587,
+              10968
+            ],
+            [
+              11741508,
+              14061,
+              10708
+            ],
+            [
+              11398962,
+              13600,
+              11088
+            ],
+            [
+              11460883,
+              13821,
+              10948
+            ]
+          ],
+          "median": {
+            "wall_ms": 11.4299,
+            "cpu_ms": 13.7105,
+            "peak_mib": 10.6855,
+            "q1_ms": 11.3957,
+            "q3_ms": 11.6714
+          }
+        }
+      }
+    },
+    {
+      "id": "png-large-out",
+      "label": "PNG · large painting",
+      "category": "Export",
+      "op": "png",
+      "file": "large.bmp",
+      "bytes": 31457334,
+      "sha256": "218ca361303df5200fcb4245d6dd275a310f84a9bd2fae0b5255ccc4a8fe6a96",
+      "tools": {
+        "before": {
+          "command": [
+            "format_io",
+            "png",
+            "large.bmp"
+          ],
+          "stdin": null,
+          "bytes": 8539179,
+          "sha256": "5d04d32bcd9e84573fbba9bf96df2beae8c17ca5e7b52ebae22d6530ddd83e2a",
+          "validation": {
+            "width": 4096,
+            "height": 2560,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null,
+            "rgba_sha256": "c41e6fc3902c2af1b0c7e184f32491345029ff74225dc6c784f8d9edc27b7277"
+          },
+          "samples": [
+            [
+              175723179,
+              175113,
+              76512
+            ],
+            [
+              171090274,
+              170481,
+              76716
+            ],
+            [
+              174684959,
+              174116,
+              76812
+            ],
+            [
+              182068166,
+              181921,
+              76716
+            ],
+            [
+              172949165,
+              172850,
+              76776
+            ],
+            [
+              176536860,
+              175875,
+              76880
+            ]
+          ],
+          "median": {
+            "wall_ms": 175.2041,
+            "cpu_ms": 174.6145,
+            "peak_mib": 74.9473,
+            "q1_ms": 173.3831,
+            "q3_ms": 176.3334
+          }
+        },
+        "current": {
+          "command": [
+            "format_io",
+            "png",
+            "large.bmp"
+          ],
+          "stdin": null,
+          "bytes": 8539179,
+          "sha256": "5d04d32bcd9e84573fbba9bf96df2beae8c17ca5e7b52ebae22d6530ddd83e2a",
+          "validation": {
+            "width": 4096,
+            "height": 2560,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null,
+            "rgba_sha256": "c41e6fc3902c2af1b0c7e184f32491345029ff74225dc6c784f8d9edc27b7277"
+          },
+          "samples": [
+            [
+              58808239,
+              131078,
+              45576
+            ],
+            [
+              58233337,
+              130697,
+              44980
+            ],
+            [
+              57636971,
+              128612,
+              45168
+            ],
+            [
+              61880400,
+              133419,
+              45356
+            ],
+            [
+              58559454,
+              131037,
+              45620
+            ],
+            [
+              79276591,
+              155146,
+              45120
+            ]
+          ],
+          "median": {
+            "wall_ms": 58.6838,
+            "cpu_ms": 131.0575,
+            "peak_mib": 44.2012,
+            "q1_ms": 58.3149,
+            "q3_ms": 61.1124
+          }
+        },
+        "magick": {
+          "command": [
+            "magick",
+            "large.bmp",
+            "-strip",
+            "-depth",
+            "8",
+            "-define",
+            "png:compression-level=1",
+            "PNG24:-"
+          ],
+          "stdin": null,
+          "bytes": 3971557,
+          "sha256": "6c9eb247fa78682515523a2990b7107bf3e7a98d7bd1b0c878b30999bff9f3b1",
+          "validation": {
+            "width": 4096,
+            "height": 2560,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null,
+            "rgba_sha256": "c41e6fc3902c2af1b0c7e184f32491345029ff74225dc6c784f8d9edc27b7277"
+          },
+          "samples": [
+            [
+              399812858,
+              496581,
+              132756
+            ],
+            [
+              398498972,
+              496281,
+              132788
+            ],
+            [
+              409420216,
+              506450,
+              132568
+            ],
+            [
+              451298440,
+              577067,
+              132568
+            ],
+            [
+              399860943,
+              497152,
+              132820
+            ],
+            [
+              398990326,
+              497997,
+              132640
+            ]
+          ],
+          "median": {
+            "wall_ms": 399.8369,
+            "cpu_ms": 497.5745,
+            "peak_mib": 129.5879,
+            "q1_ms": 399.196,
+            "q3_ms": 407.0304
+          }
+        },
+        "magick-default": {
+          "command": [
+            "magick",
+            "large.bmp",
+            "-strip",
+            "-depth",
+            "8",
+            "PNG24:-"
+          ],
+          "stdin": null,
+          "bytes": 3030041,
+          "sha256": "2d2fd8098df7529cf291c220a6bfa646bbb13e81a494806cb1c887443a6b600d",
+          "validation": {
+            "width": 4096,
+            "height": 2560,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null,
+            "rgba_sha256": "c41e6fc3902c2af1b0c7e184f32491345029ff74225dc6c784f8d9edc27b7277"
+          },
+          "samples": [
+            [
+              1088665650,
+              1188232,
+              132880
+            ],
+            [
+              1070993788,
+              1169839,
+              132756
+            ],
+            [
+              1071012187,
+              1167744,
+              132816
+            ],
+            [
+              1077411631,
+              1174058,
+              132660
+            ],
+            [
+              1061645957,
+              1158745,
+              132584
+            ],
+            [
+              1074005046,
+              1171702,
+              132740
+            ]
+          ],
+          "median": {
+            "wall_ms": 1072.5086,
+            "cpu_ms": 1170.7705,
+            "peak_mib": 129.6367,
+            "q1_ms": 1070.9984,
+            "q3_ms": 1076.56
+          }
+        }
+      },
+      "reopen": {
+        "before": {
+          "command": [
+            "format_io",
+            "rgba",
+            "png-large-out-before.png"
+          ],
+          "stdin": null,
+          "bytes": 41943040,
+          "sha256": "c41e6fc3902c2af1b0c7e184f32491345029ff74225dc6c784f8d9edc27b7277",
+          "validation": {
+            "width": 4096,
+            "height": 2560,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              68454849,
+              82862,
+              45168
+            ],
+            [
+              68594662,
+              83192,
+              45136
+            ],
+            [
+              68954757,
+              83871,
+              45484
+            ],
+            [
+              69671903,
+              84253,
+              45236
+            ],
+            [
+              69283964,
+              83676,
+              45260
+            ],
+            [
+              68704889,
+              83260,
+              45172
+            ]
+          ],
+          "median": {
+            "wall_ms": 68.8298,
+            "cpu_ms": 83.468,
+            "peak_mib": 44.1445,
+            "q1_ms": 68.6222,
+            "q3_ms": 69.2017
+          }
+        },
+        "current": {
+          "command": [
+            "format_io",
+            "rgba",
+            "png-large-out-current.png"
+          ],
+          "stdin": null,
+          "bytes": 41943040,
+          "sha256": "c41e6fc3902c2af1b0c7e184f32491345029ff74225dc6c784f8d9edc27b7277",
+          "validation": {
+            "width": 4096,
+            "height": 2560,
+            "max_error": 0,
+            "mean_error": 0.0,
+            "psnr_db": null
+          },
+          "samples": [
+            [
+              68955146,
+              83729,
+              45248
+            ],
+            [
+              69898297,
+              85331,
+              45244
+            ],
+            [
+              69950696,
+              84798,
+              45404
+            ],
+            [
+              69088175,
+              84092,
+              45448
+            ],
+            [
+              68526223,
+              83086,
+              45180
+            ],
+            [
+              70051846,
+              85016,
+              45196
+            ]
+          ],
+          "median": {
+            "wall_ms": 69.4932,
+            "cpu_ms": 84.445,
+            "peak_mib": 44.1855,
+            "q1_ms": 68.9884,
+            "q3_ms": 69.9376
+          }
+        }
+      }
+    },
+    {
+      "id": "jpeg-large-out",
+      "label": "JPEG · large painting",
+      "category": "Export",
+      "op": "jpeg",
+      "file": "large.bmp",
+      "bytes": 31457334,
+      "sha256": "218ca361303df5200fcb4245d6dd275a310f84a9bd2fae0b5255ccc4a8fe6a96",
+      "tools": {
+        "before": {
+          "command": [
+            "format_io",
+            "jpeg",
+            "large.bmp"
+          ],
+          "stdin": null,
+          "bytes": 868092,
+          "sha256": "17f0f5fda88943a9ef3092abf537fe954c1b9ef7d7a5f719329e788102555eec",
+          "validation": {
+            "width": 4096,
+            "height": 2560,
+            "max_error": 8,
+            "mean_error": 0.289334,
+            "psnr_db": 52.3051
+          },
+          "samples": [
+            [
+              472598834,
+              472437,
+              76672
+            ],
+            [
+              467348143,
+              467188,
+              76424
+            ],
+            [
+              481921188,
+              481818,
+              76780
+            ],
+            [
+              467929732,
+              467839,
+              76548
+            ],
+            [
+              471192820,
+              471053,
+              76548
+            ],
+            [
+              470682832,
+              470549,
+              76580
+            ]
+          ],
+          "median": {
+            "wall_ms": 470.9378,
+            "cpu_ms": 470.801,
+            "peak_mib": 74.7695,
+            "q1_ms": 468.618,
+            "q3_ms": 472.2473
+          }
+        },
+        "current": {
+          "command": [
+            "format_io",
+            "jpeg",
+            "large.bmp"
+          ],
+          "stdin": null,
+          "bytes": 868092,
+          "sha256": "17f0f5fda88943a9ef3092abf537fe954c1b9ef7d7a5f719329e788102555eec",
+          "validation": {
+            "width": 4096,
+            "height": 2560,
+            "max_error": 8,
+            "mean_error": 0.289334,
+            "psnr_db": 52.3051
+          },
+          "samples": [
+            [
+              72356701,
+              200544,
+              44700
+            ],
+            [
+              70909401,
+              196722,
+              44276
+            ],
+            [
+              73043919,
+              203493,
+              44488
+            ],
+            [
+              71676858,
+              197890,
+              44660
+            ],
+            [
+              72803246,
+              201309,
+              44620
+            ],
+            [
+              74161897,
+              203955,
+              44584
+            ]
+          ],
+          "median": {
+            "wall_ms": 72.58,
+            "cpu_ms": 200.9265,
+            "peak_mib": 43.5566,
+            "q1_ms": 71.8468,
+            "q3_ms": 72.9838
+          }
+        },
+        "magick": {
+          "command": [
+            "magick",
+            "large.bmp",
+            "-strip",
+            "-sampling-factor",
+            "4:4:4",
+            "-quality",
+            "90",
+            "jpeg:-"
+          ],
+          "stdin": null,
+          "bytes": 815122,
+          "sha256": "ec6339e149535b3190dd031705a4e56a3edf46a1f172eff38454a2f71deee5be",
+          "validation": {
+            "width": 4096,
+            "height": 2560,
+            "max_error": 9,
+            "mean_error": 0.323414,
+            "psnr_db": 51.5549
+          },
+          "samples": [
+            [
+              119816077,
+              150388,
+              131676
+            ],
+            [
+              122539394,
+              152849,
+              131756
+            ],
+            [
+              124218330,
+              155262,
+              131904
+            ],
+            [
+              120795034,
+              150253,
+              131624
+            ],
+            [
+              124552984,
+              155594,
+              131616
+            ],
+            [
+              124172142,
+              154222,
+              131616
+            ]
+          ],
+          "median": {
+            "wall_ms": 123.3558,
+            "cpu_ms": 153.5355,
+            "peak_mib": 128.5645,
+            "q1_ms": 121.2311,
+            "q3_ms": 124.2068
+          }
+        },
+        "cjpeg": {
+          "command": [
+            "cjpeg",
+            "-quality",
+            "90",
+            "-sample",
+            "1x1",
+            "large.bmp"
+          ],
+          "stdin": null,
+          "bytes": 887578,
+          "sha256": "0ae298700de4cc7217f828013487171b3173a8399dd85ea21e4629c4d35482f7",
+          "validation": {
+            "width": 4096,
+            "height": 2560,
+            "max_error": 8,
+            "mean_error": 0.294067,
+            "psnr_db": 52.1388
+          },
+          "samples": [
+            [
+              54357814,
+              54295,
+              32932
+            ],
+            [
+              53327387,
+              53245,
+              32896
+            ],
+            [
+              53458606,
+              53316,
+              32644
+            ],
+            [
+              53472519,
+              53249,
+              32888
+            ],
+            [
+              53382234,
+              53275,
+              32904
+            ],
+            [
+              53026052,
+              52945,
+              32712
+            ]
+          ],
+          "median": {
+            "wall_ms": 53.4204,
+            "cpu_ms": 53.262,
+            "peak_mib": 32.1211,
+            "q1_ms": 53.3411,
+            "q3_ms": 53.469
+          }
+        }
+      }
+    }
+  ]
+}

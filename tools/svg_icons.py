@@ -2,6 +2,9 @@
 
 Build the two job adapters with make svg-parity first. Process small batches
 so the temporary RGBA files stay bounded independent of the icon count.
+The Haskell driver draws filters containing morphology or lighting as
+unfiltered artwork. Verify that fallback separately and require both
+independent renderers to agree with the full effect on light and dark.
 """
 from pathlib import Path
 import subprocess
@@ -10,10 +13,13 @@ import sys
 
 import numpy as np
 
+from format_bench import environment
+from format_outputs import pam
+from svg_external import FONTS, MAX_BYTES, different, flatten, render
+
 rust = Path("target/release/examples/svgcheck").resolve()
 haskell = Path("target/svgcheck-hs/driver").resolve()
-icons = sorted(Path(sys.argv[1] if len(sys.argv) > 1 else "/usr/share/icons").rglob("*.svg"))
-width = int(sys.argv[2]) if len(sys.argv) > 2 else 256
+LIMIT = 1.0
 
 
 def rgb(path):
@@ -22,7 +28,48 @@ def rgb(path):
     return 255 + (rgba[:, :3] - 255) * (rgba[:, 3:4] / 255)
 
 
-def batch(paths):
+def filter_checks(src, width, actual, old):
+    """Keep the Haskell geometry check and add two independent colour checks."""
+    with src.open("rb") as stream:
+        data = stream.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        return {}
+    # Haskell's Svg.hs resolves a filter containing an unknown primitive
+    # to the unfiltered source. Trigger that path on a disposable copy.
+    fallback = data.replace(b"feMorphology", b"feUnsupportedMorphology").replace(
+        b"feDiffuseLighting", b"feUnsupportedDiffuseLighting")
+    if fallback == data:
+        return {}
+    with tempfile.TemporaryDirectory() as home:
+        cwd = Path(home)
+        env = environment(cwd)
+        (cwd/"case.svg").write_bytes(fallback)
+        subprocess.run([rust], input=f"case.svg {width} {width} fallback.pam\n",
+                       text=True, check=True, cwd=cwd, env=env, timeout=30, capture_output=True)
+        out = pam((cwd/"fallback.pam").read_bytes())
+        previous = pam(old.read_bytes())
+        original = pam(actual.read_bytes())
+        size = (width, width)
+        if any(pic.size != size for pic in (out, previous, original)):
+            raise ValueError(f"Wrong image size for {src}")
+        checks = {"unfiltered": float(different(flatten(out, 255), flatten(previous, 255)))}
+        (cwd/"case.svg").write_bytes(data)
+        for name, cmd in (("resvg", ["resvg", *FONTS, "-w", str(width), "case.svg", "-c"]),
+                          ("librsvg", ["rsvg-convert", "-w", str(width), "case.svg"])):
+            ref = render(cmd, cwd, env)
+            if ref.size != size:
+                return {}
+            for bg, label in ((255, "white"), (0, "dark")):
+                checks[name+"_"+label] = float(different(flatten(original, bg), flatten(ref, bg)))
+        return checks
+
+
+def passes(pct, checks):
+    return (0 <= pct <= LIMIT or
+            (pct > LIMIT and len(checks) == 5 and all(0 <= v <= LIMIT for v in checks.values())))
+
+
+def batch(paths, width):
     with tempfile.TemporaryDirectory() as root:
         folder = Path(root)
         for i, src in enumerate(paths):
@@ -36,24 +83,35 @@ def batch(paths):
             if a.exists() and b.exists():
                 delta = rgb(a) - rgb(b)
                 pct = 100 * (np.sum(delta * delta, axis=1) > 3 * (255 * .15) ** 2).mean()
-                yield src, pct
+                yield src, pct, filter_checks(src, width, a, b) if pct > LIMIT else {}
             else:
-                yield src, -1 if not a.exists() else -2
+                yield src, -1 if not a.exists() else -2, {}
 
 
 if __name__ == "__main__":
+    icons = sorted(Path(sys.argv[1] if len(sys.argv) > 1 else "/usr/share/icons").rglob("*.svg"))
+    width = int(sys.argv[2]) if len(sys.argv) > 2 else 256
     results = []
+    confirmed = 0
+    failed = 0
     with Path("target/icon-comparison.tsv").open("w") as report:
-        print("file\tdifferent_pct", file=report)
+        print("file\tdifferent_pct\tfilter_checks", file=report)
         for i in range(0, len(icons), 40):
-            for name, diff in batch(icons[i:i + 40]):
-                print(f"{name}\t{diff:.4f}", file=report)
+            for name, diff, checks in batch(icons[i:i + 40], width):
+                detail = " ".join(f"{key}={v:.5f}" for key, v in checks.items())
+                print(f"{name}\t{diff:.4f}\t{detail}", file=report)
+                if not passes(diff, checks):
+                    failed += 1
+                elif checks:
+                    confirmed += 1
+                    print(f"Filter comparison for {name}: {detail}")
                 results.append((diff, name))
             report.flush()
-    print(f"{sum(0 <= x <= 1 for x, _ in results)} / {len(icons)} within 1%, "
+    print(f"{sum(0 <= x <= 1 for x, _ in results)} / {len(icons)} within 1% of Haskell, "
+          f"{confirmed} independently verified filter differences, "
           f"{sum(x == -1 for x, _ in results)} Rust errors, "
           f"{sum(x == -2 for x, _ in results)} Haskell errors")
     for x, path in sorted(results, reverse=True)[:15]:
         print(f"{x:6.2f}%  {path}")
-    if not results or any(not 0 <= x <= 1 for x, _ in results):
-        raise SystemExit("SVG icon render failed, differed by over 1%, or no icons found")
+    if not results or failed:
+        raise SystemExit("SVG icon render failed, unverified difference over 1%, or no icons found")

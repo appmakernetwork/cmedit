@@ -93,17 +93,27 @@ struct Index<'a> {
     rows: Vec<u32>,
     ends: Vec<u32>,
     cols: usize,
-    formulas: Vec<bool>,
+    formulas: Vec<Formula>,
+}
+
+// Sheet text is capped at 32 MiB. Use the high bit of a field end to
+// point at its formula instead of maintaining a second coordinate map.
+// Save the real end for reads of this field and the following field.
+const FORMULA: u32 = 1 << 31;
+struct Formula {
+    end: u32,
+    state: State,
 }
 impl<'a> Index<'a> {
     fn new(grid: &'a Grid) -> Self {
         let mut out = Self {
             text: &grid.text,
-            rows: vec![0],
-            ends: vec![],
+            rows: Vec::with_capacity(grid.rows + 1),
+            ends: Vec::with_capacity(grid.fields),
             cols: 0,
-            formulas: vec![false; grid.rows],
+            formulas: Vec::new(),
         };
+        out.rows.push(0);
         if grid.rows == 0 {
             return out;
         }
@@ -125,20 +135,45 @@ impl<'a> Index<'a> {
         }
         out
     }
-    fn raw(&self, k: Key) -> &str {
-        if k.row + 1 >= self.rows.len() {
-            return "";
-        }
+    fn field(&self, k: Key) -> Option<usize> {
+        let &end = self.rows.get(k.row + 1)?;
         let i = self.rows[k.row] as usize + k.col;
-        if i >= self.rows[k.row + 1] as usize {
-            return "";
+        (i < end as usize).then_some(i)
+    }
+    fn add(&mut self, k: Key, root: Id) -> Option<()> {
+        let i = self.field(k)?;
+        let end = self.ends[i];
+        if end & FORMULA != 0 {
+            return None;
         }
-        let start = if i == 0 {
-            0
+        self.ends[i] = FORMULA | self.formulas.len() as u32;
+        self.formulas.push(Formula {
+            end,
+            state: State::Unseen(root),
+        });
+        Some(())
+    }
+    fn slot(&self, k: Key) -> Option<usize> {
+        if self.formulas.is_empty() {
+            return None;
+        }
+        let end = self.ends[self.field(k)?];
+        (end & FORMULA != 0).then_some((end & !FORMULA) as usize)
+    }
+    fn end(&self, i: usize) -> usize {
+        let end = self.ends[i];
+        if end & FORMULA == 0 {
+            end as usize
         } else {
-            self.ends[i - 1] as usize + 1
+            self.formulas[(end & !FORMULA) as usize].end as usize
+        }
+    }
+    fn raw(&self, k: Key) -> &str {
+        let Some(i) = self.field(k) else {
+            return "";
         };
-        &self.text[start..self.ends[i] as usize]
+        let start = if i == 0 { 0 } else { self.end(i - 1) + 1 };
+        &self.text[start..self.end(i)]
     }
     fn text(&self, k: Key) -> Cow<'_, str> {
         unquote(self.raw(k))
@@ -152,7 +187,6 @@ enum State {
 }
 struct Eval<'a> {
     sheets: Vec<Index<'a>>,
-    cells: HashMap<Key, State>,
     steps: usize,
     limit: usize,
     depth: usize,
@@ -162,7 +196,7 @@ struct Eval<'a> {
 
 enum Task {
     Read(Key),
-    Cache(Key),
+    Cache(usize, usize),
     Eval(Id),
     Unary(bool),
     Binary(&'static str),
@@ -176,16 +210,8 @@ enum Task {
 
 impl Eval<'_> {
     fn state(&self, k: Key) -> Option<&State> {
-        if self.sheets[k.sheet]
-            .formulas
-            .get(k.row)
-            .copied()
-            .unwrap_or(false)
-        {
-            self.cells.get(&k)
-        } else {
-            None
-        }
+        let sheet = &self.sheets[k.sheet];
+        Some(&sheet.formulas[sheet.slot(k)?].state)
     }
 
     fn get(&self, k: Key) -> Value {
@@ -201,13 +227,14 @@ impl Eval<'_> {
     /// growth. A cycle is different from a very long but acyclic chain.
     fn enter(&mut self, k: Key, tasks: &mut Vec<Task>) -> bool {
         self.steps += 1;
-        if let Some(State::Unseen(root)) = self.state(k)
+        let sheet = &mut self.sheets[k.sheet];
+        if let Some(slot) = sheet.slot(k)
+            && let State::Unseen(id) = sheet.formulas[slot].state
             && self.depth < MAX_DEPTH
         {
-            let id = *root;
-            self.cells.insert(k, State::Active);
+            sheet.formulas[slot].state = State::Active;
             self.depth += 1;
-            tasks.push(Task::Cache(k));
+            tasks.push(Task::Cache(k.sheet, slot));
             tasks.push(Task::Eval(id));
             true
         } else {
@@ -215,9 +242,15 @@ impl Eval<'_> {
         }
     }
 
-    fn calculate(&mut self, program: &[Node], key: Key) -> Option<Value> {
-        let mut tasks = vec![Task::Read(key)];
-        let mut values: Vec<Arg> = vec![];
+    fn calculate(
+        &mut self,
+        program: &[Node],
+        key: Key,
+        tasks: &mut Vec<Task>,
+        values: &mut Vec<Arg>,
+    ) -> Option<Value> {
+        debug_assert!(tasks.is_empty() && values.is_empty());
+        tasks.push(Task::Read(key));
         let pop = |stack: &mut Vec<Arg>| stack.pop().unwrap().scalar();
         'run: while let Some(task) = tasks.pop() {
             if self.steps >= self.limit || (self.stop)() {
@@ -225,7 +258,7 @@ impl Eval<'_> {
             }
             match task {
                 Task::Read(k) => {
-                    if !self.enter(k, &mut tasks) {
+                    if !self.enter(k, tasks) {
                         let v = self.get(k);
                         self.steps += v.text_len() / 64;
                         // A direct reference can duplicate a very large literal
@@ -239,9 +272,9 @@ impl Eval<'_> {
                         values.push(Arg::Scalar(v));
                     }
                 }
-                Task::Cache(k) => {
-                    let v = pop(&mut values);
-                    self.cells.insert(k, State::Ready(v.clone()));
+                Task::Cache(sheet, slot) => {
+                    let v = pop(values);
+                    self.sheets[sheet].formulas[slot].state = State::Ready(v.clone());
                     self.depth -= 1;
                     values.push(Arg::Scalar(v));
                 }
@@ -290,7 +323,7 @@ impl Eval<'_> {
                     let Node::Call(_, args) = &program[id] else {
                         unreachable!()
                     };
-                    match pop(&mut values).boolean() {
+                    match pop(values).boolean() {
                         Ok(true) => tasks.push(Task::Eval(args[1])),
                         Ok(false) if args.len() > 2 => tasks.push(Task::Eval(args[2])),
                         Ok(false) => values.push(Arg::Scalar(Value::Bool(false))),
@@ -298,7 +331,7 @@ impl Eval<'_> {
                     }
                 }
                 Task::Recover(other, only_na) => {
-                    let v = pop(&mut values);
+                    let v = pop(values);
                     if matches!(v,Value::Error(e) if !only_na || e==NA) {
                         tasks.push(Task::Eval(other))
                     } else {
@@ -306,14 +339,14 @@ impl Eval<'_> {
                     }
                 }
                 Task::Unary(percent) => {
-                    let v = pop(&mut values)
+                    let v = pop(values)
                         .num()
                         .and_then(|d| Value::numeric(if percent { d / 100. } else { -d }));
                     values.push(Arg::Scalar(v.unwrap_or_else(Value::Error)));
                 }
                 Task::Binary(op) => {
-                    let b = pop(&mut values);
-                    let v = pop(&mut values).binary(op, &b);
+                    let b = pop(values);
+                    let v = pop(values).binary(op, &b);
                     values.push(Arg::Scalar(v.unwrap_or_else(Value::Error)));
                 }
                 // Walk and charge the range first. Leave only its coordinates
@@ -326,7 +359,7 @@ impl Eval<'_> {
                         let k = area.key(i);
                         i += 1;
                         let n = tasks.len();
-                        if self.enter(k, &mut tasks) {
+                        if self.enter(k, tasks) {
                             tasks.insert(n, Task::Scan(area, i));
                             tasks.insert(n + 1, Task::Drop);
                             continue 'run;
@@ -382,7 +415,7 @@ impl Eval<'_> {
                 }
             }
         }
-        let result = pop(&mut values);
+        let result = pop(values);
         (self.steps < self.limit).then_some(result)
     }
 }
@@ -415,61 +448,71 @@ fn resolve_within(
         sheets.push(Index::new(grid));
     }
     let dims: Vec<_> = sheets.iter().map(|s| (s.rows.len() - 1, s.cols)).collect();
-    let mut cells = HashMap::new();
-    let mut keys = vec![];
-    let mut tried = 0;
-    for (sheet, (_, grid)) in book.iter().enumerate() {
-        for f in &grid.pending {
-            if tried >= MAX_CELLS {
-                break;
-            }
-            if stop() {
-                return Err("Calculation cancelled");
-            }
-            tried += 1;
-            if let Some(root) = parse::parse(&f.source, sheet, &names, &dims, &mut program) {
-                let k = Key {
-                    sheet,
-                    row: f.row,
-                    col: f.col,
-                };
-                cells.insert(k, State::Unseen(root));
-                sheets[sheet].formulas[k.row] = true;
-                // A pending value replaces its complete encoded field.
-                // Normal cached answers are never added to this list.
-                let width = sheets[sheet].raw(k).len();
-                let Some(start) = f.at.checked_sub(width) else {
-                    continue;
-                };
-                keys.push((k, start..f.at));
-            }
+    let pending = || {
+        book.iter()
+            .enumerate()
+            .flat_map(|(sheet, (_, grid))| {
+                grid.pending.iter().map(move |f| {
+                    (
+                        Key {
+                            sheet,
+                            row: f.row as usize,
+                            col: f.col as usize,
+                        },
+                        f,
+                    )
+                })
+            })
+            .take(MAX_CELLS)
+    };
+    for (k, f) in pending() {
+        if stop() {
+            return Err("Calculation cancelled");
+        }
+        let source = f.source(&book[k.sheet].1);
+        if let Some(root) = parse::parse(source, k.sheet, &names, &dims, &mut program) {
+            sheets[k.sheet].add(k, root).ok_or("Invalid formula cell")?;
         }
     }
     let mut eval = Eval {
         sheets,
-        cells,
         steps: 0,
         limit,
         depth: 0,
         built: 0,
         stop,
     };
-    let mut inserts = vec![Vec::new(); book.len()];
+    // Stage just the replacement bytes. A sparse formula at the end of a
+    // large sheet must not copy the entire sheet while the program is live.
+    let mut inserts = vec![(Vec::new(), String::new()); book.len()];
     let mut computed = 0;
     let mut bytes = 0;
-    let mut sizes: Vec<_> = book.iter().map(|(_, g)| g.text.len()).collect();
-    for (key, at) in keys {
-        let Some(value) = eval.calculate(&program, key) else {
+    // Both stacks empty after a successful evaluation. Reuse their
+    // allocations across roots and release them with this calculation.
+    let (mut tasks, mut values) = (Vec::new(), Vec::new());
+    for (key, f) in pending() {
+        if eval.state(key).is_none() {
+            continue;
+        }
+        // A pending value replaces the complete encoded field.
+        let sheet = &eval.sheets[key.sheet];
+        let Some(start) = f.at.checked_sub(sheet.raw(key).len() as u32) else {
+            continue;
+        };
+        let Some(value) = eval.calculate(&program, key, &mut tasks, &mut values) else {
             break;
         };
         let text = value.display();
         let cell = quote(&text, ',');
         bytes += cell.len();
-        sizes[key.sheet] += cell.len();
-        if bytes > MAX_BUILT_BYTES || sizes[key.sheet] > 32 * 1024 * 1024 {
+        let (changes, answers) = &mut inserts[key.sheet];
+        if bytes > MAX_BUILT_BYTES
+            || book[key.sheet].1.text.len() + answers.len() + cell.len() > 32 * 1024 * 1024
+        {
             break;
         }
-        inserts[key.sheet].push((at, cell.into_owned()));
+        answers.push_str(&cell);
+        changes.push((start..f.at, answers.len() as u32));
         computed += 1;
     }
     if stop() {
@@ -477,24 +520,26 @@ fn resolve_within(
     }
     drop(eval);
     drop(program);
-    for ((_, grid), (changes, size)) in book.iter_mut().zip(inserts.into_iter().zip(sizes)) {
-        grid.pending.clear();
+    for ((_, grid), (changes, answers)) in book.iter_mut().zip(inserts) {
+        grid.pending = Vec::new();
+        grid.sources = String::new();
         if changes.is_empty() {
             continue;
         }
-        let mut out = String::with_capacity(size);
-        let mut prev = 0;
-        for (at, text) in changes {
-            if at.start < prev || !grid.text.is_char_boundary(at.end) {
+        let mut out = String::with_capacity(grid.text.len() + answers.len());
+        let (mut prev, mut answer) = (0, 0);
+        for (at, end) in changes {
+            if !grid.text.is_char_boundary(at.end as usize) {
                 return Err("Invalid formula cell range");
             }
             out.push_str(
                 grid.text
-                    .get(prev..at.start)
+                    .get(prev..at.start as usize)
                     .ok_or("Invalid formula cell range")?,
             );
-            out.push_str(&text);
-            prev = at.end;
+            out.push_str(&answers[answer..end as usize]);
+            prev = at.end as usize;
+            answer = end as usize;
         }
         out.push_str(&grid.text[prev..]);
         grid.text = out;
@@ -546,6 +591,26 @@ mod tests {
             ],
             ",,,,,TRUE",
             (1, 5),
+        );
+    }
+
+    #[test]
+    fn formula_slots_keep_neighbor_offsets_and_skip_unsupported_cells() {
+        let mut g = Grid::default();
+        g.new_row(0).unwrap();
+        g.missing(0, "B1").unwrap();
+        g.cell(1, "α,\n\"β\"").unwrap();
+        g.missing(2, "UNKNOWN()").unwrap();
+        g.missing(3, "LEN(A1)").unwrap();
+        g.new_row(2).unwrap();
+        g.missing(1, "D1+1").unwrap();
+        g.cell(2, "12").unwrap();
+        g.missing(3, "SUM(B3:C3)").unwrap();
+        let mut book = [("Test".into(), g)];
+        assert_eq!(resolve(&mut book, &|| false), Ok((4, 1)));
+        assert_eq!(
+            book[0].1.text,
+            "\"α,\n\"\"β\"\"\",\"α,\n\"\"β\"\"\",,6\n\n,7,12,19"
         );
     }
     #[test]

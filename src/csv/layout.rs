@@ -228,6 +228,6 @@ impl Table {
 }
 impl Table {
     pub fn line_count(&self, row: usize) -> usize {
-        self.records[row].height
+        self.records[row].height()
     }
 }

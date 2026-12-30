@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CMeDit · Opening pictures</title>
+<style>
+:root {
+ --ink:var(--foreground,#1f2937); --label:color-mix(in srgb,var(--ink) 25%,var(--muted-foreground,#4b5563));
+ --line:var(--border,#d7dce3); --cm:var(--chart-2,#00796f); --peer:var(--chart-1,#264fbd);
+ --other:var(--chart-5,#976129); --soft:var(--muted-foreground,#788399);
+ --sans:var(--font-sans,system-ui,sans-serif); --mono:var(--font-mono,monospace);
+}
+* {box-sizing:border-box}
+body {margin:0; color:var(--ink); font:14px/1.42 var(--sans)}
+main {max-width:870px; margin:auto}
+header,.meta,footer,summary {display:flex; align-items:center; justify-content:space-between; gap:9px}
+header {margin-top:6px}
+label {font-size:12px; font-weight:560; color:var(--label); display:grid; gap:3px; min-width:0; flex:1}
+label:first-child {flex:1.15}
+button,select {font:inherit; font-size:13px; min-height:34px; color:var(--ink);
+ border-radius:var(--radius,6px); border:1px solid var(--line); background:var(--card,#fff); padding:5px 7px}
+button,select,summary,#control {cursor:pointer}
+select {width:100%; min-width:0}
+button:disabled {opacity:.45;cursor:auto}
+:focus-visible {outline:2px solid var(--ring,var(--cm)); outline-offset:2px}
+.meta,#note,details p,footer {font-size:12px; color:var(--label)}
+p {margin:8px 0}
+#control {flex:none; display:flex; align-items:center; gap:4px}
+input {margin:0; accent-color:var(--cm)}
+article,footer,#note {border-top:1px solid var(--line)}
+article {padding:10px 0}
+summary {list-style:none; font-weight:650; margin:0 0 5px; line-height:1.3}
+summary::-webkit-details-marker {display:none}
+summary span::before {display:inline-block; width:14px; content:'›'; font:600 16px var(--sans);
+ transform-origin:32% 52%; color:var(--label)}
+details[open] summary span::before {transform:rotate(90deg)}
+summary small {font-size:12px; font-weight:500; color:var(--label); white-space:nowrap}
+.row {display:grid; grid-template-columns:108px 1fr 92px; align-items:center; min-height:21px;
+ gap:8px; font-size:12px; color:var(--label)}
+.row.cmedit {font-weight:700; color:var(--ink)}
+output {text-align:right; font:12px var(--mono)}
+.rail {border-radius:2px; background:color-mix(in srgb,var(--line) 46%,transparent)}
+i {display:block; height:8px; border-radius:2px; background:var(--soft)}
+.cmedit i {background:var(--cm)}
+.image i,.chafa i {background:var(--peer)}
+.zune i,.timg i {background:var(--other)}
+#note {padding-top:8px; margin-top:0}
+footer {padding-block:7px}
+table {width:100%; border-collapse:collapse; font-size:12px; font-variant-numeric:tabular-nums}
+td,th {text-align:right; padding:6px 3px; border-bottom:1px solid var(--line)}
+td:first-child,th:first-child {text-align:left}
+th {color:var(--label)}
+td.flag {color:var(--destructive,#a13525);font-weight:650}
+h2 {font-size:14px; margin:14px 0 6px}
+[hidden],#control[hidden] {display:none}
+@media(max-width:490px) {
+ header {gap:4px} label,button,select {font-size:11px}
+ select {padding:4px 2px} label:last-child {flex:1.05}
+ .row {grid-template-columns:87px minmax(14px,1fr) 76px; gap:4px}
+ .row,output,.meta,summary small,#control,table {font-size:11px}
+ summary {font-size:13px}
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+<label>Task<select id="task">
+<option value="JPEG">JPEG decode</option>
+<option value="PNG">PNG decode</option>
+<option value="Reduced JPEG">JPEG previews</option>
+<option value="kitty">Terminal · Kitty</option>
+<option value="cells">Terminal · cells</option>
+<option value="svg">SVG fidelity</option>
+</select></label>
+<label id="measureLabel"><span id="measureTitle">Measure</span><select id="measure"></select></label>
+<label id="setupLabel">Run<select id="setup"></select></label>
+</header>
+<div class="meta"><p id="intro"></p>
+<label id="control"><input type="checkbox" id="extra"><span id="extraLabel"></span></label></div>
+<section id="plot" aria-label="Results" aria-live="polite"></section>
+<footer id="pager"><button id="previous">← Previous</button><span id="page"></span><button id="next">Next →</button></footer>
+<p id="note"></p>
+<noscript>Open tables.md for the complete measurements without JavaScript.</noscript>
+</main>
+<script>
+'use strict';
+const data=__DATA__;
+const $=id=>document.getElementById(id),task=$('task'),measure=$('measure'),setup=$('setup'),plot=$('plot');
+const units=['ms','ms','MiB','MiB'];
+const modes={'rust-file-4':'4 cores · file','rust-file-1':'1 core · file','rust-bytes-4':'4 cores · bytes',
+ 'rust-bytes-1':'1 core · bytes','stock-file-4':'4 cores · default','stock-file-1':'1 core · default'};
+const labels=['Wall time','CPU time','Peak RSS','Peak heap'];
+const pagesize=6;
+let page=0;
+function add(tag,parent,text,style){
+ const x=document.createElement(tag);
+ if(text!=null)x.textContent=text;
+ if(style)x.className=style;
+ parent.append(x);return x;
+}
+function options(node,entries){
+ const key=node.value;
+ node.replaceChildren();
+ for(const [k,v] of entries)node.add(new Option(v,k));
+ if(entries.some(([k])=>String(k)===key))node.value=key;
+}
+function terminal(){return ['kitty','cells'].includes(task.value)}
+function changeTask(){
+ page=0;
+ const graphics=task.value==='svg',pty=terminal();
+ $('measureTitle').textContent=graphics?'Background':'Measure';
+ options(measure,graphics?[['white','White'],['dark','Black']]:
+   labels.map((v,i)=>[String(i),v]).filter(([i])=>!pty||['0','2'].includes(i)));
+ options(setup,Object.entries(modes).filter(([k])=>k in data.results&&(!k.startsWith('stock')||task.value==='JPEG')));
+ $('setupLabel').hidden=graphics||pty;
+ draw();
+}
+function numeric(v){
+ return v.toLocaleString('en-US',{minimumFractionDigits:v<10?2:1,maximumFractionDigits:v<10?2:1});
+}
+function bars(row,idx,show){
+ const article=add('article',plot),detail=add('details',article),title=add('summary',detail);
+ const entries=Object.entries(row.tools).filter(([name])=>show||!['before','native','jpeg-decoder'].includes(name));
+ const ref=terminal()?'chafa':row.tools.image?'image':'zune';
+ const change=100*(row.tools.cmedit[idx]/row.tools[ref][idx]-1);
+ add('span',title,row.label+(row.n>1?' · '+row.n+' photos':''));
+ add('small',title,(Math.abs(change)<.05?'0':(change<0?'−':'+')+Math.abs(change).toFixed(1))+'% vs '+data.names[ref]);
+ const ranges=entries.map(([key,v])=>data.names[key]+' '+numeric(v[4])+'–'+numeric(v[5])+' ms');
+ add('p',detail,(row.n===1?'Middle half of wall times':'Middle half of the per-photo wall medians')+' · '+ranges.join(' / '));
+ const max=Math.max(...entries.map(([,v])=>v[idx]));
+ for(const [key,v] of entries){
+   const line=add('div',article,null,'row '+key);
+   add('span',line,key==='image'?'image 0.25.10':data.names[key]);
+   const rail=add('div',line,null,'rail');add('i',rail).style.width=(100*v[idx]/max)+'%';
+   add('output',line,numeric(v[idx])+' '+units[idx]);
+ }
+}
+function table(names,rows){
+ const box=add('table',plot),header=add('tr',add('thead',box)),body=add('tbody',box);
+ for(const name of names)add('th',header,name);
+ for(const values of rows){
+   const tr=add('tr',body);
+   for(const v of values)add('td',tr,v,String(v).endsWith('%')&&parseFloat(v)>1?'flag':'');
+ }
+}
+function svg(){
+ const scores=data.svg[measure.value];
+ $('intro').textContent='Drawings within tolerance on the selected background';
+ table(['Set','Tested','resvg','librsvg','Both'],scores.sets.map(([name,all,n,r,l,b])=>[name,n,r,l,b]));
+ add('h2',plot,'Pixels above the 15% colour threshold');
+ table(['Fixture','vs resvg','vs librsvg','Peers differ'],scores.fixtures.map(([label,...values])=>
+   [label,...values.map(v=>v.toFixed(2)+'%')]));
+ $('note').textContent='Up to 1% of pixels can exceed the colour threshold. Peers differ compares the two external engines. Two paths with the same source were excluded after resvg failed.';
+}
+function draw(){
+ plot.replaceChildren();
+ const g=task.value,pty=terminal(),extra=$('extra').checked;
+ $('control').hidden=g==='svg'||g==='Reduced JPEG'||(!pty&&setup.value.startsWith('stock'));
+ $('pager').hidden=true;
+ if(g==='svg'){svg();return}
+ const rows=(pty?data.terminal:data.results[setup.value]).filter(r=>r.group===g);
+ if(g==='JPEG'){
+   const priority=['Kodak baseline','Kodak progressive','JPEG · 1.3 MP · 4:2:0','JPEG · 10.5 MP','Aegean','Florida'];
+   const rank=r=>{const n=priority.findIndex(s=>r.label.startsWith(s));return n<0?priority.length:n};
+   rows.sort((a,b)=>rank(a)-rank(b));
+ }
+ $('extraLabel').textContent=pty?'Earlier build':g==='PNG'?'Native pixels':'More decoders';
+ $('intro').textContent='Median of '+data.runs+' runs per file · Lower is better · Separate scales';
+ const first=page*pagesize, last=Math.min(rows.length,first+pagesize);
+ for(const row of rows.slice(first,last))bars(row,Number(measure.value),extra);
+ $('pager').hidden=rows.length<=pagesize;
+ $('page').textContent=(first+1)+'–'+last+' of '+rows.length;
+ $('previous').disabled=first===0;$('next').disabled=last===rows.length;
+ const base=setup.value.startsWith('stock')?'Warm files with all default features of the image crate. Choose a file or bytes run to compare zune-jpeg directly. ':
+   'The image crate has JPEG, PNG and Rayon enabled. Its optional native control keeps the original channels. ';
+ $('note').textContent=pty?'Time to the first complete picture on a 120 × 40 PTY. Includes launch and transfer. Scaling, encoding and transferred bytes vary. Peak RSS covers the session.':
+   g==='Reduced JPEG'?'The fraction scales width and height. Both decoders return RGBA at the same reduced dimensions.':
+   base+'CMeDit and image return full RGBA. Kodak rows show medians of 24 file medians. Open any row for its timing range.';
+}
+task.onchange=changeTask;measure.onchange=draw;setup.onchange=()=>{page=0;draw()};
+$('extra').onchange=draw;$('previous').onclick=()=>{page--;draw()};$('next').onclick=()=>{page++;draw()};
+changeTask();
+if('stock-file-4' in data.results){setup.value='stock-file-4';draw()}
+</script>
+</body>
+</html>

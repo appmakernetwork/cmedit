@@ -43,7 +43,7 @@ pub(crate) fn read<R: Read + Seek>(
     let title = path.file_name().unwrap_or_default().to_string_lossy();
     let result = if let Some(main) = super::docx::main_part(&mut zip) {
         zip.text(&main).and_then(|s| docx(&s, stop)).map(|doc| {
-            let source = super::docx::Book::waiting(&doc.body.text());
+            let source = super::docx::Book::pending_for(&doc.body);
             let mut reader = Reader::new(Kind::Docx, vec![doc]);
             reader.pages = Some(std::sync::Arc::new(source));
             reader
@@ -211,10 +211,26 @@ fn odf<R: Read + Seek>(zip: &mut Archive<R>, stop: &dyn Fn() -> bool) -> Result<
 }
 
 struct Pending {
-    row: usize,
-    col: usize,
-    at: usize,
-    source: String,
+    row: u32,
+    col: u32,
+    at: u32,
+    source: std::ops::Range<u32>,
+}
+impl Pending {
+    // The worksheet limits bound coordinates and CSV offsets. Even at
+    // the formula count and length limits the source offsets fit in u32.
+    fn store(pool: &mut String, source: &str) -> std::ops::Range<u32> {
+        const MAX_SOURCE: usize = 32768;
+        const { assert!(formula::MAX_CELLS * MAX_SOURCE <= u32::MAX as usize) };
+        let start = pool.len() as u32;
+        if source.len() <= MAX_SOURCE {
+            pool.push_str(source);
+        }
+        start..pool.len() as u32
+    }
+    fn source<'a>(&self, grid: &'a Grid) -> &'a str {
+        &grid.sources[self.source.start as usize..self.source.end as usize]
+    }
 }
 
 const SHEET_CELLS: usize = 2_000_000;
@@ -223,6 +239,8 @@ const WORKBOOK_CELLS: usize = 4_000_000;
 #[derive(Default)]
 struct Grid {
     pending: Vec<Pending>,
+    sources: String,
+    prior_formulas: usize,
     unanswered: usize,
     width: usize,
     fields: usize,
@@ -285,16 +303,15 @@ impl Grid {
         }
         self.cell(col, "")?;
         self.unanswered += 1;
-        if self.unanswered <= formula::MAX_CELLS {
+        // Evaluation takes the first MAX_CELLS pending formulas in
+        // workbook order. Later cells still count as unanswered, but
+        // will never need their source or a place in the pending list.
+        if self.prior_formulas + self.unanswered <= formula::MAX_CELLS {
             self.pending.push(Pending {
-                row: self.rows - 1,
-                col,
-                at: self.text.len(),
-                source: if source.len() <= 32768 {
-                    source.into()
-                } else {
-                    String::new()
-                },
+                row: (self.rows - 1) as u32,
+                col: col as u32,
+                at: self.text.len() as u32,
+                source: Pending::store(&mut self.sources, source),
             });
         }
         Ok(())
@@ -381,14 +398,26 @@ fn shared_strings(s: &str) -> Vec<String> {
     result
 }
 
+#[cfg(test)]
 fn worksheet(s: &str, strings: &[String], stop: &dyn Fn() -> bool) -> Result<Grid> {
     worksheet_within(s, strings, SHEET_CELLS, stop)
 }
 
+#[cfg(test)]
 fn worksheet_within(
     s: &str,
     strings: &[String],
     budget: usize,
+    stop: &dyn Fn() -> bool,
+) -> Result<Grid> {
+    read_sheet(s, strings, budget, 0, stop)
+}
+
+fn read_sheet(
+    s: &str,
+    strings: &[String],
+    budget: usize,
+    prior_formulas: usize,
     stop: &dyn Fn() -> bool,
 ) -> Result<Grid> {
     // Charge the part of the sheet limit already unavailable up front.
@@ -396,6 +425,7 @@ fn worksheet_within(
     let used = SHEET_CELLS.saturating_sub(budget);
     let mut grid = Grid {
         cost: used,
+        prior_formulas,
         ..Grid::default()
     };
     let (mut val, mut formula) = (String::new(), String::new());
@@ -427,7 +457,10 @@ fn worksheet_within(
                 grid.new_row(row)?
             }
             Start(t) if t.name == "c" => {
-                col = t.attr("r").and_then(|x| column(&x)).unwrap_or(grid.col);
+                let [reference, cell_type] = t.raw_locals(["r", "t"]);
+                col = reference
+                    .and_then(|x| column(&xml::entities(x)))
+                    .unwrap_or(grid.col);
                 field = "";
                 inside = col < XLSX_COLUMNS;
                 if !inside {
@@ -436,7 +469,7 @@ fn worksheet_within(
                 if grid.rows == 0 {
                     grid.new_row(0)?
                 }
-                kind = t.attr("t").unwrap_or_default();
+                kind = cell_type.map(xml::entities).unwrap_or_default();
                 val.clear();
                 has_formula = false;
                 formula.clear()
@@ -540,13 +573,15 @@ fn xlsx<R: Read + Seek>(zip: &mut Archive<R>, stop: &dyn Fn() -> bool) -> Result
     };
     let mut sheets = Vec::with_capacity(plan.len());
     let mut cost = 0;
+    let mut prior_formulas = 0;
     for (name, member) in plan {
         if stop() {
             return Err("Reading cancelled");
         }
         let xml = zip.text(&member)?;
-        let grid = worksheet(&xml, &sst, stop)?;
+        let grid = read_sheet(&xml, &sst, SHEET_CELLS, prior_formulas, stop)?;
         drop(xml);
+        prior_formulas += grid.unanswered;
         cost += grid.cost;
         if cost > WORKBOOK_CELLS {
             return Err("Workbook cell or sheet limit");
@@ -664,24 +699,28 @@ fn ods_grids(data: &str, stop: &dyn Fn() -> bool) -> Result<Vec<(String, Grid)>>
                 col = 0;
             }
             Start(t) if matches!(t.name, "table-cell" | "covered-table-cell") => {
-                repeat = t
-                    .attr("number-columns-repeated")
-                    .and_then(|s| s.parse::<usize>().ok())
-                    .unwrap_or(1)
-                    .max(1);
-                raw = [
+                let [columns, string, date, time, boolean, number, expression] = t.raw_locals([
+                    "number-columns-repeated",
                     "string-value",
                     "date-value",
                     "time-value",
                     "boolean-value",
                     "value",
-                ]
-                .iter()
-                .find_map(|key| t.attr(key))
-                .unwrap_or_default();
-                formula = t
-                    .attr("formula")
-                    .map_or_else(String::new, |src| odf_formula(&src));
+                    "formula",
+                ]);
+                repeat = columns
+                    .and_then(|s| xml::entities(s).parse::<usize>().ok())
+                    .unwrap_or(1)
+                    .max(1);
+                raw = string
+                    .or(date)
+                    .or(time)
+                    .or(boolean)
+                    .or(number)
+                    .map(xml::entities)
+                    .unwrap_or_default();
+                formula =
+                    expression.map_or_else(String::new, |src| odf_formula(&xml::entities(src)));
                 value.clear();
                 in_cell = true;
             }
@@ -753,7 +792,9 @@ fn ods_grids(data: &str, stop: &dyn Fn() -> bool) -> Result<Vec<(String, Grid)>>
                 if cost > WORKBOOK_CELLS || sheets.len() >= 256 {
                     return Err("Workbook cell or sheet limit");
                 }
+                let prior = grid.prior_formulas + grid.unanswered;
                 sheets.push((std::mem::take(&mut title), std::mem::take(&mut grid)));
+                grid.prior_formulas = prior;
             }
             _ => {}
         }
@@ -782,6 +823,41 @@ mod tests {
         assert_eq!(book.formula_counts, (1, 0));
         assert_eq!(book.body().text(), "\"a,b\",,2\n,,\n,2,");
         assert!(worksheet("<row r='99999999'/>", &[], &|| false).is_err());
+    }
+    #[test]
+    fn formula_sources_preserve_utf8_and_stop_at_the_workbook_budget() {
+        let long = "1".repeat(32769);
+        let input = format!(
+            r#"<row><c><f>LEN("猫")</f></c><c><f>{long}</f></c>
+               <c><f>2+3</f></c><c><f>9*9</f></c><c><f>7</f><v>7</v></c></row>"#
+        );
+        let g = read_sheet(&input, &[], SHEET_CELLS, formula::MAX_CELLS - 3, &|| false).unwrap();
+        assert_eq!(g.unanswered, 4);
+        assert_eq!(g.sources, "LEN(\"猫\")2+3");
+        assert_eq!(
+            g.pending.iter().map(|f| f.source(&g)).collect::<Vec<_>>(),
+            ["LEN(\"猫\")", "", "2+3"]
+        );
+        let mut book = [("S".into(), g)];
+        assert_eq!(formula::resolve(&mut book, &|| false), Ok((2, 2)));
+        let g = &book[0].1;
+        assert_eq!(g.text, "1,,5,,7");
+        assert_eq!((g.pending.capacity(), g.sources.capacity()), (0, 0));
+    }
+
+    #[test]
+    fn ods_sheets_share_the_pending_formula_limit() {
+        let cell = "<table-cell formula='of:=2+2'/>";
+        let row = format!("<table-row>{}</table-row>", cell.repeat(1000));
+        let input = format!(
+            "<table>{}</table><table><table-row>{cell}</table-row></table>",
+            row.repeat(formula::MAX_CELLS / 1000)
+        );
+        let sheets = ods_grids(&input, &|| false).unwrap();
+        assert_eq!(sheets[0].1.pending.len(), formula::MAX_CELLS);
+        let second = &sheets[1].1;
+        assert_eq!(second.unanswered, 1);
+        assert!(second.pending.is_empty() && second.sources.is_empty());
     }
     #[test]
     fn impossible_columns_do_not_displace_the_next_implicit_cell() {
@@ -827,6 +903,16 @@ mod tests {
             ods(data, &|| false).unwrap().parts[0].body.text(),
             "hello,hello,2"
         );
+    }
+
+    #[test]
+    fn sheet_attributes_prefer_exact_names_then_the_first_prefix() {
+        let xml = "<row><c x:r='A1' r='&#66;1' x:t='s' t='&#98;'><v>1</v></c></row>";
+        assert_eq!(worksheet(xml, &[], &|| false).unwrap().text, ",TRUE");
+        let xml = "<table><table-row><table-cell x:value='10' x:date-value='date'
+                   x:string-value='a&amp;b' y:string-value='late' number-columns-repeated='&#50;'/>
+                   <table-cell x:formula='of:=6&#42;7'/></table-row></table>";
+        assert_eq!(ods(xml, &|| false).unwrap().body().text(), "a&b,a&b,42");
     }
 }
 

@@ -339,8 +339,11 @@ glyph numbers when copying.
 Embedded PDF pictures use up to 600 dpi of their placed size, capped
 at eight million pixels per picture. A larger placement can request
 more detail. Zooming out averages the pixels of a scan and respects
-transparency. `make pdf-raster-bench` compares three synthetic scans
-with the Haskell renderer and requires identical RGBA pixels.
+transparency. If a clipped page has room for the reduced image alone,
+the renderer recalculates column weights as it goes. This keeps the scan
+visible within the page memory limit. `make pdf-raster-bench` compares
+three synthetic scans with the Haskell renderer and requires identical
+RGBA pixels.
 Repeated table rows can share character data on the same page. The
 [Word benchmark](docs/parity/rendering.md#word-layout-measurements)
 measures time and peak memory through the last page.
@@ -350,7 +353,9 @@ unsupported document features can affect the result.
 **Archives.** ZIP listings show a tree of folders and members with
 uncompressed sizes, space saved, timestamps and encryption notes.
 Reading a directory does not unpack its members to disk. Ctrl+F searches
-the listing and Ctrl+Shift+S exports it as text.
+the listing and Ctrl+Shift+S exports it as text. When opening a large
+deflated member, the reader keeps a 64 KiB input buffer alongside the
+unpacked contents.
 [Archive checks](docs/parity/README.md#archive-listings) compare the
 generated text with CMeDit.
 
@@ -372,7 +377,9 @@ Ctrl+C copies the displayed lines and `--convert` exports unwrapped text.
 **Workbooks.** Excel and OpenDocument sheets keep their saved answers.
 If a formula has no stored value, the reader can calculate arithmetic,
 ranges, cross-sheet references and 58 functions. Unsupported formulas
-stay blank. The status bar and `--convert` diagnostics report computed
+stay blank. The calculation budget covers the first 50,000 uncached
+formulas in workbook order. Other limits can stop calculation earlier.
+The status bar and `--convert` diagnostics report computed
 and missing answers. Switching between sheets preserves each selection,
 scroll position and manual sizing. Export writes displayed values to CSV.
 [Workbook checks and limits](docs/parity/README.md#workbook-calculation)
@@ -383,6 +390,11 @@ SVG, then switch back to render the changed buffer. Use `svg-view = source`
 to start in the editor. Gzip-compressed SVGZ and UTF-16 SVG open read-only.
 The static renderer can use embedded images and local references within
 the document directory. It does not run scripts or download resources.
+It can draw softened shadows, expand or erode a shape with `feMorphology`
+and shade a surface with a distant diffuse light. It honours
+`text-rendering="geometricPrecision"` for small text. Check the warning
+line on complex drawings. Font substitutions and unsupported filter
+inputs can change the picture.
 
 **Images.** PNG, JPEG, JPEG XL, WebP, BMP, GIF and Netpbm support `0` to fit,
 `w` to fit width, `1` for actual size, `+` and `-` to zoom, arrows to pan
@@ -392,7 +404,12 @@ GIFs play in the terminal and in a native window. Entering the picture
 editor pauses playback. Edits keep the current frame pinned. WebP handles
 both VP8L and VP8 with alpha, and JPEG XL handles modular and VarDCT files.
 For animated WebP and JPEG XL you see only the first displayed frame.
-PNG uses CPU detection for vectorised Sub and Paeth filters on x86-64.
+Large BMP and binary Netpbm files with supported headers can load a few
+rows at a time. Lossy WebP uses a sliding window for filtering. Eligible
+lossless JPEG XL tiles go straight into the displayed image.
+For ordinary PNG files of 128 KiB or more, the viewer can feed the
+decoder from a reusable 64 KiB block. PNG uses CPU detection for
+vectorised Sub and Paeth filters on x86-64.
 The inflater checks for BMI2 to accelerate bit shifts, PCLMULQDQ for
 CRC-32 and AVX2 for Adler-32. Portable routines handle other processors.
 
@@ -483,6 +500,8 @@ an explicit source. Press Escape to cancel a job.
 
 **Ctrl+Shift+S** exports PNG or JPEG, including on a cell-only terminal.
 Opaque PNGs are saved as RGB. A transparent pixel keeps the alpha channel.
+Large exports can use up to four cores. A PNG may use different compression
+for different parts of the picture while preserving the same pixels.
 The first in-place save asks before replacing the original. JPEG is lossy.
 Exports flatten drawings and omit original metadata. The open tab keeps its
 drawing and undo state until closed. **Unsaved picture edits do not have a
@@ -837,13 +856,108 @@ configuration and avoid sending keystrokes to the logged-in desktop.
 with the reference. See [rendering results](docs/parity/rendering.md) for
 the extra tools and the comparison tolerances.
 
+The [picture performance study](docs/benchmarks/pictures/README.md)
+separates parsing and drawing SVG from exporting PNG and from displaying
+a file on a terminal. It compares two versions of resvg, librsvg, Chafa,
+timg and the Rust photo libraries. The [interactive results](docs/benchmarks/pictures/comparison.html)
+include one-core and four-core tests, OpenSSH with and without stream
+compression, and a record of resident memory after closing pictures.
+Run `make check-picture-bench` to check the recorded data and generated
+reports offline with Python, Pillow and NumPy. See
+[how to reproduce the tests](docs/benchmarks/pictures/method.md).
+
+The picture changes passed `make test`, `make lint`,
+`make windows-check` and `make verify parity-extended`, including
+the 60,000- and 600,000-operation soak tests. The debug and release
+suites each passed 823 tests with 13 ignored by default. The SVG
+PTYs checked editing, zoom, resize, ignored probes and a switch from
+cells to graphics under a 64 MiB address-space limit. With a 40 MiB
+process limit, 210 local opens and 210 one-core OpenSSH opens matched
+complete, uncapped renders. The highest editor peak RSS was 29.2 MiB
+locally and 29.0 MiB over SSH. With a 48 MiB limit two editors retained
+10.9 and 11.4 MiB RSS after 100 opens and closes each.
+OpenSSH ran over authenticated local pipes with 10 Mbit/s throughput
+and 40 ms round-trip delay. Native Windows and macOS,
+physical screen paint time and real network conditions remain untested.
+The Windows check is a cross-build.
+
+`make test-original verify-rendering png-parity jpeg-parity pty-jpeg`
+passed its acceptance criteria. The original suite executed all 10,412
+assertions. PNG checks matched 356 RGBA hashes on one and multiple
+cores. The JPEG suite covered 141 files at four scales and raw output.
+A 28 MP JPEG exercised full-resolution refinement, revert, tab switches
+and the silent-terminal fallback. In this separate PTY check, the
+initial fit peaked at 20 MiB. Zooming far enough to request all pixels
+peaked at 134 MiB. The SVG limits above apply only to those drawings.
+All 17 SVGs were within the Haskell visual limit. One of 2,404 icon
+paths exceeded that limit because of lighting.
+The [independent checks](docs/benchmarks/pictures/README.md#where-svg-still-differs)
+show where colour, text and other effects still differ. The broader
+audit also recorded two PDF raster differences from Poppler, a font
+bounding box outside tolerance, two CFF advance discrepancies and
+one skipped font.
+
+The checked release builds completed `make image-fuzz` with 26,400
+mutations and 4,021 standalone retries. The `make format-fuzz` run
+starting at seed 601 covered 105,600 mutations, including 23,400 SVG
+cases. Additional SVG runs covered 93,600 mutations of the 39 project
+fixtures and icons, then 2,040 mutations of the 34 uncompressed
+benchmark drawings. These runs include deliberately malformed inputs.
+The release editor and both picture adapters built offline from an
+empty Cargo cache and matched the measured binaries byte for byte.
+Offline checks of all Cargo targets passed on Linux and when
+cross-compiling for Windows GNU. Replaying all 35 drawings with
+one, two, three and four available
+cores matched all 140 PNG files and their decoded pixels.
+
+`make format-bench` compares two Rust release builds with available
+command-line tools on Linux. See the [file format report](docs/benchmarks/formats/README.md)
+and [reproduction instructions](docs/benchmarks/formats/method.md#reproduce)
+for the inputs, output checks and optional PTY and heap measurements.
+The [interactive comparison](docs/benchmarks/formats/comparison.html)
+shows elapsed time, CPU time, peak resident memory, retained document
+memory and export sizes. Open the [CSV of medians](docs/benchmarks/formats/measurements.csv)
+in table view to inspect individual results.
+
+The earlier [image opening study](docs/benchmarks/opening/README.md) measures
+JPEG and PNG decoding separately from launching a viewer. It checks
+55 full-size JPEGs against Rust's `image` crate, including a build with
+all default features, and compares first pictures with Chafa and timg
+on real Linux PTYs with Kitty graphics and with all probes ignored.
+Its [independent SVG checks](docs/benchmarks/opening/README.md#what-does-this-say-about-svg-maturity)
+cover installed icons at 64 and 256 pixels, wallpapers and feature tests.
+The newer picture study repeats these checks after the renderer changes.
+External Rust decoders are built only in separate benchmark projects.
+
+In the earlier four-core file format run, writing a 10.5 MP bitmap as PNG took 44 ms
+and peaked at 44 MiB, down from 328 ms and 75 MiB at `b5f9d45`. Building
+an editable 432,000-row CSV table fell from 244 ms to 74 ms and from
+63 MiB to 39 MiB peak memory. These figures include process startup
+and use warm files. ImageMagick produced a smaller PNG, and specialist
+tools were faster on some images and curved SVG paths. On 3.1 million
+short lines the smaller index saved 6.2 MiB of live heap. In the
+[typing follow-up](docs/benchmarks/formats/measurements.md#typing-follow-up),
+median latency rose by 11–12 microseconds per key on that file.
+
+The earlier file format changes passed `make verify parity-extended` and
+`make verify-rendering`. The debug and release builds each passed 764
+tests, with 13 ignored in each default run. The separate original suite
+passed all 10,412 assertions. Additional checks covered 38 DEFLATE streams,
+356 PNGs, 141 JPEGs, 509 archive listings, 10,032 CSV and TSV files, and
+mutations of images, documents, archives and text. Real Linux PTYs checked
+a 28 MP JPEG with graphics replies and with every probe ignored, including
+the half-block fallback. The [rendering checks](docs/benchmarks/formats/method.md#independent-checks-and-limitations)
+record differences from resvg on four SVGs and Poppler on two PDF image
+planes. The Windows check cross-compiles the targets. Native Windows
+and macOS execution remain untested for these changes.
+
 `make benchmarks` measures text, CSV, folder navigation, formatted reading
 and graphical page loads. It also builds an offline chart. Run
 `make picture-memory bench-workbook bench-wide` first to include picture
 editing, formula conversion and the extremely wide CSV case. Set
 `BENCH_DIR` to keep a separate set of results. `make image-bench` adds
 decoder comparisons in the default directory. See the
-[latest measurements](docs/benchmarks/editor-c2e011d/README.md) and
+[December editor measurements](docs/benchmarks/editor-c2e011d/README.md) and
 [interactive comparison](docs/benchmarks/editor-c2e011d/comparison.html)
 for the Haskell reference and earlier Rust results.
 These comparisons require Linux and the reference checkout's optimized

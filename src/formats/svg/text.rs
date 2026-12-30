@@ -200,7 +200,7 @@ impl<'a> Builder<'a, '_, '_> {
         for &j in &e.children {
             let el = self.get(j);
             if el.tag.is_empty() {
-                for c in el.text.chars() {
+                for c in el.text().chars() {
                     if self.work.chars == 0 {
                         self.work.warn("SVG text limit");
                         break;
@@ -293,9 +293,7 @@ impl<'a> Builder<'a, '_, '_> {
                         advance,
                     })
                 }
-            } else if matches!(el.tag.as_str(), "a" | "tspan" | "textPath")
-                && el.get("display") != "none"
-            {
+            } else if matches!(el.tag, "a" | "tspan" | "textPath") && el.get("display") != "none" {
                 self.collect(j, &st.child(el), block, track)
             }
         }
@@ -330,6 +328,15 @@ impl<'a> Builder<'a, '_, '_> {
             };
             values::alpha(fill, opacity(st.prop("fill-opacity")))
         };
+        // Small upright labels benefit from grid fitting. For larger
+        // lettering preserve the outline proportions as the SVG scales.
+        // Geometric precision bypasses even quarter-pixel mask snapping.
+        let rendering = st.prop("text-rendering");
+        let hint_ppem = match rendering {
+            "optimizeLegibility" => 96,
+            "optimizeSpeed" => 0,
+            _ => 14,
+        };
         let mut out = vec![];
         let mut shape = Path::default();
         for g in chars {
@@ -362,11 +369,15 @@ impl<'a> Builder<'a, '_, '_> {
                 continue;
             }
             let glyph = Node::fill(path.clone(), ink).at(m * scale);
-            out.push(if !st.clip && run.track.is_none() {
-                glyph.glyph(self.work.fonts.shared(g.face), g.gid)
-            } else {
-                glyph
-            });
+            out.push(
+                if !st.clip && run.track.is_none() && rendering != "geometricPrecision" {
+                    let mut glyph = glyph.glyph(self.work.fonts.shared(g.face), g.gid);
+                    glyph.hint_ppem = hint_ppem;
+                    glyph
+                } else {
+                    glyph
+                },
+            );
             if !st.clip && run.bold && !face.bold {
                 out.push(Node::fill(path, ink).at(m * Matrix::translate(st.em * 0.035, 0.) * scale))
             }
@@ -507,5 +518,32 @@ impl Block<'_> {
             Matrix::translate(x, y)
         };
         Some(pivot * Matrix::rotate(g.angle))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn text_rendering_inherits_and_preserves_distinct_hinting_modes() {
+        fn collect(nodes: &[Node], modes: &mut Vec<Option<u8>>) {
+            for n in nodes {
+                match &n.op {
+                    Kind::Group(g) => collect(&g.children, modes),
+                    Kind::Fill(..) => modes.push(n.glyph.as_ref().map(|_| n.hint_ppem)),
+                    _ => {}
+                }
+            }
+        }
+        let scene=parse(br#"<svg width="240" height="100">
+        <style>.natural {text-rendering:geometricPrecision}</style>
+        <text x="4" y="24">A</text>
+        <g text-rendering="optimizeLegibility">
+         <text x="20" y="24">A<tspan class="natural">A</tspan><tspan style="text-rendering:optimizeSpeed">A</tspan></text>
+        </g>
+        </svg>"#).unwrap();
+        let mut modes = vec![];
+        collect(&scene.nodes, &mut modes);
+        assert_eq!(modes, [Some(14), Some(96), None, Some(0)]);
     }
 }

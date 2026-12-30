@@ -568,45 +568,20 @@ impl<R: Read + Seek> Archive<R> {
             {
                 return Err("Member overlaps central directory");
             }
+            if skip != 0 && compressed > 0 {
+                self.input
+                    .seek(SeekFrom::Start(offset))
+                    .map_err(|_| "Invalid ZIP offset")?;
+            }
             match method {
                 0 => {
-                    if compressed == 0 {
-                        Vec::new()
-                    } else {
-                        let mut raw = vec![0u8; compressed];
-                        if skip == 0 {
-                            self.input
-                                .read_exact(&mut raw)
-                                .map_err(|_| "Truncated ZIP data")?;
-                        } else {
-                            read_exact_at(&mut self.input, offset, &mut raw)?;
-                        }
-                        raw
-                    }
+                    let mut raw = vec![0u8; compressed];
+                    self.input
+                        .read_exact(&mut raw)
+                        .map_err(|_| "Truncated ZIP data")?;
+                    raw
                 }
-                8 => {
-                    if compressed <= SCRATCH_RETAIN_LIMIT {
-                        self.scratch.resize(compressed, 0);
-                        if skip == 0 {
-                            self.input
-                                .read_exact(&mut self.scratch)
-                                .map_err(|_| "Truncated ZIP data")?;
-                        } else {
-                            read_exact_at(&mut self.input, offset, &mut self.scratch)?;
-                        }
-                        inflate::raw(&self.scratch, size)?
-                    } else {
-                        let mut raw = vec![0u8; compressed];
-                        if skip == 0 {
-                            self.input
-                                .read_exact(&mut raw)
-                                .map_err(|_| "Truncated ZIP data")?;
-                        } else {
-                            read_exact_at(&mut self.input, offset, &mut raw)?;
-                        }
-                        inflate::raw(&raw, size)?
-                    }
-                }
+                8 => inflate::member(&mut self.input, compressed, size)?,
                 _ => unreachable!(),
             }
         };
@@ -983,7 +958,7 @@ mod text_tests {
             81, 200, 32, 82, 16, 0,
         ];
         let crc = inflate::crc32(plain);
-        let build_deflated = |declared_size: u32, local_extra: &[u8]| {
+        let build_deflated = |compressed: &[u8], declared_size: u32, local_extra: &[u8]| {
             let mut out = Vec::new();
             let name = b"d.txt";
             push_u32(&mut out, 0x0403_4b50);
@@ -1027,19 +1002,33 @@ mod text_tests {
 
         // Large local extra (> 64 bytes) exercises fallback out of inline probe.
         let big_extra = vec![0xab; 256];
-        let ok = build_deflated(plain.len() as u32, &big_extra);
+        let ok = build_deflated(compressed, plain.len() as u32, &big_extra);
         let mut arc = Archive::open(Cursor::new(&ok)).unwrap();
         assert_eq!(arc.member("d.txt").unwrap(), plain);
 
         // Declared size smaller than actual inflated length is rejected.
-        let too_small = build_deflated((plain.len() - 5) as u32, b"");
+        let too_small = build_deflated(compressed, (plain.len() - 5) as u32, b"");
         let mut arc = Archive::open(Cursor::new(&too_small)).unwrap();
         assert!(arc.member("d.txt").is_err());
 
         // Declared size larger than actual inflated length is rejected.
-        let too_large = build_deflated((plain.len() + 5) as u32, b"");
+        let too_large = build_deflated(compressed, (plain.len() + 5) as u32, b"");
         let mut arc = Archive::open(Cursor::new(&too_large)).unwrap();
         assert!(arc.member("d.txt").is_err());
+
+        // A complete DEFLATE stream with padding beyond a refill still
+        // needs a verified CRC and the whole declared compressed extent.
+        let mut padded = compressed.to_vec();
+        padded.resize(131073, 0);
+        let large = build_deflated(&padded, plain.len() as u32, &big_extra);
+        let mut arc = Archive::open(Cursor::new(large)).unwrap();
+        assert_eq!(arc.member("d.txt").unwrap(), plain);
+        assert!(arc.scratch.capacity() <= SCRATCH_RETAIN_LIMIT);
+        arc.entries[0].crc ^= 1;
+        assert_eq!(arc.member("d.txt"), Err("ZIP member checksum mismatch"));
+        arc.entries[0].crc ^= 1;
+        arc.input.get_mut().truncate(70_000);
+        assert_eq!(arc.member("d.txt"), Err("Truncated ZIP data"));
 
         // Stored member with declared size != compressed size is rejected.
         let mut bad_stored = build_stored_zip(&[("s.txt", b"abcd", b"")], b"");

@@ -106,6 +106,9 @@ impl std::fmt::Debug for GlyphRef {
 #[derive(Debug, Clone)]
 pub struct Node {
     pub glyph: Option<GlyphRef>,
+    /// Maximum device pixels per em for font hinting. Zero still
+    /// allows reuse of an unhinted quarter-pixel glyph mask.
+    pub hint_ppem: u8,
     pub op: Kind,
     pub m: Matrix,
     pub opacity: f32,
@@ -115,6 +118,7 @@ impl Node {
     pub fn new(op: Kind) -> Self {
         Self {
             glyph: None,
+            hint_ppem: 96,
             op,
             m: Matrix::ID,
             opacity: 1.,

@@ -30,6 +30,27 @@ pub(super) enum Batch {
     End,
 }
 
+/// Remember the last large picture we drew. Only check the list of open
+/// documents on a switch, and never trim while the picture is still open.
+#[cfg(any(test, all(target_os = "linux", target_env = "gnu")))]
+pub(super) fn closed_picture(previous: &mut Option<u64>, editor: &Editor) -> bool {
+    let doc = editor.doc();
+    let large = doc
+        .image
+        .as_ref()
+        .is_some_and(|im| im.pixels.len() >= 256 * 1024)
+        || doc.vector.as_ref().is_some_and(|view| {
+            doc.buffer.bytes() >= 1024 * 1024
+                || view.scene_bytes >= 1024 * 1024
+                || view
+                    .pixels
+                    .as_ref()
+                    .is_some_and(|p| p.image.pixels.len() >= 256 * 1024)
+        });
+    let last = std::mem::replace(previous, large.then_some(doc.id));
+    last.is_some_and(|id| id != doc.id && !editor.docs.iter().any(|d| d.id == id))
+}
+
 /// A poll may end early for a frame, a child PTY or a worker wakeup.
 /// Only elapsed time since the last input can resolve an ambiguous key.
 #[derive(Default)]
@@ -167,10 +188,9 @@ impl Display {
                     Terminal::title(out, &title)?;
                     *shown = title;
                 }
-                let bytes = r.frame_with_local(e, local).as_bytes();
-                out.write_all(bytes)?;
+                let bytes = r.write_frame(e, out, local)?;
                 out.flush()?;
-                Ok(bytes.len())
+                Ok(bytes)
             }
             Self::Native {
                 window,
@@ -247,6 +267,28 @@ impl Display {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_pages_only_after_closing_a_large_picture() {
+        let mut editor = Editor::new(40, 120, crate::config::Config::default());
+        let mut view = crate::vector::view::View::svg(false);
+        view.scene_bytes = 2 << 20;
+        let old = editor.doc().id;
+        editor.doc_mut().vector = Some(view);
+        let mut previous = None;
+        assert!(!closed_picture(&mut previous, &editor));
+        assert!(!closed_picture(&mut previous, &editor));
+        let mut text = crate::document::Document::default();
+        text.id = old + 1;
+        editor.docs.push(text);
+        editor.active = 1;
+        assert!(!closed_picture(&mut previous, &editor));
+        editor.active = 0;
+        assert!(!closed_picture(&mut previous, &editor));
+        editor.docs.remove(0);
+        assert!(closed_picture(&mut previous, &editor));
+        assert!(!closed_picture(&mut previous, &editor));
+    }
 
     #[test]
     fn eof_drains_an_unterminated_paste_once() {

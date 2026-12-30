@@ -10,55 +10,80 @@ pub(super) fn mirror(i: isize, n: usize) -> usize {
     let r = i.rem_euclid(2 * n as isize) as usize;
     if r < n { r } else { 2 * n - 1 - r }
 }
-type Sample = [f32; 3];
+// Store each short band in the same planar layout as the image. A
+// restoration strength applies to eight adjacent samples, so compute
+// them together, retaining the scalar order of every floating-point sum.
+type Block = [f32; 8];
 
-#[inline]
-fn gaborish(data: &[Sample], i: usize, stride: usize, ws: [f32; 6], g: Sample) -> Sample {
-    std::array::from_fn(|c| {
-        let row = data[i - 1][c] + data[i + 1][c] + data[i - stride][c] + data[i + stride][c];
-        let diag = data[i - stride - 1][c]
-            + data[i - stride + 1][c]
-            + data[i + stride - 1][c]
-            + data[i + stride + 1][c];
-        (data[i][c] + row * ws[c * 2] + diag * ws[c * 2 + 1]) * g[c]
-    })
+fn gaborish(data: &[f32], out: &mut [f32], i: usize, stride: usize, ws: &[f32], g: f32) {
+    let line = |at: usize| data[at - 1..at + out.len() + 1].windows(3);
+    let src = line(i).zip(line(i - stride)).zip(line(i + stride));
+    for (dst, ((centre, top), bottom)) in out.iter_mut().zip(src) {
+        let row = centre[0] + centre[2] + top[1] + bottom[1];
+        let diag = top[0] + top[2] + bottom[0] + bottom[2];
+        *dst = (centre[1] + row * ws[0] + diag * ws[1]) * g;
+    }
 }
 
-#[inline]
-fn diff(a: Sample, b: Sample) -> Sample {
-    std::array::from_fn(|c| (a[c] - b[c]).abs())
+#[inline(always)]
+fn eight(data: &[f32], i: usize) -> Block {
+    *data[i..].first_chunk::<8>().unwrap()
 }
-#[inline]
+#[inline(always)]
+fn diff(data: &[f32], i: usize, j: usize) -> Block {
+    let a = eight(data, i);
+    let b = eight(data, j);
+    std::array::from_fn(|x| (a[x] - b[x]).abs())
+}
+#[inline(always)]
+fn distance<const CROSS: bool>(data: &[f32], i: usize, j: usize, stride: usize) -> Block {
+    let centre = diff(data, i, j);
+    if !CROSS {
+        return centre;
+    }
+    let top = diff(data, i - stride, j - stride);
+    let right = diff(data, i + 1, j + 1);
+    let left = diff(data, i - 1, j - 1);
+    let bottom = diff(data, i + stride, j + stride);
+    std::array::from_fn(|x| top[x] + right[x] + centre[x] + left[x] + bottom[x])
+}
+
 fn epf<const CROSS: bool>(
-    data: &[Sample],
+    data: &[Vec<f32>; 3],
     i: usize,
     stride: usize,
     offsets: &[isize],
-    scale: Sample,
-    inv: f32,
-) -> Sample {
-    let mut total = 1.;
-    let mut sum = data[i];
+    scale: [f32; 3],
+    inv: Block,
+) -> [Block; 3] {
+    let mut total = [1.; 8];
+    let mut sum = [eight(&data[0], i), eight(&data[1], i), eight(&data[2], i)];
     for &delta in offsets {
         let j = i.wrapping_add_signed(delta);
-        let mut d = diff(data[i], data[j]);
-        if CROSS {
-            let top = diff(data[i - stride], data[j - stride]);
-            let right = diff(data[i + 1], data[j + 1]);
-            let left = diff(data[i - 1], data[j - 1]);
-            let down = diff(data[i + stride], data[j + stride]);
-            for c in 0..3 {
-                d[c] = top[c] + right[c] + d[c] + left[c] + down[c];
+        let a = distance::<CROSS>(&data[0], i, j, stride);
+        let b = distance::<CROSS>(&data[1], i, j, stride);
+        let c = distance::<CROSS>(&data[2], i, j, stride);
+        let weight: Block = std::array::from_fn(|x| {
+            (1. + (scale[0] * a[x] + scale[1] * b[x] + scale[2] * c[x]) * inv[x]).max(0.)
+        });
+        for x in 0..8 {
+            total[x] += weight[x];
+        }
+        for (plane, acc) in data.iter().zip(&mut sum) {
+            let values = eight(plane, j);
+            for x in 0..8 {
+                acc[x] += weight[x] * values[x];
             }
         }
-        let weight = (1. + (scale[0] * d[0] + scale[1] * d[1] + scale[2] * d[2]) * inv).max(0.);
-        total += weight;
-        for (s, &v) in sum.iter_mut().zip(&data[j]) {
-            *s += weight * v;
+    }
+    for block in &mut sum {
+        for x in 0..8 {
+            block[x] /= total[x];
         }
     }
-    sum.map(|v| v / total)
+    sum
 }
+
 pub(super) enum Strength<'a> {
     Uniform(f32),
     Blocks(&'a [f32], usize),
@@ -102,8 +127,10 @@ pub(super) fn restore_bands(
         return Ok(());
     }
     let ws = f.gab.unwrap_or_default();
-    let g = std::array::from_fn(|c| 1. / (1. + 4. * ws[c * 2] + 4. * ws[c * 2 + 1]));
-    let row = w + 6;
+    let g: [f32; 3] = std::array::from_fn(|c| 1. / (1. + 4. * ws[c * 2] + 4. * ws[c * 2 + 1]));
+    // Each lane can read up to three samples either side. Only the
+    // visible part of a partial final block is written back.
+    let row = w.next_multiple_of(8) + 6;
     let s = row as isize;
     let wide = [
         -2 * s,
@@ -137,12 +164,12 @@ pub(super) fn restore_bands(
         if band < h {
             for top in (0..h).step_by(band) {
                 let end = (top + band).min(h);
-                let mut border = Vec::with_capacity(w * 6);
+                let mut border: [Vec<f32>; 3] = std::array::from_fn(|_| Vec::with_capacity(w * 6));
                 for j in 0..6 {
                     let y = if j < 3 { top + j } else { end + j };
                     let first = mirror(y as isize - 3, h) * stride;
-                    for i in first..first + w {
-                        border.push([a[i], b[i], c[i]]);
+                    for (dst, src) in border.iter_mut().zip([&*a, &*b, &*c]) {
+                        dst.extend_from_slice(&src[first..first + w]);
                     }
                 }
                 edges.push(border);
@@ -156,7 +183,7 @@ pub(super) fn restore_bands(
             .zip(c[..n].chunks_mut(part))
             .enumerate();
         super::parallel::run(jobs, band < h, |(k, ((a, b), c))| {
-            let mut pixels = vec![[0.; 3]; row * (HEIGHT + 9)];
+            let mut pixels: [Vec<f32>; 3] = std::array::from_fn(|_| vec![0.; row * (HEIGHT + 9)]);
             let first = k * band;
             let end = first + a.len() / stride;
             let mut start = first;
@@ -167,7 +194,9 @@ pub(super) fn restore_bands(
                     HEIGHT
                 };
                 if start > first {
-                    pixels.copy_within(HEIGHT * row..(HEIGHT + 3) * row, 0);
+                    for plane in &mut pixels {
+                        plane.copy_within(HEIGHT * row..(HEIGHT + 3) * row, 0);
+                    }
                 }
                 for y in if start == first { 0 } else { 3 }..count + 6 {
                     let yy = mirror((start + y) as isize - 3, h);
@@ -180,51 +209,59 @@ pub(super) fn restore_bands(
                     } else {
                         None
                     };
-                    let dst = &mut pixels[y * row..(y + 1) * row];
-                    for (x, value) in dst.iter_mut().enumerate() {
-                        let xx = if (3..w + 3).contains(&x) {
-                            x - 3
+                    for (channel, src) in [&*a, &*b, &*c].into_iter().enumerate() {
+                        let dst = &mut pixels[channel][y * row..(y + 1) * row];
+                        let line = if let Some(offset) = saved {
+                            &edges[k][channel][offset..offset + w]
                         } else {
-                            mirror(x as isize - 3, w)
+                            let i = (yy - first) * stride;
+                            &src[i..i + w]
                         };
-                        *value = if let Some(offset) = saved {
-                            edges[k][offset + xx]
-                        } else {
-                            let i = (yy - first) * stride + xx;
-                            [a[i], b[i], c[i]]
-                        };
+                        dst[3..3 + w].copy_from_slice(line);
+                        for x in 0..3 {
+                            dst[x] = line[mirror(x as isize - 3, w)];
+                            dst[3 + w + x] = line[mirror((w + x) as isize, w)];
+                        }
                     }
                 }
                 for y in start..start + count {
                     check(stop)?;
-                    let mut i = (y - start + 3) * row + 3;
-                    let border = y % 8 == 0 || y % 8 == 7;
-                    for x in 0..w {
-                        let [p, q, r] = if pass == 3 {
-                            gaborish(&pixels, i, row, ws, g)
-                        } else {
-                            let sg = sigma(x, y);
-                            if sg < 0.3 {
-                                i += 1;
-                                continue;
-                            }
-                            let factor = if border || x % 8 == 0 || x % 8 == 7 {
-                                mul * f.sigma[3]
-                            } else {
-                                mul
-                            };
-                            let inv = 6.6 * (std::f32::consts::FRAC_1_SQRT_2 - 1.) / sg * factor;
-                            match pass {
-                                0 => epf::<true>(&pixels, i, row, &wide, f.scale, inv),
-                                1 => epf::<true>(&pixels, i, row, &narrow, f.scale, inv),
-                                _ => epf::<false>(&pixels, i, row, &narrow, f.scale, inv),
-                            }
+                    let i = (y - start + 3) * row + 3;
+                    let j = stride * (y - first);
+                    let mut dest = [&mut a[j..j + w], &mut b[j..j + w], &mut c[j..j + w]];
+                    if pass == 3 {
+                        for channel in 0..3 {
+                            gaborish(
+                                &pixels[channel],
+                                dest[channel],
+                                i,
+                                row,
+                                &ws[2 * channel..],
+                                g[channel],
+                            );
+                        }
+                        continue;
+                    }
+                    let border = matches!(y % 8, 0 | 7);
+                    for x in (0..w).step_by(8) {
+                        let sg = sigma(x, y);
+                        if sg < 0.3 {
+                            continue;
+                        }
+                        let strength = 6.6 * (std::f32::consts::FRAC_1_SQRT_2 - 1.) / sg;
+                        let edge = strength * (mul * f.sigma[3]);
+                        let mut inv = [if border { edge } else { strength * mul }; 8];
+                        inv[0] = edge;
+                        inv[7] = edge;
+                        let values = match pass {
+                            0 => epf::<true>(&pixels, i + x, row, &wide, f.scale, inv),
+                            1 => epf::<true>(&pixels, i + x, row, &narrow, f.scale, inv),
+                            _ => epf::<false>(&pixels, i + x, row, &narrow, f.scale, inv),
                         };
-                        let j = stride * (y - first) + x;
-                        a[j] = p;
-                        b[j] = q;
-                        c[j] = r;
-                        i += 1;
+                        let n = (w - x).min(8);
+                        for (dst, block) in dest.iter_mut().zip(&values) {
+                            dst[x..x + n].copy_from_slice(&block[..n]);
+                        }
                     }
                 }
                 start += count;
@@ -340,4 +377,73 @@ pub(super) fn upscale(ih: &Header, f: &Frame, img: &mut Surface, stop: Stop<'_>)
     img.h = rows.min(f.h);
     img.stride = stride;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edge_preserving_filter_matches_scalar_arithmetic_in_every_lane() {
+        let stride = 17;
+        let data: [Vec<f32>; 3] = std::array::from_fn(|c| {
+            (0..stride * 9)
+                .map(|i| ((i * 107 + c * 19) % 237) as f32 / 256.)
+                .collect()
+        });
+        let inv: Block = [-0.017, -0.002, -0.01, -0.05, -0.023, -0.07, -0.03, -0.017];
+        let scale = [12., 2., 4.];
+        let i = 4 * stride + 3;
+        let s = stride as isize;
+        let offsets = [
+            -s * 2,
+            -s - 1,
+            -s,
+            -s + 1,
+            -2,
+            -1,
+            1,
+            2,
+            s - 1,
+            s,
+            s + 1,
+            s * 2,
+        ];
+        for cross in [true, false] {
+            let got = if cross {
+                epf::<true>(&data, i, stride, &offsets, scale, inv)
+            } else {
+                epf::<false>(&data, i, stride, &offsets, scale, inv)
+            };
+            for (x, &factor) in inv.iter().enumerate() {
+                let centre = i + x;
+                let mut sum = data.each_ref().map(|p| p[centre]);
+                let mut total = 1.;
+                for delta in offsets {
+                    let j = centre.wrapping_add_signed(delta);
+                    let d = data.each_ref().map(|plane| {
+                        let diff = |offset| {
+                            let a = centre.wrapping_add_signed(offset);
+                            (plane[a] - plane[a.wrapping_add_signed(delta)]).abs()
+                        };
+                        if cross {
+                            diff(-s) + diff(1) + diff(0) + diff(-1) + diff(s)
+                        } else {
+                            diff(0)
+                        }
+                    });
+                    let weight = (1.
+                        + (scale[0] * d[0] + scale[1] * d[1] + scale[2] * d[2]) * factor)
+                        .max(0.);
+                    total += weight;
+                    for c in 0..3 {
+                        sum[c] += weight * data[c][j];
+                    }
+                }
+                for c in 0..3 {
+                    assert_eq!(got[c][x].to_bits(), (sum[c] / total).to_bits());
+                }
+            }
+        }
+    }
 }

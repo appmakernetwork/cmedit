@@ -37,6 +37,11 @@ pub(in crate::formats::pdf) struct PdfFont {
     substitute: bool,
     truetype: bool,
 }
+// One bounded cache per engine, shared by all pages in a text pass.
+// Font IDs are also the keys of the engine's immutable font cache.
+#[derive(Default)]
+pub(in crate::formats::pdf::engine) struct GlyphCache(Vec<Option<(usize, Glyph)>>);
+#[derive(Clone)]
 pub(super) struct Glyph {
     pub gid: Option<usize>,
     pub text: Arc<str>,
@@ -303,8 +308,27 @@ impl PdfFont {
                 f.name(f.builtin(k)?)
             })
     }
-    pub(super) fn decode(&self, s: &[u8]) -> Glyph {
+    #[inline]
+    pub(super) fn decode(&self, s: &[u8], cache: &mut GlyphCache) -> Glyph {
         let (code, n) = self.map.as_ref().map_or((s[0] as u32, 1), |m| m.take(s));
+        if cache.0.is_empty() {
+            cache.0.resize(256, None);
+        }
+        let slot = &mut cache.0[((self.id >> 4) ^ code as usize) & 255];
+        if let Some((font, g)) = slot
+            && *font == self.id
+            && g.code == code
+            && g.n == n
+        {
+            return g.clone();
+        }
+        let glyph = self.glyph(code, n);
+        if glyph.text.len() <= 128 {
+            *slot = Some((self.id, glyph.clone()));
+        }
+        glyph
+    }
+    fn glyph(&self, code: u32, n: usize) -> Glyph {
         let cid = self.map.as_ref().map_or(code, |m| m.cid(code));
         let text = self.unicode.text(code);
         let name = if self.map.is_none() {
@@ -412,3 +436,33 @@ impl PdfFont {
 #[cfg(test)]
 #[path = "../../../../../tests/original/pdf_codes.rs"]
 pub(crate) mod original_pdf_codes;
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    #[test]
+    fn cached_glyphs_are_scoped_to_font_code_and_code_length() {
+        let mut cache = GlyphCache::default();
+        // Different dictionaries sharing the same direct-mapped slot.
+        let plain = PdfFont {
+            id: 16,
+            ..Default::default()
+        };
+        let mapped = PdfFont {
+            id: 16 + 4096,
+            map: Some(Arc::new(Map::read(
+                b"2 begincodespacerange <41> <41> <0000> <00ff> endcodespacerange",
+            ))),
+            unicode: Arc::new(Map::read(b"1 beginbfchar <41> <03b1> endbfchar")),
+            ..Default::default()
+        };
+        for _ in 0..3 {
+            assert_eq!(&*plain.decode(b"A", &mut cache).text, "A");
+            let glyph = mapped.decode(b"\0A", &mut cache);
+            assert_eq!((&*glyph.text, glyph.n), ("α", 2));
+            let glyph = mapped.decode(b"A", &mut cache);
+            assert_eq!((&*glyph.text, glyph.n), ("α", 1));
+        }
+    }
+}

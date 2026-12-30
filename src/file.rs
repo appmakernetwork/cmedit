@@ -108,12 +108,11 @@ fn open_text(
             use crate::formats::svg;
             let mut bytes = Vec::with_capacity(m.len() as usize);
             file.take(svg::LIMIT as u64 + 1).read_to_end(&mut bytes)?;
-            let encoded = bytes.starts_with(&[31, 139])
-                || bytes.starts_with(&[255, 254])
-                || bytes.starts_with(&[254, 255])
-                || bytes.starts_with(b"<\0")
-                || bytes.starts_with(b"\0<");
-            let source = svg::decode(&bytes).map_err(io::Error::other)?;
+            let encoded = svg::encoded(&bytes);
+            let source = svg::decode_checked(&bytes, &|| {
+                stop.is_some_and(crate::jobs::Cancellation::stopped)
+            })
+            .map_err(io::Error::other)?;
             let mut d = decode(source.as_bytes())?;
             if svg::sniff(&source) {
                 d.vector = Some(crate::vector::view::View::svg(encoded))
@@ -336,7 +335,7 @@ pub struct Conversion {
 
 /// Reuse editor detection, but avoid constructing a screen index for the
 /// first worksheet when only an exported stream is requested.
-pub fn convert(path: &Path, sheet: usize) -> io::Result<Conversion> {
+fn prepare_conversion(path: &Path, sheet: usize) -> io::Result<(Document, Option<String>)> {
     let mut d = open_for(path, OpenFor::Conversion, None)?;
     if d.stamp.is_none() {
         return Err(io::Error::other("no such file"));
@@ -344,7 +343,7 @@ pub fn convert(path: &Path, sheet: usize) -> io::Result<Conversion> {
     if d.image.is_some() {
         return Err(io::Error::other("images have no text to export"));
     }
-    let description = if let Some(mut reader) = d.reader.take() {
+    let description = if let Some(reader) = &mut d.reader {
         let mut info = if reader.sheet() {
             reader.current = sheet.saturating_sub(1).min(reader.parts.len() - 1);
             // Export As uses the editor's final LF. A command-line CSV
@@ -379,16 +378,36 @@ pub fn convert(path: &Path, sheet: usize) -> io::Result<Conversion> {
             info.push_str(" · ");
             info.push_str(&note);
         }
-        d.buffer = reader.export();
         Some(info)
     } else {
         None
     };
+    Ok((d, description))
+}
+
+pub fn convert(path: &Path, sheet: usize) -> io::Result<Conversion> {
+    let (d, description) = prepare_conversion(path, sheet)?;
     Ok(Conversion {
-        text: d.buffer,
+        text: d.reader.map_or(d.buffer, |reader| reader.export()),
         final_newline: d.format.final_newline,
         description,
     })
+}
+
+/// Write the same conversion without constructing another indexed copy of
+/// a formatted document solely to send it to stdout. Validate before writing.
+pub fn convert_to(path: &Path, sheet: usize, out: &mut impl Write) -> io::Result<Option<String>> {
+    let (d, description) = prepare_conversion(path, sheet)?;
+    let emit = |s: &str| out.write_all(s.as_bytes());
+    if let Some(reader) = &d.reader {
+        reader.visit_export(emit)?;
+    } else {
+        d.buffer.chunks().try_for_each(emit)?;
+    }
+    if d.format.final_newline {
+        out.write_all(b"\n")?;
+    }
+    Ok(description)
 }
 
 fn open_for(
@@ -406,9 +425,11 @@ fn open_for(
         return open(&path, readonly);
     };
     let mut input = File::open(&path)?;
-    let mut head = [0; 1024];
+    let mut head = [0; crate::formats::image::packed::PROBE_BYTES];
     let n = input.read(&mut head)?;
-    let signature = &head[..n];
+    // Preserve the document sniffers' existing 1 KiB view. Only the
+    // packed image reader may need the rest of an indexed BMP palette.
+    let signature = &head[..n.min(1024)];
     input.rewind()?;
     if crate::formats::image::recognized(signature) {
         use crate::formats::image;
@@ -417,13 +438,25 @@ fn open_for(
             return Err(io::Error::other("Image exceeds encoded size limit"));
         }
         let cancelled = || stop.is_some_and(crate::jobs::Cancellation::stopped);
-        if let Some(raster) = png::try_stream(
-            signature,
-            m.len(),
-            8 * 1024 * 1024,
-            Checked(&mut input, stop).take(limit),
-            &cancelled,
-        ) {
+        let stream_png = png::streamable(signature, m.len());
+        let streamed = if m.len() >= 1024 * 1024
+            && let Some(rows) = image::packed::Layout::probe(&head[..n], m.len() as usize)
+        {
+            input.seek(io::SeekFrom::Start(rows.offset as u64))?;
+            let decoded = rows.stream(
+                |buf| input.read_exact(buf).map_err(|_| "Truncated image data"),
+                &cancelled,
+            );
+            Some(decoded.map(|image| image::Viewed {
+                image,
+                warning: None,
+            }))
+        } else if stream_png {
+            png::try_stream(Checked(&mut input, stop).take(limit), &cancelled)
+        } else {
+            None
+        };
+        if let Some(raster) = streamed {
             let raster = raster.map_err(io::Error::other)?;
             let mut d = Document::default();
             d.load_frames(vec![(raster.image, 0)]);
@@ -434,10 +467,10 @@ fn open_for(
             return Ok(d);
         }
         // A streaming probe may already have consumed the header.
-        if signature.starts_with(image::png::MAGIC) && m.len() >= 8 * 1024 * 1024 {
+        if stream_png {
             input.rewind()?;
         }
-        let mut bytes = vec![];
+        let mut bytes = Vec::with_capacity(m.len() as usize);
         Checked(&mut input, stop)
             .take(limit + 1)
             .read_to_end(&mut bytes)?;
@@ -532,10 +565,10 @@ fn container_reader(
             .map_err(io::Error::other)?,
         )
     } else if crate::formats::pdf::sniff(signature) {
-        let mut bytes = vec![];
         if size > crate::formats::pdf::MAX_FILE as u64 {
             return Err(io::Error::other("PDF exceeds 128 MiB"));
         }
+        let mut bytes = Vec::with_capacity(size as usize);
         Checked(input, stop)
             .take(crate::formats::pdf::MAX_FILE as u64 + 1)
             .read_to_end(&mut bytes)?;
@@ -635,6 +668,36 @@ pub(crate) fn read_pipe(path: &Path, stop: &crate::jobs::Cancellation) -> io::Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn command_output_matches_conversion_and_validates_before_writing() {
+        use crate::formats::zip::original_archive::package;
+        let tmp = crate::original::Scratch::new();
+        let doc = format!(
+            "<w:body><w:p><w:r><w:t>{}</w:t></w:r></w:p></w:body>",
+            "ab猫".repeat(16000)
+        );
+        for p in [
+            tmp.file("text.csv", "\u{feff}a,b\r\n☀,x\r\n\r\n"),
+            tmp.file("text.rtf", r"{\rtf1 one\line two\par three\page four}"),
+            tmp.file("text.docx", package(&[("word/document.xml", &doc)])),
+        ] {
+            let converted = convert(&p, 1).unwrap();
+            let mut expected = converted.text.text().into_owned();
+            if converted.final_newline {
+                expected.push('\n');
+            }
+            let mut out = Vec::new();
+            assert_eq!(convert_to(&p, 1, &mut out).unwrap(), converted.description);
+            assert_eq!(out, expected.as_bytes());
+            assert!(convert_to(&p, 1, &mut &mut [0; 1][..]).is_err());
+        }
+        let mut broken = vec![b'a'; 200000];
+        broken.push(0xff);
+        let mut out = Vec::new();
+        assert!(convert_to(&tmp.file("partial.txt", broken), 1, &mut out).is_err());
+        assert!(out.is_empty());
+    }
+
     #[test]
     fn exact_save_form() {
         for bytes in [

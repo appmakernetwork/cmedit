@@ -48,6 +48,37 @@ impl Writer {
 }
 
 #[test]
+fn a_match_crossing_a_flush_keeps_the_full_back_reference_window() {
+    let seed: Vec<u8> = (0..65535).map(|i| (i * 137 + i / 256) as u8).collect();
+    let mut w = Writer::default();
+    w.stored(false, &seed);
+    w.put(3, 3);
+    let mut expected = seed;
+    for _ in 0..500 {
+        w.fixed_match(258, 32768);
+        let start = expected.len() - 32768;
+        expected.extend_from_within(start..start + 258);
+    }
+    w.code(7, 0);
+    let mut decoded = Vec::new();
+    let tail = inflate::<true>(
+        &mut Bits::new(&w.bytes),
+        expected.len(),
+        Some(&mut |part| {
+            assert_eq!(part.len(), 32768);
+            decoded.extend_from_slice(part);
+            Ok(())
+        }),
+        &|| false,
+    )
+    .unwrap();
+    assert!(tail.capacity() <= 65536 + 258);
+    decoded.extend(tail);
+    assert_eq!(decoded, expected);
+    assert!(raw(&w.bytes, expected.len() - 1).is_err());
+}
+
+#[test]
 fn longest_matches_and_window_edge() {
     for distance in (1..=17).chain([31, 32, 33, 128, 257, 258, 259, 32767, 32768]) {
         let seed: Vec<_> = (0..distance).map(|i| (i * 61) as u8).collect();
@@ -265,6 +296,13 @@ fn streaming_stored_blocks_keep_one_window_and_full_match_history() {
     w.code(7, 0);
     let from = expected.len() - 32768;
     expected.extend_from_within(from..from + 258);
+    // ZIP refills can split a stored block. Later distance codes must
+    // still see the complete 32 KiB history.
+    let mut input = w.bytes.as_slice();
+    let whole = super::member(&mut input, w.bytes.len(), expected.len()).unwrap();
+    assert!(input.is_empty());
+    assert_eq!(whole, expected);
+    assert!(super::member(&mut &w.bytes[..], w.bytes.len(), expected.len() - 1).is_err());
     let parts = w.bytes.chunks(4091).collect::<Vec<_>>();
     let mut bits = Bits {
         parts: Segments::Slices(&parts),

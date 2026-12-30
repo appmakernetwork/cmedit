@@ -444,7 +444,7 @@ impl Painter<'_, '_> {
         let result = (|| {
             let unit = Rect::new(0., 0., 1., 1.);
             if is_svg {
-                let text = svg::decode(bytes).ok()?;
+                let text = svg::decode_checked(bytes, self.stop).ok()?;
                 let s = svg::parse_with_fonts(&text, &|_| None, self.resolve, self.stop).ok()?;
                 self.left = self.left.checked_sub(s.retained_bytes().div_ceil(4))?;
                 let t = s.view_box().fit(unit, "none");

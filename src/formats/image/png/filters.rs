@@ -2,6 +2,35 @@
 //! one channel to the next. Only complete, in-bounds pixels enter here.
 use std::arch::x86_64::*;
 
+/// Convert sixteen RGB pixels at a time. Each shuffle expands twelve
+/// source bytes into four opaque pixels. The last shuffle reads only
+/// the last twelve bytes, even at the end of the row.
+#[target_feature(enable = "ssse3")]
+pub(super) fn rgb(raw: &[u8], pixels: &mut [[u8; 4]]) {
+    let select = _mm_setr_epi8(0, 1, 2, -1, 3, 4, 5, -1, 6, 7, 8, -1, 9, 10, 11, -1);
+    let alpha = _mm_set1_epi32(0xff00_0000u32 as i32);
+    for (src, dst) in raw
+        .as_chunks::<48>()
+        .0
+        .iter()
+        .zip(pixels.as_chunks_mut::<16>().0)
+    {
+        // SAFETY: equally sized arrays of plain bytes and integer vectors
+        // have no padding or invalid bit patterns. Neither cast borrows a
+        // pointer with stricter alignment.
+        let [a, b, c] = unsafe { std::mem::transmute::<[u8; 48], [__m128i; 3]>(*src) };
+        let groups = [
+            a,
+            _mm_alignr_epi8::<12>(b, a),
+            _mm_alignr_epi8::<8>(c, b),
+            _mm_srli_si128::<4>(c),
+        ];
+        let rgba = groups.map(|v| _mm_or_si128(_mm_shuffle_epi8(v, select), alpha));
+        // SAFETY: the destination has exactly the four expanded vectors' bytes.
+        *dst = unsafe { std::mem::transmute::<[__m128i; 4], [[u8; 4]; 16]>(rgba) };
+    }
+}
+
 #[target_feature(enable = "sse4.1")]
 pub(super) fn paeth<const N: usize>(row: &mut [u8], previous: &[u8]) {
     let zero = _mm_setzero_si128();

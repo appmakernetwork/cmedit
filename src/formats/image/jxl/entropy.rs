@@ -371,6 +371,14 @@ fn histogram(b: &mut Bits<'_>, log: usize) -> Result<Vec<Bucket>> {
     Ok(entries)
 }
 impl Code {
+    // A private ANS table has at most 256 x 256 buckets. A single
+    // prefix table may contain 65,536 symbols, so admit only a few.
+    pub(super) fn small_tables(&self) -> bool {
+        match &self.codes {
+            Alphabet::Ans { .. } => true,
+            Alphabet::Prefix(codes) => codes.len() <= 4,
+        }
+    }
     pub fn read(b: &mut Bits<'_>, count: usize) -> Result<Self> {
         Self::parse(b, count, true)
     }

@@ -1,0 +1,17 @@
+# Standalone, disposable benchmark only.
+[package]
+name = "svg-comparison"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+heap = []
+
+[dependencies]
+cmedit = { path = @CMEDIT@ }
+resvg = "=0.45.1"
+resvg_new = { package = "resvg", version = "=0.51.0" }
+
+[profile.release]
+strip = "debuginfo"

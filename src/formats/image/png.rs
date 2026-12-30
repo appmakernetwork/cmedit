@@ -62,7 +62,7 @@ pub(crate) fn unfilter(filter: u8, row: &mut [u8], prev: &[u8], step: usize) -> 
     fn apply<const N: usize>(filter: u8, row: &mut [u8], prev: &[u8]) {
         #[cfg(target_arch = "x86_64")]
         if row.len() >= 64 {
-            if filter == 4 && N > 1 && std::is_x86_feature_detected!("sse4.1") {
+            if filter == 4 && std::is_x86_feature_detected!("sse4.1") {
                 // SAFETY: the processor supports SSE4.1.
                 return unsafe { filters::paeth::<N>(row, prev) };
             }
@@ -101,6 +101,47 @@ pub(crate) fn unfilter(filter: u8, row: &mut [u8], prev: &[u8], step: usize) -> 
     }
     Ok(())
 }
+
+fn opaque_rgb(row: &[u8], pixels: &mut [[u8; 4]]) {
+    debug_assert_eq!(row.len(), pixels.len() * 3);
+    #[cfg(target_arch = "x86_64")]
+    let start = if pixels.len() >= 16 && std::is_x86_feature_detected!("ssse3") {
+        // SAFETY: the processor supports SSSE3.
+        unsafe { filters::rgb(row, pixels) };
+        pixels.len() / 16 * 16
+    } else {
+        0
+    };
+    #[cfg(not(target_arch = "x86_64"))]
+    let start = 0;
+    for (dst, &[r, g, b]) in pixels[start..]
+        .iter_mut()
+        .zip(row[start * 3..].as_chunks::<3>().0)
+    {
+        *dst = [r, g, b, 255];
+    }
+}
+
+// The high bits hold the first sample. Expand complete bytes in
+// fixed-size groups, then ignore unused padding in the final byte.
+fn unpack<const N: usize>(row: &[u8], pixels: &mut [[u8; 4]], palette: &[[u8; 4]; 256]) {
+    let (whole, tail) = pixels.as_chunks_mut::<N>();
+    let expand = |byte: u8, i: usize| {
+        let k = 8 / N;
+        let sample = byte >> (8 - k * (i + 1)) & ((1 << k) - 1);
+        palette[sample as usize]
+    };
+    for (dst, &byte) in whole.iter_mut().zip(row) {
+        *dst = std::array::from_fn(|i| expand(byte, i));
+    }
+    if !tail.is_empty() {
+        let last = row[whole.len()];
+        for (i, pixel) in tail.iter_mut().enumerate() {
+            *pixel = expand(last, i);
+        }
+    }
+}
+
 const ADAM7: [(usize, usize, usize, usize); 7] = [
     (0, 0, 8, 8),
     (4, 0, 8, 8),
@@ -360,6 +401,19 @@ fn decode_passes(
             pixel[3] = a;
         }
     }
+    if mode == 0 && depth < 8 {
+        // Packed grayscale maps exactly to 0..255 at depths 1, 2 and 4.
+        let n = 1 << depth;
+        for (i, pixel) in indexed[..n].iter_mut().enumerate() {
+            let g = (i * 255 / (n - 1)) as u8;
+            let a = if alpha.len() == 2 && i == u16be(alpha) as usize {
+                0
+            } else {
+                255
+            };
+            *pixel = [g, g, g, a];
+        }
+    }
     let passes: &[_] = if header[12] == 1 {
         &ADAM7
     } else {
@@ -442,6 +496,16 @@ fn decode_passes(
             let pixels = &mut img.pixels[y * img.width + x0..(y + 1) * img.width];
             if mode == 6 && depth == 8 && dx == 1 {
                 pixels.as_flattened_mut().copy_from_slice(row);
+            } else if dx == 1 && depth < 8 {
+                match depth {
+                    1 => unpack::<8>(row, pixels, &indexed),
+                    2 => unpack::<4>(row, pixels, &indexed),
+                    _ => unpack::<2>(row, pixels, &indexed),
+                }
+            } else if dx == 1 && mode == 4 && depth == 8 {
+                for (dst, &[g, a]) in pixels.iter_mut().zip(row.as_chunks::<2>().0) {
+                    *dst = [g, g, g, a]
+                }
             } else if dx == 1 && mode == 0 && depth == 8 && alpha.is_empty() {
                 for (dst, &v) in pixels.iter_mut().zip(row.iter()) {
                     *dst = [v, v, v, 255];
@@ -456,8 +520,14 @@ fn decode_passes(
                     *dst = [l, l, l, 255];
                 }
             } else if mode == 2 && depth == 8 && alpha.is_empty() {
-                for (dst, &[r, g, b]) in pixels.iter_mut().step_by(dx).zip(row.as_chunks::<3>().0) {
-                    *dst = [r, g, b, 255];
+                if dx == 1 {
+                    opaque_rgb(row, pixels);
+                } else {
+                    for (dst, &[r, g, b]) in
+                        pixels.iter_mut().step_by(dx).zip(row.as_chunks::<3>().0)
+                    {
+                        *dst = [r, g, b, 255];
+                    }
                 }
             } else if mode == 0 && depth == 16 && alpha.is_empty() {
                 for (dst, &v) in pixels.iter_mut().step_by(dx).zip(row.as_chunks::<2>().0) {
@@ -515,6 +585,23 @@ fn decode_passes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opaque_rgb_preserves_order_on_every_alignment_and_tail() {
+        let bytes: Vec<_> = (0..512).map(|i| (i * 79 + 257) as u8).collect();
+        for n in 1..=97 {
+            for start in 0..16 {
+                let src = &bytes[start..start + n * 3];
+                let mut dst = vec![[0; 4]; n + 2];
+                opaque_rgb(src, &mut dst[1..n + 1]);
+                assert_eq!(dst[0], [0; 4]);
+                assert_eq!(dst[n + 1], [0; 4]);
+                for (i, p) in src.as_chunks::<3>().0.iter().enumerate() {
+                    assert_eq!(dst[i + 1], [p[0], p[1], p[2], 255]);
+                }
+            }
+        }
+    }
     #[test]
     fn filters_match_byte_predictions_across_vector_and_partial_pixel_boundaries() {
         let mut state = 0x381ad02u32;
@@ -594,6 +681,62 @@ mod tests {
             [[5, 6, 7, 44], [0, 0, 0, 15], [0, 0, 0, 255]]
         );
         assert!(unfilter(9, &mut [0], &[0], 1).is_err());
+    }
+
+    #[test]
+    fn packed_samples_ignore_row_padding_and_keep_transparency() {
+        use crate::formats::deflate::Zlib;
+        for depth in [1usize, 2, 4] {
+            let mask = (1u8 << depth) - 1;
+            for w in 1usize..=29 {
+                let mut raw = vec![0];
+                raw.extend((0..(w * depth).div_ceil(8)).map(|i| (i * 183 + 237) as u8));
+                let mut encoder = Zlib::default();
+                let mut bytes = encoder.feed(&raw);
+                bytes.extend(encoder.finish());
+                for kind in [0, 3] {
+                    let header = [0, 0, 0, w as u8, 0, 0, 0, 1, depth as u8, kind, 0, 0, 0];
+                    let image = decode(
+                        &header,
+                        &[9, 8, 7, 6, 5, 4],
+                        &[0, 1],
+                        Segments::Slices(&[&bytes]),
+                        &|| false,
+                        false,
+                    )
+                    .unwrap();
+                    for (i, p) in image.pixels.iter().enumerate() {
+                        let bit = i * depth;
+                        let sample = (raw[1 + bit / 8] >> (8 - depth - bit % 8)) & mask;
+                        let expected = if kind == 0 {
+                            let g = sample * (255 / mask);
+                            [g, g, g, if sample == 1 { 0 } else { 255 }]
+                        } else {
+                            match sample {
+                                0 => [9, 8, 7, 0],
+                                1 => [6, 5, 4, 1],
+                                _ => [0, 0, 0, 255],
+                            }
+                        };
+                        assert_eq!(*p, expected, "kind {kind}, depth {depth}, width {w}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn grayscale_alpha_preserves_hidden_color() {
+        use crate::formats::deflate::Zlib;
+        let header = [0, 0, 0, 3, 0, 0, 0, 1, 8, 4, 0, 0, 0];
+        let mut codec = Zlib::default();
+        let mut z = codec.feed(&[0, 219, 0, 0, 61, 89, 255]);
+        z.extend(codec.finish());
+        let img = decode(&header, &[], &[], Segments::Slices(&[&z]), &|| false, false).unwrap();
+        assert_eq!(
+            img.pixels,
+            [[219, 219, 219, 0], [0, 0, 0, 61], [89, 89, 89, 255]]
+        );
     }
     #[test]
     fn early_error_stops_a_pipelined_producer() {

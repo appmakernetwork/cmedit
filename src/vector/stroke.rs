@@ -1,5 +1,6 @@
-//! Expand strokes in user space. Every emitted polygon has the same winding,
-//! so overlaps at joins are painted once, including translucent strokes.
+//! Expand strokes in user space. Trace both sides of a polyline, or
+//! emit consistently oriented pieces for round joins and degenerate
+//! input. Nonzero fill paints overlapping translucent strokes once.
 use super::{Cap, Contour, Join, Matrix, Pen, Point};
 use std::f32::consts::TAU;
 
@@ -80,6 +81,90 @@ impl Outline<'_> {
         }
         self.polygon(&[b, p, q])
     }
+    // Walk the two parallel sides in opposite directions. Each join
+    // contributes its exposed boundary only. The inner cut cannot
+    // consume more than half of either incident segment: even two
+    // adjacent sharp turns then leave those segments in order. As in
+    // the original RasterGeom stroker, route a tight inner corner
+    // through the centre instead. Nonzero fill handles the overlap.
+    fn connected(&mut self, pts: &[Point], closed: bool) -> Option<()> {
+        let n = pts.len();
+        self.left = self.left.checked_sub(4 * (n - 1 + usize::from(closed)))?;
+        let r = self.radius;
+        let miter = 2. / self.pen.miter.max(1.).powi(2);
+        let square = self.pen.cap == Cap::Square;
+        let dir = |d: Point| {
+            let len = d.length();
+            (d * (1. / len.max(1e-12)), len)
+        };
+        let mut start = None;
+        let mut tail = None;
+        for reverse in [false, true] {
+            let point = |i| pts[if reverse { n - 1 - i } else { i }];
+            let mut prior = dir(point(0) - point(n - 1));
+            let mut line = |p: Point| {
+                let next = self.m.map(p);
+                if let Some(last) = tail {
+                    (self.emit)(last, next);
+                } else {
+                    start = Some(next);
+                }
+                tail = Some(next);
+            };
+            for i in 0..n {
+                let p = point(i);
+                let (a, len_a) = prior;
+                if !closed && i + 1 == n {
+                    let end = if square { p + a * r } else { p };
+                    line(end - a.normal() * r);
+                    break;
+                }
+                let (b, len_b) = dir(point(if i + 1 == n { 0 } else { i + 1 }) - p);
+                prior = (b, len_b);
+                if !closed && i == 0 {
+                    let origin = if square { p - b * r } else { p };
+                    line(origin - b.normal() * r);
+                    continue;
+                }
+                let cr = a.cross(b);
+                let dot = a.dot(b);
+                let denom = 1. + dot;
+                let use_miter = self.pen.join == Join::Miter && denom >= miter;
+                // Keep the same expansion ceiling as the separate
+                // segment rectangles and wedges.
+                if !reverse && !(cr.abs() < 0.00001 && dot > 0.) {
+                    self.left = self.left.checked_sub(if use_miter { 4 } else { 3 })?;
+                }
+                let outer = cr >= 0.;
+                let meet = if outer {
+                    use_miter
+                } else {
+                    2. * r * cr.abs() <= len_a.min(len_b) * denom
+                };
+                if cr == 0. && dot > 0. {
+                    line(p - a.normal() * r);
+                } else if denom > 1e-6 && meet {
+                    // The bisector avoids subtracting two nearly equal
+                    // offset endpoints at a shallow turn.
+                    line(p - (a + b).normal() * (r / denom));
+                } else {
+                    line(p - a.normal() * r);
+                    if !outer {
+                        line(p);
+                    }
+                    line(p - b.normal() * r);
+                }
+            }
+            if closed || reverse {
+                (self.emit)(tail.take()?, start.take()?);
+            }
+        }
+        if !closed && self.pen.cap == Cap::Round {
+            self.disk(pts[0])?;
+            self.disk(pts[n - 1])?;
+        }
+        Some(())
+    }
     fn solid(&mut self, pts: &[Point], closed: bool) -> Option<()> {
         let n = pts.len();
         if n == 0 {
@@ -101,6 +186,28 @@ impl Outline<'_> {
         } else {
             n
         };
+        let pts = &pts[..n];
+        // A fixed-width transform or dash cut can collapse a segment.
+        // Keep the original independent pieces when a direction or
+        // an extreme miter would make the bisector ill-conditioned.
+        let regular = |a: Point, b: Point| {
+            let d = b - a;
+            (1e-18..=1e30).contains(&d.dot(d))
+        };
+        if self.pen.join != Join::Round
+            && n >= 3
+            && self.pen.miter <= 1000.
+            && self.radius <= 1e15
+            && (!closed || regular(pts[0], pts[n - 1]))
+            && pts.windows(2).all(|p| regular(p[0], p[1]))
+        {
+            self.connected(pts, closed)
+        } else {
+            self.pieces(pts, closed)
+        }
+    }
+    fn pieces(&mut self, pts: &[Point], closed: bool) -> Option<()> {
+        let n = pts.len();
         for i in 0..(n - 1 + usize::from(closed)) {
             let (mut a, mut b) = (pts[i], pts[(i + 1) % n]);
             let u = (b - a).unit() * self.radius;
@@ -204,6 +311,15 @@ pub(crate) fn expand(
     contours: &[Contour],
     m: Matrix,
     p: &Pen,
+    emit: impl FnMut(Point, Point),
+) -> Option<()> {
+    expand_limited(contours, m, p, 600_000, emit)
+}
+pub(super) fn expand_limited(
+    contours: &[Contour],
+    m: Matrix,
+    p: &Pen,
+    limit: usize,
     mut emit: impl FnMut(Point, Point),
 ) -> Option<()> {
     let mut radius = p.width * 0.5;
@@ -224,7 +340,7 @@ pub(crate) fn expand(
             .clamp(12, 128)
             .next_multiple_of(4),
         m: if fixed { Matrix::ID } else { m },
-        left: 600_000,
+        left: limit,
         emit: &mut emit,
     };
     let dash = &p.dash;
@@ -265,4 +381,93 @@ pub(crate) fn expand(
         }
     }
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn edges(pts: &[Point], closed: bool, pen: &Pen, connected: bool) -> Vec<(Point, Point)> {
+        let mut edges = vec![];
+        let mut path = Outline {
+            pen,
+            radius: pen.width * 0.5,
+            circle: 20,
+            m: Matrix::ID,
+            left: 600000,
+            emit: &mut |a, b| edges.push((a, b)),
+        };
+        if connected {
+            path.connected(pts, closed)
+        } else {
+            path.pieces(pts, closed)
+        }
+        .unwrap();
+        edges
+    }
+    fn contains(edges: &[(Point, Point)], p: Point) -> bool {
+        let mut level = 0;
+        for &(a, b) in edges {
+            if (p.y < a.y) != (p.y < b.y) {
+                let dx = b.x as f64 - a.x as f64;
+                let t = (p.y as f64 - a.y as f64) / (b.y as f64 - a.y as f64);
+                if a.x as f64 + t * dx > p.x as f64 {
+                    level += if b.y > a.y { 1 } else { -1 };
+                }
+            }
+        }
+        level != 0
+    }
+    #[test]
+    fn joined_offsets_cover_the_segment_union_at_tight_turns_and_crossings() {
+        for coords in [
+            [(5., 5.), (20., 8.), (18., 23.), (8., 21.)],
+            [(2., 4.), (23., 4.), (23., 5.), (8., 5.)],
+            [(5., 5.), (23., 21.), (5., 21.), (23., 5.)],
+            [(4., 4.), (20., 4.), (4., 4.), (15., 20.)],
+            [(27., 10.), (4., 12.), (16., 12.1), (2., 19.)],
+            [(9., 4.), (9., 24.), (9.2, 23.8), (9., 8.)],
+        ] {
+            let pts = coords.map(|(x, y)| Point::new(x, y));
+            for closed in [false, true] {
+                for (join, miter) in [(Join::Miter, 1.5), (Join::Miter, 8.), (Join::Bevel, 4.)] {
+                    for cap in [Cap::Butt, Cap::Square, Cap::Round] {
+                        let pen = Pen {
+                            width: 5.,
+                            cap,
+                            join,
+                            miter,
+                            ..Pen::default()
+                        };
+                        let original = edges(&pts, closed, &pen, false);
+                        let outline = edges(&pts, closed, &pen, true);
+                        for i in 0..3600 {
+                            let p = Point::new(
+                                (i % 60) as f32 * 0.5 + 0.121,
+                                (i / 60) as f32 * 0.5 + 0.217,
+                            );
+                            assert_eq!(
+                                contains(&outline, p),
+                                contains(&original, p),
+                                "{coords:?} {closed:?} {pen:?} at {p:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn a_polyline_reduces_edges_without_bypassing_the_expansion_limit() {
+        let pts: Vec<_> = (0..1001)
+            .map(|i| Point::new(i as f32, (i % 2) as f32))
+            .collect();
+        let pen = Pen::default();
+        assert_eq!(edges(&pts, false, &pen, true).len(), 2 * pts.len());
+        let c = Contour {
+            points: pts,
+            closed: false,
+        };
+        assert!(expand_limited(&[c], Matrix::ID, &pen, 4000, |_, _| {}).is_none());
+    }
 }

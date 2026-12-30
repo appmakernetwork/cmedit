@@ -12,6 +12,7 @@ mod values;
 use crate::vector::*;
 use dom::{Element, Tree};
 pub use dom::{LIMIT, decode, decompress, sniff};
+pub(crate) use dom::{decode_checked, encoded};
 use std::{collections::HashMap, sync::Arc};
 pub(crate) use values::blend;
 pub use values::color;
@@ -90,13 +91,17 @@ impl Work<'_> {
         self.steps -= count;
         true
     }
-    fn geometry(&mut self, path: Path) -> Option<Arc<Path>> {
-        if path.0.len() > self.verbs {
+    fn charge_verbs(&mut self, n: usize) -> Option<()> {
+        if n > self.verbs {
             self.warn("SVG path limit reached");
             self.steps = 0;
             return None;
         }
-        self.verbs -= path.0.len();
+        self.verbs -= n;
+        Some(())
+    }
+    fn geometry(&mut self, path: Path) -> Option<Arc<Path>> {
+        self.charge_verbs(path.0.len())?;
         Some(path.into())
     }
 }
@@ -126,6 +131,7 @@ fn compile(s: &str, work: &mut Work<'_>, level: usize) -> Result<Scene, &'static
         level,
         active: vec![],
         paths: HashMap::new(),
+        rectangle: None,
         arc_points: HashMap::new(),
         instances: HashMap::new(),
         glyphs: HashMap::new(),
@@ -137,7 +143,7 @@ fn compile(s: &str, work: &mut Work<'_>, level: usize) -> Result<Scene, &'static
         shift: 0.,
         current: BLACK,
         alpha: 1.,
-        props: vec![],
+        props: Properties::default(),
         clip: false,
     };
     let items = cx.element(0, &root, Some(dest));
@@ -176,10 +182,37 @@ fn inherited(k: &str) -> bool {
             | "word-spacing"
             | "dominant-baseline"
             | "text-decoration"
+            | "text-rendering"
             | "xml:space"
             | "image-rendering"
             | "white-space"
     )
+}
+// Plain shapes usually have a fill, a stroke or both. Keep those
+// values in the style itself instead of cloning a heap allocation for
+// each element. All fields participate in a <use> instance cache key.
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
+struct Properties<'a> {
+    fill: &'a str,
+    stroke: &'a str,
+    fill_opacity: &'a str,
+    other: Vec<(&'a str, &'a str)>,
+}
+impl<'a> Properties<'a> {
+    fn set(&mut self, k: &'a str, v: &'a str) {
+        match k {
+            "fill" => self.fill = v,
+            "stroke" => self.stroke = v,
+            "fill-opacity" => self.fill_opacity = v,
+            _ => {
+                if let Some(item) = self.other.iter_mut().find(|a| a.0 == k) {
+                    item.1 = v
+                } else {
+                    self.other.push((k, v))
+                }
+            }
+        }
+    }
 }
 #[derive(Clone)]
 struct Style<'a> {
@@ -188,34 +221,32 @@ struct Style<'a> {
     shift: f32,
     current: Pixel,
     alpha: f32,
-    props: Vec<(&'a str, &'a str)>,
+    props: Properties<'a>,
     clip: bool,
 }
 impl<'a> Style<'a> {
     fn child(&self, e: &'a Element) -> Self {
         let mut st = self.clone();
-        for (k, v) in &e.attrs {
-            let (k, v) = (k.as_str(), v.trim());
+        e.properties(|k, v| {
             let k = if k == "alignment-baseline" {
                 "dominant-baseline"
             } else {
                 k
             };
-            if !inherited(k)
-                || v == "inherit"
+            if !inherited(k) {
+                return;
+            }
+            let v = v.trim();
+            if v == "inherit"
                 || (matches!(k, "fill" | "stroke")
                     && v != "none"
                     && !v.starts_with("url(")
                     && color(v, self.current).is_none())
             {
-                continue;
+                return;
             }
-            if let Some(item) = st.props.iter_mut().find(|a| a.0 == k) {
-                item.1 = v
-            } else {
-                st.props.push((k, v))
-            }
-        }
+            st.props.set(k, v);
+        });
         let size = e.get("font-size");
         st.em = match size {
             "larger" => self.em * 1.2,
@@ -239,8 +270,19 @@ impl<'a> Style<'a> {
         };
         st
     }
+    #[inline]
     fn prop(&self, key: &str) -> &'a str {
-        self.props.iter().find(|p| p.0 == key).map_or("", |p| p.1)
+        match key {
+            "fill" => self.props.fill,
+            "stroke" => self.props.stroke,
+            "fill-opacity" => self.props.fill_opacity,
+            _ => self
+                .props
+                .other
+                .iter()
+                .find(|p| p.0 == key)
+                .map_or("", |p| p.1),
+        }
     }
     fn visible(&self) -> bool {
         !matches!(self.prop("visibility"), "hidden" | "collapse")
@@ -266,7 +308,16 @@ impl<'a> Style<'a> {
                 * percent
                 / 100.) as f32;
         }
-        length(s, self.diag(), self.em).unwrap_or(0.)
+        length(
+            s,
+            if s.trim_end().ends_with('%') {
+                self.diag()
+            } else {
+                0.
+            },
+            self.em,
+        )
+        .unwrap_or(0.)
     }
     fn pos(&self, e: &Element) -> Point {
         Point::new(self.x(e.get("x")), self.y(e.get("y")))
@@ -288,15 +339,16 @@ struct Instance<'a> {
     id: usize,
     size: [u32; 3],
     color: Pixel,
-    props: Vec<(&'a str, &'a str)>,
+    props: Properties<'a>,
     clip: bool,
 }
 struct Builder<'a, 'b, 'c> {
-    tree: &'a Tree,
+    tree: &'a Tree<'a>,
     work: &'b mut Work<'c>,
     level: usize,
     active: Vec<usize>,
     paths: HashMap<usize, Arc<Path>>,
+    rectangle: Option<(Rect, Arc<Path>)>,
     arc_points: HashMap<usize, Vec<usize>>,
     instances: HashMap<Instance<'a>, (Node, usize)>,
     glyphs: HashMap<(u16, usize), Arc<Path>>,
@@ -333,7 +385,7 @@ fn url(s: &str) -> Option<(&str, &str)> {
     Some((id.trim().trim_matches(['\'', '"']), tail.trim()))
 }
 impl<'a> Builder<'a, '_, '_> {
-    fn get(&self, i: usize) -> &'a Element {
+    fn get(&self, i: usize) -> &'a Element<'a> {
         self.tree.get(i)
     }
     fn reference(&self, s: &str) -> Option<usize> {
@@ -352,7 +404,7 @@ impl<'a> Builder<'a, '_, '_> {
     }
     fn definition(&self, i: usize, base: &Style<'a>) -> Style<'a> {
         let mut path = vec![i];
-        while let Some(p) = self.get(*path.last().unwrap()).parent {
+        while let Some(p) = self.get(*path.last().unwrap()).parent() {
             path.push(p)
         }
         let mut st = Style {
@@ -360,7 +412,7 @@ impl<'a> Builder<'a, '_, '_> {
             em: 16.,
             shift: 0.,
             current: BLACK,
-            props: vec![],
+            props: Properties::default(),
             alpha: 1.,
             clip: false,
         };
@@ -370,12 +422,18 @@ impl<'a> Builder<'a, '_, '_> {
         st
     }
     fn children(&mut self, e: &Element, st: &Style<'a>) -> Option<Node> {
-        let mut out = vec![];
+        let mut out = Vec::with_capacity(e.children.len().min(128));
         for &id in &e.children {
             if self.work.steps == 0 {
                 break;
             }
             if let Some(node) = self.element(id, st, None) {
+                if out.len() >= 128
+                    && out.len() == out.capacity()
+                    && out.len() * 2 > e.children.len()
+                {
+                    out.reserve_exact(e.children.len() - out.len());
+                }
                 out.push(node)
             }
         }
@@ -399,7 +457,7 @@ impl<'a> Builder<'a, '_, '_> {
             return None;
         }
         let mut geometry = None;
-        let raw = match e.tag.as_str() {
+        let raw = match e.tag {
             "svg" | "symbol" => {
                 if e.tag == "symbol" && target.is_none() {
                     return None;
@@ -436,12 +494,29 @@ impl<'a> Builder<'a, '_, '_> {
             "rect" | "circle" | "ellipse" | "line" | "polygon" | "polyline" | "path"
                 if st.visible() =>
             {
-                let path = self.shape(i, &st)?;
-                if !self.work.charge(path.0.len() / 64) {
-                    return None;
+                if let Some(r) = Self::cell_rect(e, &st) {
+                    let (path, at) = if let Some((prev, shape)) = &self.rectangle
+                        && (r.w, r.h) == (prev.w, prev.h)
+                    {
+                        self.work.charge_verbs(shape.0.len())?;
+                        (shape.clone(), Matrix::translate(r.x - prev.x, r.y - prev.y))
+                    } else {
+                        // Keep the original user-space path for the first
+                        // instance, just as for an unshared rectangle.
+                        let shape = self.work.geometry(Path::rect(r))?;
+                        self.rectangle = Some((r, shape.clone()));
+                        (shape, Matrix::ID)
+                    };
+                    geometry = Some(r);
+                    self.paint_shape(i, &st, path, r).map(|n| n.at(at))
+                } else {
+                    let path = self.shape(i, &st)?;
+                    if !self.work.charge(path.0.len() / 64) {
+                        return None;
+                    }
+                    geometry = path.bounds();
+                    self.paint_shape(i, &st, path, geometry?)
                 }
-                geometry = path.bounds();
-                self.paint_shape(i, &st, path, geometry?)
             }
             "image" if st.visible() && !st.clip => self.image(i, &st),
             "text" => self.text(i, &st),
@@ -456,8 +531,37 @@ impl<'a> Builder<'a, '_, '_> {
             _ => None,
         };
         let raw = raw.or_else(|| (!e.get("filter").is_empty()).then(|| Node::group(vec![])))?;
-        self.decorate(raw, e, &st, geometry)
-            .map(|n| n.at(path::transform(e.get("transform")).unwrap_or_default()))
+        let node = self.decorate(raw, e, &st, geometry)?;
+        Some(
+            if let Some(t) = e.attr("transform").and_then(path::transform) {
+                node.at(t)
+            } else {
+                node
+            },
+        )
+    }
+    // Charts often position the same solid cell thousands of times.
+    // Keep one geometry and an independent translation per command.
+    // Paint servers and markers can depend on absolute coordinates.
+    fn cell_rect(e: &Element, st: &Style<'_>) -> Option<Rect> {
+        if e.tag != "rect"
+            || st.clip
+            || !e.get("rx").is_empty()
+            || !e.get("ry").is_empty()
+            || !matches!(st.prop("stroke"), "" | "none")
+            || st.prop("fill").starts_with("url(")
+            || ["marker", "marker-start", "marker-mid", "marker-end"]
+                .iter()
+                .any(|k| st.prop(k).starts_with("url("))
+        {
+            return None;
+        }
+        let r = st.rect(e);
+        (sized(r)
+            && [r.x, r.y, r.w, r.h]
+                .iter()
+                .all(|v| v.abs() <= 65536. && v.fract() == 0.))
+        .then_some(r)
     }
     fn instance(&mut self, e: &Element, st: &Style<'a>) -> Option<Node> {
         let id = self.tree.by_id(e.href())?;
@@ -468,7 +572,7 @@ impl<'a> Builder<'a, '_, '_> {
         let target = self.get(id);
         let p = st.pos(e);
         let m = Matrix::translate(p.x, p.y);
-        if matches!(target.tag.as_str(), "symbol" | "svg") {
+        if matches!(target.tag, "symbol" | "svg") {
             let size = |key: &str, b| {
                 length(e.get(key), b, st.em)
                     .or_else(|| length(target.get(key), b, st.em))
@@ -496,11 +600,13 @@ impl<'a> Builder<'a, '_, '_> {
         Some(node.at(m))
     }
     fn shape(&mut self, id: usize, st: &Style<'a>) -> Option<Arc<Path>> {
-        if let Some(path) = self.paths.get(&id) {
+        if !self.paths.is_empty()
+            && let Some(path) = self.paths.get(&id)
+        {
             return Some(path.clone());
         }
         let e = self.get(id);
-        let path = match e.tag.as_str() {
+        let path = match e.tag {
             "path" => {
                 let (p, arc) = path::with_arcs(e.get("d"));
                 if !arc.is_empty() {
@@ -548,7 +654,7 @@ impl<'a> Builder<'a, '_, '_> {
             _ => return None,
         };
         let p = self.work.geometry(path)?;
-        if matches!(e.tag.as_str(), "path" | "polygon" | "polyline") {
+        if !self.tree.ids.is_empty() && matches!(e.tag, "path" | "polygon" | "polyline") {
             self.paths.insert(id, p.clone());
         }
         Some(p)
@@ -562,3 +668,79 @@ pub(crate) mod original_svg_path;
 #[cfg(test)]
 #[path = "../../../tests/original/svg.rs"]
 pub(crate) mod original_svg;
+
+#[cfg(test)]
+mod fast_path_tests {
+    use super::*;
+
+    #[test]
+    fn chart_cells_share_geometry_but_keep_placement_paint_and_clip_space() {
+        fn paths<'a>(nodes: &'a [Node], result: &mut Vec<&'a Arc<Path>>) {
+            for n in nodes {
+                match &n.op {
+                    Kind::Group(g) => paths(&g.children, result),
+                    Kind::Fill(p, ..) => result.push(p),
+                    _ => {}
+                }
+            }
+        }
+        let scene=parse(br##"<svg width="20" height="6" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="g" gradientUnits="userSpaceOnUse" x1="11" x2="15">
+            <stop stop-color="black"/><stop offset="1" stop-color="white"/>
+          </linearGradient>
+          <clipPath id="c" clipPathUnits="objectBoundingBox"><rect width=".5" height="1"/></clipPath>
+        </defs>
+        <rect x="1" y="1" width="4" height="4" fill="red"/>
+        <rect x="6" y="1" width="4" height="4" fill="blue" clip-path="url(#c)"/>
+        <rect x="11" y="1" width="4" height="4" fill="url(#g)"/>
+        <rect x="16" y="1" width="4" height="4" fill="#ffaa01" marker-start="url(#missing)"/>
+        </svg>"##).unwrap();
+        let mut items = vec![];
+        paths(&scene.nodes, &mut items);
+        assert_eq!(items.len(), 4);
+        assert!(Arc::ptr_eq(items[0], items[1]));
+        assert_eq!(items[0].bounds(), Some(Rect::new(1., 1., 4., 4.)));
+        assert_eq!(items[2].bounds().unwrap().x, 11.);
+        assert_eq!(items[3].bounds().unwrap().x, 16.);
+        let rendered = render(&scene, 20, 6, Matrix::ID, [0; 4], &|| false).unwrap();
+        let p = &rendered.image.pixels[40..60];
+        assert_eq!(p[1], [255, 0, 0, 255]);
+        assert_eq!(p[6], [0, 0, 255, 255]);
+        assert_eq!(p[8], [0; 4]);
+        assert!(p[11][0] < 64 && p[14][0] > 192);
+        assert_eq!(p[16], [255, 170, 1, 255]);
+    }
+    #[test]
+    fn morphology_and_distant_light_compose_and_unimplemented_sources_warn() {
+        let svg = |ops: &str| {
+            parse(format!(r#"<svg width="7" height="5">
+            <filter id="f" x="0" y="0" width="7" height="5" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">{ops}</filter>
+            <rect filter="url(#f)" x="3" y="2" width="1" height="1"/></svg>"#).as_bytes()).unwrap()
+        };
+        let scene = svg(
+            r#"<feMorphology in="SourceAlpha" operator="dilate" radius="1" result="mask"/>
+            <feDiffuseLighting style="lighting-color: red" surfaceScale="0"><feDistantLight elevation="90"/></feDiffuseLighting>
+            <feComposite in2="mask" operator="in"/>"#,
+        );
+        assert!(scene.warnings.is_empty());
+        let out = render(&scene, 7, 5, Matrix::ID, [0; 4], &|| false).unwrap();
+        assert!(!out.exhausted);
+        for (i, &p) in out.image.pixels.iter().enumerate() {
+            let inside = (2..5).contains(&(i % 7)) && (1..4).contains(&(i / 7));
+            assert_eq!(p, if inside { [255, 0, 0, 255] } else { [0; 4] });
+        }
+        for effect in [
+            "<feDiffuseLighting><feSpotLight/></feDiffuseLighting>",
+            "<feDiffuseLighting kernelUnitLength='1'><feDistantLight/></feDiffuseLighting>",
+            "<feDiffuseLighting/>",
+        ] {
+            assert!(
+                svg(effect)
+                    .warnings
+                    .iter()
+                    .any(|w| w.contains("diffuse lighting"))
+            );
+        }
+    }
+}

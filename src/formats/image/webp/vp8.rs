@@ -1,10 +1,25 @@
 //! VP8 key frames (RFC 6386). The control stream and token partitions advance
-//! together in raster order. Only one row of contexts and one macroblock's
-//! predictors and coefficients are retained in addition to the sample planes.
+//! together in raster order. A sliding window of macroblock rows keeps
+//! reconstruction, deblocking and chroma upsampling in the required order.
 use super::{Image, Result, area, le24, tables};
 mod filter;
 mod predict;
 use predict::Plane;
+
+const BATCH: usize = 48;
+
+// A VP8 interval has width 1..255 after a decision. Normalize it to
+// 128..255 in one lookup and consume the same number of input bits.
+const NORMALIZE: [(u8, u8); 256] = {
+    let mut table = [(0, 0); 256];
+    let mut i = 1;
+    while i < 256 {
+        let shift = (i as u8).leading_zeros();
+        table[i] = ((i << shift) as u8, shift as u8);
+        i += 1;
+    }
+    table
+};
 
 struct Decoder<'a> {
     bytes: &'a [u8],
@@ -23,7 +38,8 @@ impl<'a> Decoder<'a> {
             padded: 0,
         }
     }
-    #[inline]
+    #[cold]
+    #[inline(never)]
     fn refill(&mut self) {
         let extra = if let Some(chunk) = self.bytes.first_chunk::<8>() {
             self.bytes = &self.bytes[7..];
@@ -56,12 +72,14 @@ impl<'a> Decoder<'a> {
         let cut = (split as u64) << 56;
         let yes = self.high >= cut;
         let range = if yes { self.range - split } else { split };
-        let shift = range.leading_zeros() - 24;
+        let (range, shift) = NORMALIZE[range as u8 as usize];
+        let shift = u32::from(shift);
         self.high = (self.high - if yes { cut } else { 0 }) << shift;
-        self.range = range << shift;
+        self.range = u32::from(range);
         self.valid -= shift;
         yes
     }
+    #[inline(always)]
     fn flag(&mut self) -> bool {
         self.bit(128)
     }
@@ -339,7 +357,130 @@ impl Residual {
     }
 }
 
-pub(super) fn read(data: &[u8], stop: &dyn Fn() -> bool) -> Result<Image> {
+// A macroblock's coefficients depend on its neighbours' entropy contexts,
+// but not on their reconstructed pixels. Overlap these two serial walks on
+// large images. Three recycled batches bound the read-ahead even on stalls.
+fn pipeline(
+    count: usize,
+    large: bool,
+    mut read: impl FnMut(usize) -> Result<(Modes, Residual)> + Send,
+    mut paint: impl FnMut(usize, &Modes, &Residual) -> Result<()>,
+) -> Result<()> {
+    use std::{sync::mpsc, thread};
+    if large && super::super::parallel::cores() > 1 {
+        let result = thread::scope(|scope| -> Option<Result<()>> {
+            let (send, ready) = mpsc::sync_channel(1);
+            let (recycle, free) = mpsc::sync_channel(3);
+            for _ in 0..3 {
+                recycle.send(Vec::with_capacity(BATCH)).ok()?;
+            }
+            let read = &mut read;
+            let worker = thread::Builder::new()
+                .spawn_scoped(scope, move || -> Result<()> {
+                    for start in (0..count).step_by(BATCH) {
+                        let mut batch = free.recv().map_err(|_| "Image decoding cancelled")?;
+                        for i in start..(start + BATCH).min(count) {
+                            batch.push(read(i)?);
+                        }
+                        send.send(batch).map_err(|_| "Image decoding cancelled")?;
+                    }
+                    Ok(())
+                })
+                .ok()?;
+            let mut i = 0;
+            for mut batch in ready {
+                for (m, r) in &batch {
+                    if let Err(err) = paint(i, m, r) {
+                        return Some(Err(err));
+                    }
+                    i += 1;
+                }
+                batch.clear();
+                let _ = recycle.send(batch);
+            }
+            Some(worker.join().unwrap_or(Err("VP8 decoder stopped")))
+        });
+        if let Some(result) = result {
+            return result;
+        }
+    }
+    for i in 0..count {
+        let (mode, residual) = read(i)?;
+        paint(i, &mode, &residual)?;
+    }
+    Ok(())
+}
+
+// Predict from the unfiltered row above. Filtering that row may still
+// change the bottom edge two rows back. Only then can we emit it, using
+// one more preceding row for chroma interpolation.
+const WINDOW: usize = 4;
+struct Window<'a> {
+    header: &'a Header,
+    stop: &'a dyn Fn() -> bool,
+    out: Image,
+    alpha: bool,
+    first: usize,
+    planes: [Plane; 3],
+    filters: [Vec<(u8, bool)>; 2],
+}
+impl Window<'_> {
+    fn paint(&mut self, i: usize, mode: &Modes, residual: &Residual) -> Result<()> {
+        let cols = self.filters[0].len();
+        let (x, y) = (i % cols, i / cols);
+        if x == 0 {
+            if (self.stop)() {
+                return Err("Image decoding cancelled");
+            }
+            if y - self.first == WINDOW {
+                for plane in &mut self.planes {
+                    plane.data.copy_within(plane.size * plane.stride.., 0);
+                }
+                self.first += 1;
+            }
+        }
+        for (idx, plane) in self.planes.iter_mut().enumerate() {
+            plane.reconstruct(idx, x, y - self.first, mode, residual);
+        }
+        self.filters[y % 2][x] = (
+            self.header.levels[mode.seg][usize::from(mode.y == 4)],
+            mode.y == 4 || residual.nz,
+        );
+        if x + 1 == cols {
+            self.emit(y)?;
+        }
+        Ok(())
+    }
+    fn emit(&mut self, y: usize) -> Result<()> {
+        if self.header.filter && y > 0 && y <= self.out.height.div_ceil(16) {
+            filter::apply(
+                &mut self.planes,
+                &self.filters[(y - 1) % 2],
+                y - 1 - self.first,
+                self.header.simple,
+                self.header.sharp,
+                self.stop,
+            )?;
+        }
+        if y >= 2 {
+            filter::rgba(
+                &mut self.out,
+                y - 2,
+                self.first,
+                &self.planes,
+                self.alpha,
+                self.stop,
+            )?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn read(
+    data: &[u8],
+    alpha: Option<&[u8]>,
+    stop: &(dyn Fn() -> bool + Sync),
+) -> Result<Image> {
     if data.len() < 10 || data[0] & 1 != 0 || data[3..6] != [0x9d, 1, 0x2a] {
         return Err("Invalid VP8 key frame");
     }
@@ -367,41 +508,125 @@ pub(super) fn read(data: &[u8], stop: &dyn Fn() -> bool) -> Result<Image> {
     parts.push(Decoder::new(bytes));
     let (cols, rows) = (w.div_ceil(16), h.div_ceil(16));
     let mut up = vec![Context::default(); cols];
-    let mut planes = [
-        Plane::new(cols, rows, 16),
-        Plane::new(cols, rows, 8),
-        Plane::new(cols, rows, 8),
-    ];
-    let mut filters = Vec::with_capacity(cols * rows);
-    for y in 0..rows {
-        if stop() {
+    let out = if let Some(chunk) = alpha {
+        super::alpha_plane(w, h, chunk, stop)?
+    } else {
+        Image::new(w, h, "WebP")?
+    };
+    let mut left = Context::default();
+    let decode = |i: usize| {
+        if i.is_multiple_of(BATCH) && stop() {
             return Err("Image decoding cancelled");
         }
-        let mut left = Context::default();
-        let t = &mut parts[y % header.partitions];
-        for (x, ctx) in up.iter_mut().enumerate() {
-            let mode = Modes::parse(&header, &mut d, ctx, &mut left);
-            let residual = Residual::read(&header, &mode, t, ctx, &mut left);
-            d.check()?;
-            t.check()?;
-            for (idx, plane) in planes.iter_mut().enumerate() {
-                plane.reconstruct(idx, x, y, &mode, &residual);
-            }
-            filters.push((
-                header.levels[mode.seg][usize::from(mode.y == 4)],
-                mode.y == 4 || residual.nz,
-            ));
+        let x = i % cols;
+        if x == 0 {
+            left = Context::default();
+        }
+        let ctx = &mut up[x];
+        let t = &mut parts[(i / cols) % header.partitions];
+        let mode = Modes::parse(&header, &mut d, ctx, &mut left);
+        let residual = Residual::read(&header, &mode, t, ctx, &mut left);
+        d.check()?;
+        t.check()?;
+        Ok((mode, residual))
+    };
+    let mut window = Window {
+        header: &header,
+        stop,
+        out,
+        alpha: alpha.is_some(),
+        first: 0,
+        planes: [
+            Plane::new(cols, rows.min(WINDOW), 16),
+            Plane::new(cols, rows.min(WINDOW), 8),
+            Plane::new(cols, rows.min(WINDOW), 8),
+        ],
+        filters: std::array::from_fn(|_| vec![(0, false); cols]),
+    };
+    pipeline(cols * rows, w * h >= 256 * 1024, decode, |i, m, r| {
+        window.paint(i, m, r)
+    })?;
+    // Drain the delayed filter and conversion stages, even for one row.
+    window.emit(rows)?;
+    window.emit(rows + 1)?;
+    Ok(window.out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::formats::image::parallel::OVERRIDE;
+
+    #[test]
+    fn batches_keep_order_and_stop_when_either_side_fails() {
+        let block = |i| {
+            Ok((
+                Modes {
+                    seg: i,
+                    skip: false,
+                    y: 0,
+                    uv: 0,
+                    sub: [0; 16],
+                },
+                Residual::default(),
+            ))
+        };
+        for cores in [1, 2] {
+            OVERRIDE.set(Some(cores));
+            let mut next = 0;
+            let count = BATCH * 8 + 3;
+            pipeline(count, true, block, |i, m, _| {
+                assert_eq!((i, m.seg), (next, next));
+                next += 1;
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(next, count);
+            assert_eq!(
+                pipeline(count, true, block, |_, _, _| Err("consumer stopped")),
+                Err("consumer stopped")
+            );
+            assert_eq!(
+                pipeline(
+                    count,
+                    true,
+                    |i| if i == BATCH + 1 {
+                        Err("bad token")
+                    } else {
+                        block(i)
+                    },
+                    |_, _, _| Ok(())
+                ),
+                Err("bad token")
+            );
+            OVERRIDE.set(None);
         }
     }
-    if header.filter {
-        filter::apply(
-            &mut planes,
-            &filters,
-            cols,
-            header.simple,
-            header.sharp,
-            stop,
-        )?;
+    #[test]
+    fn normalization_matches_every_interval_and_probability() {
+        for range in 128..=255u32 {
+            for probability in 0..=255u8 {
+                let split = 1 + (((range - 1) * u32::from(probability)) >> 8);
+                for (hi, yes, r) in [(split - 1, false, split), (split, true, range - split)] {
+                    let mut d = Decoder {
+                        valid: 56,
+                        range,
+                        high: u64::from(hi) << 56,
+                        ..Decoder::new(&[])
+                    };
+                    assert_eq!(d.bit(probability), yes);
+                    let shift = r.leading_zeros() - 24;
+                    assert_eq!((d.range, d.valid), (r << shift, 56 - shift));
+                    assert_eq!(
+                        d.high,
+                        if yes {
+                            0
+                        } else {
+                            (u64::from(hi) << 56) << shift
+                        }
+                    );
+                }
+            }
+        }
     }
-    filter::rgba(w, h, &planes, stop)
 }

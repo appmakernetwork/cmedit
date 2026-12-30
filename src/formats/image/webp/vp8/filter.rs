@@ -19,6 +19,9 @@ impl Filter {
         let p1 = data[i - 2 * s] as i32;
         let q0 = data[i] as i32;
         let q1 = data[i + s] as i32;
+        if p0 == q0 && p1 == q1 {
+            return;
+        }
         let limit = self.limit + if outer { 4 } else { 0 };
         if 2 * (p0 - q0).abs() + (p1 - q1).abs() / 2 > limit {
             return;
@@ -66,13 +69,13 @@ impl Filter {
 pub(super) fn apply(
     planes: &mut [Plane; 3],
     filters: &[(u8, bool)],
-    cols: usize,
+    y: usize,
     simple: bool,
     sharp: i32,
     stop: &dyn Fn() -> bool,
 ) -> Result<()> {
-    for (index, &(level, inner)) in filters.iter().enumerate() {
-        if index % 256 == 0 && stop() {
+    for (x, &(level, inner)) in filters.iter().enumerate() {
+        if x % 256 == 0 && stop() {
             return Err("Image decoding cancelled");
         }
         if level == 0 {
@@ -97,8 +100,6 @@ pub(super) fn apply(
                 0
             },
         };
-        let x = index % cols;
-        let y = index / cols;
         for pl in planes.iter_mut().take(if simple { 1 } else { 3 }) {
             let start = (y * pl.stride + x) * pl.size;
             for (has_border, step, along) in [(x > 0, 1, pl.stride), (y > 0, pl.stride, 1)] {
@@ -117,12 +118,15 @@ pub(super) fn apply(
 }
 
 pub(super) fn rgba(
-    w: usize,
-    h: usize,
+    out: &mut Image,
+    band: usize,
+    first: usize,
     [y, u, v]: &[Plane; 3],
+    alpha: bool,
     stop: &dyn Fn() -> bool,
-) -> Result<Image> {
-    let mut out = Image::new(w, h, "WebP")?;
+) -> Result<()> {
+    let w = out.width;
+    let h = out.height - 16 * first;
     let near = |i: usize, len: usize| {
         if i & 1 == 0 {
             (i / 2).saturating_sub(1)
@@ -130,34 +134,51 @@ pub(super) fn rgba(
             (i / 2 + 1).min((len - 1) / 2)
         }
     };
-    for (row, line) in out.pixels.chunks_exact_mut(w).enumerate() {
+    for (i, line) in out
+        .pixels
+        .chunks_exact_mut(w)
+        .skip(16 * band)
+        .take(16)
+        .enumerate()
+    {
+        let row = (band - first) * 16 + i;
         if stop() {
             return Err("Image decoding cancelled");
         }
         let a = row / 2 * u.stride;
         let b = near(row, h) * u.stride;
-        for (x, p) in line.iter_mut().enumerate() {
-            let l = x / 2;
-            let r = near(x, w);
-            let up = |plane: &Plane| {
-                let s = &plane.data;
-                (9 * s[a + l] as i32
-                    + 3 * (s[a + r] as i32 + s[b + l] as i32)
-                    + s[b + r] as i32
-                    + 8)
-                    >> 4
-            };
+        let luma = &y.data[row * y.stride..][..w];
+        let column = |x| {
+            let blend = |p: &Plane| 3 * i32::from(p.data[a + x]) + i32::from(p.data[b + x]);
+            [blend(u), blend(v)]
+        };
+        // Two neighbouring chroma columns supply the odd/even luma pair
+        // between them. Keep the vertical sums unrounded until both axes
+        // have been interpolated, replicating the left and right edges.
+        let mut put = |x: usize, [u, v]: [i32; 2], [un, vn]: [i32; 2]| {
+            let uu = (3 * u + un + 8) >> 4;
+            let vv = (3 * v + vn + 8) >> 4;
             // BT.601 limited-range coefficients, rounded at six fractional bits.
-            let yy = (y.data[row * y.stride + x] as i32 * 19077) >> 8;
-            let uu = up(u);
-            let vv = up(v);
+            let yy = (luma[x] as i32 * 19077) >> 8;
+            let p = &mut line[x];
             *p = [
                 byte((yy + ((vv * 26149) >> 8) - 14234) >> 6),
                 byte((yy - ((uu * 6419) >> 8) - ((vv * 13320) >> 8) + 8708) >> 6),
                 byte((yy + ((uu * 33050) >> 8) - 17685) >> 6),
-                255,
+                if alpha { p[1] } else { 255 },
             ];
+        };
+        let mut prev = column(0usize);
+        put(0, prev, prev);
+        for x in 1..w.div_ceil(2) {
+            let cur = column(x);
+            put(2 * x - 1, prev, cur);
+            put(2 * x, cur, prev);
+            prev = cur;
+        }
+        if w.is_multiple_of(2) {
+            put(w - 1, prev, prev);
         }
     }
-    Ok(out)
+    Ok(())
 }

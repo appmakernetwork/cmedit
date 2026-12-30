@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import termios
+import time
 
 sys.dont_write_bytecode = True
 ref = Path(os.environ.get("REFERENCE", "../cmedit-haskell")).resolve()
@@ -18,6 +19,56 @@ if reference:
     del sys.argv[1]
 os.environ["CMEDIT_BIN"] = str(ref / "cmedit" if reference else Path("cmedit").resolve())
 import pty_imageedit as ie
+
+
+def cancel_export():
+    """Cancel the reference 12 MP edit during a real write. A fixed 30 ms
+    delay can now put Escape after the atomic rename on a fast machine."""
+    with tempfile.TemporaryDirectory(dir=ie.WORK) as home:
+        folder = Path(home)
+        source, target = folder/"big.png", folder/"out.png"
+        ie.make_picture(source, size=(4000, 3000))
+        original, mtime = source.read_bytes(), source.stat().st_mtime_ns
+        s = ie.session(home, [str(source)], ie.KITTY_REPLY)
+        try:
+            assert s.until(lambda: ie.PLACE.search(bytes(s.raw)), 30), "no Kitty placement"
+            ie.wait_quiet(s)
+            ie.enter_edit(s)
+            box = ie.kitty_box(bytes(s.raw))
+            ie.key(s, b"r")
+            a, b = (box.at(*p) for p in ie.RECT)
+            ie.drag(s, a, b)
+            ie.release(s, b)
+            ie.wait_quiet(s)
+            ie.key(s, ie.CTRL_S)
+            assert s.wait_screen("Replace Picture", 5)
+            ie.key(s, ie.TAB, .05)
+            s.send(ie.ENTER)
+            # Look for the Rust writer's actual neighbouring file. Do not
+            # count a cancellation of the confirmation dialog or a queued job.
+            pending = f".cmedit-{s.pid}-*.tmp"
+            deadline = time.monotonic() + 5
+            while not any(p.stat().st_size for p in folder.glob(pending)):
+                assert time.monotonic() < deadline, "never saw an in-progress PNG write"
+                time.sleep(.001)
+            s.send(ie.ESC)
+            assert ie.wait_status(s, "Cancelled", 20), ie.status_row(s)
+            s.pump(3)
+            assert source.stat().st_mtime_ns == mtime, "cancelled write touched the source"
+            assert not list(folder.glob(pending)), "cancelled write left a temporary file"
+            ie.save_as(s, str(target))
+            assert ie.wait_file(str(target), timeout=60)
+            assert ie.wait_status(s, "Saved out.png", 60), ie.status_row(s)
+            assert source.read_bytes() == original
+            fmt, image = ie.load_rgb(str(target))
+            assert fmt == "PNG" and image.size == (4000, 3000)
+            assert not list(folder.glob(pending))
+            print("  cancelled after first output bytes, original intact, next PNG saved")
+            ie.key(s, ie.ESC)
+            ie.key(s, ie.CTRL_Q)
+            assert s.wait_exit(10)
+        finally:
+            s.close()
 
 
 def mouse_modes():
@@ -119,6 +170,7 @@ def live_clone():
 
 cases = {name: fn for name, _, fn in ie.SCENARIOS}
 if not reference:
+    cases["cancel"] = cancel_export
     cases["liveclone"] = live_clone
     cases["mouse_modes"] = mouse_modes
 default = [name for name in cases if name not in ie.OPTIONAL]

@@ -60,7 +60,7 @@ impl Cache {
         let upright = m.1.abs() < 1e-6
             && m.2.abs() < 1e-6
             && m.0 * m.3 > 0.
-            && (2.0..=96.).contains(&m.3.abs());
+            && (2.0..=f32::from(node.hint_ppem.min(96))).contains(&m.3.abs());
         if upright
             && self.sizes.len() < 64
             && !self.sizes.contains_key(&size_key)
@@ -146,7 +146,7 @@ impl Mask {
         }
         let mut stamp = blank(w, h, [0; 4]);
         if !scan.draw(
-            &mut stamp,
+            &mut super::Rows::all(&mut stamp),
             Ink::Color([255; 4]),
             Rule::Nonzero,
             1.,

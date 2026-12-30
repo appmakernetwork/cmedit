@@ -68,7 +68,7 @@ def frame(session):
                        f"{len(buf)} bytes, {buf[-180:]!r})")
 
 
-def decode(data):
+def decode(data, capture=None):
     header = HEADER.match(data)
     if not header:
         raise RuntimeError(f"Unexpected graphics packet {data[:100]!r}")
@@ -78,10 +78,12 @@ def decode(data):
     image = base64.b64decode(CONTINUATION.sub(b"", data[header.end():]), validate=True)
     assert len(image) == w * h * 4, "short upload"
     assert image != image[:4] * (w * h), "empty page"
+    if capture is not None:
+        capture.append(image)
     return [w, h], hashlib.sha256(image).hexdigest()
 
 
-def sample(exe, name, data):
+def sample(exe, name, data, capture=None):
     pty.BINARY = str(exe)
     with tempfile.TemporaryDirectory(prefix="cm-page-") as temp:
         path = Path(temp, name)
@@ -96,7 +98,7 @@ def sample(exe, name, data):
         try:
             finished, body = frame(child)
             memory = rss(child)
-            pixels, digest = decode(body)
+            pixels, digest = decode(body, capture)
             # Give pagination and speculative rendering equal time to settle.
             deadline = finished + 500_000_000
             while (left := deadline - time.perf_counter_ns()) > 0:
@@ -118,16 +120,19 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--output", type=Path, default=Path("target/page-bench.json"))
+    parser.add_argument("--previous", type=Path, help="compare a saved Rust build with the current one")
     args = parser.parse_args()
     assert args.runs > 0
+    bins = BINS if args.previous is None else {"Previous": args.previous.resolve(), "Rust": BINS["Rust"]}
     report = {"runs": args.runs, "platform": platform.platform(),
-              "binaries": {label: describe(exe) for label, exe in BINS.items()},
+              "binaries": {k: describe(v, archived=k == "Previous") for k, v in bins.items()},
               "workloads": {}}
     for name, data in fixtures():
-        samples = {label: [] for label in BINS}
+        samples = {label: [] for label in bins}
+        first = {label: [] for label in bins}
         for i in range(args.runs):
-            for label in list(BINS)[::1 if i % 2 == 0 else -1]:
-                samples[label].append(sample(BINS[label], name, data))
+            for label in list(bins)[::1 if i % 2 == 0 else -1]:
+                samples[label].append(sample(bins[label], name, data, first[label] if i == 0 else None))
         medians = {}
         for label, records in samples.items():
             medians[label] = {k: round(statistics.median(r[k] for r in records), 4)
@@ -136,9 +141,20 @@ def main():
         boxes={tuple(r["pixels"]) for records in samples.values() for r in records}
         if len(boxes)!=1:
             raise RuntimeError(f"{name}: page footprints differ {boxes}")
+        if any(len({s["rgba_sha256"] for s in rows}) != 1 for rows in samples.values()):
+            raise RuntimeError(f"{name}: page pixels changed during benchmark")
+        extra = {}
+        if args.previous and first["Previous"] != first["Rust"]:
+            from PIL import Image
+            import raster_compare
+            size = next(iter(boxes))
+            extra["antialias"] = raster_compare.compare(*(
+                Image.frombytes("RGBA", size, first[k][0]) for k in ("Previous", "Rust")))
+            raster_compare.check(extra["antialias"], size, samples["Previous"][0]["rgba_sha256"],
+                                 samples["Rust"][0]["rgba_sha256"], scaled=True)
         report["workloads"][name] = {"bytes": len(data),
              "fixture_sha256": hashlib.sha256(data).hexdigest(),
-             "medians": medians, "samples": samples}
+             "medians": medians, "samples": samples, **extra}
     args.output.write_text(json.dumps(report, indent=2) + "\n")
 
 

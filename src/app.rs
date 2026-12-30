@@ -535,6 +535,8 @@ pub fn run_display(
         Box::new(io::stdout().lock())
     };
     let mut registered = native;
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    let mut previous_picture = None;
     'driver: loop {
         graphics.expire();
         // Close the startup offer after a silent capability probe. A later
@@ -600,6 +602,10 @@ pub fn run_display(
                 None
             };
             bytes += display.frame(&e, &mut output, graphics.local())? as u64;
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            if display::closed_picture(&mut previous_picture, &e) {
+                crate::platform::process::release_unused_pages();
+            }
             if let Some(t) = start {
                 let ms = t.elapsed().as_secs_f64() * 1000.;
                 total_ms += ms;

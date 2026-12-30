@@ -52,6 +52,9 @@ use std::{
 const PAGES: usize = 5000;
 
 fn script(text: &str) -> Option<&'static str> {
+    if text.is_ascii() {
+        return None;
+    }
     for c in text.chars() {
         match c as u32 {
             0x590..=0x5ff | 0xfb1d..=0xfb4f => return Some("Hebrew"),
@@ -99,7 +102,13 @@ pub struct Placement {
     pub size: f32,
 }
 impl Book {
-    pub(super) fn waiting(text: &str) -> Self {
+    pub(super) fn pending_for(body: &crate::buffer::Buffer) -> Self {
+        Self {
+            script: body.chunks().find_map(script),
+            ..Self::waiting("")
+        }
+    }
+    fn waiting(text: &str) -> Self {
         Self {
             pages: Arc::default(),
             resume: None,

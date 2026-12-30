@@ -28,6 +28,7 @@ enum Transform {
 }
 pub(super) struct Plan {
     pub global: bool,
+    pub bounded: bool,
     pub params: Params,
     pub meta: usize,
     pub layout: Vec<Info>,
@@ -75,6 +76,18 @@ fn default_squeeze(ch: &[Info], first: usize) -> Vec<Squeeze> {
     ops
 }
 impl Plan {
+    pub fn pointwise(&self) -> bool {
+        self.ops.iter().all(|op| matches!(op, Transform::Rct(..)))
+    }
+    pub fn colours(&self, tile: &mut [Channel], stop: Stop<'_>) -> Result<()> {
+        for op in self.ops.iter().rev() {
+            let &Transform::Rct(start, ty) = op else {
+                return Err(BAD);
+            };
+            rct(&mut tile[start..start + 3], ty, stop)?;
+        }
+        Ok(())
+    }
     pub fn read(b: &mut Bits<'_>, orig: &[Info]) -> Result<Self> {
         let global = b.flag()?;
         let mut params = [16, 10, 7, 7, 7, 0, 0, 13, 12, 12, 12];
@@ -85,6 +98,7 @@ impl Plan {
         }
         let mut plan = Self {
             global,
+            bounded: true,
             params,
             meta: 0,
             layout: orig.to_vec(),
@@ -209,7 +223,8 @@ impl Plan {
             if layout.len() > 4096 || plan.ops.len() > 4096 {
                 return Err(BAD);
             }
-            super::sample_count(layout)?;
+            plan.bounded &=
+                super::sample_count(layout)? <= 1 << 20 && layout.iter().all(|c| c.w <= 4096);
         }
         Ok(plan)
     }
@@ -231,18 +246,29 @@ impl Plan {
                     pred,
                 } => {
                     let pal = data.remove(0);
-                    let idx = data.remove(at);
+                    let mut idx = data.remove(at);
                     if pal.info.w != colours || pal.info.h != n {
                         return Err(BAD);
                     }
                     let mut channels = Vec::with_capacity(n);
                     for c in 0..n {
-                        let mut ch = Channel::new(idx.info);
+                        // The last colour plane can overwrite each index as
+                        // it is consumed. Prediction only reads earlier pixels.
+                        let last = c + 1 == n;
+                        let mut ch = if last {
+                            Channel {
+                                info: idx.info,
+                                pixels: std::mem::take(&mut idx.pixels),
+                            }
+                        } else {
+                            Channel::new(idx.info)
+                        };
                         let mut state = (pred == 6 && deltas > 0)
                             .then(|| Weighted::new(idx.info.w, self.params));
                         let max = (1i64 << depth) - 1;
                         let step = 5i64.pow(c.min(15) as u32);
-                        for (i, &k) in idx.pixels.iter().enumerate() {
+                        for i in 0..ch.pixels.len() {
+                            let k = if last { ch.pixels[i] } else { idx.pixels[i] };
                             if i & 16383 == 0 {
                                 check(stop)?
                             }

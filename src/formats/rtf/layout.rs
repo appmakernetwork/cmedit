@@ -95,21 +95,36 @@ impl Formatting {
     }
     /// Add the paragraph spacing for a plain-text export. Leave screen
     /// wrapping, indentation and alignment padding out of it.
-    pub(in crate::formats) fn export(&self, source: &Buffer, out: &mut String) {
-        for (i, line) in source.text().split('\n').enumerate() {
-            if i > 0 {
-                out.push('\n');
-            }
-            out.push_str(line);
-            if let Some(p) = self.paragraphs.get(i) {
-                if p.page_after {
-                    out.push('\n');
-                }
-                if p.space_after {
-                    out.push('\n');
+    pub(in crate::formats) fn export<E>(
+        &self,
+        source: &Buffer,
+        emit: &mut impl FnMut(&str) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let gap = |row: usize| {
+            let n = self.paragraphs.get(row).map_or(0, |p| {
+                usize::from(p.page_after) + usize::from(p.space_after)
+            });
+            &"\n\n"[..n]
+        };
+        let mut row = 0;
+        for chunk in source.chunks() {
+            for text in chunk.split_inclusive('\n') {
+                emit(text)?;
+                if text.ends_with('\n') {
+                    let extra = gap(row);
+                    if !extra.is_empty() {
+                        emit(extra)?;
+                    }
+                    row += 1;
                 }
             }
         }
+        // The final logical row can be empty after a manual line break.
+        let extra = gap(row);
+        if !extra.is_empty() {
+            emit(extra)?;
+        }
+        Ok(())
     }
     /// Map a displayed coordinate back to the paragraph before soft wraps.
     pub(crate) fn offset(&self, body: &Buffer, p: Pos) -> usize {

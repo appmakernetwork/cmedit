@@ -108,15 +108,9 @@ fn run() -> Result<(), String> {
         }
         let mut out = io::BufWriter::new(io::stdout().lock());
         for (path, _) in paths {
-            let converted =
-                file::convert(&path, sheet).map_err(|e| format!("{}: {e}", path.display()))?;
-            for chunk in converted.text.chunks() {
-                out.write_all(chunk.as_bytes()).map_err(|e| e.to_string())?
-            }
-            if converted.final_newline {
-                writeln!(out).map_err(|e| e.to_string())?
-            }
-            if let Some(description) = converted.description {
+            if let Some(description) = file::convert_to(&path, sheet, &mut out)
+                .map_err(|e| format!("{}: {e}", path.display()))?
+            {
                 eprintln!("{} → {description}", path.display());
             }
         }
@@ -129,6 +123,15 @@ fn run() -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    #[cfg(unix)]
+    {
+        unsafe extern "C" {
+            fn cm_startup_memory();
+        }
+        // SAFETY: the allocator is configured only at process startup,
+        // before control clients, the display or workers can start threads.
+        unsafe { cm_startup_memory() };
+    }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

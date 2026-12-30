@@ -8,6 +8,7 @@ mod font;
 #[cfg(test)]
 pub(crate) use font::original_pdf_codes;
 mod spans;
+pub(super) use font::GlyphCache;
 pub(in crate::formats::pdf) use font::PdfFont;
 pub(in crate::formats::pdf) use spans::Span;
 
@@ -118,7 +119,7 @@ impl Engine<'_> {
                 break;
             }
             self.letters -= 1;
-            let mut glyph = font.decode(bytes);
+            let mut glyph = font.decode(bytes, &mut self.glyphs);
             if bom {
                 if let Some(pair) = bytes.first_chunk::<2>() {
                     let high = u16::from_be_bytes(*pair);

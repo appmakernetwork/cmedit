@@ -386,7 +386,8 @@ fn workbook(t: &mut Checks) {
         let g = read(s);
         t.ok(
             id,
-            g.text.is_empty() && matches!(&g.pending[..],[p] if p.row==0&&p.col==0&&p.source==want),
+            g.text.is_empty()
+                && matches!(&g.pending[..],[p] if p.row==0&&p.col==0&&p.source(&g)==want),
         )
     }
     t.eq(1351, read("<f>SUM(B1:C1)</f><v>7</v>").text, "7");
@@ -400,8 +401,8 @@ fn workbook(t: &mut Checks) {
     g.pending.push(Pending {
         row: 0,
         col: 2,
-        at: g.text.len(),
-        source: "SUM(A1:B1)".into(),
+        at: g.text.len() as u32,
+        source: Pending::store(&mut g.sources, "SUM(A1:B1)"),
     });
     g.unanswered += 1;
     g.missing(3, "SUM(A1:B1)").unwrap();

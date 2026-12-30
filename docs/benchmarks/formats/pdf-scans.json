@@ -1,0 +1,240 @@
+{
+  "sha256": {
+    "Rust": "d929b4738e742e2829c8b4b96d62b9c339981702bc97904aa83370a02618fb3a",
+    "Haskell": "964173c7f70071b24a9883523d323d6cf1e6b55ac1b7a6fac33d6860ad30025a"
+  },
+  "cpus": [
+    2,
+    3,
+    4,
+    5
+  ],
+  "runs": 5,
+  "workloads": [
+    {
+      "file": "scan.pdf",
+      "samples": {
+        "Rust": [
+          {
+            "scene_ms": 27.0,
+            "raster_ms": 59.0,
+            "peak_kib": 47312,
+            "sha256": "aedd749beb1f8a974d37c17ed47e7e7ef754395addc8ba9152a0170e16e35c39"
+          },
+          {
+            "scene_ms": 27.0,
+            "raster_ms": 60.0,
+            "peak_kib": 47592,
+            "sha256": "aedd749beb1f8a974d37c17ed47e7e7ef754395addc8ba9152a0170e16e35c39"
+          },
+          {
+            "scene_ms": 27.0,
+            "raster_ms": 59.0,
+            "peak_kib": 47572,
+            "sha256": "aedd749beb1f8a974d37c17ed47e7e7ef754395addc8ba9152a0170e16e35c39"
+          },
+          {
+            "scene_ms": 27.0,
+            "raster_ms": 59.0,
+            "peak_kib": 47544,
+            "sha256": "aedd749beb1f8a974d37c17ed47e7e7ef754395addc8ba9152a0170e16e35c39"
+          },
+          {
+            "scene_ms": 26.0,
+            "raster_ms": 60.0,
+            "peak_kib": 47660,
+            "sha256": "aedd749beb1f8a974d37c17ed47e7e7ef754395addc8ba9152a0170e16e35c39"
+          }
+        ],
+        "Haskell": [
+          {
+            "scene_ms": 296.0,
+            "raster_ms": 100.0,
+            "peak_kib": 380960,
+            "sha256": "aedd749beb1f8a974d37c17ed47e7e7ef754395addc8ba9152a0170e16e35c39"
+          },
+          {
+            "scene_ms": 297.0,
+            "raster_ms": 101.0,
+            "peak_kib": 380924,
+            "sha256": "aedd749beb1f8a974d37c17ed47e7e7ef754395addc8ba9152a0170e16e35c39"
+          },
+          {
+            "scene_ms": 299.0,
+            "raster_ms": 101.0,
+            "peak_kib": 381088,
+            "sha256": "aedd749beb1f8a974d37c17ed47e7e7ef754395addc8ba9152a0170e16e35c39"
+          },
+          {
+            "scene_ms": 303.0,
+            "raster_ms": 103.0,
+            "peak_kib": 381024,
+            "sha256": "aedd749beb1f8a974d37c17ed47e7e7ef754395addc8ba9152a0170e16e35c39"
+          },
+          {
+            "scene_ms": 310.0,
+            "raster_ms": 104.0,
+            "peak_kib": 381344,
+            "sha256": "aedd749beb1f8a974d37c17ed47e7e7ef754395addc8ba9152a0170e16e35c39"
+          }
+        ]
+      },
+      "vs_haskell": {
+        "Rust": {
+          "max_byte_error": 0,
+          "different_pct": 0.0
+        }
+      }
+    },
+    {
+      "file": "inset.pdf",
+      "samples": {
+        "Rust": [
+          {
+            "scene_ms": 15.0,
+            "raster_ms": 1.0,
+            "peak_kib": 42168,
+            "sha256": "5d8b3fa28a6aa164ef9c3a13f457258a2532f1bfbc9f865360389c53be026ce7"
+          },
+          {
+            "scene_ms": 22.0,
+            "raster_ms": 0.0,
+            "peak_kib": 42172,
+            "sha256": "5d8b3fa28a6aa164ef9c3a13f457258a2532f1bfbc9f865360389c53be026ce7"
+          },
+          {
+            "scene_ms": 14.0,
+            "raster_ms": 0.0,
+            "peak_kib": 41164,
+            "sha256": "5d8b3fa28a6aa164ef9c3a13f457258a2532f1bfbc9f865360389c53be026ce7"
+          },
+          {
+            "scene_ms": 16.0,
+            "raster_ms": 1.0,
+            "peak_kib": 41796,
+            "sha256": "5d8b3fa28a6aa164ef9c3a13f457258a2532f1bfbc9f865360389c53be026ce7"
+          },
+          {
+            "scene_ms": 14.0,
+            "raster_ms": 0.0,
+            "peak_kib": 43236,
+            "sha256": "5d8b3fa28a6aa164ef9c3a13f457258a2532f1bfbc9f865360389c53be026ce7"
+          }
+        ],
+        "Haskell": [
+          {
+            "scene_ms": 275.0,
+            "raster_ms": 1.0,
+            "peak_kib": 177452,
+            "sha256": "5d8b3fa28a6aa164ef9c3a13f457258a2532f1bfbc9f865360389c53be026ce7"
+          },
+          {
+            "scene_ms": 259.0,
+            "raster_ms": 1.0,
+            "peak_kib": 177188,
+            "sha256": "5d8b3fa28a6aa164ef9c3a13f457258a2532f1bfbc9f865360389c53be026ce7"
+          },
+          {
+            "scene_ms": 268.0,
+            "raster_ms": 1.0,
+            "peak_kib": 177268,
+            "sha256": "5d8b3fa28a6aa164ef9c3a13f457258a2532f1bfbc9f865360389c53be026ce7"
+          },
+          {
+            "scene_ms": 280.0,
+            "raster_ms": 1.0,
+            "peak_kib": 177120,
+            "sha256": "5d8b3fa28a6aa164ef9c3a13f457258a2532f1bfbc9f865360389c53be026ce7"
+          },
+          {
+            "scene_ms": 270.0,
+            "raster_ms": 1.0,
+            "peak_kib": 177212,
+            "sha256": "5d8b3fa28a6aa164ef9c3a13f457258a2532f1bfbc9f865360389c53be026ce7"
+          }
+        ]
+      },
+      "vs_haskell": {
+        "Rust": {
+          "max_byte_error": 0,
+          "different_pct": 0.0
+        }
+      }
+    },
+    {
+      "file": "spread.pdf",
+      "samples": {
+        "Rust": [
+          {
+            "scene_ms": 8.0,
+            "raster_ms": 20.0,
+            "peak_kib": 33508,
+            "sha256": "a25fb7cf077fe0158f28587d3d91c4ed29bfb8c62d572a118b40278d9e773a64"
+          },
+          {
+            "scene_ms": 8.0,
+            "raster_ms": 20.0,
+            "peak_kib": 33332,
+            "sha256": "a25fb7cf077fe0158f28587d3d91c4ed29bfb8c62d572a118b40278d9e773a64"
+          },
+          {
+            "scene_ms": 8.0,
+            "raster_ms": 20.0,
+            "peak_kib": 33480,
+            "sha256": "a25fb7cf077fe0158f28587d3d91c4ed29bfb8c62d572a118b40278d9e773a64"
+          },
+          {
+            "scene_ms": 8.0,
+            "raster_ms": 20.0,
+            "peak_kib": 33380,
+            "sha256": "a25fb7cf077fe0158f28587d3d91c4ed29bfb8c62d572a118b40278d9e773a64"
+          },
+          {
+            "scene_ms": 8.0,
+            "raster_ms": 20.0,
+            "peak_kib": 33480,
+            "sha256": "a25fb7cf077fe0158f28587d3d91c4ed29bfb8c62d572a118b40278d9e773a64"
+          }
+        ],
+        "Haskell": [
+          {
+            "scene_ms": 81.0,
+            "raster_ms": 55.0,
+            "peak_kib": 207944,
+            "sha256": "a25fb7cf077fe0158f28587d3d91c4ed29bfb8c62d572a118b40278d9e773a64"
+          },
+          {
+            "scene_ms": 83.0,
+            "raster_ms": 56.0,
+            "peak_kib": 207656,
+            "sha256": "a25fb7cf077fe0158f28587d3d91c4ed29bfb8c62d572a118b40278d9e773a64"
+          },
+          {
+            "scene_ms": 83.0,
+            "raster_ms": 57.0,
+            "peak_kib": 207968,
+            "sha256": "a25fb7cf077fe0158f28587d3d91c4ed29bfb8c62d572a118b40278d9e773a64"
+          },
+          {
+            "scene_ms": 89.0,
+            "raster_ms": 56.0,
+            "peak_kib": 207796,
+            "sha256": "a25fb7cf077fe0158f28587d3d91c4ed29bfb8c62d572a118b40278d9e773a64"
+          },
+          {
+            "scene_ms": 81.0,
+            "raster_ms": 56.0,
+            "peak_kib": 207824,
+            "sha256": "a25fb7cf077fe0158f28587d3d91c4ed29bfb8c62d572a118b40278d9e773a64"
+          }
+        ]
+      },
+      "vs_haskell": {
+        "Rust": {
+          "max_byte_error": 0,
+          "different_pct": 0.0
+        }
+      }
+    }
+  ]
+}

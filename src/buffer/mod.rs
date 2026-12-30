@@ -83,6 +83,10 @@ impl Builder {
     pub(crate) fn push(&mut self, normalized: &str) {
         self.0.push(normalized)
     }
+    /// In-memory text, preserving all line breaks, including the last.
+    pub(crate) fn into_buffer(self) -> Buffer {
+        Buffer(self.0.into_rope(), Default::default())
+    }
     pub(crate) fn finish(self) -> (Buffer, bool) {
         let (root, newline) = self.0.finish();
         (Buffer(root, Default::default()), newline)

@@ -9,7 +9,7 @@ pub mod svg;
 pub mod xml;
 pub mod zip;
 
-use crate::buffer::Buffer;
+use crate::buffer::{Buffer, Builder, normalize};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Emphasis {
     pub bold: bool,
@@ -46,40 +46,80 @@ impl Section {
 #[derive(Default)]
 struct TextBuilder {
     text: String,
+    prefix: Builder,
+    flushed: usize,
     count: usize,
     spans: Vec<Span>,
 }
 impl TextBuilder {
+    fn bytes(&self) -> usize {
+        self.flushed + self.text.len()
+    }
+
+    // The editable buffer owns completed paragraphs. Keep character
+    // offsets global and charge the original byte count before CR folding.
+    fn paragraph_end(&mut self) {
+        if self.text.len() >= 64 * 1024 && !self.text.ends_with('\r') {
+            self.prefix.push(&normalize(&self.text));
+            self.flushed += self.text.len();
+            self.text.clear();
+        }
+        self.push('\n', Emphasis::default());
+    }
+
     fn push(&mut self, c: char, style: Emphasis) {
         self.tinted(c, style, None)
     }
     fn tinted(&mut self, c: char, style: Emphasis, color: Option<[u8; 3]>) {
-        if self.text.len() >= 16 * 1024 * 1024 {
+        if self.bytes() >= 16 * 1024 * 1024 {
             return;
         }
+        self.mark(1, style, color);
+        self.text.push(c)
+    }
+    fn run(&mut self, text: &str, style: Emphasis, color: Option<[u8; 3]>) {
+        if self.bytes() + text.len() > 16 * 1024 * 1024 {
+            for c in text.chars() {
+                self.tinted(c, style, color);
+            }
+        } else if !text.is_empty() {
+            self.mark(text.chars().count(), style, color);
+            self.text.push_str(text);
+        }
+    }
+    fn mark(&mut self, n: usize, style: Emphasis, color: Option<[u8; 3]>) {
         if style != Emphasis::default() || color.is_some() {
             if let Some(last) = self.spans.last_mut()
                 && last.end == self.count
                 && last.style == style
                 && last.color == color
             {
-                last.end += 1
+                last.end += n
             } else if self.spans.len() < 200_000 {
                 self.spans.push(Span {
                     start: self.count,
-                    end: self.count + 1,
+                    end: self.count + n,
                     style,
                     color,
                 })
             }
         }
-        self.count += 1;
-        self.text.push(c)
+        self.count += n;
     }
-    fn finish(self, title: &str) -> Section {
-        let mut section = Section::text(title, &self.text);
-        section.spans = self.spans;
-        section
+    fn finish(mut self, title: &str) -> Section {
+        if self.flushed == 0 {
+            let mut section = Section::text(title, &self.text);
+            section.spans = self.spans;
+            return section;
+        }
+        let tail = self.text.strip_suffix('\n').unwrap_or(&self.text);
+        self.prefix.push(&normalize(tail));
+        Section {
+            body: self.prefix.into_buffer(),
+            title: title.into(),
+            spans: self.spans,
+            formatted: None,
+        }
     }
 }
 
@@ -258,43 +298,61 @@ impl Reader {
     pub(crate) fn export_terminated(&self) -> bool {
         self.kind == Kind::Pdf && !self.show_listing
     }
+    fn direct_export(&self) -> bool {
+        !self.export_terminated()
+            && (self.show_listing
+                || self.sheet()
+                || (self.parts.len() == 1 || self.continuous())
+                    && !self.view().formatted.as_ref().is_some_and(|f| f.spaced()))
+    }
     pub fn export(&self) -> Buffer {
-        if self.export_terminated() {
-            let mut out = String::new();
-            for part in &self.parts {
-                out.extend(part.body.chunks());
-                out.push_str("\n\n");
-            }
-            return Buffer::new(&out);
-        }
-        if self.show_listing
-            || self.sheet()
-            || (self.parts.len() == 1 || self.continuous())
-                && !self.view().formatted.as_ref().is_some_and(|f| f.spaced())
-        {
+        if self.direct_export() {
             return self.body().clone();
         }
-        let mut out = String::new();
+        let mut out = Builder::default();
+        let Ok(()) = self.visit_export(|s| {
+            out.push(s);
+            Ok::<_, std::convert::Infallible>(())
+        });
+        out.into_buffer()
+    }
+
+    /// One stream of already normalized text for the editor and the CLI.
+    /// A failed write stops at that chunk, even in the middle of a chapter.
+    pub(crate) fn visit_export<E>(
+        &self,
+        mut emit: impl FnMut(&str) -> Result<(), E>,
+    ) -> Result<(), E> {
+        if self.direct_export() {
+            return self.body().chunks().try_for_each(emit);
+        }
         let parts = if self.continuous() {
             std::slice::from_ref(self.view())
         } else {
             &self.parts
         };
         for (i, part) in parts.iter().enumerate() {
+            if self.export_terminated() {
+                part.body.chunks().try_for_each(&mut emit)?;
+                emit("\n\n")?;
+                continue;
+            }
             if i > 0 {
-                out.push_str(if part.formatted.is_some() {
+                emit(if part.formatted.is_some() {
                     "\n"
                 } else {
                     "\n\n"
-                })
+                })?;
             }
-            if let Some(layout) = &part.formatted {
-                layout.export(&part.body, &mut out);
+            if let Some(layout) = &part.formatted
+                && layout.spaced()
+            {
+                layout.export(&part.body, &mut emit)?;
             } else {
-                out.extend(part.body.chunks());
+                part.body.chunks().try_for_each(&mut emit)?;
             }
         }
-        Buffer::new(&out)
+        Ok(())
     }
 }
 

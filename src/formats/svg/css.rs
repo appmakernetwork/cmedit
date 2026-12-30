@@ -1,7 +1,11 @@
 //! Limited, static CSS. Stylesheets have no network, scripting, font or
 //! animation hooks. Charge selector matching and materialisation separately.
-use super::dom::{Element, Tree};
-use std::{borrow::Cow, collections::HashMap};
+use super::dom::{Additions, Attribute, Tree};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 fn comments(mut s: &str) -> Cow<'_, str> {
     if !s.contains("/*") {
@@ -62,7 +66,7 @@ fn decls(mut text: &str) -> Vec<Decl<'_>> {
         let important = force.is_some();
         if matches!(
             key,
-            "fill" | "stroke" | "color" | "stop-color" | "flood-color"
+            "fill" | "stroke" | "color" | "stop-color" | "flood-color" | "lighting-color"
         ) && !matches!(
             value,
             "inherit" | "none" | "initial" | "unset" | "context-fill" | "context-stroke"
@@ -141,7 +145,7 @@ impl Test<'_> {
             Self::Attr(k, x) => e.attr(k).is_some_and(|v| x.is_none_or(|s| s == v)),
             Self::First => e.position == 1,
             Self::Last => e
-                .parent
+                .parent()
                 .is_some_and(|p| tree.get(p).children.last() == Some(&id)),
             Self::Root => id == 0,
             Self::Never => false,
@@ -242,14 +246,14 @@ impl Selector<'_> {
         let mut immediate = true;
         for (n, (direct, tests)) in self.parts.iter().rev().enumerate() {
             if n > 0 {
-                let Some(parent) = tree.get(i).parent else {
+                let Some(parent) = tree.get(i).parent() else {
                     return Ok(false);
                 };
                 i = parent
             }
             loop {
                 let e = tree.get(i);
-                let cost = 1 + tests.len() * (1 + e.attrs.len() + e.get("class").len() / 8);
+                let cost = 1 + tests.len() * (1 + e.attr_count() + e.get("class").len() / 8);
                 *work = work.checked_sub(cost).ok_or("SVG stylesheet work limit")?;
                 if tests.iter().all(|t| t.matches(tree, i)) {
                     break;
@@ -257,7 +261,9 @@ impl Selector<'_> {
                 if immediate {
                     return Ok(false);
                 }
-                let Some(p) = e.parent else { return Ok(false) };
+                let Some(p) = e.parent() else {
+                    return Ok(false);
+                };
                 i = p
             }
             immediate = *direct;
@@ -307,15 +313,6 @@ fn put<'a>(map: &mut Winners<'a>, d: Decl<'a>, score: u32) {
         map.insert(d.key, (key, d.value));
     }
 }
-fn merge(e: &mut Element, values: Vec<(String, String)>) {
-    for (k, v) in values {
-        if let Some(attr) = e.attrs.iter_mut().find(|a| a.0 == k) {
-            attr.1 = v
-        } else if e.attrs.len() < 128 {
-            e.attrs.push((k, v))
-        }
-    }
-}
 pub(super) fn apply(
     tree: &mut Tree,
     source: &str,
@@ -331,6 +328,8 @@ pub(super) fn apply(
     // Resolve against the original attributes so a computed presentation
     // property cannot change the match of a later descendant selector.
     let mut pending = vec![];
+    let mut repeated: HashMap<String, Rc<Additions>> = HashMap::new();
+    let mut shared = HashSet::<Rc<Additions>>::new();
     for i in 0..tree.nodes.len() {
         let e = tree.get(i);
         if e.tag.is_empty() || rules.is_empty() && e.get("style").is_empty() {
@@ -339,7 +338,17 @@ pub(super) fn apply(
         if stop() {
             return Err("Cancelled");
         }
-        let inline = comments(e.get("style"));
+        let raw = e.get("style");
+        if rules.is_empty()
+            && let Some(changes) = repeated.get(raw)
+        {
+            space = space
+                .checked_sub(changes.cost)
+                .ok_or("SVG stylesheet expansion limit")?;
+            tree.nodes[i].merge(changes.clone());
+            continue;
+        }
+        let inline = comments(raw);
         let mut map = HashMap::new();
         for r in &rules {
             let mut score = None;
@@ -363,17 +372,39 @@ pub(super) fn apply(
         if map.is_empty() {
             continue;
         }
-        let mut changes = vec![];
+        let available = space;
+        let mut changes = Vec::with_capacity(map.len());
         for (k, (_, v)) in map {
             space = space
                 .checked_sub(64 + k.len() + v.len())
                 .ok_or("SVG stylesheet expansion limit")?;
-            changes.push((k.to_owned(), v.to_owned()))
+            changes.push(Attribute::resolved(k, v))
         }
-        pending.push((i, changes))
+        // Every use pays the full expansion cost. Bound both caches,
+        // including inline keys that point into temporary comment buffers.
+        changes.sort_unstable_by(|a, b| a.pair().0.cmp(b.pair().0));
+        let additions = Additions::new(changes, available - space);
+        if rules.is_empty() {
+            let additions = Rc::new(additions);
+            if repeated.len() < 256 && raw.len() <= 256 && additions.cost <= 1024 {
+                repeated.insert(raw.to_owned(), additions.clone());
+            }
+            tree.nodes[i].merge(additions);
+        } else {
+            let list = if let Some(old) = shared.get(&additions) {
+                old.clone()
+            } else {
+                let list = Rc::new(additions);
+                if shared.len() < 256 && list.cost <= 1024 {
+                    shared.insert(list.clone());
+                }
+                list
+            };
+            pending.push((i, list));
+        }
     }
     for (i, values) in pending {
-        merge(&mut tree.nodes[i], values)
+        tree.nodes[i].merge(values)
     }
     Ok(())
 }

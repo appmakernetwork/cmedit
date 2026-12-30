@@ -82,12 +82,15 @@ def run(exe,filename,body,keys):
         finally:
             s.close()
 
-def workloads():
+def workloads(short_lines=False):
     yield "small.txt", b"BENCHMARK sample text\n"*120
     yield "source.js", b"BENCHMARK\n"+(b"const color = 'green'; // a short line of code\n"*6000)
     yield "wide.js", b"BENCHMARK\n"+((b"const k = obj.prop || 0; "*120+b"\n")*80)
     yield "large.txt", b"BENCHMARK\n"+(b"ABCDEFG "*15+b"0123456\n")*(8*1024)
     yield "eight-mib.log", b"BENCHMARK\n"+(b"ABCDEFG "*15+b"0123456\n")*(64*1024)
+    if short_lines:
+        import format_fixtures
+        yield "readings.txt", b"BENCHMARK\n"+format_fixtures.short_lines()
 
 def describe(path, *, archived=False):
     # An archived release may live outside a checkout or under the new
@@ -101,6 +104,7 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--runs",type=int,default=5)
     parser.add_argument("--keys",type=int,default=60)
+    parser.add_argument("--short-lines", action="store_true", help="also edit 3.1 million numeric lines")
     parser.add_argument("--output",type=Path)
     parser.add_argument("--previous",type=Path,help="compare a saved Rust release with the current Rust build")
     args=parser.parse_args()
@@ -110,7 +114,7 @@ def main():
         args.output = Path("target/previous.json" if args.previous else "target/compare.json")
     results={"runs":args.runs,"keys_per_run":args.keys,"platform":platform.platform(),
              "binaries":{k:describe(v,archived=k=="Previous") for k,v in bins.items()},"workloads":{}}
-    for filename,body in workloads():
+    for filename,body in workloads(args.short_lines):
         records={name:[] for name in bins}
         for i in range(args.runs):
             for name in list(bins)[::1 if i%2==0 else -1]:

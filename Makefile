@@ -199,6 +199,16 @@ bench-table: all | bench-output
 bench-wide: all | bench-output
 	python3 -B tools/table_bench.py --wide --output "$(BENCH_DIR)/wide-haskell.json"
 
+.PHONY: format-bench
+format-bench:
+	python3 -B tools/format_bench.py $(FORMAT_BENCH_FLAGS)
+
+# Validate the published measurements without rebuilding comparison tools.
+.PHONY: check-picture-bench
+check-picture-bench:
+	python3 -B tools/picture_bench/test_results.py
+	python3 -B tools/picture_bench/report.py --check
+
 .PHONY: formats
 formats: all
 	python3 tools/format_test.py

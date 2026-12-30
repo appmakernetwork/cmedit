@@ -1,0 +1,1050 @@
+{
+  "platform": "Linux-6.12.74+deb13+1-amd64-x86_64-with-glibc2.41",
+  "runs": 12,
+  "warmups": 1,
+  "binaries": {
+    "Previous": {
+      "version": "CMeDit 0.18.1",
+      "binary_sha256": "6ed84ac93c47ff574812b8bb9969c605d4cb2c92419cf9a0cd00f1bd8379ca40",
+      "commit": "b5f9d45f00e0769d8bc342dc9469f5258e8991f8",
+      "size": 12254424,
+      "source_sha256": "0d166d799dd959d1b069d6f67bf60bfcd4989bdd6e0a7d6924c921de1e2cc480"
+    },
+    "Rust": {
+      "version": "CMeDit 0.18.1",
+      "binary_sha256": "05f597d44175bc71270372d4252bb4ccb0d35cb81f6ac0276fcc899c62263616",
+      "commit": null,
+      "size": 12431256,
+      "source_sha256": "91bd48063270ab2a1cf5f5ec633d0c9f047678be306932718db3bfab5dfe141d"
+    },
+    "Vim": {
+      "version": "VIM - Vi IMproved 9.1 (2024 Jan 02, compiled Nov 04 2026 22:12:34)",
+      "binary_sha256": "06f6dc918c248d77ed436daa662f0e1508ddac2b349299183250911ad3be3a46",
+      "size": 3922048
+    },
+    "nano": {
+      "version": "GNU nano, version 8.4",
+      "binary_sha256": "6adb93b60f079f52e6b2b192a643031970fa913010870de55edee1845433160d",
+      "size": 303960
+    }
+  },
+  "flags": {
+    "Previous": [],
+    "Rust": [],
+    "Vim": [
+      "-N",
+      "-n",
+      "-u",
+      "NONE",
+      "-i",
+      "NONE",
+      "--noplugin"
+    ],
+    "nano": [
+      "--ignorercfiles"
+    ]
+  },
+  "rows": 40,
+  "cols": 120,
+  "edit": "\u03bb",
+  "workloads": {
+    "small.txt": {
+      "bytes": 2640,
+      "fixture_sha256": "f286244f2d19646c43b429aa9afe0560739a55646282c63af0f662ff01dbdf96",
+      "samples": {
+        "Previous": [
+          {
+            "text_ms": 9.014361,
+            "edit_ms": 10.396476,
+            "peak_rss_mib": 7.87109375,
+            "rss_mib": 7.87109375
+          },
+          {
+            "text_ms": 1.885318,
+            "edit_ms": 2.133226,
+            "peak_rss_mib": 7.79296875,
+            "rss_mib": 7.79296875
+          },
+          {
+            "text_ms": 8.992881,
+            "edit_ms": 10.181665,
+            "peak_rss_mib": 7.84765625,
+            "rss_mib": 7.84765625
+          },
+          {
+            "text_ms": 1.593086,
+            "edit_ms": 1.799253,
+            "peak_rss_mib": 7.91015625,
+            "rss_mib": 7.91015625
+          },
+          {
+            "text_ms": 2.307181,
+            "edit_ms": 2.655133,
+            "peak_rss_mib": 7.81640625,
+            "rss_mib": 7.81640625
+          },
+          {
+            "text_ms": 1.89652,
+            "edit_ms": 2.231316,
+            "peak_rss_mib": 7.79296875,
+            "rss_mib": 7.79296875
+          },
+          {
+            "text_ms": 1.817722,
+            "edit_ms": 2.066868,
+            "peak_rss_mib": 7.71484375,
+            "rss_mib": 7.71484375
+          },
+          {
+            "text_ms": 1.596864,
+            "edit_ms": 1.858268,
+            "peak_rss_mib": 7.7890625,
+            "rss_mib": 7.7890625
+          },
+          {
+            "text_ms": 9.364984,
+            "edit_ms": 10.563582,
+            "peak_rss_mib": 7.5859375,
+            "rss_mib": 7.5859375
+          },
+          {
+            "text_ms": 9.152154,
+            "edit_ms": 10.350166,
+            "peak_rss_mib": 7.734375,
+            "rss_mib": 7.734375
+          },
+          {
+            "text_ms": 3.796244,
+            "edit_ms": 4.311173,
+            "peak_rss_mib": 7.93359375,
+            "rss_mib": 7.93359375
+          },
+          {
+            "text_ms": 8.013926,
+            "edit_ms": 9.133239,
+            "peak_rss_mib": 7.8359375,
+            "rss_mib": 7.8359375
+          }
+        ],
+        "Rust": [
+          {
+            "text_ms": 8.932795,
+            "edit_ms": 10.333908,
+            "peak_rss_mib": 8.0859375,
+            "rss_mib": 8.0859375
+          },
+          {
+            "text_ms": 1.848006,
+            "edit_ms": 2.107144,
+            "peak_rss_mib": 7.95703125,
+            "rss_mib": 7.95703125
+          },
+          {
+            "text_ms": 8.813792,
+            "edit_ms": 10.307022,
+            "peak_rss_mib": 7.984375,
+            "rss_mib": 7.984375
+          },
+          {
+            "text_ms": 1.682079,
+            "edit_ms": 1.91568,
+            "peak_rss_mib": 7.9921875,
+            "rss_mib": 7.9921875
+          },
+          {
+            "text_ms": 1.964508,
+            "edit_ms": 2.277808,
+            "peak_rss_mib": 8.13671875,
+            "rss_mib": 8.13671875
+          },
+          {
+            "text_ms": 1.881495,
+            "edit_ms": 2.089317,
+            "peak_rss_mib": 8.03125,
+            "rss_mib": 8.03125
+          },
+          {
+            "text_ms": 1.755681,
+            "edit_ms": 1.964399,
+            "peak_rss_mib": 7.9765625,
+            "rss_mib": 7.9765625
+          },
+          {
+            "text_ms": 1.567979,
+            "edit_ms": 1.76878,
+            "peak_rss_mib": 8.0,
+            "rss_mib": 8.0
+          },
+          {
+            "text_ms": 6.948696,
+            "edit_ms": 7.235482,
+            "peak_rss_mib": 8.0390625,
+            "rss_mib": 8.0390625
+          },
+          {
+            "text_ms": 1.862444,
+            "edit_ms": 2.175231,
+            "peak_rss_mib": 8.0390625,
+            "rss_mib": 8.0390625
+          },
+          {
+            "text_ms": 4.497745,
+            "edit_ms": 5.187078,
+            "peak_rss_mib": 7.96484375,
+            "rss_mib": 7.96484375
+          },
+          {
+            "text_ms": 8.858222,
+            "edit_ms": 10.349042,
+            "peak_rss_mib": 8.14453125,
+            "rss_mib": 8.14453125
+          }
+        ],
+        "Vim": [
+          {
+            "text_ms": 12.83354,
+            "edit_ms": 12.889481,
+            "peak_rss_mib": 6.5078125,
+            "rss_mib": 6.5078125
+          },
+          {
+            "text_ms": 2.49921,
+            "edit_ms": 2.552808,
+            "peak_rss_mib": 6.53515625,
+            "rss_mib": 6.53515625
+          },
+          {
+            "text_ms": 2.580618,
+            "edit_ms": 2.703202,
+            "peak_rss_mib": 6.43359375,
+            "rss_mib": 6.43359375
+          },
+          {
+            "text_ms": 2.660093,
+            "edit_ms": 2.708462,
+            "peak_rss_mib": 6.484375,
+            "rss_mib": 6.484375
+          },
+          {
+            "text_ms": 2.652122,
+            "edit_ms": 2.74739,
+            "peak_rss_mib": 6.4375,
+            "rss_mib": 6.4375
+          },
+          {
+            "text_ms": 2.676233,
+            "edit_ms": 2.766948,
+            "peak_rss_mib": 6.2734375,
+            "rss_mib": 6.2734375
+          },
+          {
+            "text_ms": 2.560914,
+            "edit_ms": 2.609595,
+            "peak_rss_mib": 6.44921875,
+            "rss_mib": 6.44921875
+          },
+          {
+            "text_ms": 2.523024,
+            "edit_ms": 2.573726,
+            "peak_rss_mib": 6.48828125,
+            "rss_mib": 6.48828125
+          },
+          {
+            "text_ms": 2.747422,
+            "edit_ms": 2.919205,
+            "peak_rss_mib": 6.37890625,
+            "rss_mib": 6.37890625
+          },
+          {
+            "text_ms": 2.460126,
+            "edit_ms": 2.54743,
+            "peak_rss_mib": 6.375,
+            "rss_mib": 6.375
+          },
+          {
+            "text_ms": 10.822209,
+            "edit_ms": 10.935084,
+            "peak_rss_mib": 6.390625,
+            "rss_mib": 6.390625
+          },
+          {
+            "text_ms": 12.180154,
+            "edit_ms": 12.496707,
+            "peak_rss_mib": 6.40234375,
+            "rss_mib": 6.40234375
+          }
+        ],
+        "nano": [
+          {
+            "text_ms": 10.605455,
+            "edit_ms": 11.619845,
+            "peak_rss_mib": 3.23828125,
+            "rss_mib": 3.23828125
+          },
+          {
+            "text_ms": 10.444498,
+            "edit_ms": 10.995528,
+            "peak_rss_mib": 3.15234375,
+            "rss_mib": 3.15234375
+          },
+          {
+            "text_ms": 10.448893,
+            "edit_ms": 11.300827,
+            "peak_rss_mib": 3.19921875,
+            "rss_mib": 3.19921875
+          },
+          {
+            "text_ms": 9.846677,
+            "edit_ms": 10.493351,
+            "peak_rss_mib": 3.15625,
+            "rss_mib": 3.15625
+          },
+          {
+            "text_ms": 10.698582,
+            "edit_ms": 11.186413,
+            "peak_rss_mib": 3.203125,
+            "rss_mib": 3.203125
+          },
+          {
+            "text_ms": 2.434198,
+            "edit_ms": 2.535181,
+            "peak_rss_mib": 3.16015625,
+            "rss_mib": 3.16015625
+          },
+          {
+            "text_ms": 7.636455,
+            "edit_ms": 7.778643,
+            "peak_rss_mib": 3.26953125,
+            "rss_mib": 3.26953125
+          },
+          {
+            "text_ms": 1.915917,
+            "edit_ms": 2.014864,
+            "peak_rss_mib": 3.15234375,
+            "rss_mib": 3.15234375
+          },
+          {
+            "text_ms": 7.090638,
+            "edit_ms": 7.160068,
+            "peak_rss_mib": 3.17578125,
+            "rss_mib": 3.17578125
+          },
+          {
+            "text_ms": 10.081604,
+            "edit_ms": 10.673305,
+            "peak_rss_mib": 3.2265625,
+            "rss_mib": 3.2265625
+          },
+          {
+            "text_ms": 3.83943,
+            "edit_ms": 4.046584,
+            "peak_rss_mib": 3.13671875,
+            "rss_mib": 3.13671875
+          },
+          {
+            "text_ms": 7.442364,
+            "edit_ms": 8.063472,
+            "peak_rss_mib": 3.21484375,
+            "rss_mib": 3.21484375
+          }
+        ]
+      },
+      "medians": {
+        "Previous": {
+          "text_ms": 3.0517,
+          "edit_ms": 3.4832,
+          "peak_rss_mib": 7.8047,
+          "rss_mib": 7.8047
+        },
+        "Rust": {
+          "text_ms": 1.923,
+          "edit_ms": 2.2265,
+          "peak_rss_mib": 8.0156,
+          "rss_mib": 8.0156
+        },
+        "Vim": {
+          "text_ms": 2.6561,
+          "edit_ms": 2.7279,
+          "peak_rss_mib": 6.4355,
+          "rss_mib": 6.4355
+        },
+        "nano": {
+          "text_ms": 8.7416,
+          "edit_ms": 9.2784,
+          "peak_rss_mib": 3.1875,
+          "rss_mib": 3.1875
+        }
+      }
+    },
+    "eight-mib.log": {
+      "bytes": 8388618,
+      "fixture_sha256": "52b4aefbc6ae665960e2c4e8c8097390b0a2921bf440dd0b4bf1d8abc8b8a032",
+      "samples": {
+        "Previous": [
+          {
+            "text_ms": 14.063914,
+            "edit_ms": 14.461945,
+            "peak_rss_mib": 17.0859375,
+            "rss_mib": 17.0859375
+          },
+          {
+            "text_ms": 13.762944,
+            "edit_ms": 14.125941,
+            "peak_rss_mib": 17.1328125,
+            "rss_mib": 17.1328125
+          },
+          {
+            "text_ms": 13.582029,
+            "edit_ms": 14.017173,
+            "peak_rss_mib": 17.4453125,
+            "rss_mib": 17.4453125
+          },
+          {
+            "text_ms": 13.651616,
+            "edit_ms": 14.02629,
+            "peak_rss_mib": 17.31640625,
+            "rss_mib": 17.31640625
+          },
+          {
+            "text_ms": 18.748247,
+            "edit_ms": 19.137295,
+            "peak_rss_mib": 17.07421875,
+            "rss_mib": 17.07421875
+          },
+          {
+            "text_ms": 13.826758,
+            "edit_ms": 14.166862,
+            "peak_rss_mib": 17.13671875,
+            "rss_mib": 17.13671875
+          },
+          {
+            "text_ms": 12.605198,
+            "edit_ms": 12.966464,
+            "peak_rss_mib": 17.20703125,
+            "rss_mib": 17.20703125
+          },
+          {
+            "text_ms": 12.665314,
+            "edit_ms": 12.924095,
+            "peak_rss_mib": 17.16015625,
+            "rss_mib": 17.16015625
+          },
+          {
+            "text_ms": 44.698251,
+            "edit_ms": 45.483687,
+            "peak_rss_mib": 16.99609375,
+            "rss_mib": 16.99609375
+          },
+          {
+            "text_ms": 13.700998,
+            "edit_ms": 14.045006,
+            "peak_rss_mib": 17.015625,
+            "rss_mib": 17.015625
+          },
+          {
+            "text_ms": 13.577947,
+            "edit_ms": 13.980491,
+            "peak_rss_mib": 16.9765625,
+            "rss_mib": 16.9765625
+          },
+          {
+            "text_ms": 13.810711,
+            "edit_ms": 14.161234,
+            "peak_rss_mib": 17.27734375,
+            "rss_mib": 17.27734375
+          }
+        ],
+        "Rust": [
+          {
+            "text_ms": 9.194108,
+            "edit_ms": 9.587548,
+            "peak_rss_mib": 17.1484375,
+            "rss_mib": 17.1484375
+          },
+          {
+            "text_ms": 9.308108,
+            "edit_ms": 9.624759,
+            "peak_rss_mib": 17.046875,
+            "rss_mib": 17.046875
+          },
+          {
+            "text_ms": 9.220834,
+            "edit_ms": 9.613622,
+            "peak_rss_mib": 17.31640625,
+            "rss_mib": 17.31640625
+          },
+          {
+            "text_ms": 9.274816,
+            "edit_ms": 9.640117,
+            "peak_rss_mib": 17.2109375,
+            "rss_mib": 17.2109375
+          },
+          {
+            "text_ms": 9.231774,
+            "edit_ms": 9.54952,
+            "peak_rss_mib": 17.1484375,
+            "rss_mib": 17.1484375
+          },
+          {
+            "text_ms": 9.474309,
+            "edit_ms": 9.761009,
+            "peak_rss_mib": 16.95703125,
+            "rss_mib": 16.95703125
+          },
+          {
+            "text_ms": 9.337048,
+            "edit_ms": 9.668327,
+            "peak_rss_mib": 16.8828125,
+            "rss_mib": 16.8828125
+          },
+          {
+            "text_ms": 9.396711,
+            "edit_ms": 9.753757,
+            "peak_rss_mib": 17.25,
+            "rss_mib": 17.25
+          },
+          {
+            "text_ms": 19.576995,
+            "edit_ms": 20.341294,
+            "peak_rss_mib": 17.3203125,
+            "rss_mib": 17.3203125
+          },
+          {
+            "text_ms": 9.250335,
+            "edit_ms": 9.647371,
+            "peak_rss_mib": 16.9296875,
+            "rss_mib": 16.9296875
+          },
+          {
+            "text_ms": 10.59725,
+            "edit_ms": 10.992966,
+            "peak_rss_mib": 17.1484375,
+            "rss_mib": 17.1484375
+          },
+          {
+            "text_ms": 10.605923,
+            "edit_ms": 10.950509,
+            "peak_rss_mib": 17.06640625,
+            "rss_mib": 17.06640625
+          }
+        ],
+        "Vim": [
+          {
+            "text_ms": 18.658152,
+            "edit_ms": 18.71364,
+            "peak_rss_mib": 15.59375,
+            "rss_mib": 15.59375
+          },
+          {
+            "text_ms": 18.937951,
+            "edit_ms": 19.042576,
+            "peak_rss_mib": 15.45703125,
+            "rss_mib": 15.45703125
+          },
+          {
+            "text_ms": 18.645739,
+            "edit_ms": 18.778044,
+            "peak_rss_mib": 15.546875,
+            "rss_mib": 15.546875
+          },
+          {
+            "text_ms": 18.559599,
+            "edit_ms": 18.747,
+            "peak_rss_mib": 15.62890625,
+            "rss_mib": 15.62890625
+          },
+          {
+            "text_ms": 18.524247,
+            "edit_ms": 18.709986,
+            "peak_rss_mib": 15.453125,
+            "rss_mib": 15.453125
+          },
+          {
+            "text_ms": 18.500285,
+            "edit_ms": 18.62077,
+            "peak_rss_mib": 15.41796875,
+            "rss_mib": 15.41796875
+          },
+          {
+            "text_ms": 18.401615,
+            "edit_ms": 18.475277,
+            "peak_rss_mib": 15.44921875,
+            "rss_mib": 15.44921875
+          },
+          {
+            "text_ms": 19.152124,
+            "edit_ms": 19.33782,
+            "peak_rss_mib": 15.50390625,
+            "rss_mib": 15.50390625
+          },
+          {
+            "text_ms": 37.063306,
+            "edit_ms": 37.288626,
+            "peak_rss_mib": 15.5859375,
+            "rss_mib": 15.5859375
+          },
+          {
+            "text_ms": 18.490114,
+            "edit_ms": 18.576247,
+            "peak_rss_mib": 15.42578125,
+            "rss_mib": 15.42578125
+          },
+          {
+            "text_ms": 18.608421,
+            "edit_ms": 18.789845,
+            "peak_rss_mib": 15.6015625,
+            "rss_mib": 15.6015625
+          },
+          {
+            "text_ms": 19.081715,
+            "edit_ms": 19.280149,
+            "peak_rss_mib": 15.65234375,
+            "rss_mib": 15.65234375
+          }
+        ],
+        "nano": [
+          {
+            "text_ms": 45.302965,
+            "edit_ms": 45.403738,
+            "peak_rss_mib": 16.15234375,
+            "rss_mib": 16.15234375
+          },
+          {
+            "text_ms": 67.253292,
+            "edit_ms": 67.401527,
+            "peak_rss_mib": 16.25390625,
+            "rss_mib": 16.25390625
+          },
+          {
+            "text_ms": 40.341174,
+            "edit_ms": 40.434242,
+            "peak_rss_mib": 16.234375,
+            "rss_mib": 16.234375
+          },
+          {
+            "text_ms": 40.503041,
+            "edit_ms": 40.625314,
+            "peak_rss_mib": 16.14453125,
+            "rss_mib": 16.14453125
+          },
+          {
+            "text_ms": 79.265198,
+            "edit_ms": 79.382183,
+            "peak_rss_mib": 16.140625,
+            "rss_mib": 16.140625
+          },
+          {
+            "text_ms": 85.412978,
+            "edit_ms": 85.572104,
+            "peak_rss_mib": 16.14453125,
+            "rss_mib": 16.14453125
+          },
+          {
+            "text_ms": 48.133074,
+            "edit_ms": 48.189215,
+            "peak_rss_mib": 16.234375,
+            "rss_mib": 16.234375
+          },
+          {
+            "text_ms": 39.572472,
+            "edit_ms": 39.653779,
+            "peak_rss_mib": 16.125,
+            "rss_mib": 16.125
+          },
+          {
+            "text_ms": 81.861766,
+            "edit_ms": 81.905776,
+            "peak_rss_mib": 16.2109375,
+            "rss_mib": 16.2109375
+          },
+          {
+            "text_ms": 45.42352,
+            "edit_ms": 45.525077,
+            "peak_rss_mib": 16.203125,
+            "rss_mib": 16.203125
+          },
+          {
+            "text_ms": 50.607796,
+            "edit_ms": 50.693188,
+            "peak_rss_mib": 16.203125,
+            "rss_mib": 16.203125
+          },
+          {
+            "text_ms": 44.851412,
+            "edit_ms": 44.982301,
+            "peak_rss_mib": 16.2578125,
+            "rss_mib": 16.2578125
+          }
+        ]
+      },
+      "medians": {
+        "Previous": {
+          "text_ms": 13.732,
+          "edit_ms": 14.0855,
+          "peak_rss_mib": 17.1348,
+          "rss_mib": 17.1348
+        },
+        "Rust": {
+          "text_ms": 9.3226,
+          "edit_ms": 9.6578,
+          "peak_rss_mib": 17.1484,
+          "rss_mib": 17.1484
+        },
+        "Vim": {
+          "text_ms": 18.6271,
+          "edit_ms": 18.7625,
+          "peak_rss_mib": 15.5254,
+          "rss_mib": 15.5254
+        },
+        "nano": {
+          "text_ms": 46.7783,
+          "edit_ms": 46.8571,
+          "peak_rss_mib": 16.2031,
+          "rss_mib": 16.2031
+        }
+      }
+    },
+    "readings.txt": {
+      "bytes": 14876170,
+      "fixture_sha256": "84c2f7eb16c380e2a84d5b6ac5189c6ae215797ecd85782a70a423d27b338dfb",
+      "samples": {
+        "Previous": [
+          {
+            "text_ms": 26.628622,
+            "edit_ms": 26.876487,
+            "peak_rss_mib": 30.83203125,
+            "rss_mib": 30.83203125
+          },
+          {
+            "text_ms": 27.606083,
+            "edit_ms": 27.893435,
+            "peak_rss_mib": 30.4140625,
+            "rss_mib": 30.4140625
+          },
+          {
+            "text_ms": 27.515974,
+            "edit_ms": 27.782792,
+            "peak_rss_mib": 30.5234375,
+            "rss_mib": 30.5234375
+          },
+          {
+            "text_ms": 27.351169,
+            "edit_ms": 27.572539,
+            "peak_rss_mib": 30.65234375,
+            "rss_mib": 30.65234375
+          },
+          {
+            "text_ms": 27.442702,
+            "edit_ms": 27.654682,
+            "peak_rss_mib": 30.6015625,
+            "rss_mib": 30.6015625
+          },
+          {
+            "text_ms": 27.388872,
+            "edit_ms": 27.531935,
+            "peak_rss_mib": 30.58203125,
+            "rss_mib": 30.58203125
+          },
+          {
+            "text_ms": 26.585857,
+            "edit_ms": 26.85874,
+            "peak_rss_mib": 30.4765625,
+            "rss_mib": 30.4765625
+          },
+          {
+            "text_ms": 27.650983,
+            "edit_ms": 27.92834,
+            "peak_rss_mib": 30.98828125,
+            "rss_mib": 30.98828125
+          },
+          {
+            "text_ms": 26.53884,
+            "edit_ms": 26.870777,
+            "peak_rss_mib": 30.74609375,
+            "rss_mib": 30.74609375
+          },
+          {
+            "text_ms": 26.577774,
+            "edit_ms": 26.829093,
+            "peak_rss_mib": 30.86328125,
+            "rss_mib": 30.86328125
+          },
+          {
+            "text_ms": 27.310382,
+            "edit_ms": 28.174262,
+            "peak_rss_mib": 30.84765625,
+            "rss_mib": 30.84765625
+          },
+          {
+            "text_ms": 28.465689,
+            "edit_ms": 29.40429,
+            "peak_rss_mib": 30.94921875,
+            "rss_mib": 30.94921875
+          }
+        ],
+        "Rust": [
+          {
+            "text_ms": 14.614914,
+            "edit_ms": 14.796353,
+            "peak_rss_mib": 24.5703125,
+            "rss_mib": 24.5703125
+          },
+          {
+            "text_ms": 14.75251,
+            "edit_ms": 14.991666,
+            "peak_rss_mib": 24.53515625,
+            "rss_mib": 24.53515625
+          },
+          {
+            "text_ms": 14.520575,
+            "edit_ms": 14.738798,
+            "peak_rss_mib": 24.4375,
+            "rss_mib": 24.4375
+          },
+          {
+            "text_ms": 14.491441,
+            "edit_ms": 14.707625,
+            "peak_rss_mib": 24.578125,
+            "rss_mib": 24.578125
+          },
+          {
+            "text_ms": 14.617936,
+            "edit_ms": 14.801998,
+            "peak_rss_mib": 24.359375,
+            "rss_mib": 24.359375
+          },
+          {
+            "text_ms": 14.533947,
+            "edit_ms": 14.73749,
+            "peak_rss_mib": 24.39453125,
+            "rss_mib": 24.39453125
+          },
+          {
+            "text_ms": 14.510435,
+            "edit_ms": 14.786154,
+            "peak_rss_mib": 24.421875,
+            "rss_mib": 24.421875
+          },
+          {
+            "text_ms": 15.62692,
+            "edit_ms": 16.690147,
+            "peak_rss_mib": 24.2734375,
+            "rss_mib": 24.2734375
+          },
+          {
+            "text_ms": 14.593725,
+            "edit_ms": 14.805076,
+            "peak_rss_mib": 24.37109375,
+            "rss_mib": 24.37109375
+          },
+          {
+            "text_ms": 14.868201,
+            "edit_ms": 15.140045,
+            "peak_rss_mib": 24.51171875,
+            "rss_mib": 24.51171875
+          },
+          {
+            "text_ms": 15.831124,
+            "edit_ms": 17.095962,
+            "peak_rss_mib": 24.62890625,
+            "rss_mib": 24.62890625
+          },
+          {
+            "text_ms": 14.811361,
+            "edit_ms": 14.949855,
+            "peak_rss_mib": 24.5078125,
+            "rss_mib": 24.5078125
+          }
+        ],
+        "Vim": [
+          {
+            "text_ms": 100.38798,
+            "edit_ms": 100.563289,
+            "peak_rss_mib": 34.27734375,
+            "rss_mib": 34.27734375
+          },
+          {
+            "text_ms": 101.236641,
+            "edit_ms": 101.293551,
+            "peak_rss_mib": 34.046875,
+            "rss_mib": 34.046875
+          },
+          {
+            "text_ms": 102.988801,
+            "edit_ms": 103.1074,
+            "peak_rss_mib": 34.171875,
+            "rss_mib": 34.171875
+          },
+          {
+            "text_ms": 102.674818,
+            "edit_ms": 102.812103,
+            "peak_rss_mib": 34.08203125,
+            "rss_mib": 34.08203125
+          },
+          {
+            "text_ms": 101.99077,
+            "edit_ms": 102.129619,
+            "peak_rss_mib": 33.94921875,
+            "rss_mib": 33.94921875
+          },
+          {
+            "text_ms": 101.414189,
+            "edit_ms": 101.597721,
+            "peak_rss_mib": 34.12109375,
+            "rss_mib": 34.12109375
+          },
+          {
+            "text_ms": 101.516729,
+            "edit_ms": 101.699821,
+            "peak_rss_mib": 34.08203125,
+            "rss_mib": 34.08203125
+          },
+          {
+            "text_ms": 102.67652,
+            "edit_ms": 102.8157,
+            "peak_rss_mib": 33.98046875,
+            "rss_mib": 33.98046875
+          },
+          {
+            "text_ms": 102.274071,
+            "edit_ms": 102.473302,
+            "peak_rss_mib": 34.16015625,
+            "rss_mib": 34.16015625
+          },
+          {
+            "text_ms": 102.591593,
+            "edit_ms": 102.663346,
+            "peak_rss_mib": 34.16796875,
+            "rss_mib": 34.16796875
+          },
+          {
+            "text_ms": 100.013971,
+            "edit_ms": 100.144021,
+            "peak_rss_mib": 34.1171875,
+            "rss_mib": 34.1171875
+          },
+          {
+            "text_ms": 100.788778,
+            "edit_ms": 100.970717,
+            "peak_rss_mib": 34.0703125,
+            "rss_mib": 34.0703125
+          }
+        ],
+        "nano": [
+          {
+            "text_ms": 299.890691,
+            "edit_ms": 299.989231,
+            "peak_rss_mib": 291.21484375,
+            "rss_mib": 291.21484375
+          },
+          {
+            "text_ms": 282.903508,
+            "edit_ms": 283.000384,
+            "peak_rss_mib": 291.1640625,
+            "rss_mib": 291.1640625
+          },
+          {
+            "text_ms": 264.965492,
+            "edit_ms": 265.099675,
+            "peak_rss_mib": 291.23828125,
+            "rss_mib": 291.23828125
+          },
+          {
+            "text_ms": 263.398056,
+            "edit_ms": 263.566194,
+            "peak_rss_mib": 291.203125,
+            "rss_mib": 291.203125
+          },
+          {
+            "text_ms": 270.843121,
+            "edit_ms": 270.94042,
+            "peak_rss_mib": 291.14453125,
+            "rss_mib": 291.14453125
+          },
+          {
+            "text_ms": 264.693905,
+            "edit_ms": 264.779797,
+            "peak_rss_mib": 291.14453125,
+            "rss_mib": 291.14453125
+          },
+          {
+            "text_ms": 269.46521,
+            "edit_ms": 269.650727,
+            "peak_rss_mib": 291.2265625,
+            "rss_mib": 291.2265625
+          },
+          {
+            "text_ms": 267.809864,
+            "edit_ms": 267.902924,
+            "peak_rss_mib": 291.23828125,
+            "rss_mib": 291.23828125
+          },
+          {
+            "text_ms": 277.218531,
+            "edit_ms": 277.40342,
+            "peak_rss_mib": 291.140625,
+            "rss_mib": 291.140625
+          },
+          {
+            "text_ms": 276.393534,
+            "edit_ms": 276.509778,
+            "peak_rss_mib": 291.2421875,
+            "rss_mib": 291.2421875
+          },
+          {
+            "text_ms": 280.791607,
+            "edit_ms": 280.891045,
+            "peak_rss_mib": 291.19140625,
+            "rss_mib": 291.19140625
+          },
+          {
+            "text_ms": 281.132576,
+            "edit_ms": 281.297101,
+            "peak_rss_mib": 291.12109375,
+            "rss_mib": 291.12109375
+          }
+        ]
+      },
+      "medians": {
+        "Previous": {
+          "text_ms": 27.37,
+          "edit_ms": 27.6136,
+          "peak_rss_mib": 30.6992,
+          "rss_mib": 30.6992
+        },
+        "Rust": {
+          "text_ms": 14.6164,
+          "edit_ms": 14.8035,
+          "peak_rss_mib": 24.4727,
+          "rss_mib": 24.4727
+        },
+        "Vim": {
+          "text_ms": 101.7537,
+          "edit_ms": 101.9147,
+          "peak_rss_mib": 34.0996,
+          "rss_mib": 34.0996
+        },
+        "nano": {
+          "text_ms": 273.6183,
+          "edit_ms": 273.7251,
+          "peak_rss_mib": 291.1973,
+          "rss_mib": 291.1973
+        }
+      }
+    }
+  },
+  "cpus": [
+    2,
+    3,
+    4,
+    5
+  ],
+  "checkout": "b5f9d45f00e0769d8bc342dc9469f5258e8991f8",
+  "scripts": {
+    "compare.py": "11c92d70ac75c1a085f00ef46212e3c9559d1f49a084b2e32672ab9fd7f796de",
+    "format_bench.py": "c28a1cc47318d859085cfe2a9182b4c9d094ef944647290b2f1a4efa9de8586b",
+    "format_editors.py": "5c34d4bec5871523e3ee0fc26319f5c7a7ff4de1a19ae13bb2aa67e274619664",
+    "format_fixtures.py": "7011bfb59689686e0babad2d744622f1b8616fd7ff8d5f9e29cb52b0db962dfc",
+    "pty_session.py": "9aa3309aa168b60ab9aa5f253983250d2583fabc9fd9fbc907de1df4014977b3"
+  }
+}

@@ -1,5 +1,5 @@
-//! Per-thread byte counters for the original allocation guards. Only linked
-//! into the library test binary. A measured closure must own its allocations
+//! Per-thread byte counters for the original allocation guards and the
+//! format_memory example. A measured closure must own its allocations
 //! on this thread. Net bytes are meaningful when its inputs are borrowed
 //! and the result holds the objects being measured.
 use std::{

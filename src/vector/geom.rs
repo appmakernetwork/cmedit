@@ -4,26 +4,31 @@ use std::ops::{Add, Mul, Sub};
 
 impl Add for Point {
     type Output = Self;
+    #[inline]
     fn add(self, r: Self) -> Self {
         Self::new(self.x + r.x, self.y + r.y)
     }
 }
 impl Sub for Point {
     type Output = Self;
+    #[inline]
     fn sub(self, r: Self) -> Self {
         Self::new(self.x - r.x, self.y - r.y)
     }
 }
 impl Mul<f32> for Point {
     type Output = Self;
+    #[inline]
     fn mul(self, k: f32) -> Self {
         Self::new(self.x * k, self.y * k)
     }
 }
 impl Point {
+    #[inline]
     pub fn dot(self, b: Self) -> f32 {
         self.x * b.x + self.y * b.y
     }
+    #[inline]
     pub fn cross(self, b: Self) -> f32 {
         self.x * b.y - self.y * b.x
     }
@@ -31,7 +36,14 @@ impl Point {
         self.x.is_finite() && self.y.is_finite()
     }
     pub fn length(self) -> f32 {
-        self.x.hypot(self.y)
+        // Horizontal and vertical axes are exact and common for text.
+        if self.y == 0. {
+            self.x.abs()
+        } else if self.x == 0. {
+            self.y.abs()
+        } else {
+            self.x.hypot(self.y)
+        }
     }
     pub fn normal(self) -> Self {
         Self::new(-self.y, self.x)
@@ -65,6 +77,7 @@ impl Matrix {
     pub fn around(self, p: Point) -> Self {
         Self::translate(p.x, p.y) * self * Self::translate(-p.x, -p.y)
     }
+    #[inline]
     pub fn map(self, p: Point) -> Point {
         Point::new(
             self.0 * p.x + self.2 * p.y + self.4,
@@ -245,7 +258,9 @@ impl Path {
         self.0.push(Verb::Close)
     }
     pub fn polygon(points: &[Point], closed: bool) -> Self {
-        let mut path = Self::default();
+        let mut path = Self(Vec::with_capacity(
+            points.len() + usize::from(closed && !points.is_empty()),
+        ));
         if let Some((first, rest)) = points.split_first() {
             path.mov(*first);
             for &p in rest {
@@ -263,10 +278,10 @@ impl Path {
     pub fn ellipse(center: Point, rx: f32, ry: f32) -> Self {
         // Start at three o'clock. The start and direction are visible
         // in a dash pattern and in text placed along the perimeter.
-        let mut p = Self::default();
         if rx <= 0. || ry <= 0. {
-            return p;
+            return Self::default();
         }
+        let mut p = Self(Vec::with_capacity(6));
         let at = |x, y| center + Point::new(rx * x, ry * y);
         let k = 0.5522848;
         p.mov(at(1., 0.));
@@ -288,7 +303,7 @@ impl Path {
         let (u, v) = (rx.min(r.w / 2.), ry.min(r.h / 2.));
         let (ku, kv) = (u * 0.5522848, v * 0.5522848);
         let p = Point::new;
-        let mut a = Self::default();
+        let mut a = Self(Vec::with_capacity(10));
         a.mov(p(x + u, y));
         a.line(p(b - u, y));
         a.cubic(p(b - u + ku, y), p(b, y + v - kv), p(b, y + v));
@@ -386,10 +401,11 @@ impl Path {
     /// Flatten into separate source-space contours. Absolute tolerance
     /// comes from the caller's current view transform.
     pub fn contours(&self, tolerance: f32) -> Option<Vec<Contour>> {
-        const MAX: usize = 262_144;
+        self.contours_limited(tolerance, 262_144)
+    }
+    pub(super) fn contours_limited(&self, tolerance: f32, mut left: usize) -> Option<Vec<Contour>> {
         let (mut contours, mut points) = (vec![], vec![]);
         let mut last = Point::default();
-        let mut left = MAX;
         let mut has_segment = false;
         for verb in &self.0 {
             if left == 0 {
@@ -532,5 +548,19 @@ impl RowEdge {
         let (start, end) = (lo.max(0.), hi.min(1.));
         let trapezoid = (end - start) * (1. - 0.5 * (start + end));
         self.height * ((-lo).max(0.) + trapezoid) / (hi - lo)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn axis_lengths_match_hypot_including_negative_zero_and_subnormals() {
+        for x in [0., -0., f32::from_bits(1), -0.25, 1e20, -f32::MAX] {
+            for y in [0., -0., 1., -2.] {
+                assert_eq!(Point::new(x, y).length().to_bits(), x.hypot(y).to_bits());
+                assert_eq!(Point::new(y, x).length().to_bits(), y.hypot(x).to_bits());
+            }
+        }
     }
 }

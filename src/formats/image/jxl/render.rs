@@ -1,22 +1,21 @@
 //! Colour-domain conversion, ordered dither and EXIF-style orientation.
 use super::{Domain, Header, Image, Result, Stop, Surface, check};
 use std::sync::LazyLock;
-static SRGB: LazyLock<Vec<f32>> = LazyLock::new(|| {
-    (0..=4096)
-        .map(|i| {
-            let v = i as f64 / 4096.;
-            (255.
-                * if v <= 0.0031308 {
-                    12.92 * v
-                } else {
-                    1.055 * v.powf(1. / 2.4) - 0.055
-                }) as f32
-        })
-        .collect()
+static SRGB: LazyLock<[f32; 4097]> = LazyLock::new(|| {
+    std::array::from_fn(|i| {
+        let v = i as f64 / 4096.;
+        (255.
+            * if v <= 0.0031308 {
+                12.92 * v
+            } else {
+                1.055 * v.powf(1. / 2.4) - 0.055
+            }) as f32
+    })
 });
-fn srgb(tab: &[f32], v: f32) -> f32 {
+#[inline(always)]
+fn srgb(tab: &[f32; 4097], v: f32) -> f32 {
     let x = v.clamp(0., 1.) * 4096.;
-    let i = (x as usize).min(4095);
+    let i = usize::from((x as u16).min(4095));
     tab[i] + (x - i as f32) * (tab[i + 1] - tab[i])
 }
 
@@ -25,7 +24,7 @@ struct Convert<'a> {
     bias: [f32; 3],
     intensity: f32,
     grey: bool,
-    table: &'a [f32],
+    table: &'a [f32; 4097],
 }
 impl<'a> Convert<'a> {
     fn new(ih: &'a Header) -> Self {
@@ -41,6 +40,7 @@ impl<'a> Convert<'a> {
             table: &SRGB,
         }
     }
+    #[inline(always)]
     fn pixel(&self, domain: Domain, [x, y, z]: [f32; 3]) -> [f32; 3] {
         match domain {
             Domain::Encoded => [255. * x, 255. * y, 255. * z],
@@ -58,7 +58,7 @@ impl<'a> Convert<'a> {
                 if self.grey {
                     [channel(1); 3]
                 } else {
-                    [0, 1, 2].map(channel)
+                    [channel(0), channel(1), channel(2)]
                 }
             }
             Domain::Ycbcr => {

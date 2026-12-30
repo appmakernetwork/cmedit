@@ -53,14 +53,34 @@ fn skip(data: &mut &[u8], stop: &dyn Fn() -> bool) -> Result<()> {
     Ok(())
 }
 
-// Dictionary entries link only to earlier entries. Even a full expansion
-// including the special next-code case fits on a 4096-byte stack.
+// Dictionary entries point only to earlier entries. Knowing the length
+// lets us expand backwards into a batch, then paint whole runs of indices.
+// Leave room for a full 4096-byte expansion, including the next-code case.
+#[derive(Clone, Copy, Default)]
+struct Entry(u32);
+impl Entry {
+    // Both the code and its expansion length fit in twelve bits.
+    fn new(prefix: usize, length: usize, suffix: u8) -> Self {
+        debug_assert!(prefix < 4096 && (2..4096).contains(&length));
+        Self(((prefix as u32) << 20) | ((length as u32) << 8) | u32::from(suffix))
+    }
+    fn prefix(self) -> usize {
+        (self.0 >> 20) as usize
+    }
+    fn suffix(self) -> u8 {
+        self.0 as u8
+    }
+    fn len(self) -> usize {
+        ((self.0 >> 8) & 0xfff) as usize
+    }
+}
+
 fn decode(
     data: &mut &[u8],
     count: usize,
     recover: bool,
     stop: &dyn Fn() -> bool,
-    mut put: impl FnMut(u8),
+    mut put: impl FnMut(&[u8]),
 ) -> Result<()> {
     let bits = take(data, 1)?[0];
     if !(2..=8).contains(&bits) {
@@ -69,14 +89,14 @@ fn decode(
     let clear = 1usize << bits;
     let mut width = bits + 1;
     let mut next = clear + 2;
-    let mut parent = [0u16; 4096];
-    let mut suffix = [0u8; 4096];
-    let mut stack = [0u8; 4096];
+    let mut dictionary = [Entry::default(); 4096];
+    let mut batch = [0u8; 8192];
+    let mut used = 0;
     let mut remaining = count;
-    let mut previous = None;
+    let mut previous: Option<(usize, usize)> = None;
     let mut first = 0;
     let mut chunk = &[][..];
-    let (mut buffer, mut have) = (0usize, 0);
+    let (mut buffer, mut have) = (0u64, 0);
     let mut work = 0;
     loop {
         while have < width {
@@ -86,11 +106,17 @@ fn decode(
                     return Err("Missing GIF end code");
                 }
             }
-            buffer |= (chunk[0] as usize) << have;
-            chunk = &chunk[1..];
-            have += 8;
+            if let Some(bytes) = chunk.first_chunk::<4>() {
+                buffer |= u64::from(u32::from_le_bytes(*bytes)) << have;
+                chunk = &chunk[4..];
+                have += 32;
+            } else {
+                buffer |= u64::from(chunk[0]) << have;
+                chunk = &chunk[1..];
+                have += 8;
+            }
         }
-        let code = buffer & ((1 << width) - 1);
+        let code = buffer as usize & ((1 << width) - 1);
         buffer >>= width;
         have -= width;
         work += 1;
@@ -108,6 +134,7 @@ fn decode(
         }
         if code == clear + 1 {
             return if remaining == 0 {
+                put(&batch[..used]);
                 skip(data, stop)
             } else {
                 Err("Incomplete GIF raster")
@@ -121,44 +148,56 @@ fn decode(
             // prefix and use palette index 0 for the tail, as in CMeDit.
             // Still require a complete sub-block chain, including its end.
             skip(data, stop)?;
-            for i in 0..remaining {
-                if i % 65536 == 0 && stop() {
+            put(&batch[..used]);
+            batch.fill(0);
+            while remaining != 0 {
+                if stop() {
                     return Err(CANCELLED);
                 }
-                put(0);
+                let n = remaining.min(batch.len());
+                put(&batch[..n]);
+                remaining -= n;
             }
             return Ok(());
         }
-        let mut n = 0;
-        let mut cur = code;
-        if code == next {
-            cur = previous.ok_or("Missing GIF prefix")?;
-            stack[0] = first;
-            n += 1;
-        }
-        while cur >= clear {
-            if n >= stack.len() || cur >= next || cur < clear + 2 {
-                return Err("Invalid GIF dictionary chain");
-            }
-            stack[n] = suffix[cur];
-            n += 1;
-            cur = parent[cur] as usize;
-        }
-        if n >= remaining {
+        let (mut cur, n) = if code < clear {
+            (code, 1)
+        } else if code == next {
+            let (prev, len) = previous.ok_or("Missing GIF prefix")?;
+            (prev, len + 1)
+        } else {
+            (code, dictionary[code].len())
+        };
+        if n > remaining {
             return Err("GIF exceeds frame size");
         }
-        remaining -= n + 1;
-        work += n;
-        first = cur as u8;
-        put(first);
-        for &value in stack[..n].iter().rev() {
-            put(value);
+        remaining -= n;
+        work += n - 1;
+        let seq = &mut batch[used..used + n];
+        if n > 1 {
+            let end = if code == next {
+                seq[n - 1] = first;
+                n - 1
+            } else {
+                n
+            };
+            for byte in seq[1..end].iter_mut().rev() {
+                let e = dictionary[cur];
+                *byte = e.suffix();
+                cur = e.prefix();
+            }
         }
-        if let Some(prev) = previous
+        first = cur as u8;
+        seq[0] = first;
+        used += n;
+        if used >= 4096 {
+            put(&batch[..used]);
+            used = 0;
+        }
+        if let Some((prev, len)) = previous
             && next < 4096
         {
-            parent[next] = prev as u16;
-            suffix[next] = first;
+            dictionary[next] = Entry::new(prev, len + 1, first);
             next += 1;
             // Some encoders emit a clear at the old width when the
             // dictionary just filled. Try late growth only on a retry.
@@ -166,7 +205,7 @@ fn decode(
                 width += 1
             }
         }
-        previous = Some(code);
+        previous = Some((code, n));
     }
 }
 
@@ -253,28 +292,47 @@ impl Canvas<'_> {
             let mut col = 0;
             let mut pass = 0;
             let mut bad = false;
-            decode(data, count, recover, self.stop, |index| {
-                let rgb = pal.colours[index as usize];
-                if transparent != Some(index) {
-                    bad |= index as usize >= pal.len;
-                    if y + row < h && x + col < w {
-                        image.pixels[(y + row) * w + x + col] = rgb;
-                    }
-                } else if preserve_hidden && y + row < h && x + col < w {
-                    // Still raster callers preserve the palette's hidden RGB.
-                    image.pixels[(y + row) * w + x + col] = [rgb[0], rgb[1], rgb[2], 0];
+            decode(data, count, recover, self.stop, |mut indices| {
+                if pal.len < 256 {
+                    bad |= indices
+                        .iter()
+                        .any(|&v| v as usize >= pal.len && transparent != Some(v));
                 }
-                col += 1;
-                if col == fw {
-                    col = 0;
-                    if interlace {
-                        row += [8, 8, 4, 2][pass];
-                        while row >= fh && pass < 3 {
-                            pass += 1;
-                            row = [0, 4, 2, 1][pass];
+                while !indices.is_empty() {
+                    let n = (fw - col).min(indices.len());
+                    let (span, rest) = indices.split_at(n);
+                    indices = rest;
+                    if y + row < h && x + col < w {
+                        let start = (y + row) * w + x + col;
+                        let dst = &mut image.pixels[start..start + n.min(w - x - col)];
+                        if let Some(key) = transparent {
+                            for (p, &index) in dst.iter_mut().zip(span) {
+                                if index != key {
+                                    *p = pal.colours[index as usize];
+                                } else if preserve_hidden {
+                                    // Still callers retain the palette's hidden RGB.
+                                    *p = pal.colours[index as usize];
+                                    p[3] = 0;
+                                }
+                            }
+                        } else {
+                            for (p, &index) in dst.iter_mut().zip(span) {
+                                *p = pal.colours[index as usize];
+                            }
                         }
-                    } else {
-                        row += 1;
+                    }
+                    col += n;
+                    if col == fw {
+                        col = 0;
+                        if interlace {
+                            row += [8, 8, 4, 2][pass];
+                            while row >= fh && pass < 3 {
+                                pass += 1;
+                                row = [0, 4, 2, 1][pass];
+                            }
+                        } else {
+                            row += 1;
+                        }
                     }
                 }
             })?;
@@ -407,6 +465,54 @@ mod tests {
         s.push(0x3b);
         s
     }
+    #[test]
+    fn next_code_expansions_cross_batches_and_fill_the_dictionary() {
+        // One literal, then the special next-code case at every length
+        // through the largest 12-bit code. All prefixes end in index 2.
+        let mut packed = Vec::new();
+        let (mut bits, mut have) = (0u32, 0);
+        let mut write = |code, width| {
+            bits |= code << have;
+            have += width;
+            while have >= 8 {
+                packed.push(bits as u8);
+                bits >>= 8;
+                have -= 8;
+            }
+        };
+        write(4u32, 3);
+        write(2, 3);
+        for code in 6u32..4096 {
+            write(code, code.ilog2() + 1);
+        }
+        write(5, 12);
+        if have > 0 {
+            packed.push(bits as u8);
+        }
+        let mut data = vec![2];
+        for block in packed.chunks(251) {
+            data.push(block.len() as u8);
+            data.extend_from_slice(block);
+        }
+        data.push(0);
+        let count = 4091 * 4092 / 2;
+        let mut emitted = 0;
+        decode(&mut data.as_slice(), count, false, &|| false, |span| {
+            assert!(span.len() <= 8192 && span.iter().all(|&v| v == 2));
+            emitted += span.len();
+        })
+        .unwrap();
+        assert_eq!(emitted, count);
+        assert_eq!(
+            decode(&mut data.as_slice(), count - 1, false, &|| false, |_| ()),
+            Err("GIF exceeds frame size")
+        );
+        assert_eq!(
+            decode(&mut data.as_slice(), count, false, &|| true, |_| ()),
+            Err(CANCELLED)
+        );
+    }
+
     #[test]
     fn gif_transparency_clear_and_delays() {
         let bytes = animation();

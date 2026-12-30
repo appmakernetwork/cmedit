@@ -12,18 +12,24 @@ mod checksum;
 pub(crate) mod original;
 #[cfg(test)]
 mod parity;
+mod prefix;
+
+/// Refill a single owned input buffer. False is EOF. An empty segment
+/// (for example a zero-length IDAT chunk) need not end the stream.
+type Source<'a> = dyn FnMut(&mut Vec<u8>) -> Result<bool> + Send + 'a;
 
 /// A consumer borrows chunks of an in-memory file or receives one
 /// bounded block at a time from the file driver.
 pub(crate) enum Segments<'a> {
     Slices(&'a [&'a [u8]]),
-    Stream(Box<dyn Iterator<Item = Result<Vec<u8>>> + Send + 'a>),
+    Stream(Box<Source<'a>>),
 }
 
 struct Bits<'a> {
     bytes: Cow<'a, [u8]>,
     offset: usize,
     parts: Segments<'a>,
+    member: Option<(&'a mut dyn std::io::Read, usize)>,
     fault: Option<&'static str>,
     word: u64,
     available: usize,
@@ -37,6 +43,7 @@ impl<'a> Bits<'a> {
             bytes: Cow::Borrowed(bytes),
             offset: 0,
             parts: Segments::Slices(&[]),
+            member: None,
             fault: None,
             word: 0,
             available: 0,
@@ -52,6 +59,20 @@ impl<'a> Bits<'a> {
         if self.fault.is_some() {
             return false;
         }
+        if let Some((reader, left)) = &mut self.member {
+            if *left == 0 {
+                return false;
+            }
+            let block = self.bytes.to_mut();
+            block.resize((*left).min(64 * 1024), 0);
+            if reader.read_exact(block).is_err() {
+                self.fault = Some("Truncated ZIP data");
+                return false;
+            }
+            *left -= block.len();
+            self.offset = 0;
+            return true;
+        }
         loop {
             let block = match &mut self.parts {
                 Segments::Slices(parts) => {
@@ -61,14 +82,19 @@ impl<'a> Bits<'a> {
                     *parts = rest;
                     Cow::Borrowed(b)
                 }
-                Segments::Stream(reader) => match reader.next() {
-                    Some(Ok(part)) => Cow::Owned(part),
-                    Some(Err(e)) => {
-                        self.fault = Some(e);
-                        return false;
+                Segments::Stream(reader) => {
+                    let buf = self.bytes.to_mut();
+                    self.offset = 0;
+                    match reader(buf) {
+                        Ok(true) if buf.is_empty() => continue,
+                        Ok(true) => return true,
+                        Ok(false) => (),
+                        Err(e) => self.fault = Some(e),
                     }
-                    None => return false,
-                },
+                    buf.clear();
+                    self.parts = Segments::Slices(&[]);
+                    return false;
+                }
             };
             if !block.is_empty() {
                 self.bytes = block;
@@ -124,20 +150,16 @@ impl<'a> Bits<'a> {
     }
 }
 
-// A twelve-bit prefix can determine two consecutive literals. Short
-// final reads, longer codes and all length/distance symbols continue
-// through the canonical tables. LINK marks a root entry that needs up
-// to three more bits. A zero entry at either level is an invalid code.
 const PREFIX_BITS: usize = 12;
-#[cfg(test)]
 const PREFIX_SIZE: usize = 1 << PREFIX_BITS;
+// LINK marks a root entry that needs up to three more bits. A zero
+// entry at either level is an invalid code.
 const LINK: u16 = 0x8000;
 const SUB_SIZE: usize = 1 << (15 - PREFIX_BITS);
 
 struct Huffman {
-    pairs: OnceLock<Box<[u32]>>,
-    short_literals: bool,
-    quad_literals: bool,
+    pairs: Option<Box<prefix::Cache>>,
+    byte_literals: bool,
     width: usize,
     mask: usize,
     table: Vec<u16>,
@@ -193,6 +215,14 @@ impl Huffman {
         let mask = (1 << root) - 1;
         let long: usize = (root + 1..=width).map(|n| counts[n] << (15 - n)).sum();
         let mut offset = 1 << root;
+        // Cache literal pairs if at least 80/128 seven-bit prefixes
+        // are literals and one needs at most five bits. Also cache
+        // short copies when any common length takes four bits or less.
+        let copies = lengths
+            .get(257..)
+            .is_some_and(|v| v.iter().take(8).any(|n| (1..=4).contains(n)));
+        let mut pairs = (lengths.len() > 256 && (short && literal_prefixes >= 80 || copies))
+            .then(prefix::Cache::new);
         let mut table = vec![0u16; offset + long.next_multiple_of(SUB_SIZE)];
         // Double the table one bit at a time. Each short code already
         // covers the correct slots in both halves.
@@ -203,6 +233,9 @@ impl Huffman {
                 let code = next[n].reverse_bits() >> (usize::BITS - n as u32);
                 next[n] += 1;
                 table[code] = entry;
+                if let Some(pairs) = &mut pairs {
+                    pairs.add((entry >> 4) as usize, code, n);
+                }
             }
         }
         for n in root + 1..=width {
@@ -226,35 +259,8 @@ impl Huffman {
             width,
             mask,
             table,
-            pairs: Default::default(),
-            // A lone short literal is common in match-heavy blocks.
-            // Pack only if at least 80 of the 128 seven-bit prefixes
-            // decode to literals and one takes at most five bits.
-            short_literals: short && literal_prefixes >= 80,
-            // Require enough eight-bit codes to justify four speculative loads.
-            quad_literals: width == 9 && counts[8] >= 128,
-        })
-    }
-    /// The low nibble counts bits consumed. Bit four says to discard
-    /// the second byte. Zero is reserved for the normal symbol decoder.
-    fn literals(&self) -> &[u32] {
-        self.pairs.get_or_init(|| {
-            let size = 1 << PREFIX_BITS.min(self.width * 2);
-            let mut pairs = vec![0; size].into_boxed_slice();
-            let mask = self.mask;
-            for (prefix, slot) in pairs.iter_mut().enumerate() {
-                let first = self.table[prefix & mask] as usize;
-                let n = first & 15;
-                if !(1..(256 << 4)).contains(&first) {
-                    continue;
-                }
-                let second = self.table[(prefix >> n) & mask] as usize;
-                let both = (1..(256 << 4)).contains(&second) && n + (second & 15) <= PREFIX_BITS;
-                let used = n + usize::from(both) * (second & 15);
-                *slot = ((second >> 4) << 16 | (first >> 4) << 8 | usize::from(!both) << 4 | used)
-                    as u32;
-            }
-            pairs
+            pairs,
+            byte_literals: width == 9 && counts[8] >= 128,
         })
     }
     #[inline(always)]
@@ -344,8 +350,8 @@ pub(super) const DISTANCES: [usize; 30] = [
 ];
 
 type Consumer<'a> = dyn FnMut(&[u8]) -> Result<()> + 'a;
-/// A PNG consumer processes the prefix immediately. Keep exactly the
-/// maximum possible backward distance as history for the next symbol.
+/// A PNG consumer processes the prefix immediately. Keep the maximum
+/// backward distance plus any part of a match crossing the boundary.
 /// Whole-buffer callers have no callback and never shift their output.
 struct Window<'a> {
     remaining: usize,
@@ -377,11 +383,11 @@ impl Window<'_> {
             self.threshold = out.len().saturating_add(CANCEL_INTERVAL);
             return Ok(());
         };
-        let n = out.len() - 32768;
+        let n = self.threshold - 32768;
         emit(&out[..n])?;
         self.remaining -= n;
         out.copy_within(n.., 0);
-        out.truncate(32768);
+        out.truncate(out.len() - n);
         Ok(())
     }
 }
@@ -461,7 +467,7 @@ fn dispatch(
     trees: &(Huffman, Huffman),
     end: usize,
 ) -> Result<bool> {
-    if trees.0.short_literals && input.tail().len() >= 1024 {
+    if trees.0.pairs.is_some() && input.tail().len() >= 1024 {
         decode::<true>(input, out, trees, end)
     } else {
         decode::<false>(input, out, trees, end)
@@ -477,8 +483,7 @@ fn decode<const PACK: bool>(
     let lit = &trees.0.table;
     let lm = trees.0.mask;
     let pairs = if PACK {
-        let table = trees.0.literals();
-        Some((table, table.len() - 1))
+        Some(trees.0.pairs.as_ref().unwrap().entries(&trees.0, &trees.1))
     } else {
         None
     };
@@ -491,100 +496,103 @@ fn decode<const PACK: bool>(
         // Load up to the last whole byte that fits. Lookahead in the
         // high bits overlaps the start of the next refill and is masked
         // off on exit. There are now 56..=63 usable bits.
-        let n = (63 - have) >> 3;
+        let n = 7 - ((have >> 3) & 7);
         word |= u64::from_le_bytes(bytes[..8].try_into().unwrap()) << have;
         bytes = &bytes[n..];
         have |= 56;
-        // Nearly incompressible blocks often use eight bits per
-        // literal. Look up four candidates independently and commit
-        // only if all four have exactly that length.
-        if trees.0.quad_literals {
-            let b = word.to_le_bytes();
-            let codes = [
-                lit[b[0] as usize],
-                lit[b[1] as usize],
-                lit[b[2] as usize],
-                lit[b[3] as usize],
-            ];
-            if codes.iter().all(|v| *v & 0xf00f == 8) {
-                out.extend_from_slice(&codes.map(|v| (v >> 4) as u8));
-                word >>= 32;
-                have -= 32;
-                continue;
+        let pair = if let Some(table) = pairs {
+            match prefix::batch(table, &mut word, &mut have, out) {
+                prefix::Token::Literals => continue,
+                prefix::Token::Copy(distance, len) => Some((distance, len)),
+                prefix::Token::Single => None,
             }
-        }
-        // Four lookups consume at most 48 of the 56 available bits
-        // and emit at most eight bytes. Refill before handling a match.
-        for i in 0..4 {
-            let bits = if let Some((pairs, pair_mask)) = pairs {
-                let t = pairs[word as usize & pair_mask];
-                if t == 0 {
-                    0
-                } else {
-                    out.extend_from_slice(&((t >> 8) as u16).to_le_bytes());
-                    out.truncate(out.len() - ((t >> 4) & 1) as usize);
-                    (t & 15) as usize
+        } else {
+            // Nearly incompressible blocks often use eight bits per
+            // literal. Commit only complete, literal eight-bit codes.
+            if trees.0.byte_literals {
+                let lit = lit.first_chunk::<256>().unwrap();
+                let b = word.to_le_bytes();
+                let codes = [
+                    lit[b[0] as usize],
+                    lit[b[1] as usize],
+                    lit[b[2] as usize],
+                    lit[b[3] as usize],
+                    lit[b[4] as usize],
+                    lit[b[5] as usize],
+                ];
+                if codes.iter().all(|v| *v & 0xf00f == 8) {
+                    out.extend_from_slice(&codes.map(|v| (v >> 4) as u8));
+                    word >>= 48;
+                    have -= 48;
+                    continue;
                 }
-            } else {
+            }
+            for i in 0..4 {
                 let e = lit[word as usize & lm] as usize;
                 if !(1..4096).contains(&e) {
-                    0
-                } else {
-                    out.push((e >> 4) as u8);
-                    e & 15
+                    if i > 0 {
+                        continue 'decode;
+                    }
+                    break;
                 }
-            };
-            if bits == 0 {
-                if i > 0 {
+                out.push((e >> 4) as u8);
+                word >>= e & 15;
+                have -= e & 15;
+                if i == 3 {
                     continue 'decode;
                 }
+            }
+            None
+        };
+        let (distance, len) = if let Some(pair) = pair {
+            pair
+        } else {
+            let e = trees.0.lookup(word as usize);
+            if e == 0 {
+                return Err("Invalid Huffman code");
+            }
+            word >>= e & 15;
+            have -= e & 15;
+            let v = e >> 4;
+            if v < 256 {
+                out.push(v as u8);
+                continue;
+            }
+            if v == 256 {
+                done = true;
                 break;
             }
-            word >>= bits;
-            have -= bits;
-            if i == 3 {
-                continue 'decode;
+            let i = v - 257;
+            let len = if i < 8 {
+                i + 3
+            } else {
+                let extra = if i == 28 {
+                    0
+                } else {
+                    (i / 4).saturating_sub(1)
+                };
+                let len = *LENGTHS.get(i).ok_or("Invalid DEFLATE symbol")?
+                    + (word as usize & ((1 << extra) - 1));
+                word >>= extra;
+                have -= extra;
+                len
+            };
+            let d = trees.1.lookup(word as usize);
+            if d == 0 {
+                return Err("Invalid Huffman code");
             }
-        }
-        let e = trees.0.lookup(word as usize);
-        if e == 0 {
-            return Err("Invalid Huffman code");
-        }
-        word >>= e & 15;
-        have -= e & 15;
-        let v = e >> 4;
-        if v < 256 {
-            out.push(v as u8);
-            continue;
-        }
-        if v == 256 {
-            done = true;
-            break;
-        }
-        let i = v - 257;
-        let extra = if i == 28 {
-            0
-        } else {
-            (i / 4).saturating_sub(1)
+            let j = d >> 4;
+            word >>= d & 15;
+            have -= d & 15;
+            let extra = (j / 2).saturating_sub(1);
+            let distance = *DISTANCES.get(j).ok_or("Invalid distance code")?
+                + (word as usize & ((1 << extra) - 1));
+            word >>= extra;
+            have -= extra;
+            (distance, len)
         };
-        let len =
-            *LENGTHS.get(i).ok_or("Invalid DEFLATE symbol")? + (word as usize & ((1 << extra) - 1));
-        word >>= extra;
-        have -= extra;
-        let d = trees.1.lookup(word as usize);
-        if d == 0 {
-            return Err("Invalid Huffman code");
-        }
-        let j = d >> 4;
-        word >>= d & 15;
-        have -= d & 15;
-        let extra = (j / 2).saturating_sub(1);
-        let distance = *DISTANCES.get(j).ok_or("Invalid distance code")?
-            + (word as usize & ((1 << extra) - 1));
-        word >>= extra;
-        have -= extra;
         let pos = out.len();
-        if len <= 16 && (16..=pos).contains(&distance) {
+        if (len <= 16) & (distance >= 16) & (distance <= pos) {
             // The source holds 16 initialized bytes and the
             // loop reserved at least 258 bytes of logical output space.
             let src = pos - distance;
@@ -617,17 +625,28 @@ fn compressed<const FAST: bool, const PREFIX: bool>(
         if PREFIX && out.len() == max {
             return Ok(());
         }
-        let limit = max.min(window.threshold);
+        // A match may start on the final byte before a flush. Streaming
+        // windows reserve 258 bytes of slack for this case. Keep the same
+        // logical size cap and flush before decoding another symbol.
+        let limit = max.min(if window.emit.is_some() {
+            window.threshold.saturating_add(257)
+        } else {
+            window.threshold
+        });
         // Avoid building a prefix table for tiny or empty blocks.
         if FAST
             && limit - out.len() >= 258
-            && (!trees.0.short_literals || block_start - (max - out.len()) >= 128)
+            && (trees.0.pairs.is_none()
+                || block_start - (max - out.len()) >= if trees.0.width < 6 { 2048 } else { 128 })
             && input.tail().len() >= 8
         {
             reserve(out, 258, max)?;
             let end = limit.min(out.capacity()) - 258;
             if fast(input, out, trees, end)? {
                 return Ok(());
+            }
+            if out.len() >= window.threshold || (PREFIX && out.len() == max) {
+                continue;
             }
         }
         let symbol = trees.0.symbol(input)?;
@@ -664,7 +683,32 @@ fn compressed<const FAST: bool, const PREFIX: bool>(
 /// Decode a complete raw stream. Reject overflows and truncated streams.
 /// ZIP and gzip members require this strict interface.
 pub fn raw(bytes: &[u8], max: usize) -> Result<Vec<u8>> {
-    inflate::<true>(&mut Bits::new(bytes), max, None, &|| false)
+    raw_checked(bytes, max, &|| false)
+}
+pub(super) fn raw_checked(bytes: &[u8], max: usize, stop: &dyn Fn() -> bool) -> Result<Vec<u8>> {
+    inflate::<true>(&mut Bits::new(bytes), max, None, stop)
+}
+
+/// A large ZIP member needs only one refill buffer beside its decoded
+/// payload. Keep the borrowed archive reader on the requesting thread.
+pub(super) fn member(
+    reader: &mut impl std::io::Read,
+    compressed: usize,
+    max: usize,
+) -> Result<Vec<u8>> {
+    let mut input = Bits {
+        member: Some((reader, compressed)),
+        ..Bits::new(&[])
+    };
+    let out =
+        inflate::<true>(&mut input, max, None, &|| false).map_err(|e| input.fault.unwrap_or(e))?;
+    // raw() permits padding after the end marker, but the full compressed
+    // extent must still exist, including when the file shrinks mid-read.
+    while input.next_segment() {}
+    if let Some(err) = input.fault {
+        return Err(err);
+    }
+    Ok(out)
 }
 
 /// Best-effort raw DEFLATE, equivalent to inflateDyn. Return up to
@@ -727,6 +771,9 @@ fn inflate<'a, const FAST: bool>(
     // Use a bounded hint from actual input, never the declared size alone.
     let hint = if streaming {
         65536 + 258
+    } else if let Some((_, compressed)) = &input.member {
+        // ZIP validated both sizes and the data extent before entry.
+        *compressed
     } else {
         input.tail().len().saturating_mul(3).clamp(1024, 48 * 1024)
     };
@@ -1032,8 +1079,9 @@ mod tests {
         lengths[256] = 10;
         lengths[285] = 11;
         let h = Huffman::new(&lengths).unwrap();
-        for prefix in 0..PREFIX_SIZE {
-            let entry = h.literals()[prefix];
+        let no_distance = Huffman::new(&[]).unwrap();
+        let entries = h.pairs.as_ref().unwrap().entries(&h, &no_distance);
+        for (prefix, &entry) in entries.iter().enumerate() {
             let mut bits = Bits::new(&[]);
             bits.word = prefix as u64;
             bits.available = PREFIX_BITS;
@@ -1054,7 +1102,12 @@ mod tests {
                 assert_eq!(entry, 0);
             } else {
                 let got = ((entry >> 8) as u16).to_le_bytes();
-                assert_eq!(&got[..2 - ((entry >> 4) & 1) as usize], want);
+                if want.len() == 1 {
+                    // The batch combines slots with OR. A spare byte
+                    // must leave the next slot's first byte untouched.
+                    assert_eq!(got[1], 0);
+                }
+                assert_eq!(&got[..((entry >> 6) & 3) as usize], want);
             }
         }
     }

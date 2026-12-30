@@ -8,9 +8,11 @@ use std::ops::Range;
 #[derive(Clone, Copy)]
 struct Item<'a> {
     g: &'a PageGlyph,
-    r: Rect,
 }
 impl Item<'_> {
+    fn rect(self) -> Rect {
+        upright(self.g.bounds, self.g.direction())
+    }
     fn baseline(self) -> f32 {
         if matches!(self.g.direction(), 1 | 2) {
             -self.g.baseline
@@ -85,7 +87,7 @@ fn split(runs: &[Run], width: f32) -> Option<f32> {
     (n >= 5 && n * 5 >= runs.len()).then_some(cut)
 }
 fn columns<'a>(
-    items: &[Item<'a>],
+    items: &mut [Item<'a>],
     runs: Vec<Run>,
     width: f32,
     depth: u8,
@@ -99,12 +101,19 @@ fn columns<'a>(
         columns(items, b, width, depth + 1, out);
         return;
     }
-    let mut sorted: Vec<_> = runs
-        .into_iter()
-        .flat_map(|(_, range)| items[range].iter().copied())
-        .collect();
-    sorted.sort_by(|a, b| a.baseline().total_cmp(&b.baseline()));
-    let mut rest = &mut sorted[..];
+    // With no split these are already all glyphs in this orientation.
+    // Reorder that slice in place. Only a split needs a gathered subset.
+    let mut subset;
+    let mut rest = if depth == 0 {
+        items
+    } else {
+        subset = Vec::with_capacity(runs.iter().map(|(_, range)| range.len()).sum());
+        for (_, range) in runs {
+            subset.extend_from_slice(&items[range]);
+        }
+        &mut subset[..]
+    };
+    rest.sort_by(|a, b| a.baseline().total_cmp(&b.baseline()));
     let mut lines = vec![];
     while let Some(&head) = rest.first() {
         let base = head.baseline();
@@ -116,19 +125,19 @@ fn columns<'a>(
         }
         let (row, tail) = rest.split_at_mut(n);
         rest = tail;
-        row.sort_by(|a, b| a.r.x.total_cmp(&b.r.x));
+        row.sort_by(|a, b| a.rect().x.total_cmp(&b.rect().x));
         let mut line = Vec::<Item>::with_capacity(n);
         let mut fixed = false;
         for &x in row.iter() {
             if let Some(&prev) = line.last() {
                 let tol = 0.1 * prev.size().max(1.);
-                if (x.r.x - prev.r.x).abs() < tol
+                if (x.rect().x - prev.rect().x).abs() < tol
                     && (x.baseline() - prev.baseline()).abs() < tol
                     && x.g.text == prev.g.text
                 {
                     continue;
                 }
-                fixed |= x.r.x - prev.r.right() >= size * 1.6;
+                fixed |= x.rect().x - prev.rect().right() >= size * 1.6;
             }
             if !line.is_empty() || !x.space() {
                 line.push(x)
@@ -140,7 +149,7 @@ fn columns<'a>(
         if let Some(first) = line.first() {
             let bold = first.g.style.bold;
             lines.push(Line {
-                bounds: union(line.iter().map(|x| x.r)),
+                bounds: union(line.iter().map(|x| x.rect())),
                 items: line,
                 baseline: base,
                 size,
@@ -172,14 +181,11 @@ pub(crate) fn layout(glyphs: &[PageGlyph], area: Option<Rect>) -> Vec<Vec<Line<'
         if groups[d].is_empty() {
             order.push(d)
         }
-        groups[d].push(Item {
-            g,
-            r: upright(r, d),
-        })
+        groups[d].push(Item { g })
     }
     let mut out = vec![];
     for d in order {
-        let items = &groups[d];
+        let items = &mut groups[d];
         let mut runs = vec![];
         let mut start = 0;
         for i in 1..=items.len() {
@@ -188,11 +194,11 @@ pub(crate) fn layout(glyphs: &[PageGlyph], area: Option<Rect>) -> Vec<Vec<Line<'
             if let Some(&x) = items.get(i)
                 && x.size() == prev.size()
                 && (x.baseline() - prev.baseline()).abs() <= tol
-                && (x.r.x - prev.r.right()).abs() <= tol
+                && (x.rect().x - prev.rect().right()).abs() <= tol
             {
                 continue;
             }
-            runs.push((union(items[start..i].iter().map(|x| x.r)), start..i));
+            runs.push((union(items[start..i].iter().map(|x| x.rect())), start..i));
             start = i;
         }
         let width = union(runs.iter().map(|(r, _)| *r)).w;
@@ -223,7 +229,7 @@ impl Line<'_> {
         let mut style = Emphasis::default();
         for x in &self.items {
             let g = x.g;
-            let gap = x.r.x - end;
+            let gap = x.rect().x - end;
             if gap >= self.size * 0.22
                 && gap > 0.
                 && !space
@@ -232,7 +238,7 @@ impl Line<'_> {
             {
                 return false;
             }
-            end = end.max(x.r.right());
+            end = end.max(x.rect().right());
             style = g.style;
             for c in g.text.chars().filter(|c| !c.is_control()) {
                 space = c == ' ';

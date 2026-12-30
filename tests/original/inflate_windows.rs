@@ -73,15 +73,20 @@ fn windows<'a>(slices: &'a [&'a [u8]], w: usize) -> Bits<'a> {
         // symbol, a stored block length or the two-byte zlib prefix.
         let (mut rest, mut pos) = (&[][..], 0);
         let mut iter = slices.iter().copied();
-        Segments::Stream(Box::new(std::iter::from_fn(move || {
+        Segments::Stream(Box::new(move |buf| {
             if rest.is_empty() {
-                rest = iter.next()?;
+                let Some(part) = iter.next() else {
+                    return Ok(false);
+                };
+                rest = part;
             }
             let (block, tail) = rest.split_at(rest.len().min(w - pos));
             pos = (pos + block.len()) % w;
             rest = tail;
-            Some(Ok(block.to_vec()))
-        })))
+            buf.clear();
+            buf.extend_from_slice(block);
+            Ok(true)
+        }))
     };
     Bits {
         parts,

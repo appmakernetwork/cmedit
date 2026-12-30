@@ -161,7 +161,7 @@ impl<'a> Builder<'a, '_, '_> {
     }
     fn server(&mut self, id: usize, st: &Style<'a>, bbox: Rect) -> Option<Brush> {
         let e = self.get(id);
-        let pattern = match e.tag.as_str() {
+        let pattern = match e.tag {
             "pattern" => true,
             "linearGradient" | "radialGradient" => false,
             _ => return None,
@@ -415,7 +415,12 @@ impl<'a> Builder<'a, '_, '_> {
                 r,
             )
         } else {
-            let scene = compile(&decode(&data).ok()?, self.work, self.level + 1).ok()?;
+            let scene = compile(
+                &decode_checked(&data, self.work.stop).ok()?,
+                self.work,
+                self.level + 1,
+            )
+            .ok()?;
             let r = scene.view_box();
             (Node::group(scene.nodes), r)
         };

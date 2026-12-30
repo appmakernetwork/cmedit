@@ -1,12 +1,20 @@
 pub(crate) fn base64(bytes: &[u8], s: &mut String) {
     const CHARS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    // Two 12-bit lookups per input triple. Keep a single read-only
+    // table for all Kitty chunks, including the final padded triple.
+    static PAIRS: [[u8; 2]; 4096] = {
+        let mut pairs = [[0; 2]; 4096];
+        let mut i = 0;
+        while i < pairs.len() {
+            pairs[i] = [CHARS[i >> 6], CHARS[i & 63]];
+            i += 1;
+        }
+        pairs
+    };
     let encode = |a: u8, b: u8, c: u8| {
-        [
-            CHARS[(a >> 2) as usize],
-            CHARS[(((a & 3) << 4) | (b >> 4)) as usize],
-            CHARS[(((b & 15) << 2) | (c >> 6)) as usize],
-            CHARS[(c & 63) as usize],
-        ]
+        let [p, q] = PAIRS[((a as usize) << 4) | ((b as usize) >> 4)];
+        let [r, s] = PAIRS[(((b as usize) & 15) << 8) | c as usize];
+        [p, q, r, s]
     };
     // Work in bounded blocks, including the 3072-byte Kitty packets. One
     // checked ASCII append per block avoids four String pushes per triple.
@@ -66,6 +74,17 @@ pub(crate) fn append64(s: &str, out: &mut Vec<u8>) -> Option<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn both_halves_of_every_base64_pair_round_trip() {
+        let mut data = vec![];
+        for n in 0..4096u16 {
+            data.extend([(n >> 4) as u8, ((n << 4) | (n >> 8)) as u8, n as u8]);
+        }
+        let mut encoded = String::new();
+        base64(&data, &mut encoded);
+        assert_eq!(decode64(&encoded), Some(data));
+    }
+
     #[test]
     fn append_padding_and_transport_boundaries() {
         for (bytes, encoded) in [

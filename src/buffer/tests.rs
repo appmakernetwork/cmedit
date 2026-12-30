@@ -133,3 +133,46 @@ fn simple_cell_fast_path_is_exact_across_undo_and_rebalancing() {
         assert_eq!(b, original);
     }
 }
+
+#[test]
+fn indexed_blocks_and_tails_agree_on_all_ascii_bytes_and_unicode() {
+    for i in 0..65 {
+        for c in (0u8..=127).map(char::from).chain(['ë', '雪', '🐚']) {
+            let s = format!("{}{c}\na\n", "x".repeat(i));
+            // Keep a literal CR to exercise the byte classifier as well.
+            let buf = Buffer::from_journal(&s);
+            assert_eq!(buf.simple(), (' '..='~').contains(&c) || c == '\n');
+            assert_eq!(buf.stream_len(), s.chars().count());
+            assert_eq!(buf.lines(), s.split('\n').count());
+            for (line, expected) in s.split('\n').enumerate() {
+                assert_eq!(buf.line(line), expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn streamed_leaves_match_whole_text_with_early_and_split_line_ends() {
+    let s = format!(
+        "{}\n{}🐚{}\n",
+        "x".repeat(2111),
+        "y".repeat(1982),
+        "雪".repeat(8350)
+    );
+    let source = (s + &"z\n".repeat(7000)).repeat(2);
+    let expected = Buffer::new(&source);
+    for n in [
+        1, 31, 32, 2047, 2048, 2112, 3120, 4094, 4095, 4096, 4097, 65536,
+    ] {
+        let mut builder = Builder::default();
+        let mut rest = source.as_str();
+        while !rest.is_empty() {
+            let at = rest.ceil_char_boundary(n);
+            builder.push(&rest[..at]);
+            rest = &rest[at..];
+        }
+        let actual = builder.into_buffer();
+        assert!(actual.chunks().eq(expected.chunks()), "read size {n}");
+        actual.0.check();
+    }
+}

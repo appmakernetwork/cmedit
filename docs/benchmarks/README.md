@@ -1,5 +1,28 @@
 # Release benchmark results
 
+Start with the [picture performance study](pictures/README.md) for current
+SVG, PNG and JPEG comparisons. The [interactive results](pictures/comparison.html)
+separate in-memory rendering, file export, terminal display and OpenSSH.
+The [tables](pictures/tables.md) include elapsed time, CPU and peak memory,
+plus repeated tab closes under a Linux address-space limit.
+See the [suggested website copy](pictures/release.md) and
+[method and checks](pictures/method.md) before publishing a result.
+
+The [image opening study](opening/README.md) compares CMeDit with the
+Rust image crate, direct zune-jpeg, jpeg-decoder, Chafa and timg.
+Its [tables](opening/tables.md) and [interactive results](opening/comparison.html)
+separate launch time, decoding, CPU and memory use. The independent
+SVG checks compare icons and drawings with both resvg and librsvg.
+
+The [file format report](formats/README.md) compares the changes since
+Rust `b5f9d45` with ImageMagick, dedicated image codecs, document converters,
+spreadsheet readers and archive tools. Its [interactive comparison](formats/comparison.html)
+includes the paired terminal runs and separate one-core and four-core measurements.
+The [complete tables](formats/measurements.md) show file sizes, output quality,
+typing latency and the memory held by open documents. The
+[CSV of medians](formats/measurements.csv) has one row per program and task.
+See the [benchmark method](formats/method.md) for the commands and checks.
+
 The [DEFLATE comparison](inflate.md) measures throughput, peak RSS and
 retained output capacity for raw and zlib streams.
 

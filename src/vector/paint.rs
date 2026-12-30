@@ -81,8 +81,24 @@ pub struct Gradient {
     pub spread: Spread,
     pub stops: Arc<[(f32, Pixel)]>,
 }
+// Every byte conversion saturates to [0, 255]. For non-negative
+// values the predecessor of 0.5 rounds to nearest with ties upward,
+// including the two floats immediately around half a unit.
+#[inline]
+pub(super) fn byte(x: f32) -> u8 {
+    (x + 0.5f32.next_down()) as u8
+}
+
+const CELLS: usize = 8192;
+pub(super) const TRANSITION: Pixel = [255, 0, 255, 0];
+
 impl Gradient {
+    #[inline]
     pub fn sample(&self, p: Point) -> Pixel {
+        self.project(p).map_or([0; 4], |t| self.at(t))
+    }
+    #[inline(always)]
+    fn project(&self, p: Point) -> Option<f32> {
         let t = match self.kind {
             GradientKind::Linear(a, b) => {
                 let d = b - a;
@@ -109,7 +125,7 @@ impl Gradient {
                 } else {
                     let k = b * b - a * c;
                     if k < 0. {
-                        return [0; 4];
+                        return None;
                     }
                     let k = k.sqrt();
                     let (l, r) = ((-b - k) / a, (-b + k) / a);
@@ -118,18 +134,22 @@ impl Gradient {
                     } else if inner + l.min(r) * dr >= 0. {
                         l.min(r)
                     } else {
-                        return [0; 4];
+                        return None;
                     }
                 }
             }
         };
         let t = match self.spread {
-            Spread::PadStart | Spread::None if t > 1. => return [0; 4],
-            Spread::PadEnd | Spread::None if t < 0. => return [0; 4],
+            Spread::PadStart | Spread::None if t > 1. => return None,
+            Spread::PadEnd | Spread::None if t < 0. => return None,
             Spread::Pad | Spread::PadStart | Spread::PadEnd | Spread::None => t.clamp(0., 1.),
             Spread::Repeat => t.rem_euclid(1.),
             Spread::Reflect => 1. - (t.rem_euclid(2.) - 1.).abs(),
         };
+        Some(t)
+    }
+
+    fn at(&self, t: f32) -> Pixel {
         let n = self.stops.partition_point(|(pos, _)| *pos <= t);
         if n == 0 {
             return self.stops.first().map_or([0; 4], |s| s.1);
@@ -139,7 +159,75 @@ impl Gradient {
             return left;
         };
         let q = ((t - u) / (v - u).max(1e-12)).clamp(0., 1.);
-        std::array::from_fn(|k| ((left[k] as f32) * (1. - q) + (right[k] as f32) * q).round() as u8)
+        std::array::from_fn(|k| byte((left[k] as f32) * (1. - q) + (right[k] as f32) * q))
+    }
+    // A table cell is used only if *all* input parameters in it
+    // quantize to the same colour. Crossings and hard stops always
+    // take the exact interpolation path.
+    pub(super) fn build_table(&self, table: &mut Vec<Pixel>) {
+        debug_assert!(table.is_empty());
+        table.reserve_exact(CELLS + 1);
+        let mut index = 0;
+        for i in 0..CELLS {
+            let lo = i as f32 / CELLS as f32;
+            let hi = (i + 1) as f32 / CELLS as f32;
+            while index < self.stops.len() && self.stops[index].0 <= lo {
+                index += 1;
+            }
+            let Some(&(v, right)) = self.stops.get(index) else {
+                table.push(self.stops.last().unwrap().1);
+                continue;
+            };
+            if hi >= v {
+                table.push(TRANSITION);
+            } else if index == 0 {
+                table.push(right);
+            } else {
+                let (u, left) = self.stops[index - 1];
+                let q = |t: f32| ((t - u) / (v - u).max(1e-12)).clamp(0., 1.);
+                let (a, b) = (q(lo), q(hi));
+                let mut color = [0; 4];
+                for k in 0..4 {
+                    let mix = |t: f32| left[k] as f32 * (1. - t) + right[k] as f32 * t;
+                    let (p, q) = (mix(a), mix(b));
+                    // Interpolation before rounding is monotone. The two
+                    // products, sum and 1-t introduce less than 0.0001
+                    // absolute error for byte channels. Leave extra room
+                    // for rounding at both ends of the interval.
+                    let c = byte(p.min(q) - 0.001);
+                    if c != byte(p.max(q) + 0.001) {
+                        color = TRANSITION;
+                        break;
+                    }
+                    color[k] = c;
+                }
+                table.push(color);
+            }
+        }
+        table.push(self.at(1.));
+    }
+
+    #[inline(always)]
+    pub(super) fn lookup(&self, p: Point, table: &[Pixel]) -> Pixel {
+        let Some(t) = self.project(p) else {
+            return [0; 4];
+        };
+        self.quantized(t, table)
+    }
+    #[inline(always)]
+    pub(super) fn quantized(&self, t: f32, table: &[Pixel]) -> Pixel {
+        Self::cached(t, table).unwrap_or_else(|| self.at(t))
+    }
+    #[inline(always)]
+    pub(super) fn cached(t: f32, table: &[Pixel]) -> Option<Pixel> {
+        if t >= 0.
+            && let Some(&c) = table.get((t * CELLS as f32) as u32 as usize)
+            && c != TRANSITION
+        {
+            Some(c)
+        } else {
+            None
+        }
     }
 }
 
@@ -319,20 +407,49 @@ impl Blend {
         let mut result = [0; 4];
         for i in 0..3 {
             let value = d[i] * weight + a * ((1. - da) * s[i] + da * blend[i]);
-            result[i] = (value * 255. / total).round() as u8;
+            result[i] = byte(value * 255. / total);
         }
-        result[3] = (total * 255.).round() as u8;
+        result[3] = byte(total * 255.);
         result
     }
-    #[inline]
-    pub fn over(self, d: &mut Pixel, s: Pixel, coverage: f32) {
-        if self != Self::Normal && d[3] != 0 {
-            let mut src = s.map(|v| v as f32 / 255.);
-            src[3] *= coverage.clamp(0., 1.);
-            *d = self.composite(d.map(|v| v as f32 / 255.), src);
+    fn over_mode(self, d: &mut Pixel, s: Pixel, coverage: f32) {
+        if s[3] == 0 || coverage <= 0. {
             return;
         }
-        let a = (coverage.clamp(0., 1.) * s[3] as f32).round() as u32;
+        let unit = |p: Pixel| {
+            [
+                p[0] as f32 / 255.,
+                p[1] as f32 / 255.,
+                p[2] as f32 / 255.,
+                p[3] as f32 / 255.,
+            ]
+        };
+        let [r, g, b, alpha] = unit(*d);
+        let [u, v, w, opacity] = unit(s);
+        let a = opacity * coverage.clamp(0., 1.);
+        if d[3] == 255 {
+            // Opaque layers keep their full alpha. The blend equation
+            // reduces to an interpolation in straight colour space.
+            let dest = [r, g, b];
+            let mixed = self.blend(dest, [u, v, w]);
+            for k in 0..3 {
+                d[k] = byte((dest[k] * (1. - a) + a * mixed[k]) * 255.);
+            }
+        } else {
+            *d = self.composite([r, g, b, alpha], [u, v, w, a]);
+        }
+    }
+    #[inline(always)]
+    pub fn over(self, d: &mut Pixel, s: Pixel, coverage: f32) {
+        if self != Self::Normal && d[3] != 0 {
+            self.over_mode(d, s, coverage);
+            return;
+        }
+        if coverage >= 1. && s[3] == 255 {
+            *d = s;
+            return;
+        }
+        let a = u32::from(byte(coverage.clamp(0., 1.) * s[3] as f32));
         if a == 0 {
             return;
         }
@@ -341,11 +458,134 @@ impl Blend {
             return;
         }
         let da = u32::from(d[3]);
+        if da == 255 {
+            // The common opaque backdrop cancels a factor of 255.
+            for i in 0..3 {
+                d[i] = ((d[i] as u32 * (255 - a) + s[i] as u32 * a + 127) / 255) as u8;
+            }
+            return;
+        }
         let weight = da * (255 - a);
         let total = a * 255 + weight;
         for i in 0..3 {
             d[i] = ((d[i] as u32 * weight + s[i] as u32 * a * 255 + total / 2) / total) as u8
         }
         d[3] = ((total + 127) / 255) as u8
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn table_preserves_gradient_thresholds_duplicate_stops_and_alpha() {
+        let points = [
+            (0., [240, 18, 0, 255]),
+            (0.01, [0, 255, 77, 23]),
+            (0.09999, [251, 4, 16, 0]),
+            (0.1, [80, 219, 232, 195]),
+            (0.1, [9, 91, 0, 178]),
+            (0.75, [238, 91, 255, 16]),
+            (0.99999, [8, 4, 128, 128]),
+            (1., [255, 0, 255, 0]),
+        ];
+        let mut g = Gradient {
+            transform: Matrix::ID,
+            spread: Spread::Pad,
+            kind: GradientKind::Linear(Point::default(), Point::new(1., 0.)),
+            stops: points.into(),
+        };
+        let mut table = vec![];
+        g.build_table(&mut table);
+        assert!(table.iter().filter(|p| **p != TRANSITION).count() > CELLS / 2);
+        for mode in [Spread::Pad, Spread::Reflect, Spread::Repeat, Spread::None] {
+            g.spread = mode;
+            let check = |x| {
+                let p = Point::new(x, 0.);
+                assert_eq!(g.lookup(p, &table), g.sample(p), "{mode:?} at {x:?}");
+            };
+            for (t, _) in points {
+                for x in [t.next_down(), t, t.next_up()] {
+                    check(x)
+                }
+            }
+            for i in 0..=CELLS {
+                let t = i as f32 / CELLS as f32;
+                for x in [
+                    t.next_down(),
+                    t,
+                    t.next_up(),
+                    t + 0.59 / CELLS as f32,
+                    t - 1.,
+                    t + 1.,
+                ] {
+                    check(x);
+                }
+            }
+        }
+        for n in 0..=255 {
+            let x = n as f32 + 0.5;
+            for v in [x.next_down(), x, x.next_up()] {
+                assert_eq!(byte(v), v.round() as u8);
+            }
+        }
+    }
+
+    #[test]
+    fn artistic_blends_preserve_the_full_opaque_composite() {
+        use Blend::*;
+        for mode in [
+            Multiply, Screen, Overlay, Darken, Lighten, Dodge, Burn, HardLight, SoftLight,
+            Difference, Exclusion, Hue, Saturation, Color, Luminosity,
+        ] {
+            for v in 0..=255u8 {
+                for a in [0, 1, 28, 127, 254, 255] {
+                    let mut d = [v, 255 - v, v.wrapping_mul(79), 255];
+                    let s = [v.wrapping_add(85), v, 255 - v, a];
+                    let mut f = s.map(|c| c as f32 / 255.);
+                    f[3] *= 0.89;
+                    let want = mode.composite(d.map(|c| c as f32 / 255.), f);
+                    mode.over(&mut d, s, 0.89);
+                    assert_eq!(d, want, "{mode:?} {v} {a}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn opaque_backdrop_matches_general_alpha_compositing() {
+        for a in 0..=255u8 {
+            for v in 0..=255u8 {
+                let mut d = [v, v.wrapping_mul(97), 255 - v, 255];
+                let s = [v.wrapping_add(100), 255 - v, v, a];
+                let mut want = d;
+                let weight = 255 * (255 - u32::from(a));
+                let total = u32::from(a) * 255 + weight;
+                for i in 0..3 {
+                    want[i] = ((u32::from(d[i]) * weight
+                        + u32::from(s[i]) * u32::from(a) * 255
+                        + total / 2)
+                        / total) as u8;
+                }
+                Blend::Normal.over(&mut d, s, 1.);
+                assert_eq!(d, want);
+            }
+        }
+    }
+
+    #[test]
+    fn normal_alpha_agrees_with_rounding_at_every_threshold() {
+        for a in 1..=255u8 {
+            for n in 0..=a {
+                let half = (n as f32 + 0.5) / a as f32;
+                for coverage in [half.next_down(), half, half.next_up(), 1.] {
+                    let mut dst = [0; 4];
+                    Blend::Normal.over(&mut dst, [4, 5, 6, a], coverage);
+                    let alpha = (coverage.clamp(0., 1.) * a as f32).round() as u8;
+                    assert_eq!(dst, if alpha == 0 { [0; 4] } else { [4, 5, 6, alpha] });
+                }
+            }
+        }
     }
 }

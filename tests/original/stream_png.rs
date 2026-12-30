@@ -94,8 +94,7 @@ pub(crate) fn run(t: &mut Checks) {
     let tmp = Scratch::new();
     let stream = |b: &[u8]| {
         let file = File::open(tmp.file("stream.png", b)).unwrap();
-        png::try_stream(&b[..8], b.len() as u64, 0, file, &|| false)
-            .map(|r| r.map(|v| pixels(v.image)))
+        png::try_stream(file, &|| false).map(|r| r.map(|v| pixels(v.image)))
     };
     let original = fixtures(false);
     let good = fixtures(true);

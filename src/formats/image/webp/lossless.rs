@@ -141,6 +141,8 @@ fn entropy(
     }
     let mut i = 0;
     let mut check = 0;
+    let mut group_end = if count == 1 { out.len() } else { 0 };
+    let mut codes = &groups[0];
     while i < out.len() {
         if i >= check {
             if stop() {
@@ -148,24 +150,31 @@ fn entropy(
             }
             check = i + 16384;
         }
-        let g = if count == 1 {
-            0
-        } else {
-            group(meta.as_ref().unwrap().at(i % w, i / w))
-        };
-        let [green, red, blue, alpha, dist] = &groups[g];
+        // Literals use the same code group until the next tile or row.
+        // A copy may jump over several of both.
+        if i >= group_end {
+            let tiles = meta.as_ref().unwrap();
+            let x = i % w;
+            let width = 1 << tiles.bits;
+            codes = &groups[group(tiles.at(x, i / w))];
+            group_end = i + (width - x % width).min(w - x);
+        }
+        let [green, red, blue, alpha, dist] = codes;
         let start = i;
-        match green.symbol(input)? {
+        // Three codes of at most 15 bits always fit in one 57-bit
+        // lookahead. Check the total consumed even on the last pixel.
+        let word = input.peek();
+        let (symbol, ng) = green.lookup(word)?;
+        match symbol {
             v @ 0..=255 => {
-                out[i] = [
-                    red.symbol(input)? as u8,
-                    v as u8,
-                    blue.symbol(input)? as u8,
-                    alpha.symbol(input)? as u8,
-                ];
+                let (r, nr) = red.lookup(word >> ng)?;
+                let (b, nb) = blue.lookup(word >> (ng + nr))?;
+                input.skip(ng + nr + nb)?;
+                out[i] = [r as u8, v as u8, b as u8, alpha.symbol(input)? as u8];
                 i += 1;
             }
             v @ 256..=279 => {
+                input.skip(ng)?;
                 let n = value(input, v - 256)?;
                 let symbol = dist.symbol(input)?;
                 let back = distance(w, value(input, symbol)?);
@@ -185,6 +194,7 @@ fn entropy(
                 i += n;
             }
             v => {
+                input.skip(ng)?;
                 out[i] = *cache.get(v - 280).ok_or("Invalid VP8L cache index")?;
                 i += 1;
                 continue;
@@ -202,13 +212,22 @@ fn entropy(
 
 #[inline]
 fn add(a: Pixel, b: Pixel) -> Pixel {
-    std::array::from_fn(|k| a[k].wrapping_add(b[k]))
+    // Carry into bit seven within a byte, never into the next channel.
+    // Restore the two high bits modulo 256 with XOR.
+    const LOW: u32 = 0x7f7f7f7f;
+    let a = u32::from_ne_bytes(a);
+    let b = u32::from_ne_bytes(b);
+    (((a & LOW) + (b & LOW)) ^ ((a ^ b) & !LOW)).to_ne_bytes()
 }
 #[inline]
 fn avg(a: Pixel, b: Pixel) -> Pixel {
-    std::array::from_fn(|k| (a[k] & b[k]) + ((a[k] ^ b[k]) >> 1))
+    // Drop the low bit of each difference before shifting all four.
+    let a = u32::from_ne_bytes(a);
+    let b = u32::from_ne_bytes(b);
+    ((a & b) + (((a ^ b) & 0xfefefefe) >> 1)).to_ne_bytes()
 }
 const BLACK: Pixel = [0, 0, 0, 255];
+#[inline(always)]
 fn predict(mode: u8, l: Pixel, t: Pixel, tl: Pixel, tr: Pixel) -> Pixel {
     match mode {
         0 => BLACK,
@@ -225,9 +244,11 @@ fn predict(mode: u8, l: Pixel, t: Pixel, tl: Pixel, tr: Pixel) -> Pixel {
             let diff = |p: Pixel| -> u16 { (0..4).map(|i| p[i].abs_diff(tl[i]) as u16).sum() };
             if diff(l) <= diff(t) { t } else { l }
         }
-        12 => {
-            std::array::from_fn(|k| (l[k] as i16 + t[k] as i16 - tl[k] as i16).clamp(0, 255) as u8)
-        }
+        // Only one of the positive and negative deltas can be nonzero.
+        12 => std::array::from_fn(|k| {
+            l[k].saturating_add(t[k].saturating_sub(tl[k]))
+                .saturating_sub(tl[k].saturating_sub(t[k]))
+        }),
         13 => {
             let a = avg(l, t);
             std::array::from_fn(|k| {
@@ -265,17 +286,23 @@ impl Transform {
                     }
                     let start = y * w;
                     out[start] = add(out[start], out[start - w]);
-                    for x in 1..w {
-                        let i = start + x;
-                        // At the right edge the top-right pixel wraps to this row's first.
-                        let v = predict(
-                            tiles.at(x, y)[1],
-                            out[i - 1],
-                            out[i - w],
-                            out[i - w - 1],
-                            out[i - w + 1],
-                        );
-                        out[i] = add(out[i], v);
+                    // Include the first pixel of this row as the wrapped
+                    // top-right neighbour of the last pixel.
+                    let (prefix, row) = out.split_at_mut(start + 1);
+                    let above = &prefix[start - w..];
+                    let mut left = above[w];
+                    let width = 1 << tiles.bits;
+                    for x in (0..w).step_by(width) {
+                        let mode = tiles.at(x, y)[1];
+                        let first = x.max(1) - 1;
+                        let end = (x + width).min(w) - 1;
+                        let dst = &mut row[first..end];
+                        let src = &above[first..end + 2];
+                        for (pixel, window) in dst.iter_mut().zip(src.windows(3)) {
+                            let v = predict(mode, left, window[1], window[0], window[2]);
+                            left = add(*pixel, v);
+                            *pixel = left;
+                        }
                     }
                 }
             }
@@ -295,12 +322,30 @@ impl Transform {
                 }
             }
             Self::Green => {
-                for [r, g, b, _] in out {
-                    *r = r.wrapping_add(*g);
-                    *b = b.wrapping_add(*g);
+                for block in out.chunks_mut(16384) {
+                    if stop() {
+                        return Err("Image decoding cancelled");
+                    }
+                    for [r, g, b, _] in block {
+                        *r = r.wrapping_add(*g);
+                        *b = b.wrapping_add(*g);
+                    }
                 }
             }
             Self::Palette(pal, shift) => {
+                let mut colours = [[0; 4]; 256];
+                colours[..pal.len()].copy_from_slice(&pal);
+                if shift == 0 {
+                    for row in out.chunks_exact_mut(w) {
+                        if stop() {
+                            return Err("Image decoding cancelled");
+                        }
+                        for pixel in row {
+                            *pixel = colours[pixel[1] as usize];
+                        }
+                    }
+                    return Ok(());
+                }
                 let pw = w.div_ceil(1 << shift);
                 let bpp = 8 >> shift;
                 // Expand the bundled green bytes backwards into the same allocation.
@@ -311,7 +356,7 @@ impl Transform {
                     for x in (0..w).rev() {
                         let green = out[y * pw + (x >> shift)][1] as usize;
                         let idx = (green >> ((x & ((1 << shift) - 1)) * bpp)) & ((1 << bpp) - 1);
-                        out[y * w + x] = pal.get(idx).copied().unwrap_or_default();
+                        out[y * w + x] = colours[idx];
                     }
                 }
             }
@@ -378,4 +423,91 @@ pub(super) fn read(data: &[u8], stop: &dyn Fn() -> bool) -> Result<Image> {
     let (w, h) = ((n & 0x3fff) + 1, ((n >> 14) & 0x3fff) + 1);
     super::super::area(w, h)?;
     stream(&rest[4..], w, h, stop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packed_channels_never_share_carries_or_rounding_bits() {
+        for x in 0..=255u8 {
+            for y in 0..=255u8 {
+                let a = [x, y, !x, 255];
+                let b = [y, !x, !y, x];
+                let left = [255, 0, x, y];
+                assert_eq!(add(a, b), std::array::from_fn(|i| a[i].wrapping_add(b[i])));
+                assert_eq!(
+                    avg(a, b),
+                    std::array::from_fn(|i| { ((u16::from(a[i]) + u16::from(b[i])) / 2) as u8 })
+                );
+                assert_eq!(
+                    predict(12, left, a, b, BLACK),
+                    std::array::from_fn(|i| {
+                        (left[i] as i16 + a[i] as i16 - b[i] as i16).clamp(0, 255) as u8
+                    })
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn subtract_green_checks_cancellation_between_blocks() {
+        let mut pixels = vec![[255, 2, 1, 42]; 16_385];
+        let seen = std::cell::Cell::new(false);
+        assert_eq!(
+            Transform::Green.apply(&mut pixels, 5, 3277, &|| seen.replace(true)),
+            Err("Image decoding cancelled")
+        );
+        assert_eq!(pixels[16_383], [1, 2, 3, 42]);
+        assert_eq!(pixels[16_384], [255, 2, 1, 42]);
+    }
+
+    #[test]
+    fn predictor_tiles_match_the_pixel_walk_across_short_rows_and_wrapped_neighbours() {
+        for w in [1usize, 2, 3, 4, 7, 8, 9, 15, 32, 53] {
+            let h = 19usize;
+            let mut expected: Vec<Pixel> = (0..w * h)
+                .map(|i| {
+                    [
+                        i as u8,
+                        (i * 139) as u8,
+                        i.abs_diff(92) as u8,
+                        (i * 191) as u8,
+                    ]
+                })
+                .collect();
+            let mut actual = expected.clone();
+            let cols: usize = w.div_ceil(4);
+            let tiles = Tiles {
+                bits: 2,
+                cols,
+                data: (0..h.div_ceil(4) * cols)
+                    .map(|k| [0, (k % 14) as u8, 0, 255])
+                    .collect(),
+            };
+            for i in 0..expected.len() {
+                let pred = if i == 0 {
+                    BLACK
+                } else if i < w {
+                    expected[i - 1]
+                } else if i % w == 0 {
+                    expected[i - w]
+                } else {
+                    predict(
+                        tiles.at(i % w, i / w)[1],
+                        expected[i - 1],
+                        expected[i - w],
+                        expected[i - w - 1],
+                        expected[i - w + 1],
+                    )
+                };
+                expected[i] = add(expected[i], pred);
+            }
+            Transform::Spatial(tiles)
+                .apply(&mut actual, w, h, &|| false)
+                .unwrap();
+            assert_eq!(actual, expected, "width {w}");
+        }
+    }
 }

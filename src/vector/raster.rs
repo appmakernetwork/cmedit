@@ -7,13 +7,23 @@ use super::{
 };
 use crate::formats::image::Mode;
 
+mod area;
+mod bands;
 mod bitmap;
 mod glyph;
+mod gradient;
+mod scan;
+mod solid;
+mod stamp;
 pub(crate) use bitmap::prescale;
+use scan::Sweep;
 const MAX_PIXELS: usize = 16 * 1024 * 1024;
 const MAX_DEPTH: usize = 48;
 const SAMPLES: usize = 8;
 const MAX_CUTS: usize = 32;
+// Runs of related commands share a worker team. Also cap the number
+// of teams any one render can start, regardless of file structure.
+const MAX_SPLITS: usize = 128;
 
 #[derive(Debug)]
 pub struct Output {
@@ -106,7 +116,7 @@ pub(crate) fn render_limited(
         scan: Scan::default(),
         glyphs: Default::default(),
     };
-    let ok = cx.draw(&mut canvas, &scene.nodes, view, 0);
+    let ok = cx.draw_nodes(&mut canvas, &scene.nodes, view, 0, bg == [0; 4]);
     if stop() {
         return Err("Cancelled");
     }
@@ -117,179 +127,64 @@ pub(crate) fn render_limited(
     })
 }
 
+// Each worker owns a disjoint slice of whole rows. Keep the device
+// coordinates of all edges and samples, including across band boundaries.
+struct Rows<'a> {
+    pixels: &'a mut [Pixel],
+    split: bool,
+    width: usize,
+    first: usize,
+    end: usize,
+}
+impl<'a> Rows<'a> {
+    fn all(image: &'a mut Image) -> Self {
+        Self {
+            width: image.width,
+            first: 0,
+            end: image.height,
+            pixels: &mut image.pixels,
+            split: true,
+        }
+    }
+    #[inline]
+    fn row(&mut self, y: usize) -> &mut [Pixel] {
+        &mut self.pixels[(y - self.first) * self.width..][..self.width]
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Edge {
     first: f32,
-    end: f32,
+    // End heights are strictly positive after clipping. Keep the
+    // winding in that otherwise unused sign bit, reducing the edge
+    // array from 32 to 24 bytes per entry on 64-bit platforms.
+    signed_end: f32,
     x: f64,
     slope: f64,
-    winding: i32,
+}
+impl Edge {
+    #[inline]
+    fn end(&self) -> f32 {
+        self.signed_end.abs()
+    }
+    #[inline]
+    fn forward(&self) -> bool {
+        self.signed_end.is_sign_positive()
+    }
 }
 #[derive(Default)]
 struct Scan {
+    splits: usize,
     edges: Vec<Edge>,
-    active: Vec<Edge>,
-    cross: Vec<(f32, i32)>,
-    row: Vec<f32>,
+    stamps: stamp::Cache,
+    sweep: Sweep,
 }
-impl Scan {
-    fn edge(&mut self, mut a: Point, mut b: Point, h: usize) {
-        if a.y == b.y || !a.valid() || !b.valid() {
-            return;
-        }
-        let winding = if a.y > b.y {
-            std::mem::swap(&mut a, &mut b);
-            -1
-        } else {
-            1
-        };
-        let first = a.y.max(0.);
-        let end = b.y.min(h as f32);
-        if end <= first {
-            return;
-        }
-        // Clip before interpolation. Large offscreen endpoints must not
-        // round away an entire on-screen interval.
-        let slope = (b.x as f64 - a.x as f64) / (b.y as f64 - a.y as f64);
-        let x = a.x as f64 + (first as f64 - a.y as f64) * slope;
-        self.edges.push(Edge {
-            first,
-            end,
-            x,
-            slope,
-            winding,
-        });
-    }
-    fn span(&mut self, x0: f32, x1: f32, height: f32, l: &mut usize, r: &mut usize) {
-        let w = self.row.len();
-        let a = x0.clamp(0., w as f32);
-        let b = x1.clamp(0., w as f32);
-        if b <= a || !a.is_finite() || !b.is_finite() {
-            return;
-        }
-        let i = a as usize;
-        let j = b.ceil() as usize;
-        *l = (*l).min(i);
-        *r = (*r).max(j);
-        if j <= i + 1 {
-            self.row[i] += height * (b - a)
-        } else {
-            self.row[i] += height * ((i + 1) as f32 - a);
-            for v in &mut self.row[i + 1..j - 1] {
-                *v += height
-            }
-            self.row[j - 1] += height * (b - (j - 1) as f32)
-        }
-    }
-
-    fn draw(
-        &mut self,
-        dst: &mut Image,
-        ink: Ink<'_>,
-        rule: Rule,
-        opacity: f32,
-        blend: Blend,
-        budget: &mut Budget<'_>,
-    ) -> bool {
-        if self.edges.is_empty() {
-            return true;
-        }
-        self.edges
-            .sort_unstable_by(|a, b| a.first.total_cmp(&b.first));
-        self.row.resize(dst.width, 0.);
-        let mut i = 0;
-        self.active.clear();
-        let mut y = self.edges[0].first as usize;
-        while y < dst.height && (i < self.edges.len() || !self.active.is_empty()) {
-            let top = y as f32;
-            let bottom = top + 1.;
-            self.active.retain(|e| e.end > top);
-            while i < self.edges.len() && self.edges[i].first < bottom {
-                self.active.push(self.edges[i]);
-                i += 1;
-            }
-            // Split at actual endpoints, so a very thin horizontal
-            // stroke cannot fall between samples. Vertical edges need
-            // no subdivision. Limit additional cuts per row, including
-            // for a malicious path with thousands of tiny segments.
-            let mut cuts = [0f32; SAMPLES + 1 + MAX_CUTS];
-            let steps = if self.active.iter().all(|e| e.slope == 0.) {
-                1
-            } else {
-                SAMPLES
-            };
-            for (k, v) in cuts[..=steps].iter_mut().enumerate() {
-                *v = top + k as f32 / steps as f32;
-            }
-            let mut n = steps + 1;
-            for e in &self.active {
-                for cut in [e.first, e.end] {
-                    if top < cut && cut < bottom && n < cuts.len() {
-                        cuts[n] = cut;
-                        n += 1;
-                    }
-                }
-            }
-            if n > steps + 1 {
-                cuts[..n].sort_unstable_by(f32::total_cmp);
-            }
-            let (mut l, mut r) = (dst.width, 0);
-            for part in cuts[..n].windows(2) {
-                let height = part[1] - part[0];
-                if height <= 0. {
-                    continue;
-                }
-                let middle = (part[0] as f64 + part[1] as f64) * 0.5;
-                self.cross.clear();
-                if !budget.spend(1 + self.active.len() * 2) {
-                    return false;
-                }
-                for e in &self.active {
-                    if middle >= e.first as f64 && middle < e.end as f64 {
-                        let x = e.x + (middle - e.first as f64) * e.slope;
-                        self.cross.push((x as f32, e.winding));
-                    }
-                }
-                self.cross.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-                let mut level = 0;
-                let mut start = 0.;
-                for n in 0..self.cross.len() {
-                    let (x, winding) = self.cross[n];
-                    let last = level;
-                    if rule == Rule::EvenOdd {
-                        level ^= 1
-                    } else {
-                        level += winding
-                    }
-                    if last == 0 {
-                        start = x
-                    }
-                    if level == 0 && x > start {
-                        if !budget.spend((x - start).min(dst.width as f32) as usize) {
-                            return false;
-                        }
-                        self.span(start, x, height, &mut l, &mut r)
-                    }
-                }
-            }
-            if r > l {
-                let row = &mut dst.pixels[y * dst.width..][..dst.width];
-                for (i, v) in self.row[l..r].iter_mut().enumerate() {
-                    let weight = std::mem::take(v);
-                    if weight <= 0. {
-                        continue;
-                    }
-                    let color = ink.sample(Point::new((i + l) as f32 + 0.5, y as f32 + 0.5));
-                    blend.over(&mut row[l + i], color, weight * opacity)
-                }
-            }
-            y += 1;
-            if self.active.is_empty() && i < self.edges.len() {
-                y = y.max(self.edges[i].first as usize)
-            }
-        }
-        true
-    }
+struct Prepared<'a> {
+    edges: &'a [Edge],
+    ink: Ink<'a>,
+    rule: Rule,
+    opacity: f32,
+    blend: Blend,
 }
 
 enum Ink<'a> {
@@ -437,8 +332,49 @@ fn clip_rect(nodes: &[Node], parent: Matrix) -> Option<(Point, Point)> {
     ))
 }
 
+// The least covered pixel of an axis-aligned rectangle lies at a
+// corner. Test the result after the same 8-bit quantisation used for
+// the mask, including small roundoff in fitted view transforms.
+fn mask_rect(img: &mut Image, lo: Point, hi: Point, stop: &dyn Fn() -> bool) -> bool {
+    let overlap = |i: usize, start: f32, end: f32| {
+        let p = i as f32;
+        (end.min(p + 1.) - start.max(p)).max(0.)
+    };
+    let edge = |len: usize, a: f32, b: f32| overlap(0, a, b).min(overlap(len - 1, a, b));
+    let dx = edge(img.width, lo.x, hi.x);
+    let dy = edge(img.height, lo.y, hi.y);
+    if (255. * (dy * dx)).round() == 255. {
+        return true;
+    }
+    for (j, row) in img.pixels.chunks_exact_mut(img.width).enumerate() {
+        if stop() {
+            return false;
+        }
+        let dy = overlap(j, lo.y, hi.y);
+        for (i, pixel) in row.iter_mut().enumerate() {
+            let alpha = (255. * (dy * overlap(i, lo.x, hi.x))).round();
+            pixel[3] = paint::byte(pixel[3] as f32 * (alpha / 255.));
+            if pixel[3] == 0 {
+                *pixel = [0; 4];
+            }
+        }
+    }
+    true
+}
+
 impl Context<'_> {
     fn draw(&mut self, img: &mut Image, items: &[Node], parent: Matrix, depth: usize) -> bool {
+        self.draw_nodes(img, items, parent, depth, false)
+    }
+
+    fn draw_nodes(
+        &mut self,
+        img: &mut Image,
+        items: &[Node],
+        parent: Matrix,
+        depth: usize,
+        clear: bool,
+    ) -> bool {
         #[cfg(test)]
         {
             self.remaining = self.remaining.min(self.room);
@@ -448,7 +384,7 @@ impl Context<'_> {
             return true;
         }
         let viewport = Rect::new(0., 0., img.width as f32, img.height as f32);
-        for node in items {
+        for (index, node) in items.iter().enumerate() {
             if self.fuel < 1 || (self.stop)() {
                 return false;
             }
@@ -547,38 +483,28 @@ impl Context<'_> {
                             Ink::Tile(tmp, inv)
                         }
                     };
-                    self.scan.edges.clear();
-                    if let Some(pen) = pen {
-                        if stroke::expand(&contours, m, pen, |a, b| {
-                            self.scan.edge(a, b, img.height)
-                        })
+                    if self
+                        .scan
+                        .outline(&contours, m, pen, img.height, 600_000)
                         .is_none()
-                        {
-                            self.fuel = self.fuel.saturating_sub(600_000);
-                            self.skipped += 1;
-                            continue;
-                        }
-                    } else {
-                        for contour in &contours {
-                            if let Some(last) = contour.points.last() {
-                                let mut a = m.map(*last);
-                                for &v in &contour.points {
-                                    let b = m.map(v);
-                                    self.scan.edge(a, b, img.height);
-                                    a = b
-                                }
-                            }
-                        }
+                    {
+                        self.fuel = self.fuel.saturating_sub(600_000);
+                        self.skipped += 1;
+                        continue;
                     }
                     self.fuel = self.fuel.saturating_sub(self.scan.edges.len() as u64 * 2);
                     let mut budget = Budget {
                         fuel: &mut self.fuel,
                         stop: self.stop,
                     };
-                    if !self
-                        .scan
-                        .draw(img, ink, rule, node.opacity, node.blend, &mut budget)
-                    {
+                    if !self.scan.draw(
+                        &mut Rows::all(img),
+                        ink,
+                        rule,
+                        node.opacity,
+                        node.blend,
+                        &mut budget,
+                    ) {
                         return false;
                     }
                 }
@@ -601,7 +527,7 @@ impl Context<'_> {
                     }
                 }
                 Kind::Group(g) => {
-                    if !self.group(img, g, m, node, depth + 1) {
+                    if !self.group(img, g, m, node, depth + 1, clear && index == 0) {
                         return false;
                     }
                 }
@@ -609,7 +535,15 @@ impl Context<'_> {
         }
         true
     }
-    fn group(&mut self, img: &mut Image, g: &Group, m: Matrix, node: &Node, depth: usize) -> bool {
+    fn group(
+        &mut self,
+        img: &mut Image,
+        g: &Group,
+        m: Matrix,
+        node: &Node,
+        depth: usize,
+        clear: bool,
+    ) -> bool {
         if node.blend == Blend::Normal
             && g.mask.is_none()
             && g.clip.is_none()
@@ -617,7 +551,7 @@ impl Context<'_> {
             && !g.knockout
         {
             if node.opacity >= 1. {
-                return self.draw(img, &g.children, m, depth);
+                return self.draw_nodes(img, &g.children, m, depth, clear);
             }
             // A single normally blended leaf needs only one coverage
             // conversion. Do not round its antialiased alpha twice.
@@ -634,10 +568,10 @@ impl Context<'_> {
         // Restrict all temporary images, including the mask and the
         // filter chain, to the actual affected region.
         let mut r = Rect::new(0., 0., img.width as f32, img.height as f32);
-        if g.filters.is_empty()
-            && let Some(b) = ink_bounds(&g.children, m, &mut 16384, 0)
+        if let Some(b) = ink_bounds(&g.children, m, &mut 16384, 0)
+            && let Some(area) = filter::layer_bounds(&g.filters, m, b)
         {
-            r = r.intersection(b.pad(1.))
+            r = r.intersection(area.pad(1.))
         }
         if g.filters.is_empty()
             && let Some(clip) = &g.clip
@@ -663,8 +597,57 @@ impl Context<'_> {
             self.fuel = self.fuel.saturating_sub(count as u64);
             return self.fuel > 0;
         }
-        self.room -= count;
         self.fuel = self.fuel.saturating_sub(count as u64);
+        // The first isolated group on an empty destination can draw
+        // there directly. A full-size filter then has space for two
+        // simultaneous results, e.g. a softened mask and its lighting.
+        let in_place = clear
+            && w == img.width
+            && h == img.height
+            && !g.backdrop
+            && !g.knockout
+            && g.mask.is_none()
+            && node.opacity == 1.
+            && node.blend == Blend::Normal;
+        if in_place && !g.filters.is_empty() && g.clip.is_none() {
+            if !self.clear_layer(img, &g.children, m, depth) {
+                img.pixels.fill([0; 4]);
+                return false;
+            }
+            let mut budget = Budget {
+                fuel: &mut self.fuel,
+                stop: self.stop,
+            };
+            if !filter::apply(img, &g.filters, m, self.room, &mut budget) {
+                self.skipped += 1;
+            }
+            // Normal source-over leaves transparent destination pixels
+            // transparent black, even when a filter produced hidden RGB.
+            for row in img.pixels.chunks_exact_mut(w) {
+                if (self.stop)() {
+                    return false;
+                }
+                for p in row {
+                    if p[3] == 0 {
+                        *p = [0; 4];
+                    }
+                }
+            }
+            return self.fuel > 0;
+        }
+        if in_place
+            && g.filters.is_empty()
+            && let Some((lo, hi)) = g.clip.as_deref().and_then(|c| clip_rect(c, m))
+        {
+            if !self.clear_layer(img, &g.children, m, depth) || !mask_rect(img, lo, hi, self.stop) {
+                // An incomplete isolated group is never published.
+                img.pixels.fill([0; 4]);
+                return false;
+            }
+            self.fuel = self.fuel.saturating_sub(count as u64);
+            return self.fuel > 0;
+        }
+        self.room -= count;
         let mut tmp = blank(w, h, [0; 4]);
         let backdrop =
             g.backdrop && !g.knockout && g.filters.is_empty() && node.blend == Blend::Normal;
@@ -707,8 +690,15 @@ impl Context<'_> {
                 }
             }
             self.room += count;
-        } else if !self.draw(&mut tmp, &g.children, m, depth) {
-            return false;
+        } else {
+            let done = if backdrop {
+                self.draw(&mut tmp, &g.children, m, depth)
+            } else {
+                self.clear_layer(&mut tmp, &g.children, m, depth)
+            };
+            if !done {
+                return false;
+            }
         }
         if !g.filters.is_empty() {
             let mut budget = Budget {
@@ -731,19 +721,8 @@ impl Context<'_> {
                 && let Some((lo, hi)) = clip_rect(mask, m)
             {
                 self.fuel = self.fuel.saturating_sub(count as u64);
-                let overlap = |i: usize, start: f32, end: f32| {
-                    let p = i as f32;
-                    (end.min(p + 1.) - start.max(p)).max(0.)
-                };
-                for (j, row) in tmp.pixels.chunks_exact_mut(w).enumerate() {
-                    if (self.stop)() {
-                        return false;
-                    }
-                    let dy = overlap(j, lo.y, hi.y);
-                    for (i, pixel) in row.iter_mut().enumerate() {
-                        let alpha = (255. * (dy * overlap(i, lo.x, hi.x))).round();
-                        pixel[3] = (pixel[3] as f32 * (alpha / 255.)).round() as u8;
-                    }
+                if !mask_rect(&mut tmp, lo, hi, self.stop) {
+                    return false;
                 }
                 continue;
             }
@@ -769,23 +748,40 @@ impl Context<'_> {
                     let old = img.pixels[(i / w + y) * img.width + x + i % w];
                     *v = combine(old, *v, 1. - opacity, opacity);
                 } else {
-                    v[3] = (v[3] as f32 * opacity).round() as u8;
+                    v[3] = paint::byte(v[3] as f32 * opacity);
                 }
             }
             self.room += count;
         }
-        for (row, source) in tmp.pixels.chunks_exact(w).enumerate() {
-            if (self.stop)() {
-                return false;
-            }
-            let begin = (row + y) * img.width + x;
-            for (v, &src) in img.pixels[begin..begin + w].iter_mut().zip(source) {
-                if backdrop {
-                    *v = combine(*v, src, 1. - node.opacity, node.opacity);
-                } else {
-                    node.blend.over(v, src, node.opacity)
+        let (opacity, blend) = (node.opacity, node.blend);
+        let parallel = count >= 131072
+            && self.scan.splits < MAX_SPLITS
+            && (backdrop || blend != Blend::Normal || opacity < 1.);
+        self.scan.splits += usize::from(parallel);
+        let width = img.width;
+        let band = (65536 / w).max(1);
+        let work = img.pixels[y * width..(y + h) * width]
+            .chunks_mut(width * band)
+            .enumerate();
+        let result =
+            crate::formats::image::parallel_bands(work, parallel, self.stop, |(i, part), stop| {
+                let source = &tmp.pixels[i * band * w..];
+                for (out, src) in part.chunks_exact_mut(width).zip(source.chunks_exact(w)) {
+                    if stop() {
+                        return Err("Cancelled");
+                    }
+                    for (v, &s) in out[x..x + w].iter_mut().zip(src) {
+                        if backdrop {
+                            *v = combine(*v, s, 1. - opacity, opacity);
+                        } else {
+                            blend.over(v, s, opacity);
+                        }
+                    }
                 }
-            }
+                Ok(())
+            });
+        if result.is_err() {
+            return false;
         }
         self.room += count;
         self.fuel > 0
@@ -795,3 +791,350 @@ impl Context<'_> {
 #[cfg(test)]
 #[path = "../../tests/original/raster_limits.rs"]
 pub(super) mod original_limits;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vector::Path;
+
+    #[test]
+    fn small_effects_keep_their_input_offsets_and_intermediate_halo() {
+        use crate::vector::{Filter, Primitive, Source};
+        let src = Node::fill(
+            Path::rect(Rect::new(44., 58., 20., 15.)),
+            [11, 25, 222, 233],
+        );
+        let region = Rect::new(101., 108., 45., 62.);
+        let draw = |mut chain: Vec<Filter>, crop: bool| {
+            if !crop {
+                // A primitive with no declared region forces a full-page
+                // temporary. The last operation observes exactly the same
+                // result after its predecessors have clipped to their regions.
+                let input = Source::Result(chain.len() - 1);
+                chain.push(Filter {
+                    input,
+                    linear_rgb: false,
+                    op: Primitive::Offset(Point::default()),
+                    region: None,
+                });
+            }
+            let group = Group {
+                children: [src.clone()].into(),
+                filters: chain.into(),
+                ..Default::default()
+            };
+            let scene = Scene::new(301., 267., vec![Node::new(Kind::Group(group))]);
+            let out = render(&scene, 301, 267, Matrix::ID, [0; 4], &|| false).unwrap();
+            assert!(out.warning().is_none());
+            out.image.pixels
+        };
+        let shift = Point::new(79., 81.);
+        let r = Point::new(3., 5.);
+        let step = |input, op| Filter {
+            input,
+            op,
+            linear_rgb: false,
+            region: Some(region),
+        };
+        for chain in [
+            vec![step(
+                Source::Graphic,
+                Primitive::Shadow(shift, r, [0, 0, 0, 200]),
+            )],
+            vec![
+                step(Source::Graphic, Primitive::Offset(shift)),
+                step(Source::Result(0), Primitive::Blur(r)),
+            ],
+            vec![
+                step(Source::Alpha, Primitive::Offset(shift)),
+                step(
+                    Source::Result(0),
+                    Primitive::Morphology {
+                        radius: r,
+                        dilate: true,
+                    },
+                ),
+            ],
+            vec![step(
+                Source::Graphic,
+                Primitive::Diffuse {
+                    surface: 2.,
+                    constant: 1.,
+                    light: [0., 0., 1.],
+                    color: [255, 0, 0, 255],
+                },
+            )],
+        ] {
+            let actual = draw(chain.clone(), true);
+            assert!(actual.iter().any(|p| p[3] > 0));
+            assert!(actual == draw(chain, false));
+        }
+    }
+
+    #[test]
+    fn many_small_filters_fit_without_lifting_the_page_budget() {
+        let mut source = String::from(
+            "<svg width='800' height='800'><defs><filter id='f'><feGaussianBlur stdDeviation='2'/></filter></defs>",
+        );
+        for i in 0..49 {
+            let (x, y) = (41 + i % 7 * 110, 41 + i / 7 * 110);
+            source.push_str(&format!(
+                "<rect x='{x}' y='{y}' width='20' height='18' filter='url(#f)'/>"
+            ));
+        }
+        source.push_str("</svg>");
+        let scene = crate::formats::svg::parse(source.as_bytes()).unwrap();
+        let picture = render(&scene, 800, 800, Matrix::ID, [0; 4], &|| false).unwrap();
+        assert!(picture.warning().is_none());
+        for i in 0..49 {
+            let (x, y) = (41 + i % 7 * 110, 41 + i / 7 * 110);
+            let a = picture.image.pixels[(y + 8) * 800 + x - 1][3];
+            assert!(0 < a && a < 128);
+        }
+    }
+
+    #[test]
+    fn full_svg_viewport_leaves_room_for_blur_and_rejects_partial_groups() {
+        let src = br#"<svg width="640" height="600">
+          <defs><filter id="soft"><feGaussianBlur stdDeviation="2"/></filter></defs>
+          <rect x="160" y="120" width="320" height="360" filter="url(#soft)"/>
+        </svg>"#;
+        let scene = crate::formats::svg::parse(src).unwrap();
+        let result = render(&scene, 640, 600, Matrix::ID, [0; 4], &|| false).unwrap();
+        assert!(result.warning().is_none());
+        let edge = result.image.pixels[300 * 640 + 159][3];
+        assert!(edge > 0 && edge < 128);
+        assert_eq!(result.image.pixels[300 * 640 + 320], [0, 0, 0, 255]);
+
+        let scene = crate::formats::svg::parse(
+            br#"<svg width="32" height="32"><rect width="32" height="32"/></svg>"#,
+        )
+        .unwrap();
+        let partial = render_limited(&scene, 32, 32, Matrix::ID, [0; 4], &|| false, 1500).unwrap();
+        assert!(partial.exhausted);
+        assert!(partial.image.pixels.iter().all(|p| *p == [0; 4]));
+    }
+
+    #[test]
+    fn a_fractional_terminal_fit_preserves_full_canvas_filter_space() {
+        use crate::vector::view::{Grid, View};
+        let scene=crate::formats::svg::parse(br#"<svg width="1440" height="1120">
+            <defs><filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="1440" height="1120">
+            <feGaussianBlur stdDeviation="6"/></filter></defs>
+            <rect x="100" y="40" width="620" height="1000" filter="url(#f)"/></svg>"#).unwrap();
+        let mut view = View::svg(false);
+        view.scene = Some(scene.into());
+        for (w, h) in [(120, 37), (82, 42)] {
+            let grid = Grid {
+                w,
+                h,
+                cw: 8,
+                ch: 16,
+            };
+            let t = view.geometry(grid).unwrap().target(true);
+            let result = render(
+                view.scene.as_ref().unwrap(),
+                t.width,
+                t.height,
+                t.transform,
+                [0; 4],
+                &|| false,
+            )
+            .unwrap();
+            assert!(result.warning().is_none());
+            let middle = t.height / 2 * t.width + t.width / 2;
+            assert!((40..180).contains(&result.image.pixels[middle][3]));
+        }
+    }
+
+    #[test]
+    fn a_first_group_can_share_the_viewport_with_two_live_filter_results() {
+        let scene = crate::formats::svg::parse(
+            br##"<svg width="640" height="600">
+            <defs><filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="640" height="600">
+              <feMorphology in="SourceAlpha" operator="dilate" radius="8" result="expanded"/>
+              <feGaussianBlur in="expanded" stdDeviation="2" result="soft"/>
+              <feDiffuseLighting in="soft" surfaceScale="1" lighting-color="#00ff00">
+                <feDistantLight elevation="60" azimuth="30"/>
+              </feDiffuseLighting>
+              <feComposite operator="in" in2="soft" result="shaped"/>
+              <feComposite in="SourceGraphic" in2="shaped"/>
+            </filter></defs>
+            <g><rect x="100" y="100" width="410" height="400" fill="red" filter="url(#f)"/>
+               <rect x="120" y="120" width="34" height="34" fill="blue"/></g>
+        </svg>"##,
+        )
+        .unwrap();
+        let output = render(&scene, 640, 600, Matrix::ID, [0; 4], &|| false).unwrap();
+        assert!(scene.warnings.is_empty() && output.warning().is_none());
+        let at = |x: usize, y: usize| output.image.pixels[y * 640 + x];
+        assert!(at(96, 180)[1] > 0 && at(96, 180)[3] > 0);
+        assert_eq!(at(190, 180), [255, 0, 0, 255]);
+        assert_eq!(at(130, 130), [0, 0, 255, 255]);
+        assert_eq!(at(4, 5), [0; 4]);
+    }
+    #[test]
+    fn clipping_partial_pixel_corners_and_empty_edges_in_place() {
+        let mut img = blank(6, 6, [111, 123, 222, 255]);
+        assert!(mask_rect(
+            &mut img,
+            Point::new(1.5, 0.5),
+            Point::new(5.75, 4.5),
+            &|| false
+        ));
+        assert_eq!(img.pixels[0], [0; 4]);
+        assert_eq!(img.pixels[1], [111, 123, 222, 64]);
+        assert_eq!(img.pixels[5][3], 96);
+        assert_eq!(img.pixels[30], [0; 4]);
+        let mut almost = blank(1, 1, [11, 22, 33, 255]);
+        assert!(mask_rect(
+            &mut almost,
+            Point::new(0.0011, 0.0011),
+            Point::new(1., 1.),
+            &|| false
+        ));
+        assert_eq!(almost.pixels[0][3], 254);
+    }
+
+    #[test]
+    fn full_clip_preserves_the_isolated_backdrop_and_fractional_edges() {
+        let rect = |x| Path::rect(Rect::new(x, 0., 8., 8.));
+        let mut child = Node::fill(rect(0.), [120, 30, 50, 255]);
+        child.blend = Blend::Multiply;
+        let draw = |x, bg| {
+            let root = Node::new(Kind::Group(Group {
+                children: [child.clone()].into(),
+                clip: Some([Node::fill(rect(x), [255; 4])].into()),
+                ..Group::default()
+            }));
+            render(
+                &Scene::new(8., 8., vec![root]),
+                8,
+                8,
+                Matrix::ID,
+                bg,
+                &|| false,
+            )
+            .unwrap()
+            .image
+            .pixels[0]
+        };
+        assert_eq!(draw(0., [0; 4]), [120, 30, 50, 255]);
+        assert_eq!(draw(0., [40, 60, 90, 255]), [120, 30, 50, 255]);
+        assert_eq!(draw(0.5, [0; 4]), [120, 30, 50, 128]);
+    }
+
+    #[test]
+    fn offscreen_crossing_keys_preserve_order_and_signed_zero() {
+        use super::scan::ordered_bits;
+        let xs = [-1e30f32, -0.25, -0., 0., 0.5, 1024., 1e30];
+        let keys = xs.map(|x| ordered_bits(x.to_bits() as i32));
+        assert!(keys.windows(2).all(|w| w[0] < w[1]));
+        assert_eq!(keys.map(|k| ordered_bits(k) as u32), xs.map(f32::to_bits));
+    }
+
+    #[test]
+    fn short_edges_leave_no_crossing_after_their_last_subscanline() {
+        for rule in [Rule::Nonzero, Rule::EvenOdd] {
+            let mut image = blank(6, 3, [0; 4]);
+            let mut scan = Scan::default();
+            for (left, right, top, bottom) in [
+                (2.25, 4.75, 0., 0.5),
+                (0.5, 1.5, 0.75, 1.),
+                (-2., 2., 1., 1.5),
+            ] {
+                scan.edge(Point::new(left, top), Point::new(left, bottom), 3);
+                scan.edge(Point::new(right, bottom), Point::new(right, top), 3);
+            }
+            let mut fuel = 1000;
+            assert!(scan.draw(
+                &mut Rows::all(&mut image),
+                Ink::Color([255; 4]),
+                rule,
+                1.,
+                Blend::Normal,
+                &mut Budget {
+                    fuel: &mut fuel,
+                    stop: &|| false
+                },
+            ));
+            let alpha: Vec<_> = image.pixels.iter().map(|p| p[3]).collect();
+            assert_eq!(&alpha[..6], &[32, 32, 96, 128, 96, 0]);
+            assert_eq!(&alpha[6..12], &[128, 128, 0, 0, 0, 0]);
+            assert_eq!(&alpha[12..], &[0; 6]);
+        }
+    }
+
+    #[test]
+    fn clipped_scan_fits_the_last_layer_and_matches_the_unclipped_picture() {
+        // The destination and clip use two of three full-size canvases.
+        // There is room for the minified scan but no more column storage.
+        let (w, h) = (640, 600);
+        assert_eq!(layer_room(w, h), 2 * w * h);
+        let mut src = blank(2 * w, 2 * h, [255; 4]);
+        for (y, row) in src.pixels.chunks_exact_mut(2 * w).enumerate() {
+            for (x, p) in row.iter_mut().enumerate() {
+                if (x + y) % 2 == 0 {
+                    *p = [0, 32, 128, 255];
+                }
+            }
+        }
+        let rect = Rect::new(0., 0., w as f32, h as f32);
+        let picture = Node::image(src.into(), rect);
+        let clipped = Node::new(Kind::Group(Group {
+            children: vec![picture.clone()].into(),
+            clip: Some(vec![Node::fill(Path::rect(rect), [255; 4])].into()),
+            ..Group::default()
+        }));
+        let draw = |n| {
+            let scene = Scene::new(rect.w, rect.h, vec![n]);
+            let result = render(&scene, w, h, Matrix::ID, [255; 4], &|| false).unwrap();
+            assert!(result.warning().is_none());
+            result.image.pixels
+        };
+        let pixels = draw(clipped);
+        assert_eq!(pixels[0], [128, 144, 192, 255]);
+        assert_eq!(pixels, draw(picture));
+    }
+
+    #[test]
+    fn solid_rectangles_match_scan_conversion_including_fuel_and_clipping() {
+        let draw = |x, y, right, bottom, opacity, mut fuel| {
+            let mut image = blank(12, 15, [0; 4]);
+            let mut scan = Scan::default();
+            scan.edge(Point::new(x, y), Point::new(x, bottom), image.height);
+            scan.edge(
+                Point::new(right, bottom),
+                Point::new(right, y),
+                image.height,
+            );
+            let ok = scan.draw(
+                &mut Rows::all(&mut image),
+                Ink::Color([1, 2, 3, 255]),
+                Rule::Nonzero,
+                opacity,
+                Blend::Normal,
+                &mut Budget {
+                    fuel: &mut fuel,
+                    stop: &|| false,
+                },
+            );
+            (image.pixels, ok, fuel)
+        };
+        for (a, b, c, d) in [
+            (0., 0., 12., 15.),
+            (-4., 2., 7., 10.),
+            (10., 3., 6., 14.),
+            (9., 9., 20., 20.),
+            (3., -9., 5., 6.),
+        ] {
+            for fuel in [1, 5, 16, 21, 90, 5000] {
+                // Saturates to full alpha in the general path.
+                assert_eq!(
+                    draw(a, b, c, d, 1., fuel),
+                    draw(a, b, c, d, 1f32.next_up(), fuel)
+                );
+            }
+        }
+    }
+}

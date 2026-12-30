@@ -8,6 +8,16 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub(crate) fn release_unused_pages() {
+    unsafe extern "C" {
+        fn malloc_trim(pad: usize) -> std::ffi::c_int;
+    }
+    // SAFETY: glibc's thread-safe request to return unused heap pages.
+    // It accepts a byte count and never invalidates live allocations.
+    unsafe { malloc_trim(0) };
+}
+
 struct Capture<R> {
     reader: R,
     data: Vec<u8>,

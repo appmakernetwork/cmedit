@@ -30,8 +30,8 @@ impl Table {
             packed,
             start: start as u32,
             tail: (rec.end(rec.fields.len() - 1) - end) as u32,
-            lines: rec.lines as u32,
-            height: rec.height as u32,
+            lines: rec.lines,
+            height: rec.height,
             fields: rec.fields.len() as u16,
             optional_quotes: rec.optional_quotes,
             sep: self.sep as u8,
@@ -65,7 +65,7 @@ impl Table {
 
     fn apply_index(&mut self, Cell { row, col }: Cell, index: CellIndex) {
         let record = &mut self.records[row];
-        let old_lines = record.lines;
+        let old_lines = record.lines();
         self.quoted_rows = self.quoted_rows - usize::from(record.optional_quotes > 0)
             + usize::from(index.optional_quotes > 0);
         record.optional_quotes = index.optional_quotes;
@@ -88,8 +88,8 @@ impl Table {
             }
         }
         record.unclosed = index.unclosed;
-        record.lines = index.lines as usize;
-        record.height = index.height as usize;
+        record.lines = index.lines;
+        record.height = index.height;
         self.update_lines(row, old_lines, index.lines as usize);
     }
 
@@ -136,7 +136,7 @@ impl Table {
             let rec = Record::parse(&updated, self.sep, updated.matches('\n').count() + 1)?;
             buf.replace(
                 Pos::start(first),
-                buf.eol(first + record.lines - 1),
+                buf.eol(first + record.lines() - 1),
                 &updated,
             );
             self.update_record(row, rec);
@@ -146,11 +146,11 @@ impl Table {
         let to = buf.byte_pos(base + b);
         let (width, height) = dimensions(&value);
         let old_height = to.line - from.line + 1;
-        let old_lines = record.lines;
+        let old_lines = record.lines();
         let lines = old_lines - old_height + height;
         let row_height = if lines == height {
             height
-        } else if old_height == record.height && height < old_height {
+        } else if old_height == record.height() && height < old_height {
             // The tallest field shrank. Only in this case do we need
             // heights of the others. Use byte offsets into the old rope.
             (0..n).filter(|&i| i != col).fold(height, |h, i| {
@@ -159,7 +159,7 @@ impl Table {
                 h.max(buf.byte_pos(base + hi).line - start + 1)
             })
         } else {
-            record.height.max(height)
+            record.height().max(height)
         };
 
         let mut next = self.index_at(cell).expect("existing field");

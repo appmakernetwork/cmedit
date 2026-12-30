@@ -1,6 +1,15 @@
 use super::path::{list, number};
 use crate::vector::{Blend, Pixel, Rect};
 pub(super) fn length(mut s: &str, base: f32, em: f32) -> Option<f32> {
+    if s.is_empty() {
+        return None;
+    }
+    // Up to seven unsigned decimal digits are exact in f32. Other
+    // spellings still use the shared SVG number and unit grammar.
+    if s.len() <= 7 && s.as_bytes().iter().all(u8::is_ascii_digit) {
+        let n = s.bytes().fold(0u32, |v, b| v * 10 + u32::from(b - b'0'));
+        return Some(n as f32);
+    }
     let n = number(&mut s)?;
     let factor = match s.trim() {
         "" | "px" => 1.,
@@ -37,7 +46,11 @@ pub(super) fn fraction(mut s: &str) -> Option<f32> {
     )
 }
 pub(super) fn opacity(s: &str) -> f32 {
-    fraction(s).unwrap_or(1.)
+    if s.is_empty() {
+        1.
+    } else {
+        fraction(s).unwrap_or(1.)
+    }
 }
 pub(super) fn alpha(mut c: Pixel, a: f32) -> Pixel {
     c[3] = (c[3] as f32 * a).round() as u8;
@@ -94,7 +107,16 @@ pub fn color(s: &str, current: Pixel) -> Option<Pixel> {
     if s.len() > 1024 {
         return None;
     }
-    let lower = s.trim().to_ascii_lowercase();
+    let s = s.trim();
+    if matches!(s, "" | "none") {
+        return None;
+    }
+    if let Some(v) = s.strip_prefix('#')
+        && matches!(v.len(), 3 | 4 | 6 | 8)
+    {
+        return hex(v);
+    }
+    let lower = s.to_ascii_lowercase();
     let s = lower.split("icc-color(").next()?.trim();
     if s == "currentcolor" {
         return Some(current);

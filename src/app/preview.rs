@@ -300,7 +300,7 @@ impl Options<'_> {
             && (svg::is_path(path)
                 || std::str::from_utf8(&data[..data.len().min(1024)]).is_ok_and(svg::sniff))
         {
-            let source = svg::decode(data)?;
+            let source = svg::decode_checked(data, &|| self.stop.stopped())?;
             let scene =
                 svg::parse_with_fonts(&source, &|_| None, &resolve, &|| self.stop.stopped())?;
             return Ok(Preview::picture(

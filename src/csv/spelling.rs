@@ -22,7 +22,7 @@ impl Table {
             let mut line = 0;
             for record in &self.records {
                 starts.push(u32::try_from(line).ok()?);
-                line += record.lines;
+                line += record.lines();
             }
             starts.push(u32::try_from(line).ok()?);
         }
