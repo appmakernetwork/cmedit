@@ -12,7 +12,9 @@ No TUI framework is used. Raw-mode terminal control, the input parser, the
 renderer, the menus and every file decoder are part of this project.
 
 **Website:** <https://appmakernetwork.com/cmedit/> ·
-**White paper:** [*CMeDit: A Text Editor That Exists*](https://appmakernetwork.com/cmedit/whitepaper.html)
+**White papers:** [*CMeDit: A Text Editor That Exists*](https://appmakernetwork.com/cmedit/whitepaper),
+about the Haskell editor, and [*CMeDit: A Specification That Used to Be a Text
+Editor*](https://appmakernetwork.com/cmedit/whitepaper-2), about the move to Rust
 
 ## Coming from 0.17 or earlier
 
@@ -21,6 +23,18 @@ Rust port of that editor. It reads the same settings, recent files, sessions,
 bookmarks and crash drafts from the same places, and takes the same
 command-line options. The [coverage map](docs/parity/README.md) lists where
 the two differ.
+
+Not carried over from 0.17:
+
+- desktop notifications when a long search, load or terminal command
+  finishes while the window is in the background;
+- the file name in the terminal window's title;
+- `n` and `p` as page keys in PDFs (`]` and `[` work);
+- **Open Terminal Here (Host Split)** and **Open Scrollback as Document**
+  in the Terminal menu;
+- Yarn Plug'n'Play projects when looking for workspace linters.
+
+Workspace copies of ESLint and Stylelint now run only with `lint-local = on`.
 
 The Haskell editor is kept at tag
 [`v0.17.0`](https://github.com/appmakernetwork/cmedit/releases/tag/v0.17.0)
