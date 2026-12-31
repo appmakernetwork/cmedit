@@ -12,6 +12,13 @@ fn fold(c: char, case: bool) -> char {
     if case { c } else { crate::characters::lower(c) }
 }
 
+/// Comparing a known selection needs neither a copy nor a KMP index.
+pub(crate) fn same_text(term: &str, chars: impl Iterator<Item = char>, case: bool) -> bool {
+    term.chars()
+        .map(|c| fold(c, case))
+        .eq(chars.map(|c| fold(c, case)))
+}
+
 /// A generation's cancellation token stays set. Check even in a single
 /// giant row containing no hits, without a function call per character.
 pub(crate) fn interruptible(
@@ -35,7 +42,24 @@ pub struct Pattern {
 impl Pattern {
     pub fn new(term: &str, case: bool, word: bool) -> Self {
         let term: Vec<_> = term.chars().map(|c| fold(c, case)).collect();
-        let mut prefix = vec![0; term.len()];
+        Self::build(term, Vec::new(), case, word)
+    }
+
+    /// User-submitted replacements can exceed the interactive Find limit.
+    /// Reserve both index arrays before populating either one.
+    pub(crate) fn try_new(term: &str, case: bool, word: bool) -> Result<Self, &'static str> {
+        const MEMORY: &str = "Not enough memory for the search";
+        let len = term.chars().count();
+        let mut chars = Vec::new();
+        let mut prefix = Vec::new();
+        chars.try_reserve_exact(len).map_err(|_| MEMORY)?;
+        prefix.try_reserve_exact(len).map_err(|_| MEMORY)?;
+        chars.extend(term.chars().map(|c| fold(c, case)));
+        Ok(Self::build(chars, prefix, case, word))
+    }
+
+    fn build(term: Vec<char>, mut prefix: Vec<usize>, case: bool, word: bool) -> Self {
+        prefix.resize(term.len(), 0);
         let mut j = 0;
         for i in 1..term.len() {
             while j > 0 && term[j] != term[i] {
@@ -187,10 +211,14 @@ impl Pattern {
             {
                 return Err("Replace All result exceeds 256 MiB");
             }
-            out.extend(src.by_ref().take(gap));
+            for c in src.by_ref().take(gap) {
+                append(&mut out, c)?;
+            }
             if out.len() + replacement.len() > OUTPUT_LIMIT {
                 return Err("Replace All result exceeds 256 MiB");
             }
+            out.try_reserve(replacement.len())
+                .map_err(|_| REPLACE_MEMORY)?;
             out.push_str(replacement);
             src.by_ref().nth(self.term.len() - 1);
             consumed = offset + self.term.len();
@@ -204,10 +232,7 @@ impl Pattern {
             return Ok(None);
         }
         for c in src {
-            if out.len() + c.len_utf8() > OUTPUT_LIMIT {
-                return Err("Replace All result exceeds 256 MiB");
-            }
-            out.push(c);
+            append(&mut out, c)?;
         }
         if stopped() {
             return Err("Cancelled");
@@ -218,6 +243,17 @@ impl Pattern {
             count,
         }))
     }
+}
+
+const REPLACE_MEMORY: &str = "Not enough memory for the replacement";
+
+fn append(out: &mut String, c: char) -> Result<(), &'static str> {
+    if out.len() + c.len_utf8() > OUTPUT_LIMIT {
+        return Err("Replace All result exceeds 256 MiB");
+    }
+    out.try_reserve(c.len_utf8()).map_err(|_| REPLACE_MEMORY)?;
+    out.push(c);
+    Ok(())
 }
 
 pub struct Found {
@@ -232,9 +268,72 @@ pub struct Replacement {
     pub count: usize,
 }
 
+pub(crate) fn replace_text(
+    buf: &Buffer,
+    term: &str,
+    replacement: std::borrow::Cow<'_, str>,
+    case: bool,
+) -> Result<Option<Replacement>, &'static str> {
+    // Select All followed by Replace All has at most one possible hit.
+    // Compare scalar counts because case folding can change UTF-8 lengths.
+    let length = buf.stream_len();
+    if !term.is_empty() && term.len() >= length && term.chars().count() >= length {
+        if !same_text(term, buf.stream(), case) {
+            return Ok(None);
+        }
+        if replacement.len() > OUTPUT_LIMIT {
+            return Err("Replace All result exceeds 256 MiB");
+        }
+        let text = match replacement {
+            std::borrow::Cow::Owned(text) => text,
+            std::borrow::Cow::Borrowed(s) => {
+                let mut text = String::new();
+                text.try_reserve_exact(s.len())
+                    .map_err(|_| REPLACE_MEMORY)?;
+                text.push_str(s);
+                text
+            }
+        };
+        let end = text.chars().count();
+        return Ok(Some(Replacement {
+            text,
+            end,
+            count: 1,
+        }));
+    }
+    Pattern::try_new(term, case, false)?.replace_all(buf, &replacement)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn whole_document_replacement_agrees_with_the_indexed_search() {
+        for text in ["İx\n🌐", "\n\n\n", "x\n\nx\n", "", "İx"] {
+            let buf = Buffer::new(text);
+            for term in [
+                "",
+                "x",
+                "X",
+                "ix",
+                "\n",
+                "x\n",
+                "İx\n",
+                "ix\n🌐",
+                "İx\n🌐",
+                "İx\n🌐a",
+                text,
+            ] {
+                for case in [false, true] {
+                    assert_eq!(
+                        replace_text(&buf, term, "ø\n🌲".into(), case),
+                        Pattern::new(term, case, false).replace_all(&buf, "ø\n🌲"),
+                        "{text:?} {term:?} {case}"
+                    );
+                }
+            }
+        }
+    }
     #[test]
     fn cancelled_literal_never_returns_a_partial_edit() {
         for term in ["missing", "start", "end", "aaa"] {

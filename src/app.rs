@@ -453,7 +453,14 @@ pub fn apply(e: &mut Editor, effects: Vec<Effect>, jobs: &mut Jobs) -> bool {
                 if e.clipboard.is_empty() {
                     e.status = "Clipboard is empty".into()
                 } else {
-                    pending.extend(e.update(Key::Paste(e.clipboard.clone())))
+                    let mut text = String::new();
+                    let key = if text.try_reserve_exact(e.clipboard.len()).is_ok() {
+                        text.push_str(&e.clipboard);
+                        Key::Paste(text)
+                    } else {
+                        Key::PasteFailed
+                    };
+                    pending.extend(e.update(key))
                 }
             }
         }
@@ -536,7 +543,7 @@ pub fn run_display(
     };
     let mut registered = native;
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    let mut previous_picture = None;
+    let mut reclaim = display::Reclaim::default();
     'driver: loop {
         graphics.expire();
         // Close the startup offer after a silent capability probe. A later
@@ -603,7 +610,7 @@ pub fn run_display(
             };
             bytes += display.frame(&e, &mut output, graphics.local())? as u64;
             #[cfg(all(target_os = "linux", target_env = "gnu"))]
-            if display::closed_picture(&mut previous_picture, &e) {
+            if reclaim.after_frame(&mut e) {
                 crate::platform::process::release_unused_pages();
             }
             if let Some(t) = start {

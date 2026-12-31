@@ -17,6 +17,9 @@ pub trait Source: Send + Sync {
         stop: &dyn Fn() -> bool,
     ) -> Result<Scene, &'static str>;
     fn name(&self) -> &'static str;
+    fn pdf(&self) -> Option<&crate::formats::pdf::Pdf> {
+        None
+    }
     fn docx(&self) -> Option<&crate::formats::docx::Book> {
         None
     }
@@ -41,6 +44,9 @@ impl Source for crate::formats::pdf::Pdf {
     }
     fn name(&self) -> &'static str {
         "PDF"
+    }
+    fn pdf(&self) -> Option<&Self> {
+        Some(self)
     }
 }
 

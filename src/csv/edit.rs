@@ -144,7 +144,7 @@ impl Table {
         match action {
             Row(below) => {
                 let row = cell.row + usize::from(below);
-                if row == self.rows() && self.records.last().unwrap().unclosed {
+                if row == self.rows() && self.records.last().unwrap().unclosed() {
                     return Err("Close the unterminated CSV field before adding a row");
                 }
                 let empty = self.sep.to_string().repeat(self.cols() - 1);
@@ -194,8 +194,8 @@ impl Table {
                 }
                 if matches!(action, Col(_))
                     && let Some(last) = self.records.last()
-                    && last.unclosed
-                    && (col >= last.fields.len() || self.cols() > last.fields.len())
+                    && last.unclosed()
+                    && (col >= last.fields().len() || self.cols() > last.fields().len())
                 {
                     // Inserting a column pads shorter rows out to the table
                     // width. Any trailing separator would become field data.
@@ -306,7 +306,7 @@ impl Table {
             // a ragged clipboard row leave existing destination cells alone.
             let write_cols = if single { cols } else { clip.row_len(j) };
             let extend_unclosed =
-                n != 0 && self.records[r].unclosed && (a.col + write_cols > n || j + 1 < rows);
+                n != 0 && self.records[r].unclosed() && (a.col + write_cols > n || j + 1 < rows);
             if extend_unclosed && !(a.col..a.col + write_cols).contains(&(n - 1)) {
                 return Err(UNCLOSED);
             }
@@ -351,7 +351,7 @@ impl Table {
     pub fn sort(&mut self, buf: &mut Buffer, freeze: bool) -> Result<bool> {
         let first = usize::from(freeze && self.rows() > 1);
         let (order, descending) = super::sort::order(self, buf, first)?;
-        if self.records.last().unwrap().unclosed
+        if self.records.last().unwrap().unclosed()
             && order.last().is_some_and(|&row| row + 1 != self.rows())
         {
             return Err("Close the unterminated CSV field before sorting");

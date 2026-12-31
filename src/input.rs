@@ -77,6 +77,7 @@ pub enum Key {
     CellMouse(Mouse),
     Paste(String),
     Truncated(String),
+    PasteFailed,
     Focus(bool),
     Reply(String),
     Unknown,
@@ -115,10 +116,61 @@ struct Control {
 }
 
 #[derive(Default)]
+struct Paste {
+    bytes: Vec<u8>,
+    truncated: bool,
+    failed: bool,
+}
+
+impl Paste {
+    fn append(&mut self, input: &[u8]) {
+        if self.failed || self.truncated {
+            return;
+        }
+        let take = input.len().min(CLIPBOARD_LIMIT - self.bytes.len());
+        let total = self.bytes.len() + take;
+        // Keep large allocations independent of terminal read boundaries.
+        // Doubling a nearly 32 MiB buffer can exceed the paste limit itself.
+        let room = if total > self.bytes.capacity() && total >= 1024 * 1024 {
+            let target = total.next_multiple_of(2 * 1024 * 1024);
+            self.bytes.try_reserve_exact(target - self.bytes.len())
+        } else {
+            self.bytes.try_reserve(take)
+        };
+        if room.is_err() {
+            // Discard the rest through the real terminator, including any
+            // command keys. Do not replace a selection with a partial paste.
+            self.bytes = Vec::new();
+            self.failed = true;
+            return;
+        }
+        self.bytes.extend_from_slice(&input[..take]);
+        self.truncated = take < input.len();
+    }
+
+    fn finish(self) -> Key {
+        if self.failed {
+            return Key::PasteFailed;
+        }
+        let s = match String::from_utf8(self.bytes) {
+            Ok(s) => s,
+            Err(err) => match crate::encoding::try_lossy(err.as_bytes()) {
+                Ok(text) => text,
+                Err(_) => return Key::PasteFailed,
+            },
+        };
+        if self.truncated {
+            Key::Truncated(s)
+        } else {
+            Key::Paste(s)
+        }
+    }
+}
+
+#[derive(Default)]
 pub struct Decoder {
     pending: Vec<u8>,
-    paste: Option<Vec<u8>>,
-    truncated: bool,
+    paste: Option<Paste>,
     control: Control,
 }
 
@@ -170,24 +222,12 @@ impl Decoder {
     /// terminate bracketed paste: the next chunk could contain commands.
     pub fn finish(&mut self) -> Vec<Key> {
         let mut events = self.feed(&[], true);
-        if let Some(paste) = self.paste.as_mut() {
-            let take = self.pending.len().min(CLIPBOARD_LIMIT - paste.len());
-            paste.extend_from_slice(&self.pending[..take]);
-            self.truncated |= take < self.pending.len();
+        if let Some(mut paste) = self.paste.take() {
+            paste.append(&self.pending);
             self.pending.clear();
-            events.push(self.take_paste());
+            events.push(paste.finish());
         }
         events
-    }
-    fn take_paste(&mut self) -> Key {
-        let bytes = self.paste.take().unwrap();
-        let s = String::from_utf8(bytes)
-            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
-        if std::mem::take(&mut self.truncated) {
-            Key::Truncated(s)
-        } else {
-            Key::Paste(s)
-        }
     }
 
     /// Drain every complete event in this batch, keeping only incomplete tails.
@@ -200,15 +240,13 @@ impl Decoder {
             if let Some(paste) = self.paste.as_mut() {
                 let end = b.windows(PASTE_END.len()).position(|s| s == PASTE_END);
                 let n = end.unwrap_or_else(|| b.len().saturating_sub(PASTE_END.len() - 1));
-                let take = n.min(CLIPBOARD_LIMIT - paste.len());
-                paste.extend_from_slice(&b[..take]);
-                self.truncated |= take < n;
+                paste.append(&b[..n]);
                 pos += n;
                 if end.is_none() {
                     break;
                 }
                 pos += PASTE_END.len();
-                events.push(self.take_paste());
+                events.push(self.paste.take().unwrap().finish());
                 continue;
             }
             if let Some(discard) = self.control.discard {
@@ -222,7 +260,7 @@ impl Decoder {
             }
             if b.starts_with(b"\x1b[200~") {
                 pos += 6;
-                self.paste = Some(Vec::new());
+                self.paste = Some(Paste::default());
                 continue;
             }
             let Some((key, n)) = decode(b, timeout, &mut self.control) else {
@@ -538,6 +576,17 @@ mod tests {
     use super::*;
     fn parse(b: &[u8]) -> Key {
         Decoder::default().feed(b, true).remove(0)
+    }
+    #[test]
+    fn rejected_paste_discards_commands_until_the_end() {
+        let mut d = Decoder::default();
+        assert!(d.feed(b"\x1b[200~abc", false).is_empty());
+        d.paste.as_mut().unwrap().failed = true;
+        assert!(d.feed(b"\x11\x13\x1b[20", true).is_empty());
+        assert_eq!(
+            d.feed(b"1~x\x1b[200~\xff\xe2\x82\x1b[201~", false),
+            [Key::PasteFailed, Key::Char('x'), Key::Paste("��".into())]
+        );
     }
     #[test]
     fn slow_paste_waits_for_its_terminator_or_real_eof() {

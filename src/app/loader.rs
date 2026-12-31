@@ -192,9 +192,19 @@ impl Loader {
                     }
                     Ok(Loaded { doc, warning })
                 });
-                if !stop.stopped() {
-                    let _ = tx.send(result);
+                if stop.stopped() {
+                    drop(result);
+                } else {
+                    let opened = result.is_ok();
+                    if tx.send(result).is_ok() && opened {
+                        return;
+                    }
                 }
+                // A cancelled or failed decode never gets a tab close.
+                // The worker may still own a partial buffer when Escape
+                // repaints the editor, so release pages after dropping it.
+                #[cfg(all(target_os = "linux", target_env = "gnu"))]
+                crate::platform::process::release_unused_pages();
             });
             return;
         }
@@ -207,11 +217,17 @@ impl Loader {
         }
     }
     pub fn cancel(&mut self, e: &mut Editor) {
+        // Dropping the receiver can discard a complete document even
+        // before the worker marks its task done. Test no progress flag
+        // here. If a partial result is still in flight, its owner will
+        // also reclaim after it stops.
         self.worker.cancel();
         self.active = None;
         self.queue.clear();
         self.select_first = false;
         e.loading = None;
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        crate::platform::process::release_unused_pages();
         e.status = "Open cancelled".into()
     }
     pub fn tick(&mut self, e: &mut Editor) -> bool {
@@ -257,7 +273,12 @@ impl Loader {
                     e.status = format!("{warning} — opened as text")
                 }
             }
-            Ok(_) => e.error("File changed while opening".into()),
+            Ok(stale) => {
+                drop(stale);
+                #[cfg(all(target_os = "linux", target_env = "gnu"))]
+                crate::platform::process::release_unused_pages();
+                e.error("File changed while opening".into())
+            }
             Err(err) => e.open_error(format!("{}: {err}", path.display())),
         }
         self.active = None;

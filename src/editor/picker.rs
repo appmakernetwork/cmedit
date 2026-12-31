@@ -193,11 +193,7 @@ impl Editor {
             }
             _ => {
                 let old = picker.field.text.clone();
-                if picker.field.edit(&key) && picker.field.text != old {
-                    if picker.field.text.len() > 4096 {
-                        picker.field.text = old;
-                        picker.field.cursor = picker.field.text.chars().count();
-                    }
+                if picker.field.edit_limited(&key, 4096) && picker.field.text != old {
                     picker.rerank();
                     if is_command && !picker.command_mode() && !picker.walking && !picker.finished {
                         picker.walking = true;

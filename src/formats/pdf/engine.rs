@@ -5,6 +5,7 @@
 use super::{Lexer, Pdf, Result, object::Value};
 use crate::vector::*;
 use std::{collections::HashMap, sync::Arc};
+mod fonts;
 mod forms;
 mod images;
 mod reflow;
@@ -27,6 +28,8 @@ pub(super) struct Engine<'a> {
     pub file: &'a Pdf,
     stop: &'a dyn Fn() -> bool,
     extracting: bool,
+    collecting: Option<std::collections::BTreeSet<char>>,
+    incomplete_font: bool,
     metrics_left: usize,
     maps: HashMap<usize, Arc<text::Map>>,
     font_bytes: usize,
@@ -142,6 +145,9 @@ impl Pdf {
         if stop() {
             return Err("Cancelled");
         }
+        if e.incomplete_font {
+            return Err(fonts::INCOMPLETE);
+        }
         if e.exhausted() {
             if preview {
                 return Err("This PDF page is too complex for a preview");
@@ -190,6 +196,8 @@ impl<'a> Engine<'a> {
             file,
             stop,
             extracting: false,
+            collecting: None,
+            incomplete_font: false,
             metrics_left: 262144,
             maps: HashMap::new(),
             font_bytes: 64 * 1024 * 1024,
@@ -219,7 +227,11 @@ impl<'a> Engine<'a> {
         }
     }
     fn exhausted(&self) -> bool {
-        self.commands == 0 || self.tokens == 0 || self.letters == 0 || self.points == 0
+        self.incomplete_font
+            || self.commands == 0
+            || self.tokens == 0
+            || self.letters == 0
+            || self.points == 0
     }
     fn resource<'b>(&'b self, f: &'b Frame, kind: &str, name: &str) -> &'b Value {
         self.file.field(&f.resources, kind).get(name)

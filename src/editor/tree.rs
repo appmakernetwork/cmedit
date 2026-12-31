@@ -148,12 +148,16 @@ impl Editor {
         if modal && matches!(key, Key::Ctrl('l') | Key::Char('/' | '~') | Key::Paste(_)) {
             let value = match key {
                 Key::Char(c) => c.to_string(),
+                Key::Paste(s) if s.len() > crate::dialog::PATH_PASTE_LIMIT => {
+                    self.status = "Path too long".into();
+                    return Some(vec![]);
+                }
                 Key::Paste(s) => s.clone(),
                 _ => String::new(),
             };
             self.explorer.modal = None;
             let mut dialog = Dialog::new(Kind::Open, "Open File", "", &["Open", "Cancel"])
-                .field("Path:", &value);
+                .owned_field("Path:", value);
             dialog.fields[0].pristine = false;
             self.dialog = Some(dialog);
             return Some(vec![]);
@@ -507,8 +511,7 @@ impl Editor {
                     doc.stamp = None;
                     doc.disk_changed = false;
                 } else if claimed {
-                    self.navigation.removed(i);
-                    self.docs.remove(i);
+                    self.remove_tab(i);
                     if i < self.active || self.active == self.docs.len() {
                         self.active = self.active.saturating_sub(1);
                     }

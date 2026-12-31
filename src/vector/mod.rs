@@ -17,7 +17,7 @@ pub use filter::{Filter, Op, Primitive, Source};
 pub use geom::{Contour, Matrix, Path, Point, Rect, Verb};
 pub use paint::{Blend, Brush, Gradient, GradientKind, Pixel, Spread};
 pub use raster::{Output, render};
-pub(crate) use raster::{prescale, render_limited};
+pub(crate) use raster::{ScanRows, prescale, render_limited};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -79,6 +79,32 @@ pub struct Group {
     pub mask: Option<(Arc<[Node]>, bool)>,
     pub filters: Arc<[Filter]>,
 }
+/// Compact document image. Opaque samples need no alpha until filtering.
+/// Fractional coverage is retained for gray images reduced at import.
+#[derive(Debug)]
+pub struct ScanImage {
+    pub width: usize,
+    pub height: usize,
+    pub pixels: ScanPixels,
+}
+
+#[derive(Debug)]
+pub enum ScanPixels {
+    Gray(Vec<[u8; 1]>),
+    GrayAlpha(Vec<[u8; 2]>),
+    Rgb(Vec<[u8; 3]>),
+}
+
+impl ScanPixels {
+    fn bytes(&self) -> usize {
+        match self {
+            Self::Gray(p) => p.capacity(),
+            Self::GrayAlpha(p) => p.capacity() * 2,
+            Self::Rgb(p) => p.capacity() * 3,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Kind {
     Mesh(Arc<[Triangle]>),
@@ -87,6 +113,7 @@ pub enum Kind {
     Fill(Arc<Path>, Brush, Rule),
     Stroke(Arc<Path>, Brush, Arc<Pen>),
     Image(Arc<Image>, bool),
+    Scan(Arc<ScanImage>, bool),
     Group(Group),
 }
 
@@ -174,7 +201,7 @@ impl Node {
                 .reduce(Rect::union),
             Kind::Mesh(tris) => Rect::points(tris.iter().flat_map(|t| t.points)),
             Kind::RampMesh(tris, _) => Rect::points(tris.iter().flat_map(|t| t.points)),
-            Kind::Image(..) => Some(Rect::new(0., 0., 1., 1.)),
+            Kind::Image(..) | Kind::Scan(..) => Some(Rect::new(0., 0., 1., 1.)),
         }
         .map(|r| r.map(self.m))
     }
@@ -329,6 +356,12 @@ impl Scene {
                             self.charge(&**ramp, std::mem::size_of_val(&**ramp));
                         }
                         Kind::Image(i, _) => self.bitmap(i),
+                        Kind::Scan(i, _) => {
+                            self.charge(
+                                &**i,
+                                size_of::<ScanImage>().saturating_add(i.pixels.bytes()),
+                            );
+                        }
                         Kind::Stroke(path, brush, _) | Kind::Fill(path, brush, _) => {
                             self.charge(&**path, path.0.capacity() * size_of::<Verb>() + 32);
                             if let Kind::Stroke(_, _, p) = &item.op {

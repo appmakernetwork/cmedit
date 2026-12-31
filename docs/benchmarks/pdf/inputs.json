@@ -1,0 +1,787 @@
+{
+  "meta": {
+    "baseline": "b67ebbaf40eb3278d277ed06481765ddcec4654b",
+    "sources": {
+      "before": "1a4f65b259bdd881423e4a94c369d1827ba7c2abe303fd45f3bcb2ea564bb201",
+      "current": "17fa1f79bdd1d17452a87c553a2091fb2a27da723c86a39535345b31551cfdea"
+    },
+    "scripts": {
+      "checks.py": "9a864ef68464fd8cec2218468af3e28fe3d0a557118b3643586e1f5d80eb9c4a",
+      "reopen.py": "e3051004b4eb746ccead8efc23cb4464160547838d0e8e3030e28d9f3b9e0a4c",
+      "raster.rs": "8928fddc15291988e2dda8addbc5a83d3f9ee047e758e2c19def2978a75ff275",
+      "make_inputs.py": "cbb22971bcc1314ca204e7d881cdd2c75d950e55d089b8ee74544b5a89994bbf",
+      "measure.py": "1aed3f5b92ca3d5e176490633baca5270b122c29c338792854609a78054a00a4",
+      "report.py": "c72e2ace28a02cb3fe5fcda0d6dab2cad75cd8192e0d75422e4e437ea42e8884",
+      "run.sh": "6098f98e62d6e3f7274ffbfebbc247c112620d12dec4cea19e0c7b358530e3ae"
+    },
+    "fonts": {
+      "DejaVuSans.ttf": "57f73e11f51999432bf7ab22ce55b6f945d5eca1bf824404cfa9ec2e3718c84e",
+      "NotoSansCJK-Regular.ttc": "b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690a",
+      "NotoSerifCJK-Regular.ttc": "5d9c31a059600193c9d7968a998bde886ccdc77e934006ad243b41794c496a7d"
+    },
+    "cpu": "Intel(R) Core(TM) i9-10850K CPU @ 3.60GHz",
+    "system": "Linux-6.12.74+deb13+1-amd64-x86_64-with-glibc2.41",
+    "cpus": [
+      2,
+      3,
+      4,
+      5
+    ],
+    "rounds": 18,
+    "versions": {
+      "rustc": "rustc 1.99.0 (b940084d7 2026-09-28)",
+      "poppler": "pdftoppm version 25.03.0",
+      "python": "Python 3.13.5"
+    },
+    "binaries": {
+      "before": "3dda3fbf134515527ccd7fe50be16b1d27340b65a36ac8814382953e7e4079d3",
+      "current": "36a9f48c03474d305e2dd56d7c352c9c66f89d873933d50a2108d9d2f008e698",
+      "before-ppm": "fc26a3b45eed690911ae38636951a6893aab1a18eb0258356c457896251abeab",
+      "current-ppm": "2796b518baf9554989b0f25f0c232f8574a0559ab5f6f35eeea17c1820c61c88",
+      "meter": "6ae1831b0514ec0dc5d8dfbddd6295b004fd540d3d05c7be59aa881293e98e69",
+      "limited": "acf714ec257747ab847a8330d0c331331a34b1396eb20e53acf3ddac7e830466"
+    },
+    "columns": [
+      "wall_ms",
+      "cpu_ms",
+      "peak_rss_mib",
+      "terminal_bytes_if_applicable"
+    ]
+  },
+  "inputs": {
+    "forms": {
+      "category": "fixture",
+      "input_sha256": "55fe21e4c56ef4e15131d33681c0c3e345270388546387f30f96cd4497ef45fa",
+      "bytes": 4020,
+      "frame": [
+        592,
+        592,
+        "d6d0d5fbe9af60065ee8f21de5e237440246b58f2b02e3431877568f77102518"
+      ],
+      "ppm": {
+        "before": "49ea1e20b68afc5a3d3c0686ef9bf321e058dbf32ab40fceb87639eecc2fa33d",
+        "current": "49ea1e20b68afc5a3d3c0686ef9bf321e058dbf32ab40fceb87639eecc2fa33d",
+        "poppler": "409bd95619a7021824d3447ffc2523abff64c3b00c4a7a4d6ec6b393563ef75f"
+      },
+      "notes": {
+        "poppler": "Syntax Warning: SubType on non-terminal field, invalid document?"
+      },
+      "comparison": {
+        "sizes": [
+          [
+            600,
+            600
+          ],
+          [
+            600,
+            600
+          ]
+        ],
+        "mean_abs_channel": 0.10829907407407408,
+        "different_pct": 0.0661111111111111
+      }
+    },
+    "images": {
+      "category": "fixture",
+      "input_sha256": "7a13226660adb20b4cd2496ace4e7145b3dc59a9d44e5b9397a200140c283adb",
+      "bytes": 3096,
+      "frame": [
+        592,
+        592,
+        "c21b5efe9418369e646f32fa77e2a9119a2c6e99440f2f6915e82b4c0067c8aa"
+      ],
+      "ppm": {
+        "before": "baad33d5c680d3615cb7d266bfe159b14b74e33fcb576fd812e4d869c414bb48",
+        "current": "baad33d5c680d3615cb7d266bfe159b14b74e33fcb576fd812e4d869c414bb48",
+        "poppler": "a89aebc4eb947b6e58ebea8932616b70f9b7f44eef928d1c9c3ef32cc3d634ff"
+      },
+      "notes": {},
+      "comparison": {
+        "sizes": [
+          [
+            600,
+            600
+          ],
+          [
+            600,
+            600
+          ]
+        ],
+        "mean_abs_channel": 6.4613351851851855,
+        "different_pct": 2.98
+      }
+    },
+    "meshes": {
+      "category": "fixture",
+      "input_sha256": "0066804ac65ec3164242f3de7ebf2dad88359d6caebe42d876ca446a8884ae96",
+      "bytes": 2179,
+      "frame": [
+        592,
+        592,
+        "d1e4e6dddef4de6e965e760ef6fb72a8763f1297056740c7c8233b77b92c0578"
+      ],
+      "ppm": {
+        "before": "abe972e6677325b68bb255ac2d3ad212591ead9b2e6d824f4ede8b7af1583248",
+        "current": "abe972e6677325b68bb255ac2d3ad212591ead9b2e6d824f4ede8b7af1583248",
+        "poppler": "9b3869a0bf05940220293c39bfb63aa1d578bca0266b5d00f13109f120e195b0"
+      },
+      "notes": {},
+      "comparison": {
+        "sizes": [
+          [
+            600,
+            600
+          ],
+          [
+            600,
+            600
+          ]
+        ],
+        "mean_abs_channel": 1.4987101851851852,
+        "different_pct": 0.9486111111111112
+      }
+    },
+    "paths": {
+      "category": "fixture",
+      "input_sha256": "6288354d3a12ce4c2d054c921becd046ccac8f3d69025d6f5bc494c50c28687f",
+      "bytes": 714,
+      "frame": [
+        592,
+        592,
+        "cbebc7a97055359347a58e8ad05912e809affbc4b642e6ce142e3fd44f56510f"
+      ],
+      "ppm": {
+        "before": "f7e5dd272e74e1dfe08aebb06a103af669868993e108fc0d29304b6b3b814f3d",
+        "current": "f7e5dd272e74e1dfe08aebb06a103af669868993e108fc0d29304b6b3b814f3d",
+        "poppler": "291ff5a9f624b677ac9271d1f192792fcadec27047a2e22183099768d0133cdf"
+      },
+      "notes": {
+        "poppler": "Syntax Error (525): Too few (2) args to 'v' operator"
+      },
+      "comparison": {
+        "sizes": [
+          [
+            600,
+            600
+          ],
+          [
+            600,
+            600
+          ]
+        ],
+        "mean_abs_channel": 0.12087222222222223,
+        "different_pct": 0.05722222222222222
+      }
+    },
+    "patterns": {
+      "category": "fixture",
+      "input_sha256": "05bb07e249f78fada115d17e5d34fd43e5635de0c3961e792d3be8f4f1cb31ba",
+      "bytes": 1860,
+      "frame": [
+        592,
+        592,
+        "302048bed865a4894a797aa9be1b2c356f2d1a101038852fa55f4a0db2e56cc8"
+      ],
+      "ppm": {
+        "before": "a6b7283260db75996aea04a48b66f645af9471bff56f3a6fdb15a7dc46488363",
+        "current": "a6b7283260db75996aea04a48b66f645af9471bff56f3a6fdb15a7dc46488363",
+        "poppler": "1c1f4fb963522ed869454ebef3961e0e5737313f7f60cddca68eed1883b3cf3e"
+      },
+      "notes": {},
+      "comparison": {
+        "sizes": [
+          [
+            600,
+            600
+          ],
+          [
+            600,
+            600
+          ]
+        ],
+        "mean_abs_channel": 6.0308925925925925,
+        "different_pct": 4.910277777777778
+      }
+    },
+    "rotate90": {
+      "category": "fixture",
+      "input_sha256": "c8b30453d06b414a9e08be9d18a2420e842d21d1e2e4b99e3ca128f9b7e65ac7",
+      "bytes": 1161,
+      "frame": [
+        384,
+        592,
+        "6a95a4c0d152405096fe2e8507773110bc4a83d28fdc97843819c5d8abc1c011"
+      ],
+      "ppm": {
+        "before": "8d2eab37aa0a5b729a19d338a5d9aa131d4f3f7ebc83d8e1651c4591f357af28",
+        "current": "8d2eab37aa0a5b729a19d338a5d9aa131d4f3f7ebc83d8e1651c4591f357af28",
+        "poppler": "80f75bfc98d66ef68545e8632b93605adb9337acf9ec1b3da95cc6dfa7b2b5b6"
+      },
+      "notes": {},
+      "comparison": {
+        "sizes": [
+          [
+            360,
+            560
+          ],
+          [
+            360,
+            560
+          ]
+        ],
+        "mean_abs_channel": 0.23921296296296296,
+        "different_pct": 0.3125
+      }
+    },
+    "shadings": {
+      "category": "fixture",
+      "input_sha256": "29bdef9f4ee6d66ce5773b272f0d6a935d30dd85bda25b79c1000dfaad6e8e4a",
+      "bytes": 2656,
+      "frame": [
+        592,
+        592,
+        "59f946df5ac94b4a20b1d9c642e8fc12df4d2c80db0f99e3fe6df259a134e800"
+      ],
+      "ppm": {
+        "before": "8b6620e6dd57ce153d07c8f02555a12f9e2a971ffbc784b7be0830df4c3cbd5c",
+        "current": "8b6620e6dd57ce153d07c8f02555a12f9e2a971ffbc784b7be0830df4c3cbd5c",
+        "poppler": "6d88c831f630f10524d6d7f9bb2cb4e8a03b3ce09dcf7714d431bdb5867c14c7"
+      },
+      "notes": {},
+      "comparison": {
+        "sizes": [
+          [
+            600,
+            600
+          ],
+          [
+            600,
+            600
+          ]
+        ],
+        "mean_abs_channel": 0.6406657407407408,
+        "different_pct": 0.19277777777777777
+      }
+    },
+    "text": {
+      "category": "fixture",
+      "input_sha256": "ca5fb0e665bf58df252eb02bacca891bd865cd1955a32ff6e2f3639cc4a9cdc3",
+      "bytes": 1451,
+      "frame": [
+        592,
+        592,
+        "7ce7d2ceb77c2af17ab63f702e936a5af2a6b7015bffd78803ca4c823a9cc990"
+      ],
+      "ppm": {
+        "before": "c12467dc58987168fe440436486087cf187cfa628b4c8ae1b2f6062f9fe5a9d4",
+        "current": "c12467dc58987168fe440436486087cf187cfa628b4c8ae1b2f6062f9fe5a9d4",
+        "poppler": "8ab21b1c4692e35154e1da2275e38e509e2b08535beee789b3aeb0cc0fffabdf"
+      },
+      "notes": {},
+      "comparison": {
+        "sizes": [
+          [
+            600,
+            600
+          ],
+          [
+            600,
+            600
+          ]
+        ],
+        "mean_abs_channel": 0.6591203703703704,
+        "different_pct": 0.7033333333333334
+      }
+    },
+    "transparency": {
+      "category": "fixture",
+      "input_sha256": "02b9f33d9d451922634fd10a751c436934ddc1a59aa92e20b8d402c6107f86be",
+      "bytes": 2881,
+      "frame": [
+        592,
+        592,
+        "39ab02e4a980573956dbc3680ef0ac36d99277dc5aab1e605945dafbdec5862f"
+      ],
+      "ppm": {
+        "before": "4ae82b62e49f46ca907ddf9509bcf97c7b7626a4ae6a4d3aabbeb65978fd177b",
+        "current": "4ae82b62e49f46ca907ddf9509bcf97c7b7626a4ae6a4d3aabbeb65978fd177b",
+        "poppler": "cd0753074b4bd97a1155c48de11dacdd4d2138f9e0cd59e609208fd27d9ed82a"
+      },
+      "notes": {},
+      "comparison": {
+        "sizes": [
+          [
+            600,
+            600
+          ],
+          [
+            600,
+            600
+          ]
+        ],
+        "mean_abs_channel": 0.5946759259259259,
+        "different_pct": 0.0
+      }
+    },
+    "type3": {
+      "category": "fixture",
+      "input_sha256": "958bbeb5a18b477fbf9cbf51ddbf080425de9c4398371eb909b54b811ae05166",
+      "bytes": 2983,
+      "frame": [
+        592,
+        592,
+        "b7f88b35dc5bf0e783db543833c90dc83d1d774cbb5218d13ffdce8315badb4d"
+      ],
+      "ppm": {
+        "before": "116c8a4b89e2b1c8b1727ef10e0799acd1fa400389e9b5440548148476cc43fb",
+        "current": "116c8a4b89e2b1c8b1727ef10e0799acd1fa400389e9b5440548148476cc43fb",
+        "poppler": "a46f875f52e022e2c08dc6ae61c759b43b734d28ee4dd8c2dc88950bc111b966"
+      },
+      "notes": {
+        "poppler": "Syntax Error (365): Too few (1) args to 'Tf' operator"
+      },
+      "comparison": {
+        "sizes": [
+          [
+            600,
+            600
+          ],
+          [
+            600,
+            600
+          ]
+        ],
+        "mean_abs_channel": 0.027955555555555556,
+        "different_pct": 0.017777777777777778
+      }
+    },
+    "mime-spec": {
+      "category": "installed",
+      "input_sha256": "e22cd678916474b48833fee3d6ccd2f7cb3f4ebb690cb89cea57a8f64459b252",
+      "bytes": 147932,
+      "frame": [
+        456,
+        592,
+        "babd8e5b876dfd3a6ac9a412e9d675665497987bd3a6b8727b285b57ab52a136"
+      ],
+      "ppm": {
+        "before": "a6274ea39e4c335e2a423461ed26a88599120a8dc1443a2a14ec31d24c8f2b76",
+        "current": "a6274ea39e4c335e2a423461ed26a88599120a8dc1443a2a14ec31d24c8f2b76",
+        "poppler": "31688decc8412e66e9dfcb008873aa56da32567552edf34fb4a1afd284b429f2"
+      },
+      "notes": {},
+      "comparison": {
+        "sizes": [
+          [
+            1220,
+            1579
+          ],
+          [
+            1220,
+            1579
+          ]
+        ],
+        "mean_abs_channel": 2.4894994757005366,
+        "different_pct": 2.3247749665175093
+      }
+    },
+    "print-test": {
+      "category": "installed",
+      "input_sha256": "9e4e7bb943de7dc0d508e28f4fa9bb777d1d49d3ac54ad68718f6203abd895ff",
+      "bytes": 110210,
+      "frame": [
+        416,
+        592,
+        "81c917e78328e48935faa2d950d50f6f8675becaa357605688c7a93206de6160"
+      ],
+      "ppm": {
+        "before": "78b27aa1160089246475949cfc179e6f2cfe76cf1764465b335851c03e08c004",
+        "current": "78b27aa1160089246475949cfc179e6f2cfe76cf1764465b335851c03e08c004",
+        "poppler": "d4df9241ed591e8c95c699bf4cf155aba0ac3a4220b665d070d409323d6b500e"
+      },
+      "notes": {},
+      "comparison": {
+        "sizes": [
+          [
+            1191,
+            1684
+          ],
+          [
+            1191,
+            1684
+          ]
+        ],
+        "mean_abs_channel": 0.28989192498768473,
+        "different_pct": 0.2146442738591694
+      }
+    },
+    "cups-en": {
+      "category": "installed",
+      "input_sha256": "0d719074081e36b81da6385e42a9366b9b7c93d436c9c26bb274a4e7d38f01cc",
+      "bytes": 276070,
+      "frame": [
+        416,
+        592,
+        "ac8d09743889f08870ca1703a843f1cc5f89f67e959093356b6f4ba940595f74"
+      ],
+      "ppm": {
+        "before": "f0dd64f7c262e9e0e7e4bea92e2c1376d2e57244faabacd6aeca3c35c6a820e6",
+        "current": "f0dd64f7c262e9e0e7e4bea92e2c1376d2e57244faabacd6aeca3c35c6a820e6",
+        "poppler": "6ec4fc2d06ef3fd4a5fd2d6d88f63e5135d0c4683bb4d4f1b09bf9de4518add2"
+      },
+      "notes": {},
+      "comparison": {
+        "sizes": [
+          [
+            1190,
+            1684
+          ],
+          [
+            1190,
+            1684
+          ]
+        ],
+        "mean_abs_channel": 1.5400447114712867,
+        "different_pct": 1.7007325495518872
+      }
+    },
+    "cups-ru": {
+      "category": "installed",
+      "input_sha256": "d86f81d968cf763f1355d57cb08c3a2891bd7fa8f8762afbd924f874bfcc7023",
+      "bytes": 270261,
+      "frame": [
+        416,
+        592,
+        "5d81166128f50d655c2c58634425980c635b53fda16a9c324511020ec4c2f387"
+      ],
+      "ppm": {
+        "before": "7e542bfe22d6a7f1ac774961b738499cba3a3c5a0dd64ada5bdd9b9a338f5936",
+        "current": "7e542bfe22d6a7f1ac774961b738499cba3a3c5a0dd64ada5bdd9b9a338f5936",
+        "poppler": "dbf9c4334a43ae7939f0d16628c8959a6585e2034d32c7bf83b90024e4db8cb0"
+      },
+      "notes": {},
+      "comparison": {
+        "sizes": [
+          [
+            1190,
+            1684
+          ],
+          [
+            1190,
+            1684
+          ]
+        ],
+        "mean_abs_channel": 2.0827761033154353,
+        "different_pct": 2.3015429449689617
+      }
+    },
+    "scan": {
+      "category": "scan",
+      "input_sha256": "2d9cb1a2f87ee97dae7e05716d4ee0a3c99e11316e96adc28d7f4b28e53ef1c1",
+      "bytes": 177613,
+      "frame": [
+        448,
+        592,
+        "12111275d915546de3f4837f5d954ad042451df44b90e0d4d8fcad3ce37649e0"
+      ],
+      "ppm": {
+        "before": "beeb123d914eed526cfb371f3fdecbaeb67669fcd5002e0e061a2496b623e703",
+        "current": "beeb123d914eed526cfb371f3fdecbaeb67669fcd5002e0e061a2496b623e703",
+        "poppler": "7395f9291bdbb4d1da1b2355d31dc5f82b53ae63933a91291cec0c1834e96889"
+      },
+      "notes": {},
+      "comparison": {
+        "sizes": [
+          [
+            864,
+            1152
+          ],
+          [
+            864,
+            1152
+          ]
+        ],
+        "mean_abs_channel": 28.70191233442644,
+        "different_pct": 26.169262795781894
+      }
+    },
+    "inset": {
+      "category": "scan",
+      "input_sha256": "94e8ac9c81817d2873c89a601edfdbdca2604a3025718a236036993d92ce6ee6",
+      "bytes": 527013,
+      "frame": [
+        448,
+        592,
+        "c3505286f59c2c7170e5bc90889317b441e767a6a28e0738b87cf75ba37ac0e2"
+      ],
+      "ppm": {
+        "before": "0c958836b34deccba9552faff4ee4e59631b0b9a9b40e876bd75c7f04651e568",
+        "current": "0c958836b34deccba9552faff4ee4e59631b0b9a9b40e876bd75c7f04651e568",
+        "poppler": "f0aaa17d393ba38a8c7ec31409b51f2f07d978b717b7412c5f85e8cc5febc6ee"
+      },
+      "notes": {},
+      "comparison": {
+        "sizes": [
+          [
+            72,
+            96
+          ],
+          [
+            72,
+            96
+          ]
+        ],
+        "mean_abs_channel": 10.496527777777779,
+        "different_pct": 1.1429398148148149
+      }
+    },
+    "spread": {
+      "category": "scan",
+      "input_sha256": "c3c8b43a3bd2b5c0042650cf49677acf9a3b644a2aa9ce187219827252574cff",
+      "bytes": 178465,
+      "frame": [
+        792,
+        592,
+        "a7d8d86150b1450d6768e298c69bb3cacfd5f82379d153c3f8f72505312655fa"
+      ],
+      "ppm": {
+        "before": "cc7730298dfeed5e0cffdc78b6b7095aa57dc72b61655882d06bd00927c6a704",
+        "current": "cc7730298dfeed5e0cffdc78b6b7095aa57dc72b61655882d06bd00927c6a704",
+        "poppler": "b0b44cbf26333ee617450eebada3028e0a33e1dd9615534cfd37ee7a7dcd589f"
+      },
+      "notes": {},
+      "comparison": {
+        "sizes": [
+          [
+            864,
+            648
+          ],
+          [
+            864,
+            648
+          ]
+        ],
+        "mean_abs_channel": 28.560801992836456,
+        "different_pct": 27.74205532693187
+      }
+    },
+    "embedded-text": {
+      "category": "text",
+      "input_sha256": "3ba096d13f2f756d7a11933c28f9748787aad2f6c846ee33ac7d970fefa96991",
+      "bytes": 383984,
+      "frame": [
+        456,
+        592,
+        "8294422d73efbf951610f8ca63785c0dfe665c4e71feaed40b6f27630680d9db"
+      ],
+      "ppm": {
+        "before": "221863c3438e3caea9b76fd2355a1475b78f45dc5b0a90964475a8a10ab78aef",
+        "current": "221863c3438e3caea9b76fd2355a1475b78f45dc5b0a90964475a8a10ab78aef",
+        "poppler": "45e41b9cca3388cb91c5cf1131738de52761aa5922d4602ae0c069f3cf7f0333"
+      },
+      "notes": {},
+      "comparison": {
+        "sizes": [
+          [
+            1224,
+            1584
+          ],
+          [
+            1224,
+            1584
+          ]
+        ],
+        "mean_abs_channel": 5.70526290272001,
+        "different_pct": 5.815353287779758
+      }
+    },
+    "substitute-text": {
+      "category": "text",
+      "input_sha256": "af582641455f9c18467a169bafa636d16a9ec1472c741340fa7e393ba507bbbc",
+      "bytes": 1680,
+      "frame": [
+        456,
+        592,
+        "b26fd6b1c7d5d1edc0ada05684bb5cb913f209ad267ca2b3d8427d954bc7c13f"
+      ],
+      "ppm": {
+        "before": "886edb2d6452cecffb95f384e47f2da5a0f5b9c0ae8def93bdcd4b284557a293",
+        "current": "886edb2d6452cecffb95f384e47f2da5a0f5b9c0ae8def93bdcd4b284557a293",
+        "poppler": "bcfe495b5fc199b4325762c7b50ecdd7b7575b421429d67e2a0aa4c6ce6d29fd"
+      },
+      "notes": {},
+      "comparison": {
+        "sizes": [
+          [
+            1224,
+            1584
+          ],
+          [
+            1224,
+            1584
+          ]
+        ],
+        "mean_abs_channel": 32.58969494784446,
+        "different_pct": 18.700794711824123
+      }
+    },
+    "rectangles": {
+      "category": "vector",
+      "input_sha256": "21279cb00d2469a7377ac3cb4f07b1271380dce31e9434e5b1f6ff96d1804bbe",
+      "bytes": 22569,
+      "frame": [
+        432,
+        592,
+        "ec867e6ec8558b53fd76da274fcbf1aae760f4919f530278aac3fb240a0d5735"
+      ],
+      "ppm": {
+        "before": "3fb8ed0af67d32f7dab3d77674405d8b0911d3c57a6fd54850aa2b1dbc79e9f0",
+        "current": "3fb8ed0af67d32f7dab3d77674405d8b0911d3c57a6fd54850aa2b1dbc79e9f0",
+        "poppler": "c86d2bfa4245e59e343b4209971adfba0ec3fc0c8d002233973760f0dba46ed2"
+      },
+      "notes": {},
+      "comparison": {
+        "sizes": [
+          [
+            1160,
+            1600
+          ],
+          [
+            1160,
+            1600
+          ]
+        ],
+        "mean_abs_channel": 0.30241307471264367,
+        "different_pct": 0.0
+      }
+    },
+    "noto-sans": {
+      "category": "large-system-font",
+      "input_sha256": "a4e92d153d0c67d02c09d900828558f3c082d560e30554c7175e45a330f41b6a",
+      "bytes": 1510,
+      "frame": [
+        888,
+        592,
+        "4ecdeef6804d3fa6ffef7574016ecb116ce887f174f99386b54d786fbc43ac5f"
+      ],
+      "ppm": {
+        "before": "850f548f84fae676e96a0e431019ffe7da1619b4106f585f00c6d88e80bf38b6",
+        "current": "850f548f84fae676e96a0e431019ffe7da1619b4106f585f00c6d88e80bf38b6",
+        "poppler": "ea9ccc30910e42d8d4806d01ea0e06176366bed085138fe2ff113e8a5a6c4421"
+      },
+      "notes": {
+        "poppler": "Syntax Error: non-embedded font using identity encoding: NotoSansCJKjp-Regular"
+      },
+      "comparison": {
+        "sizes": [
+          [
+            720,
+            480
+          ],
+          [
+            720,
+            480
+          ]
+        ],
+        "mean_abs_channel": 0.033515625,
+        "different_pct": 0.0008680555555555555
+      }
+    },
+    "noto-serif": {
+      "category": "large-system-font",
+      "input_sha256": "18ddf106c5e01e3553a557401e685c8e1fd935d4e5a1243b7e0786c16da57656",
+      "bytes": 1513,
+      "frame": [
+        888,
+        592,
+        "db0ee62264a25d3fd5cd452dbb6f1b306ea4f33d6189373a64ba57e54f07b532"
+      ],
+      "ppm": {
+        "before": "0ba77c7244440a76c1eb1742f1279beefae3aa76aab37c5a56a8cb865ecf6872",
+        "current": "0ba77c7244440a76c1eb1742f1279beefae3aa76aab37c5a56a8cb865ecf6872",
+        "poppler": "138d32ed7dd10a4f9a2a60d4456642140152114b9cce30bdd6e38d411a99482f"
+      },
+      "notes": {
+        "poppler": "Syntax Error: non-embedded font using identity encoding: NotoSerifCJKjp-Regular"
+      },
+      "comparison": {
+        "sizes": [
+          [
+            720,
+            480
+          ],
+          [
+            720,
+            480
+          ]
+        ],
+        "mean_abs_channel": 0.03991898148148148,
+        "different_pct": 0.0011574074074074073
+      }
+    },
+    "noto-both": {
+      "category": "large-system-font",
+      "input_sha256": "26bf9b99746ef2345283c8867ffc6315e85f9247f7d4b1b04fc0a95a48881e61",
+      "bytes": 2505,
+      "frame": [
+        888,
+        592,
+        "55276ae5a2b3d6a7c5e5c6b7f7f7b883d0ed02196c1ebe301bb146a0506eabe5"
+      ],
+      "ppm": {
+        "before": "12f449c306be029e160b25ca3f3ddbf0e404ef599c4a94a7d01697e226906029",
+        "current": "12f449c306be029e160b25ca3f3ddbf0e404ef599c4a94a7d01697e226906029",
+        "poppler": "31d4037be943de097a4d93b1b3ac78231ddcd7fdd544aab75cb5a5092a49f366"
+      },
+      "notes": {
+        "poppler": "Syntax Error: non-embedded font using identity encoding: NotoSansCJKjp-Regular\nSyntax Error: non-embedded font using identity encoding: NotoSerifCJKjp-Regular"
+      },
+      "comparison": {
+        "sizes": [
+          [
+            720,
+            480
+          ],
+          [
+            720,
+            480
+          ]
+        ],
+        "mean_abs_channel": 0.07343460648148148,
+        "different_pct": 0.002025462962962963
+      }
+    },
+    "noto-alias": {
+      "category": "large-system-font",
+      "input_sha256": "265c71aa628056540a4b5f8e4202052392b95dd772bdb0e6166d27e4ece70b55",
+      "bytes": 2469,
+      "frame": [
+        888,
+        592,
+        "d3ad852fd1046ac52d3d821548a5f3f625246e3930fe70ea4ceaaa09854054d3"
+      ],
+      "ppm": {
+        "before": "eec4add8ecb88d343e978c850bfa8e67beff117ed3426f279966191b25702878",
+        "current": "eec4add8ecb88d343e978c850bfa8e67beff117ed3426f279966191b25702878",
+        "poppler": "e5243b7a16030e96a69d8f75689545b40e68e25516267f9276d052633a56ba40"
+      },
+      "notes": {
+        "poppler": "Syntax Error: non-embedded font using identity encoding: NotoSansCJKjp-Regular\nSyntax Error: non-embedded font using identity encoding: NotoSansJP"
+      },
+      "comparison": {
+        "sizes": [
+          [
+            720,
+            480
+          ],
+          [
+            720,
+            480
+          ]
+        ],
+        "mean_abs_channel": 6.397939814814815,
+        "different_pct": 3.0951967592592595
+      }
+    }
+  }
+}

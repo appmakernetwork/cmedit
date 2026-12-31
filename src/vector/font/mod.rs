@@ -453,15 +453,17 @@ impl Face {
             .get(k)
             .map_or(&[][..], |r| &self.data[r.clone()])
     }
-    pub fn glyph(&self, c: char) -> Option<usize> {
+    pub(crate) fn omitted(&self, gid: usize) -> bool {
+        matches!(self.program.as_deref().map(|p| &p.glyphs),
+            Some(program::Pool::Selected(_, ids)) if !ids.contains_key(&gid))
+    }
+    // The PDF engine needs to distinguish missing characters from real
+    // glyphs whose outlines were omitted by a page-local subset.
+    pub(crate) fn pdf_glyph(&self, c: char) -> Option<usize> {
         let data = self.table(b"cmap");
         self.maps
             .iter()
             .find_map(|m| m.glyph(data, c).filter(|&g| g < self.count))
-            .filter(|g| {
-                !matches!(self.program.as_deref().map(|p| &p.glyphs),
-                Some(program::Pool::Selected(_, ids)) if !ids.contains_key(g))
-            })
             .or_else(|| {
                 if self.program.is_some() && !self.is_cid() {
                     names::aliases(c).find_map(|s| self.named(&s))
@@ -469,6 +471,9 @@ impl Face {
                     None
                 }
             })
+    }
+    pub fn glyph(&self, c: char) -> Option<usize> {
+        self.pdf_glyph(c).filter(|&gid| !self.omitted(gid))
     }
     pub fn code(&self, platform: usize, encoding: usize, code: usize) -> Option<usize> {
         let s = self.table(b"cmap");

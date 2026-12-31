@@ -24,18 +24,18 @@ pub(crate) struct CellIndex {
 impl Table {
     pub(crate) fn index_at(&self, cell: Cell) -> Option<CellIndex> {
         let rec = self.records.get(cell.row)?;
-        let packed = *rec.fields.get(cell.col)?;
+        let packed = *rec.fields().get(cell.col)?;
         let (start, end) = rec.bounds(cell.col);
         Some(CellIndex {
             packed,
             start: start as u32,
-            tail: (rec.end(rec.fields.len() - 1) - end) as u32,
-            lines: rec.lines,
-            height: rec.height,
-            fields: rec.fields.len() as u16,
-            optional_quotes: rec.optional_quotes,
+            tail: (rec.end(rec.fields().len() - 1) - end) as u32,
+            lines: rec.lines() as u32,
+            height: rec.height() as u32,
+            fields: rec.fields().len() as u16,
+            optional_quotes: rec.optional_quotes(),
             sep: self.sep as u8,
-            unclosed: rec.unclosed,
+            unclosed: rec.unclosed(),
         })
     }
 
@@ -56,22 +56,58 @@ impl Table {
             && old.start == now.start
             && old.tail == now.tail
         {
-            self.apply_index(cell, old);
-            Ok(())
+            self.apply_index(cell, old)
         } else {
             self.reindex(buf, cell.row)
         }
     }
 
-    fn apply_index(&mut self, Cell { row, col }: Cell, index: CellIndex) {
+    fn apply_index(&mut self, Cell { row, col }: Cell, index: CellIndex) -> Result<()> {
         let record = &mut self.records[row];
         let old_lines = record.lines();
-        self.quoted_rows = self.quoted_rows - usize::from(record.optional_quotes > 0)
-            + usize::from(index.optional_quotes > 0);
-        record.optional_quotes = index.optional_quotes;
+        let quoted = record.optional_quotes() > 0;
+        // Avoid copying wide field arrays on every edit. Only crossing
+        // the compact row's line limit changes its storage.
+        let count = record.fields().len();
+        let compact = Record::compact(count, index.lines);
+        match record {
+            Record::Short {
+                flags,
+                lines,
+                height,
+                ..
+            } if compact => {
+                *flags = Record::flags(count, index.optional_quotes, index.unclosed);
+                *lines = index.lines as u8;
+                *height = index.height as u8;
+            }
+            Record::Full {
+                optional_quotes,
+                unclosed,
+                lines,
+                height,
+                ..
+            } if !compact => {
+                *optional_quotes = index.optional_quotes;
+                *unclosed = index.unclosed;
+                *lines = index.lines;
+                *height = index.height;
+            }
+            _ => {
+                *record = Record::new(
+                    record.fields(),
+                    index.lines,
+                    index.height,
+                    index.optional_quotes,
+                    index.unclosed,
+                )?
+            }
+        }
+        self.quoted_rows =
+            self.quoted_rows - usize::from(quoted) + usize::from(index.optional_quotes > 0);
         let old_width = record.width(col);
         let old_end = record.end(col) as u32;
-        record.fields[col] = index.packed;
+        record.fields_mut()[col] = index.packed;
         let width = record.width(col);
         if old_width != width {
             let hist = &mut self.counts[col];
@@ -83,14 +119,12 @@ impl Table {
         // length changes leave all subsequent entries intact.
         let end = record.end(col) as u32;
         if end != old_end {
-            for packed in &mut record.fields[col + 1..] {
+            for packed in &mut record.fields_mut()[col + 1..] {
                 *packed = *packed - old_end + end;
             }
         }
-        record.unclosed = index.unclosed;
-        record.lines = index.lines;
-        record.height = index.height;
         self.update_lines(row, old_lines, index.lines as usize);
+        Ok(())
     }
 
     pub fn set(&mut self, buf: &mut Buffer, cell: Cell, value: &str) -> Result<()> {
@@ -103,9 +137,9 @@ impl Table {
             return Err("Record exceeds 16 MiB table limit");
         }
         let record = &self.records[row];
-        let n = record.fields.len();
+        let n = record.fields().len();
         let added = (col + 1).saturating_sub(n);
-        if record.unclosed && added != 0 {
+        if record.unclosed() && added != 0 {
             return Err(UNCLOSED);
         }
         if self.cells + added > MAX_CELLS {
@@ -168,7 +202,7 @@ impl Table {
         next.unclosed &= col + 1 != n;
         next.lines = lines as u32;
         next.height = row_height as u32;
-        self.apply_index(cell, next);
+        self.apply_index(cell, next)?;
         buf.replace(from, to, &encoded);
         Ok(())
     }
@@ -186,12 +220,30 @@ mod tests {
         assert_eq!(t.line_index, expected.line_index);
         assert_eq!(t.counts, expected.counts);
         assert_eq!(t.widths, expected.widths);
-        for (live, fresh) in t.records.iter().zip(&expected.records) {
-            assert_eq!(live.fields, fresh.fields);
-            assert_eq!(live.optional_quotes, fresh.optional_quotes);
-            assert_eq!(live.unclosed, fresh.unclosed);
-            assert_eq!(live.height, fresh.height);
-            assert_eq!(live.lines, fresh.lines);
+        assert_eq!(t.records, expected.records);
+    }
+
+    #[test]
+    fn short_record_quotes_and_line_counts_survive_promotion_and_undo() {
+        assert!(size_of::<Record>() <= 32);
+        let mut b = Buffer::new("\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\"\n1,2,3,4,5,6,\"open");
+        let mut t = Table::build(&b, ',').unwrap();
+        assert_eq!(t.records[0].optional_quotes(), 7);
+        assert!(t.records[1].unclosed());
+        let c = Cell::new(0, 3);
+        let mut history = vec![];
+        for lines in [255, 256, 300, 254, 1] {
+            history.push((b.clone(), t.index_at(c)));
+            let text = "row\n".repeat(lines - 1) + "last";
+            t.set(&mut b, c, &text).unwrap();
+            compare(&t, &b);
+            assert_eq!(t.records[0].lines(), lines);
+            assert_eq!(matches!(t.records[0], Record::Short { .. }), lines <= 255);
+            assert_eq!(t.value(&b, c), text);
+        }
+        for (b, index) in history.into_iter().rev() {
+            t.restore_index(&b, c, index).unwrap();
+            compare(&t, &b);
         }
     }
 

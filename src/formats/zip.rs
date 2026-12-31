@@ -10,6 +10,7 @@ use std::{
 };
 
 pub type Result<T> = std::result::Result<T, &'static str>;
+const MEMORY: &str = "Not enough memory for the ZIP directory";
 const MEMBER_LIMIT: usize = 16 * 1024 * 1024;
 const TOTAL_LIMIT: usize = 128 * 1024 * 1024;
 const CENTRAL_LIMIT: usize = 64 * 1024 * 1024;
@@ -162,17 +163,17 @@ fn le_u32(b: &[u8; 46], off: usize) -> u32 {
     u32::from_le_bytes([b[off], b[off + 1], b[off + 2], b[off + 3]])
 }
 
-fn decode_name(raw: &[u8], utf8: bool) -> String {
-    if utf8 {
-        match std::str::from_utf8(raw) {
-            Ok(s) => s.to_owned(),
-            Err(_) => String::from_utf8_lossy(raw).into_owned(),
-        }
-    } else if raw.is_ascii() {
-        std::str::from_utf8(raw).expect("ascii is utf8").to_owned()
-    } else {
-        cp437(raw)
+fn decode_name(raw: &[u8], utf8: bool) -> Result<String> {
+    if !utf8 && !raw.is_ascii() {
+        return cp437(raw);
     }
+    let Ok(s) = std::str::from_utf8(raw) else {
+        return crate::encoding::try_lossy(raw).map_err(|_| MEMORY);
+    };
+    let mut name = String::new();
+    name.try_reserve_exact(raw.len()).map_err(|_| MEMORY)?;
+    name.push_str(s);
+    Ok(name)
 }
 
 fn parse_cd_entry(
@@ -185,7 +186,7 @@ fn parse_cd_entry(
     let size = le_u32(header, 24);
     let packed = le_u32(header, 20);
     let offset = le_u32(header, 42);
-    let name = decode_name(name_bytes, flags & 0x800 != 0);
+    let name = decode_name(name_bytes, flags & 0x800 != 0)?;
     let mut wide = &[][..];
     while extras.len() >= 4 {
         let id = short(extras, 0)?;
@@ -229,7 +230,8 @@ fn parse_cd_slice(
     adjust: u64,
     stop: &dyn Fn() -> bool,
 ) -> Result<Vec<Entry>> {
-    let mut entries = Vec::with_capacity(count);
+    let mut entries = Vec::new();
+    entries.try_reserve_exact(count).map_err(|_| MEMORY)?;
     let mut pos = 0usize;
     for i in 0..count {
         if i.is_multiple_of(1024) && stop() {
@@ -265,7 +267,8 @@ fn parse_cd_stream<R: Read>(
     stop: &dyn Fn() -> bool,
 ) -> Result<Vec<Entry>> {
     let mut buf = BufReader::with_capacity(size.min(CD_STREAM_BUF), reader.take(size as u64));
-    let mut entries = Vec::with_capacity(count);
+    let mut entries = Vec::new();
+    entries.try_reserve_exact(count).map_err(|_| MEMORY)?;
     let mut consumed = 0usize;
     let mut scratch = Vec::new();
     for i in 0..count {
@@ -316,6 +319,9 @@ fn parse_cd_stream<R: Read>(
         {
             return Err("Truncated directory");
         }
+        scratch
+            .try_reserve_exact((n + ex).saturating_sub(scratch.len()))
+            .map_err(|_| MEMORY)?;
         scratch.resize(n + ex, 0);
         buf.read_exact(&mut scratch)
             .map_err(|_| "Truncated directory")?;
@@ -692,25 +698,40 @@ pub(crate) fn member_path(base: &str, target: &str) -> Option<String> {
     }
     (!path.is_empty()).then(|| path.join("/"))
 }
-fn cp437(name: &[u8]) -> String {
+fn cp437(name: &[u8]) -> Result<String> {
     const HIGH: &str = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ ";
     static CHARS: std::sync::LazyLock<Vec<char>> =
         std::sync::LazyLock::new(|| HIGH.chars().collect());
-    name.iter()
-        .map(|&b| {
-            if b < 128 {
-                b as char
-            } else {
-                CHARS[b as usize - 128]
-            }
-        })
-        .collect()
+    let chars = name.iter().map(|&b| {
+        if b < 128 {
+            b as char
+        } else {
+            CHARS[b as usize - 128]
+        }
+    });
+    let mut text = String::new();
+    text.try_reserve_exact(chars.clone().map(char::len_utf8).sum())
+        .map_err(|_| MEMORY)?;
+    text.extend(chars);
+    Ok(text)
 }
 
 #[cfg(test)]
 mod text_tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn entry_name_allocations_preserve_each_encoding() {
+        assert_eq!(decode_name(b"plain.txt", false).unwrap(), "plain.txt");
+        assert_eq!(decode_name(b"\x82\xb3\xff", false).unwrap(), "é│\u{a0}");
+        assert_eq!(decode_name("枝/δ".as_bytes(), true).unwrap(), "枝/δ");
+        let broken = b"\x80/x\xf0\x90";
+        assert_eq!(
+            decode_name(broken, true).unwrap(),
+            String::from_utf8_lossy(broken)
+        );
+    }
 
     fn push_u16(out: &mut Vec<u8>, v: u16) {
         out.extend_from_slice(&v.to_le_bytes());

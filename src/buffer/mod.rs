@@ -50,13 +50,17 @@ pub fn normalize(s: &str) -> Cow<'_, str> {
         return Cow::Borrowed(s);
     }
     let mut out = String::with_capacity(s.len());
+    normalize_into(s, &mut out);
+    Cow::Owned(out)
+}
+
+fn normalize_into(s: &str, out: &mut String) {
     let mut iter = s.split('\r');
     out.push_str(iter.next().unwrap());
     for piece in iter {
         out.push('\n');
         out.push_str(piece.strip_prefix('\n').unwrap_or(piece));
     }
-    Cow::Owned(out)
 }
 
 pub fn byte_at(s: &str, col: usize) -> usize {
@@ -83,6 +87,9 @@ impl Builder {
     pub(crate) fn push(&mut self, normalized: &str) {
         self.0.push(normalized)
     }
+    pub(crate) fn push_chunk(&mut self, text: String) {
+        self.0.push_chunk(text)
+    }
     /// In-memory text, preserving all line breaks, including the last.
     pub(crate) fn into_buffer(self) -> Buffer {
         Buffer(self.0.into_rope(), Default::default())
@@ -90,6 +97,16 @@ impl Builder {
     pub(crate) fn finish(self) -> (Buffer, bool) {
         let (root, newline) = self.0.finish();
         (Buffer(root, Default::default()), newline)
+    }
+}
+
+fn prepend_chunk(text: String, tail: Option<Rope>) -> Rope {
+    let mut builder = rope::Builder::default();
+    builder.push_chunk(text);
+    let head = builder.into_rope();
+    match tail {
+        None => head,
+        Some(tail) => Rope::join(head, tail),
     }
 }
 
@@ -110,6 +127,37 @@ impl Buffer {
     /// Internal text retains every newline. Use from_file for disk content.
     pub fn new(text: &str) -> Self {
         Self(Rope::new(&normalize(text)), Default::default())
+    }
+    /// Move a large paste or replacement into independently releasable
+    /// chunks. Take the tail first so its storage can be returned as we
+    /// go. A surviving leaf must not pin the whole paste after an edit.
+    pub(crate) fn from_owned(mut text: String) -> Result<Self, &'static str> {
+        const CHUNK: usize = 512 * 1024 - 64;
+        if text.len() < 128 * 1024 {
+            return Ok(Self::new(&text));
+        }
+        let mut tail = None;
+        while text.len() > CHUNK {
+            let mut cut = text.ceil_char_boundary(text.len() - CHUNK);
+            if text.as_bytes()[cut - 1..].starts_with(b"\r\n") {
+                cut += 1;
+            }
+            let mut part = String::new();
+            part.try_reserve_exact(text.len() - cut)
+                .map_err(|_| "Not enough memory to insert text")?;
+            normalize_into(&text[cut..], &mut part);
+            text.truncate(cut);
+            // Build this part's line index in the space just released.
+            // The next fallible chunk allocation now accounts for it.
+            text.shrink_to_fit();
+            tail = Some(prepend_chunk(part, tail));
+        }
+        if text.contains('\r') {
+            text = normalize(&text).into_owned();
+        } else {
+            text.shrink_to_fit();
+        }
+        Ok(Self(prepend_chunk(text, tail), Default::default()))
     }
     /// Journals already contain the in-memory LF separators. A literal
     /// CR in a line is user data, even immediately before a separator.
@@ -294,10 +342,54 @@ impl Buffer {
             .flat_map(str::chars)
     }
 
-    pub fn range(&self, a: Pos, b: Pos) -> Cow<'_, str> {
+    fn range_bytes(&self, a: Pos, b: Pos) -> (usize, usize) {
         let a = self.byte(self.clamp(a));
         let b = self.byte(self.clamp(b));
-        self.0.range(a.min(b), a.max(b))
+        (a.min(b), a.max(b))
+    }
+
+    pub fn range(&self, a: Pos, b: Pos) -> Cow<'_, str> {
+        let (lo, hi) = self.range_bytes(a, b);
+        self.0.range(lo, hi)
+    }
+
+    pub(crate) fn range_chars(&self, a: Pos, b: Pos) -> impl Iterator<Item = char> {
+        let (lo, hi) = self.range_bytes(a, b);
+        self.byte_chars(lo, hi)
+    }
+
+    /// A dialog must own its editable seed, even across rope leaves.
+    pub(crate) fn copy_range(
+        &self,
+        a: Pos,
+        b: Pos,
+    ) -> Result<String, std::collections::TryReserveError> {
+        let mut result = String::new();
+        self.copy_into(a, b, &mut result, false)?;
+        Ok(result)
+    }
+
+    /// Reserve before changing the old clipboard. Repeated copies of the
+    /// same selection can reuse its storage, even on a constrained host.
+    pub(crate) fn copy_into(
+        &self,
+        a: Pos,
+        b: Pos,
+        dest: &mut String,
+        newline: bool,
+    ) -> Result<(), std::collections::TryReserveError> {
+        let (lo, hi) = self.range_bytes(a, b);
+        let size = hi - lo + usize::from(newline);
+        dest.try_reserve_exact(size.saturating_sub(dest.len()))?;
+        dest.clear();
+        dest.extend(self.0.slices(lo, hi));
+        if newline {
+            dest.push('\n');
+        }
+        if dest.capacity() > 512 * 1024 && size < dest.capacity() / 2 {
+            dest.shrink_to_fit();
+        }
+        Ok(())
     }
 
     /// Atomically replace an ordered or reversed range. Return the insertion end.
@@ -315,6 +407,15 @@ impl Buffer {
         } else {
             Pos::new(start.line, start.col + text.chars().count())
         }
+    }
+
+    pub(crate) fn splice(&mut self, a: Pos, b: Pos, insert: Self) -> Pos {
+        let start = self.clamp(a.min(b));
+        let end = self.clamp(a.max(b));
+        let cursor = self.offset(start) + insert.stream_len();
+        geometry::Cache::changed(self.1.get_mut().unwrap(), start);
+        self.0.splice(self.byte(start), self.byte(end), insert.0);
+        self.pos(cursor)
     }
 
     pub fn left(&self, p: Pos) -> Pos {

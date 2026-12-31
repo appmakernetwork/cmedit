@@ -137,12 +137,26 @@ impl Shift {
     }
 }
 
+/// Keep room for ordinary window adjustments, but give back large grids
+/// when a split or a smaller remote terminal needs less than half of one.
+pub(super) fn oversized(capacity: usize, needed: usize) -> bool {
+    capacity > (512 * 1024 / size_of::<Cell>()).max(needed.saturating_mul(2))
+}
+
 impl Screen {
     pub fn reset(&mut self, rows: usize, cols: usize) {
+        let len = rows * cols;
+        if oversized(self.cells.capacity(), len) {
+            *self = Self::default();
+        }
         self.cols = cols;
         self.rows = rows;
-        self.cells.resize(rows * cols, Cell::default());
-        self.cells.fill(Cell::default());
+        if self.cells.len() == len {
+            self.cells.fill(Cell::default());
+        } else {
+            self.cells.clear();
+            self.cells.resize(len, Cell::default());
+        }
         self.extra.clear();
         self.cursor = None;
         self.overwrite = false;

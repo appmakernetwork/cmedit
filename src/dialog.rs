@@ -8,6 +8,10 @@ use crate::{
 };
 use std::path::PathBuf;
 
+// Accommodate extended-length Windows paths even after UTF-8 conversion.
+// Never turn a document-sized paste into a path or silently truncate it.
+pub(crate) const PATH_PASTE_LIMIT: usize = 128 * 1024;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
     Open,
@@ -58,12 +62,25 @@ pub struct Field {
 
 impl Field {
     pub fn new(label: &str, value: &str) -> Self {
+        Self::from_text(label, value.to_owned())
+    }
+    fn from_text(label: &str, text: String) -> Self {
         Self {
             label: label.into(),
-            text: value.into(),
-            cursor: value.chars().count(),
-            pristine: !value.is_empty(),
+            cursor: text.chars().count(),
+            pristine: !text.is_empty(),
+            text,
         }
+    }
+    fn clear_selection(&mut self) {
+        // A Find field can start out holding a whole selected document.
+        if self.text.capacity() > 64 * 1024 {
+            self.text = String::new();
+        } else {
+            self.text.clear();
+        }
+        self.cursor = 0;
+        self.pristine = false;
     }
     pub fn height(&self) -> usize {
         self.text.split('\n').take(3).count()
@@ -90,24 +107,51 @@ impl Field {
     }
     pub fn insert(&mut self, s: &str) {
         if self.pristine {
-            self.text.clear();
-            self.cursor = 0;
-            self.pristine = false
+            self.clear_selection();
         }
         let byte = byte_at(&self.text, self.cursor);
         self.text.insert_str(byte, s);
         self.cursor += s.chars().count();
     }
+    pub(crate) fn paste(
+        &mut self,
+        s: String,
+    ) -> std::result::Result<(), std::collections::TryReserveError> {
+        if self.pristine || self.text.is_empty() {
+            self.cursor = s.chars().count();
+            self.text = s;
+            self.pristine = false;
+        } else {
+            self.text.try_reserve(s.len())?;
+            self.insert(&s);
+        }
+        Ok(())
+    }
+    // Check the inserted byte count before allocating or copying a
+    // potentially very large bracketed paste into a short search field.
+    pub(crate) fn edit_limited(&mut self, key: &Key, limit: usize) -> bool {
+        let extra = match key {
+            Key::Char(c) => c.len_utf8(),
+            Key::Paste(s) | Key::Truncated(s) => s.len(),
+            Key::ModEnter => 1,
+            _ => return self.edit(key),
+        };
+        let kept = if self.pristine { 0 } else { self.text.len() };
+        if kept.saturating_add(extra) > limit {
+            self.cursor = self.text.chars().count();
+            self.pristine = false;
+            return false;
+        }
+        self.edit(key)
+    }
     pub fn edit(&mut self, key: &Key) -> bool {
-        let n = self.text.chars().count();
         match key {
             Key::Char(c) => self.insert(c.encode_utf8(&mut [0; 4])),
             Key::Paste(s) | Key::Truncated(s) => self.insert(s),
             Key::ModEnter => self.insert("\n"),
             Key::Backspace | Key::Ctrl('h') | Key::Nav(Nav::Delete, _) => {
                 if self.pristine {
-                    self.text.clear();
-                    self.cursor = 0
+                    self.clear_selection();
                 } else {
                     let i = byte_at(&self.text, self.cursor);
                     if matches!(key, Key::Nav(Nav::Delete, _)) {
@@ -131,7 +175,9 @@ impl Field {
                 }
             }
             Key::Nav(Nav::Left, _) => self.cursor = self.cursor.saturating_sub(1),
-            Key::Nav(Nav::Right, _) => self.cursor = (self.cursor + 1).min(n),
+            Key::Nav(Nav::Right, _) => {
+                self.cursor = (self.cursor + 1).min(self.text.chars().count())
+            }
             Key::Nav(Nav::Home, m) => {
                 let (l, _) = self.line_col();
                 self.set_position(if m.ctrl { 0 } else { l }, 0)
@@ -152,7 +198,7 @@ impl Field {
             }
             Key::Ctrl('a') => {
                 self.pristine = true;
-                self.cursor = n;
+                self.cursor = self.text.chars().count();
                 return true;
             }
             _ => return false,
@@ -160,6 +206,22 @@ impl Field {
         self.pristine = false;
         true
     }
+}
+
+#[test]
+fn short_fields_reject_oversized_edits_without_growing_or_splitting_utf8() {
+    let mut f = Field::new("Search", "éclair");
+    let cap = f.text.capacity();
+    assert!(!f.edit_limited(&Key::Paste("abc".repeat(1 << 20)), 8192));
+    assert_eq!(f.text, "éclair");
+    assert_eq!(f.text.capacity(), cap);
+    assert_eq!(f.cursor, 6);
+    assert!(!f.edit_limited(&Key::Char('é'), 8));
+    assert!(f.edit_limited(&Key::Char('x'), 8));
+    assert!(f.edit_limited(&Key::Ctrl('a'), 8));
+    assert!(f.edit_limited(&Key::Truncated("🌲🌲".into()), 8));
+    assert_eq!(f.text, "🌲🌲");
+    assert_eq!(f.cursor, 2);
 }
 
 /// A value picker inside a dialog. Each row has one focus stop. A section
@@ -314,8 +376,11 @@ impl Dialog {
             live_find: None,
         }
     }
-    pub fn field(mut self, label: &str, value: &str) -> Self {
-        self.fields.push(Field::new(label, value));
+    pub fn field(self, label: &str, value: &str) -> Self {
+        self.owned_field(label, value.to_owned())
+    }
+    pub(crate) fn owned_field(mut self, label: &str, value: String) -> Self {
+        self.fields.push(Field::from_text(label, value));
         self
     }
     pub fn check(mut self, label: &str, on: bool) -> Self {
@@ -378,11 +443,12 @@ impl Dialog {
             Key::Ctrl('v') if self.focus < nf => return Result::Paste,
             Key::Ctrl('c' | 'x') if self.focus < nf => {
                 let field = &mut self.fields[self.focus];
-                let s = field.text.clone();
                 if *key == Key::Ctrl('x') {
-                    *field = Field::new(&field.label, "")
+                    let text = std::mem::take(&mut field.text);
+                    field.clear_selection();
+                    return Result::Copy(text);
                 }
-                return Result::Copy(s);
+                return Result::Copy(field.text.clone());
             }
             Key::Tab => self.focus = (self.focus + 1) % total,
             Key::BackTab => self.focus = (self.focus + total - 1) % total,

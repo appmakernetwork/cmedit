@@ -18,7 +18,7 @@ impl Table {
         }
         let mut starts = Vec::new();
         if buf.lines() != self.rows() {
-            starts.reserve_exact(self.rows() + 1);
+            starts.try_reserve_exact(self.rows() + 1).ok()?;
             let mut line = 0;
             for record in &self.records {
                 starts.push(u32::try_from(line).ok()?);
@@ -78,10 +78,10 @@ impl Table {
         let Ok(old) = Record::parse(&raw, self.sep, lines) else {
             return;
         };
-        if old.optional_quotes == 0 || old.unclosed {
+        if old.optional_quotes() == 0 || old.unclosed() {
             return;
         }
-        for c in 0..old.fields.len() {
+        for c in 0..old.fields().len() {
             if c != 0 {
                 let Some(rest) = tail.strip_prefix(self.sep) else {
                     return;

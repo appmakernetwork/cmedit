@@ -1,9 +1,12 @@
 //! Area-average a minified picture before sampling its unit square.
 //! The same filter reduces PDF page storage and prepares visible texels
 //! for drawing. Work and temporary memory are limited to the visible crop.
-use super::{Budget, Context, Image, Matrix, Node, Pixel, Point, Rect, blank, paint};
+use super::{Budget, Context, Image, Matrix, Node, Pixel, Point, Rect, paint, try_blank};
+use crate::vector::{ScanImage, ScanPixels};
 use crate::{dialog::Rect as Crop, vector::geom::RowEdge};
 use std::borrow::Cow;
+mod rows;
+pub(crate) use rows::ScanRows;
 
 // First/last contributing source texels, with edge weights in 1/256ths.
 #[derive(Clone, Copy)]
@@ -31,6 +34,14 @@ impl Span {
             right,
         }
     }
+    fn mass(self) -> u64 {
+        if self.first == self.last {
+            self.left
+        } else {
+            self.left + self.right + 256 * (self.last - self.first - 1) as u64
+        }
+    }
+
     fn weight(&self, i: usize) -> u64 {
         if i == self.first {
             self.left
@@ -45,15 +56,34 @@ impl Span {
         // Premultiply before averaging. A fully transparent pixel must
         // contribute no colour, including at the edge of a soft mask.
         let mut add = |p: [u8; N], wx: u64| {
-            let a = if N == 4 { p[3] } else { 255 };
+            let a = if N == 4 || N == 2 { p[N - 1] } else { 255 };
             let w = wx * wy * u64::from(a);
             dst[0] += u64::from(p[0]) * w;
-            if N > 1 {
+            if N > 2 {
                 dst[1] += u64::from(p[1]) * w;
                 dst[2] += u64::from(p[2]) * w;
             }
             dst[3] += w;
         };
+        // Opaque rows share one vertical weight. Sum their unweighted
+        // interior first, then multiply once per channel and span.
+        if (N == 1 || N == 3) && self.last > self.first + 1 {
+            let mut inner = [0u64; 3];
+            for p in &src[self.first + 1..self.last] {
+                for k in 0..N {
+                    inner[k] += u64::from(p[k]);
+                }
+            }
+            let factor = 255 * wy;
+            for k in 0..N {
+                dst[k] += (u64::from(src[self.first][k]) * self.left
+                    + u64::from(src[self.last][k]) * self.right
+                    + inner[k] * 256)
+                    * factor;
+            }
+            dst[3] += self.mass() * factor;
+            return;
+        }
         add(src[self.first], self.left);
         if self.last > self.first {
             for &p in &src[self.first + 1..self.last] {
@@ -61,6 +91,25 @@ impl Span {
             }
             add(src[self.last], self.right);
         }
+    }
+}
+
+fn average<const N: usize>(s: [u64; 4], norm: f64) -> Pixel {
+    let alpha = (s[3] as f64 * norm + 0.5) as u8;
+    if alpha == 0 {
+        return [0; 4];
+    }
+    let k = 1. / s[3] as f64;
+    let r = (s[0] as f64 * k + 0.5) as u8;
+    if N <= 2 {
+        [r, r, r, alpha]
+    } else {
+        [
+            r,
+            (s[1] as f64 * k + 0.5) as u8,
+            (s[2] as f64 * k + 0.5) as u8,
+            alpha,
+        ]
     }
 }
 
@@ -72,32 +121,13 @@ fn reduce<const N: usize>(
     scratch: bool,
     stop: &dyn Fn() -> bool,
 ) -> Option<Image> {
-    const { assert!(N == 1 || N == 3 || N == 4) };
+    const { assert!(N >= 1 && N <= 4) };
     debug_assert!(0 < w && w <= width && 0 < h && h <= height);
     debug_assert!(crop.x + crop.w <= w && crop.y + crop.h <= h);
     let sx = width as f64 / w as f64;
     let sy = height as f64 / h as f64;
     let norm = 1. / (sx * sy * 65536.);
-    let mut out = blank(crop.w, crop.h, [0; 4]);
-    let pixel = |s: [u64; 4]| {
-        let alpha = (s[3] as f64 * norm + 0.5) as u8;
-        if alpha == 0 {
-            return [0; 4];
-        }
-        let k = 1. / s[3] as f64;
-        let r = (s[0] as f64 * k + 0.5) as u8;
-        if N == 1 {
-            [r, r, r, alpha]
-        } else {
-            [
-                r,
-                (s[1] as f64 * k + 0.5) as u8,
-                (s[2] as f64 * k + 0.5) as u8,
-                alpha,
-            ]
-        }
-    };
-
+    let mut out = try_blank(crop.w, crop.h, [0; 4]).ok()?;
     let columns: Vec<_> = if scratch {
         (crop.x..crop.x + crop.w)
             .map(|x| Span::new(x, sx, width))
@@ -113,7 +143,7 @@ fn reduce<const N: usize>(
     // every ~64K source samples, even when the row is the entire crop.
     let poll_mask = (32768 / (sx * sy).ceil() as usize).next_power_of_two() - 1;
     let jobs = out.pixels.chunks_mut(rows_per_band * crop.w).enumerate();
-    crate::formats::image::parallel_bands(
+    crate::formats::image::resample_rows(
         jobs,
         work * crop.h >= 512 * 1024,
         stop,
@@ -135,7 +165,7 @@ fn reduce<const N: usize>(
                         }
                         column.add(&pixels[y * width..][..width], rows.weight(y), &mut sum);
                     }
-                    *dest = pixel(sum);
+                    *dest = average::<N>(sum, norm);
                 }
             }
             Ok(())
@@ -156,10 +186,38 @@ pub(crate) fn prescale<const N: usize>(
     reduce(src, size, (w, h), Crop { x: 0, y: 0, w, h }, true, stop)
 }
 
+pub(super) enum Source<'a> {
+    Color(Cow<'a, Image>),
+    Scan(&'a ScanImage),
+}
+
+impl<'a> Source<'a> {
+    pub(super) fn color(im: &'a Image) -> Self {
+        Self::Color(Cow::Borrowed(im))
+    }
+    fn size(&self) -> (usize, usize) {
+        match self {
+            Self::Color(im) => (im.width, im.height),
+            Self::Scan(im) => (im.width, im.height),
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Color(im) => im.pixels.len(),
+            Self::Scan(im) => match &im.pixels {
+                ScanPixels::Gray(p) => p.len(),
+                ScanPixels::GrayAlpha(p) => p.len(),
+                ScanPixels::Rgb(p) => p.len(),
+            },
+        }
+    }
+}
+
 /// A picture clamps its taps at the edge of the square. A sampled paint
 /// is instead transparent beyond its domain, even inside a filled path.
 pub(super) struct Texture<'a> {
-    src: Cow<'a, Image>,
+    src: Source<'a>,
     tex: Matrix,
     smooth: bool,
     visible: Rect,
@@ -167,23 +225,33 @@ pub(super) struct Texture<'a> {
 impl Texture<'_> {
     pub(super) fn sample(&self, p: Point, clamp: bool) -> Pixel {
         let q = self.tex.map(p);
-        if !clamp
-            && (q.x < 0.
-                || q.y < 0.
-                || q.x >= self.src.width as f32
-                || q.y >= self.src.height as f32)
-        {
+        let (w, h) = self.src.size();
+        if !clamp && (q.x < 0. || q.y < 0. || q.x >= w as f32 || q.y >= h as f32) {
             return [0; 4];
         }
         // A grazing edge can map the pixel centre arbitrarily far
         // outside the picture. Clamp before forming the neighbour index.
-        paint::bitmap(
-            &self.src,
-            q.x.clamp(0., self.src.width as f32),
-            q.y.clamp(0., self.src.height as f32),
-            self.smooth,
-            false,
-        )
+        let x = q.x.clamp(0., w as f32);
+        let y = q.y.clamp(0., h as f32);
+        match &self.src {
+            Source::Color(im) => paint::bitmap(im, x, y, self.smooth, false),
+            Source::Scan(im) => {
+                paint::bitmap_with((w, h), x, y, self.smooth, false, |i| match &im.pixels {
+                    ScanPixels::Gray(p) => {
+                        let [g] = p[i];
+                        [g, g, g, 255]
+                    }
+                    ScanPixels::GrayAlpha(p) => {
+                        let [g, a] = p[i];
+                        [g, g, g, a]
+                    }
+                    ScanPixels::Rgb(p) => {
+                        let [r, g, b] = p[i];
+                        [r, g, b, 255]
+                    }
+                })
+            }
+        }
     }
 }
 impl Context<'_> {
@@ -191,31 +259,35 @@ impl Context<'_> {
         &mut self,
         dst: &Image,
         m: Matrix,
-        src: &'a Image,
+        src: Source<'a>,
         smooth: bool,
     ) -> Result<Option<Texture<'a>>, ()> {
         let Some(inv) = m.inverse() else {
             return Ok(None);
         };
+        let (width, height) = src.size();
         let unit = Rect::new(0., 0., 1., 1.);
         let viewport = Rect::new(0., 0., dst.width as f32, dst.height as f32);
         let r = unit.map(m).intersection(viewport);
-        if r.w <= 0. || r.h <= 0. || src.width == 0 || src.height == 0 {
+        if r.w <= 0. || r.h <= 0. || width == 0 || height == 0 {
             return Ok(None);
         }
-        if src.width > src.pixels.len() / src.height {
+        if width > src.len() / height {
             self.skipped += 1;
             return Ok(None);
         }
         let dim = |n: usize, scale: f32| ((scale - 1e-6).ceil() as usize).clamp(1, n);
-        let w = dim(src.width, m.0.hypot(m.1));
-        let h = dim(src.height, m.2.hypot(m.3));
+        let w = dim(width, m.0.hypot(m.1));
+        let h = dim(height, m.2.hypot(m.3));
         let mut tex = Matrix::scale(w as f32, h as f32) * inv;
         let mut budget = Budget {
             fuel: &mut self.fuel,
             stop: self.stop,
         };
-        let (src, smooth) = if w < src.width || h < src.height {
+        let (src, smooth) = if w == width && h == height {
+            // At native size and above, use packed samples directly.
+            (src, smooth)
+        } else {
             // Leave a texel on either side for the bilinear taps.
             let crop = r
                 .map(tex)
@@ -248,23 +320,22 @@ impl Context<'_> {
             }
             let touched =
                 |n: usize, count: usize, size: usize| n.min((count * n).div_ceil(size) + 2);
-            if !budget.spend(touched(src.width, crop.w, w) * touched(src.height, crop.h, h)) {
+            if !budget.spend(touched(width, crop.w, w) * touched(height, crop.h, h)) {
                 return Err(());
             }
-            let Some(image) = reduce(
-                &src.pixels,
-                (src.width, src.height),
-                (w, h),
-                crop,
-                scratch,
-                self.stop,
-            ) else {
-                return Err(());
-            };
+            let original = (width, height);
+            let size = (w, h);
+            let image = match src {
+                Source::Color(im) => reduce(&im.pixels, original, size, crop, scratch, self.stop),
+                Source::Scan(im) => match &im.pixels {
+                    ScanPixels::Gray(p) => reduce(p, original, size, crop, scratch, self.stop),
+                    ScanPixels::GrayAlpha(p) => reduce(p, original, size, crop, scratch, self.stop),
+                    ScanPixels::Rgb(p) => reduce(p, original, size, crop, scratch, self.stop),
+                },
+            }
+            .ok_or(())?;
             tex = Matrix::translate(-(x as f32), -(y as f32)) * tex;
-            (Cow::Owned(image), true)
-        } else {
-            (Cow::Borrowed(src), smooth)
+            (Source::Color(Cow::Owned(image)), true)
         };
         Ok(Some(Texture {
             src,
@@ -278,7 +349,7 @@ impl Context<'_> {
         dst: &mut Image,
         node: &Node,
         m: Matrix,
-        src: &Image,
+        src: Source<'_>,
         smooth: bool,
     ) -> bool {
         let texture = match self.texture(dst, m, src, smooth) {

@@ -61,7 +61,11 @@ fn transfer(child: &mut Child, input: Option<&[u8]>, deadline: Instant) -> io::R
             done(deadline)?;
             match pipe.read(&mut buf) {
                 Ok(0) => break,
-                Ok(n) if data.len() + n <= LIMIT => data.extend_from_slice(&buf[..n]),
+                Ok(n) if data.len() + n <= LIMIT => {
+                    data.try_reserve(n)
+                        .map_err(|_| io::ErrorKind::OutOfMemory)?;
+                    data.extend_from_slice(&buf[..n]);
+                }
                 Ok(_) => return Err(io::Error::other("Clipboard exceeds 32 MiB")),
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => pause(),
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => (),

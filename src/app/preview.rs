@@ -305,7 +305,7 @@ impl Options<'_> {
             let scene = svg::parse_with_text_fonts(
                 &source,
                 &|_| None,
-                &crate::platform::fonts::svg(&stop),
+                &crate::platform::fonts::document(&stop),
                 &stop,
             )?;
             return Ok(Preview::picture(
@@ -424,7 +424,12 @@ impl Options<'_> {
     }
     fn pdf_page(&self, pdf: &Pdf) -> Result<Preview> {
         let stop = || self.stop.stopped();
-        let scene = pdf.preview(self.page, &resolve, &stop, self.thumb)?;
+        let scene = pdf.display(
+            self.page,
+            &crate::platform::fonts::document(&stop),
+            &stop,
+            Some(self.thumb),
+        )?;
         let mut answer = Preview::picture(
             self.scene(&scene, true)?,
             format!(

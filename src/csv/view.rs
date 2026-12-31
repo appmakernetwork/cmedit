@@ -16,7 +16,7 @@ impl Table {
     pub(crate) fn row_view<'a>(&'a self, buf: &'a Buffer, row: usize) -> RowView<'a> {
         let start = buf.line_start_byte(self.first_line(row));
         let record = &self.records[row];
-        let bytes = record.end(record.fields.len() - 1);
+        let bytes = record.end(record.fields().len() - 1);
         RowView {
             buf,
             start,

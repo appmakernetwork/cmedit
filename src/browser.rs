@@ -319,6 +319,11 @@ impl Tree {
         }
         let mut rows = std::mem::take(&mut self.rows);
         append(self, &mut rows, &self.root, 0);
+        // A collapsed directory can leave tens of thousands of vacant
+        // rows in a sidebar that stays open for the whole session.
+        if rows.capacity() > 8192.max(rows.len() * 2) {
+            rows.shrink_to_fit();
+        }
         self.rows = rows;
         if let Some(path) = selected {
             self.reveal(path)
@@ -405,6 +410,26 @@ mod tests {
         t.merge("/w".into(), vec![entry("/w/a", true)]);
         assert_eq!(t.rows.len(), 1);
         assert_eq!(t.listings.len(), 1);
+    }
+
+    #[test]
+    fn collapsing_a_large_listing_releases_rows_and_keeps_the_parent_selected() {
+        let mut t = Tree::new(
+            "/w".into(),
+            Target::Explorer,
+            vec![entry("/w/sub", true), entry("/w/file", false)],
+        );
+        t.expand("/w/sub".into());
+        let files = (0..10_000)
+            .map(|i| entry(&format!("/w/sub/{i}"), false))
+            .collect();
+        t.merge("/w/sub".into(), files);
+        assert_eq!(t.rows.len(), 10_002);
+        t.collapse();
+        assert_eq!(t.rows.len(), 2);
+        assert_eq!(t.listings.len(), 1);
+        assert!(t.rows.capacity() < 8192);
+        assert_eq!(t.node().unwrap().entry.name(), "sub");
     }
 }
 

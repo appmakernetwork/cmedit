@@ -12,11 +12,7 @@ use std::{
 fn run(input: &str, pg: &str, dpi: &str, out: &str) -> Result<(), Box<dyn std::error::Error>> {
     let file = Pdf::open(fs::read(input)?)?;
     let start = Instant::now();
-    let page = file.render(
-        pg.parse::<usize>()?.saturating_sub(1),
-        &fonts::resolve,
-        &|| false,
-    )?;
+    let page = fonts::render_page(&file, pg.parse::<usize>()?.saturating_sub(1), &|| false)?;
     let parsed = start.elapsed().as_secs_f64() * 1000.;
     let scale = dpi.parse::<f32>()? / 72.;
     let (w, h) = (

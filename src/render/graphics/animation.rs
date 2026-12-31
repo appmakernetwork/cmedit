@@ -1,8 +1,11 @@
 //! Animated GIF output for kitty-capable terminals. A placement swap
 //! references two resident images and never needs to revisit the pixels.
-use super::{Command, Editor, Image, Packed, Placement, Transport};
+use super::{
+    Command, Editor, Image, Packed, Placement, Transport,
+    transport::{Inline, Packet, Source, Stats},
+};
 use crate::editor::Playback;
-use std::fmt::Write;
+use std::{fmt::Write, rc::Rc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Upload {
@@ -18,6 +21,47 @@ impl Upload {
             Some(Playback::Swap(_)) => Self::Swap,
             _ => Self::Still,
         }
+    }
+}
+
+// All remote frames have the same geometry. Keep just a reference to
+// each image until its turn on the wire. Neither the fitted raster nor
+// its compressed copy needs to survive the next frame.
+struct Sequence {
+    fitted: Placement,
+    zlib: bool,
+    placement: u64,
+}
+pub(in crate::render) struct Deferred<'a> {
+    sequence: Rc<Sequence>,
+    image: &'a Image,
+    packed: &'a Packed,
+    command: Command,
+}
+impl<'a> Deferred<'a> {
+    pub(in crate::render) fn prepare(self, header: &mut String, stats: &mut Stats) -> Packet<'a> {
+        let mut tx = Transport {
+            local: None,
+            zlib: self.sequence.zlib,
+            mode: "kitty direct",
+            stats: Stats::default(),
+        };
+        let p = self.sequence.fitted;
+        let packet = p
+            .inline(
+                self.image,
+                (p.w, p.h),
+                self.packed,
+                self.command,
+                &mut tx,
+                header,
+            )
+            .expect("a remote frame always has an inline payload");
+        // Later overlays may already have recorded a different mode.
+        if self.sequence.placement == stats.placements && tx.mode == "kitty zlib" {
+            stats.mode = tx.mode;
+        }
+        packet
     }
 }
 
@@ -48,12 +92,13 @@ impl Placement {
             self.h
         );
     }
-    pub(super) fn draw_animation(
+    pub(super) fn draw_animation<'a>(
         self,
-        img: &Image,
-        e: &Editor,
+        img: &'a Image,
+        e: &'a Editor,
         tx: &mut Transport,
         out: &mut String,
+        stream: Option<&mut Vec<Inline<'a>>>,
     ) {
         let Some(a) = e.doc().playing() else {
             return;
@@ -68,18 +113,21 @@ impl Placement {
         );
         self.draw_frames(
             size,
-            frames.map(|(image, delay)| (image, delay, Packed::Untried)),
+            frames.map(|(image, delay)| (image, delay, &Packed::Untried)),
             tx,
             out,
+            stream,
         );
     }
     pub(super) fn draw_frames<'a>(
         self,
         (w, h): (usize, usize),
-        frames: impl ExactSizeIterator<Item = (&'a Image, u32, Packed)>,
+        frames: impl ExactSizeIterator<Item = (&'a Image, u32, &'a Packed)>,
         tx: &mut Transport,
         out: &mut String,
+        stream: Option<&mut Vec<Inline<'a>>>,
     ) {
+        let mut stream = stream.filter(|_| frames.len() * w * h >= 16384);
         tx.begin(frames.len(), w, h);
         let fitted = Self {
             full_w: w,
@@ -92,6 +140,16 @@ impl Placement {
             h,
             ..self
         };
+        let zlib = tx.zlib;
+        let placement = tx.stats.placements + 1;
+        let remote = || {
+            Rc::new(Sequence {
+                fitted,
+                zlib,
+                placement,
+            })
+        };
+        let mut sequence = (stream.is_some() && tx.local.is_none()).then(remote);
         let native = self.upload == Upload::Native;
         let mut root_delay = 0;
         for (i, (frame, ms, packed)) in frames.enumerate() {
@@ -104,7 +162,30 @@ impl Placement {
             } else {
                 Command::Frame(ms)
             };
-            fitted.kitty_payload(frame, (w, h), &packed, command, tx, out);
+            if let Some(parts) = &mut stream {
+                let source = if let Some(sequence) = &sequence {
+                    Source::Frame(Deferred {
+                        sequence: sequence.clone(),
+                        image: frame,
+                        packed,
+                        command,
+                    })
+                } else if let Some(packet) = fitted.inline(frame, (w, h), packed, command, tx, out)
+                {
+                    // Local storage filled up. Keep this fallback packet
+                    // and defer the rest, just like a remote connection.
+                    sequence = Some(remote());
+                    Source::Ready(packet)
+                } else {
+                    continue;
+                };
+                parts.push(Inline {
+                    offset: out.len(),
+                    source,
+                });
+            } else {
+                fitted.kitty_payload(frame, (w, h), packed, command, tx, out);
+            }
         }
         if native {
             let _ = write!(

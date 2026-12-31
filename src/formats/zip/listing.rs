@@ -1,7 +1,7 @@
 //! Build the read-only directory tree from central records alone. Indices
 //! into a flat arena keep construction, traversal and destruction off the
 //! call stack. Each descendant contributes to its ancestors exactly once.
-use super::{Entry, Result};
+use super::{Entry, MEMORY, Result};
 use crate::width;
 use std::{
     borrow::Cow,
@@ -148,13 +148,19 @@ struct NodeIndex {
 }
 
 impl NodeIndex {
-    fn with_capacity(expected: usize) -> Self {
+    fn slots(count: usize) -> Result<Vec<u32>> {
+        let mut slots = Vec::new();
+        slots.try_reserve_exact(count).map_err(|_| MEMORY)?;
+        slots.resize(count, NONE);
+        Ok(slots)
+    }
+    fn with_capacity(expected: usize) -> Result<Self> {
         let cap = expected.saturating_mul(2).next_power_of_two().max(16);
-        Self {
+        Ok(Self {
             hasher: RandomState::new(),
-            slots: vec![NONE; cap],
+            slots: Self::slots(cap)?,
             count: 0,
-        }
+        })
     }
 
     #[inline]
@@ -165,10 +171,10 @@ impl NodeIndex {
         h.finish() as usize
     }
 
-    fn grow(&mut self, nodes: &[Node<'_>]) {
+    fn grow(&mut self, nodes: &[Node<'_>]) -> Result<()> {
         let new_cap = (self.slots.len() * 2).max(16);
         let mask = new_cap - 1;
-        let mut slots = vec![NONE; new_cap];
+        let mut slots = Self::slots(new_cap)?;
         for &id in &self.slots {
             if id == NONE {
                 continue;
@@ -181,6 +187,7 @@ impl NodeIndex {
             slots[pos] = id;
         }
         self.slots = slots;
+        Ok(())
     }
 
     #[inline]
@@ -189,7 +196,7 @@ impl NodeIndex {
         nodes: &mut Vec<Node<'a>>,
         parent: u32,
         part: &'a str,
-    ) -> Option<u32> {
+    ) -> Result<Option<u32>> {
         let h = self.hash(parent, part);
         let mask = self.slots.len() - 1;
         let mut pos = h & mask;
@@ -200,12 +207,18 @@ impl NodeIndex {
             }
             let node = &nodes[cur as usize];
             if node.parent == parent && node.name == part {
-                return Some(cur);
+                return Ok(Some(cur));
             }
             pos = (pos + 1) & mask;
         }
         if nodes.len() >= MAX_NODES {
-            return None;
+            return Ok(None);
+        }
+        if nodes.len() == nodes.capacity() {
+            // Archives often omit the parent directory entries. Adding a
+            // few inferred folders shouldn't double a large node array.
+            let more = (nodes.len() / 8).max(64).min(MAX_NODES - nodes.len());
+            nodes.try_reserve_exact(more).map_err(|_| MEMORY)?;
         }
         let id = nodes.len() as u32;
         let depth = nodes[parent as usize].depth + 1;
@@ -222,7 +235,7 @@ impl NodeIndex {
             next_sibling,
         });
         if self.count * 3 >= self.slots.len() * 2 {
-            self.grow(nodes);
+            self.grow(nodes)?;
             let mask = self.slots.len() - 1;
             pos = h & mask;
             while self.slots[pos] != NONE {
@@ -231,7 +244,7 @@ impl NodeIndex {
         }
         self.slots[pos] = id;
         self.count += 1;
-        Some(id)
+        Ok(Some(id))
     }
 }
 
@@ -405,6 +418,106 @@ fn cmp_ascii_fold(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
+// Lowercasing a name per comparison is expensive. Keep the sort keys
+// in one fallibly allocated buffer, referenced by compact byte ranges.
+// The central directory is capped at 64 MiB, including every file name.
+fn sort_unicode(kids: &mut [u32], nodes: &[Node<'_>], stop: &dyn Fn() -> bool) -> Result<()> {
+    let name = |i: u32| nodes[i as usize].name;
+    if kids
+        .iter()
+        .all(|&i| name(i).chars().all(|c| c.to_lowercase().eq([c])))
+    {
+        kids.sort_unstable_by_key(|&i| (!nodes[i as usize].dir(), name(i)));
+        return Ok(());
+    }
+    let mut keys = Vec::new();
+    keys.try_reserve_exact(kids.len()).map_err(|_| MEMORY)?;
+    let mut folded = String::new();
+    folded
+        .try_reserve_exact(kids.iter().map(|&i| name(i).len()).sum())
+        .map_err(|_| MEMORY)?;
+    for (n, &i) in kids.iter().enumerate() {
+        if n.is_multiple_of(1024) && stop() {
+            return Err("Listing cancelled");
+        }
+        let start = folded.len() as u32;
+        let s = name(i);
+        if s.contains('Σ') {
+            // Only str's lowercase conversion knows the context of
+            // Greek final sigma. Keep that temporary to a single name.
+            let lower = s.to_lowercase();
+            folded.try_reserve(lower.len()).map_err(|_| MEMORY)?;
+            folded.push_str(&lower);
+        } else {
+            for c in s.chars().flat_map(char::to_lowercase) {
+                folded.try_reserve(c.len_utf8()).map_err(|_| MEMORY)?;
+                folded.push(c);
+            }
+        }
+        keys.push((i, start, folded.len() as u32));
+    }
+    keys.sort_unstable_by_key(|&(i, lo, hi)| {
+        (
+            !nodes[i as usize].dir(),
+            &folded[lo as usize..hi as usize],
+            name(i),
+        )
+    });
+    for (dst, (i, _, _)) in kids.iter_mut().zip(keys) {
+        *dst = i;
+    }
+    Ok(())
+}
+
+// Sort siblings before allocating the output. Reuse the tree links for
+// display order so a wide directory needs no second stack of pending rows.
+fn sort_children(nodes: &mut [Node<'_>], stop: &dyn Fn() -> bool) -> Result<()> {
+    let mut kids = Vec::new();
+    for parent in 0..nodes.len() {
+        let mut child = nodes[parent].first_child;
+        if child == NONE || nodes[child as usize].next_sibling == NONE {
+            continue;
+        }
+        if stop() {
+            return Err("Listing cancelled");
+        }
+        kids.clear();
+        while child != NONE {
+            kids.try_reserve(1).map_err(|_| MEMORY)?;
+            kids.push(child);
+            child = nodes[child as usize].next_sibling;
+        }
+        if kids.iter().all(|&k| nodes[k as usize].name.is_ascii()) {
+            let folded = kids.iter().all(|&k| {
+                !nodes[k as usize]
+                    .name
+                    .bytes()
+                    .any(|c| c.is_ascii_uppercase())
+            });
+            kids.sort_unstable_by(|&a, &b| {
+                let na = &nodes[a as usize];
+                let nb = &nodes[b as usize];
+                (!na.dir()).cmp(&(!nb.dir())).then_with(|| {
+                    if folded {
+                        na.name.cmp(nb.name)
+                    } else {
+                        cmp_ascii_fold(na.name, nb.name)
+                    }
+                })
+            });
+        } else {
+            sort_unicode(&mut kids, nodes, stop)?;
+        }
+        let mut next = NONE;
+        for &id in kids.iter().rev() {
+            nodes[id as usize].next_sibling = next;
+            next = id;
+        }
+        nodes[parent].first_child = next;
+    }
+    Ok(())
+}
+
 pub(super) fn render(
     title: &str,
     bytes: u64,
@@ -426,7 +539,11 @@ pub(super) fn render(
             return Err("Listing cancelled");
         }
         if has_control(&e.name) {
-            dirty.push((i, e.name.chars().filter(|c| !c.is_control()).collect()));
+            let mut name = String::new();
+            name.try_reserve_exact(e.name.len()).map_err(|_| MEMORY)?;
+            name.extend(e.name.chars().filter(|c| !c.is_control()));
+            dirty.try_reserve(1).map_err(|_| MEMORY)?;
+            dirty.push((i, name));
         }
         if !e.directory {
             files += 1;
@@ -436,9 +553,10 @@ pub(super) fn render(
         }
     }
     let init_nodes = entries.len().saturating_add(1).min(MAX_NODES);
-    let mut nodes = Vec::with_capacity(init_nodes);
+    let mut nodes = Vec::new();
+    nodes.try_reserve_exact(init_nodes).map_err(|_| MEMORY)?;
     nodes.push(Node::default());
-    let mut index = NodeIndex::with_capacity(init_nodes);
+    let mut index = NodeIndex::with_capacity(init_nodes)?;
     let mut dirty_pos = 0usize;
     let mut last_dir = "";
     let mut last_parent = 0u32;
@@ -457,7 +575,7 @@ pub(super) fn render(
         };
         let split = name.rsplit_once('/');
         let parent = if split.is_none() && !name.is_empty() {
-            let Some(id) = index.get_or_insert(&mut nodes, 0, name) else {
+            let Some(id) = index.get_or_insert(&mut nodes, 0, name)? else {
                 cut = true;
                 break 'entry;
             };
@@ -468,7 +586,7 @@ pub(super) fn render(
             && dir == last_dir
             && last_depth < MAX_DEPTH
         {
-            let Some(id) = index.get_or_insert(&mut nodes, last_parent, file) else {
+            let Some(id) = index.get_or_insert(&mut nodes, last_parent, file)? else {
                 cut = true;
                 break 'entry;
             };
@@ -483,7 +601,7 @@ pub(super) fn render(
                 continue;
             }
             for part in components() {
-                let Some(id) = index.get_or_insert(&mut nodes, parent, part) else {
+                let Some(id) = index.get_or_insert(&mut nodes, parent, part)? else {
                     cut = true;
                     break 'entry;
                 };
@@ -506,6 +624,11 @@ pub(super) fn render(
         }
     }
     drop(index);
+    // The tree is final. Release excess node capacity before allocating
+    // its listing, particularly for duplicate and implicit directories.
+    if nodes.capacity() - nodes.len() >= 1024 {
+        nodes.shrink_to_fit();
+    }
     let mut columns = Columns {
         name: 7,
         size: 4,
@@ -536,9 +659,11 @@ pub(super) fn render(
         nodes[p].files += n;
         nodes[p].size += b;
     }
+    sort_children(&mut nodes, stop)?;
     let row = columns.name + columns.size + columns.date + 24;
     let estimated = nodes.len().saturating_mul(row).clamp(256, MAX_LISTING);
-    let mut text = String::with_capacity(estimated);
+    let mut text = String::new();
+    text.try_reserve_exact(estimated).map_err(|_| MEMORY)?;
     let _ = write!(
         text,
         "{}  —  {} archive\n{} in {}  ·  {} uncompressed",
@@ -575,87 +700,66 @@ pub(super) fn render(
     ));
     text.push('\n');
 
-    let mut todo = Vec::with_capacity(64);
-    todo.push((0u32, true));
-    let mut branches = Vec::with_capacity(16);
-    let mut kids = Vec::new();
+    let mut branches = Vec::with_capacity(MAX_DEPTH);
     let mut size_buf = String::with_capacity(24);
     let mut saved_buf = String::with_capacity(8);
     let mut date_buf = String::with_capacity(16);
     let mut note_buf = String::with_capacity(32);
 
-    while let Some((i, last)) = todo.pop() {
-        if (i as usize).is_multiple_of(512) && stop() {
+    let mut id = nodes[0].first_child;
+    let mut visited = 0usize;
+    while id != NONE {
+        if visited.is_multiple_of(512) && stop() {
             return Err("Listing cancelled");
         }
-        let node = &nodes[i as usize];
-        if i > 0 {
-            let depth = node.depth as usize;
-            let is_dir = node.dir();
-            branches.truncate(depth - 1);
-            let prev = text.len();
-            for &end in &branches {
-                text.push_str(if end { "    " } else { "│   " });
-            }
-            text.push_str(if last { "└── " } else { "├── " });
-            text.push_str(node.name);
-            if is_dir {
-                text.push('/');
-            }
-            branches.push(last);
-            let name_cells = ascii_name_cells(node.name).map_or_else(
-                || width::cells(&text[prev..]),
-                |n| 4 * depth + n + usize::from(is_dir),
-            );
-            write_size(&mut size_buf, node.size);
-            node.write_saved(&mut saved_buf);
-            node.write_date(&mut date_buf);
-            node.write_note(&mut note_buf);
-            columns.finish_row(
-                &mut text, name_cells, &size_buf, &saved_buf, &date_buf, &note_buf,
-            );
-            if text.len() > MAX_LISTING {
-                cut = true;
-                text.truncate(prev);
-                break;
-            }
+        visited += 1;
+        let node = &nodes[id as usize];
+        let last = node.next_sibling == NONE;
+        let depth = node.depth as usize;
+        let is_dir = node.dir();
+        branches.truncate(depth - 1);
+        let prev = text.len();
+        // Display widths exclude UTF-8 expansion in the tree guides
+        // and names. Grow in smaller steps for wider-than-planned rows.
+        let space = depth * 6 + node.name.len() + row + 128;
+        if text.capacity() - prev < space {
+            text.try_reserve_exact(space.max(prev / 8))
+                .map_err(|_| MEMORY)?;
         }
-        let mut child = node.first_child;
-        if child != NONE {
-            kids.clear();
-            while child != NONE {
-                kids.push(child);
-                child = nodes[child as usize].next_sibling;
+        for &end in &branches {
+            text.push_str(if end { "    " } else { "│   " });
+        }
+        text.push_str(if last { "└── " } else { "├── " });
+        text.push_str(node.name);
+        if is_dir {
+            text.push('/');
+        }
+        branches.push(last);
+        let name_cells = ascii_name_cells(node.name).map_or_else(
+            || width::cells(&text[prev..]),
+            |n| 4 * depth + n + usize::from(is_dir),
+        );
+        write_size(&mut size_buf, node.size);
+        node.write_saved(&mut saved_buf);
+        node.write_date(&mut date_buf);
+        node.write_note(&mut note_buf);
+        columns.finish_row(
+            &mut text, name_cells, &size_buf, &saved_buf, &date_buf, &note_buf,
+        );
+        if text.len() > MAX_LISTING {
+            cut = true;
+            text.truncate(prev);
+            break;
+        }
+        // Descend once per directory. On a leaf, walk up to the nearest
+        // unvisited sibling. The root's sibling is always NONE.
+        if node.first_child != NONE {
+            id = node.first_child;
+        } else {
+            while id != 0 && nodes[id as usize].next_sibling == NONE {
+                id = nodes[id as usize].parent;
             }
-            if kids.len() > 1 {
-                if kids.iter().all(|&k| nodes[k as usize].name.is_ascii()) {
-                    let folded = kids.iter().all(|&k| {
-                        !nodes[k as usize]
-                            .name
-                            .bytes()
-                            .any(|c| c.is_ascii_uppercase())
-                    });
-                    kids.sort_unstable_by(|&a, &b| {
-                        let na = &nodes[a as usize];
-                        let nb = &nodes[b as usize];
-                        (!na.dir()).cmp(&(!nb.dir())).then_with(|| {
-                            if folded {
-                                na.name.cmp(nb.name)
-                            } else {
-                                cmp_ascii_fold(na.name, nb.name)
-                            }
-                        })
-                    });
-                } else {
-                    kids.sort_by_cached_key(|&k| {
-                        let child = &nodes[k as usize];
-                        (!child.dir(), child.name.to_lowercase(), child.name)
-                    });
-                }
-            }
-            for (j, &k) in kids.iter().rev().enumerate() {
-                todo.push((k, j == 0));
-            }
+            id = nodes[id as usize].next_sibling;
         }
     }
     if cut {
@@ -679,6 +783,59 @@ mod tests {
             crc: 0,
             modified: 0,
         }
+    }
+
+    #[test]
+    fn compact_unicode_keys_preserve_directory_case_and_tie_order() {
+        for names in [
+            ["枝", "λ", "σ", "é", "α", "β", "ς", "项目"],
+            ["ΟΣ", "οσ", "ος", "İ", "i\u{307}", "É", "é", "AΣa"],
+            ["東京", "ß", "ẞ", "Title", "title", "ǅ", "ǆ", "TITLE"],
+        ] {
+            let nodes = names
+                .iter()
+                .enumerate()
+                .map(|(i, &name)| Node {
+                    name,
+                    first_child: if i % 3 == 0 { 1 } else { NONE },
+                    ..Node::default()
+                })
+                .collect::<Vec<_>>();
+            let mut ids = (0..nodes.len() as u32).rev().collect::<Vec<_>>();
+            let mut reference = ids.clone();
+            reference.sort_by_cached_key(|&i| {
+                let node = &nodes[i as usize];
+                (!node.dir(), node.name.to_lowercase(), node.name)
+            });
+            sort_unicode(&mut ids, &nodes, &|| false).unwrap();
+            assert_eq!(ids, reference);
+        }
+    }
+
+    #[test]
+    fn implicit_directories_do_not_double_a_large_node_array() {
+        let entries = 4096;
+        let mut nodes = Vec::with_capacity(entries + 1);
+        nodes.push(Node::default());
+        let mut index = NodeIndex::with_capacity(entries + 1).unwrap();
+        let names: Vec<_> = (0..entries).map(|i| i.to_string()).collect();
+        for name in &names {
+            index.get_or_insert(&mut nodes, 0, name).unwrap().unwrap();
+        }
+        let folder = index
+            .get_or_insert(&mut nodes, 0, "folder")
+            .unwrap()
+            .unwrap();
+        let child = index
+            .get_or_insert(&mut nodes, folder, "0")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            index.get_or_insert(&mut nodes, folder, "0"),
+            Ok(Some(child))
+        );
+        assert_eq!(nodes[child as usize].parent, folder);
+        assert!(nodes.capacity() < entries + entries / 2);
     }
 
     #[test]

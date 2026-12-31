@@ -81,33 +81,127 @@ impl Command {
 // immutable image alive by borrowing it only until the write returns.
 pub(super) struct Inline<'a> {
     pub offset: usize,
-    pub bytes: Cow<'a, [u8]>,
+    pub source: Source<'a>,
 }
-impl Inline<'_> {
-    pub fn wire_size(&self) -> usize {
-        // "m=1;" and ST per chunk, plus APC before each continuation.
-        let n = self.bytes.len();
-        4 * n.div_ceil(3) + (9 * n.div_ceil(3072)).saturating_sub(3)
-    }
-    pub fn write(self, frame: &[u8], out: &mut impl io::Write) -> io::Result<usize> {
-        let (prefix, suffix) = frame.split_at(self.offset);
-        out.write_all(prefix)?;
-        // Feed complete protocol chunks in batches. Short writes are
-        // retried by write_all without regenerating or retaining a frame.
-        const CAP: usize = 16 * (4096 + 9);
-        let mut buffer = String::with_capacity(CAP.min(self.wire_size()));
-        let mut data = self.bytes.chunks(3072).peekable();
-        while let Some(part) = data.next() {
-            chunk(&mut buffer, part, data.peek().is_none(), false);
-            if buffer.len() >= CAP - 9 {
+pub(super) enum Source<'a> {
+    Ready(Packet<'a>),
+    Sixel(super::graphics::Samples<'a>),
+    Frame(super::graphics::Deferred<'a>),
+}
+pub(super) struct Packet<'a> {
+    pub frame: bool,
+    pub data: Body<'a>,
+}
+pub(super) enum Body<'a> {
+    Bytes(Cow<'a, [u8]>),
+    Samples(super::graphics::Samples<'a>),
+    Banded(super::graphics::Samples<'a>, deflate::Bands),
+}
+impl Packet<'_> {
+    fn send(self, buffer: &mut String, out: &mut impl io::Write) -> io::Result<usize> {
+        let mut sent = 0;
+        let capacity = match &self.data {
+            Body::Bytes(bytes) => {
+                BATCH.min(4 * bytes.len().div_ceil(3) + 17 * bytes.len().div_ceil(3072))
+            }
+            _ => BATCH,
+        };
+        // Batching saves writes on an ordinary connection. One complete
+        // packet is enough when the process is close to its address cap.
+        let packet_bytes = 4096 + 6 + continuation(self.frame).len();
+        let batch = if buffer.try_reserve_exact(capacity).is_ok() {
+            BATCH
+        } else {
+            buffer
+                .try_reserve_exact(packet_bytes)
+                .map_err(io::Error::other)?;
+            packet_bytes
+        };
+        // A short write must not require resampling a row or retaining
+        // a base64 copy of the entire picture.
+        let mut send = |part: &[u8], last| -> io::Result<()> {
+            chunk(buffer, part, last, self.frame);
+            if buffer.len() + packet_bytes > batch || last {
                 out.write_all(buffer.as_bytes())?;
+                sent += buffer.len();
                 buffer.clear();
             }
+            Ok(())
+        };
+        match self.data {
+            Body::Bytes(bytes) => {
+                let mut parts = bytes.chunks(3072).peekable();
+                while let Some(part) = parts.next() {
+                    send(part, parts.peek().is_none())?;
+                }
+            }
+            Body::Banded(samples, scratch) => {
+                // Every non-final Kitty chunk must contain a multiple of
+                // three bytes. Carry the tail of a compressed band into
+                // the first packet of its successor.
+                let mut pending = [0; 3072];
+                let mut used = 0;
+                scratch.encode(samples.pixels(), |mut bytes| {
+                    while !bytes.is_empty() {
+                        if used == pending.len() {
+                            send(&pending, false)?;
+                            used = 0;
+                        }
+                        let n = bytes.len().min(pending.len() - used);
+                        pending[used..used + n].copy_from_slice(&bytes[..n]);
+                        used += n;
+                        bytes = &bytes[n..];
+                    }
+                    Ok(())
+                })?;
+                send(&pending[..used], true)?;
+            }
+            Body::Samples(samples) => {
+                let mut block = [[0; 4]; 3072 / 4];
+                let mut pixels = samples.pixels();
+                let mut left = samples.len();
+                while left > 0 {
+                    let n = left.min(block.len());
+                    for (dst, src) in block[..n].iter_mut().zip(&mut pixels) {
+                        *dst = src;
+                    }
+                    left -= n;
+                    send(block[..n].as_flattened(), left == 0)?;
+                }
+            }
         }
-        out.write_all(buffer.as_bytes())?;
-        out.write_all(suffix)?;
-        Ok(frame.len() + self.wire_size())
+        Ok(sent)
     }
+}
+
+const BATCH: usize = 16 * (4096 + 9);
+
+/// Interleave terminal commands with their pixel bodies in wire order.
+/// The same bounded encoding buffer serves every frame of an animation.
+pub(super) fn write_frame(
+    commands: &[u8],
+    bodies: Vec<Inline<'_>>,
+    stats: &mut Stats,
+    out: &mut impl io::Write,
+) -> io::Result<usize> {
+    let mut start = 0;
+    let mut bytes = commands.len();
+    let mut buffer = String::new();
+    for body in bodies {
+        out.write_all(&commands[start..body.offset])?;
+        start = body.offset;
+        let packet = match body.source {
+            Source::Ready(packet) => packet,
+            Source::Frame(frame) => frame.prepare(&mut buffer, stats),
+            Source::Sixel(samples) => {
+                bytes += super::graphics::stream_sixel(samples, &mut buffer, out)?;
+                continue;
+            }
+        };
+        bytes += packet.send(&mut buffer, out)?;
+    }
+    out.write_all(&commands[start..])?;
+    Ok(bytes)
 }
 impl Transport<'_> {
     // Reserve an entire animation at once. An over-budget animation must
@@ -165,23 +259,30 @@ impl Transport<'_> {
         command: Command,
         out: &mut String,
     ) {
-        if let Some(data) = self.begin_packet(pixels, packed, size, command, out) {
+        let data = self
+            .begin_packet(Cow::Borrowed(pixels), packed, size, command, out)
+            .unwrap_or_else(|_| {
+                command.write(out, size, None, false);
+                Some(Cow::Borrowed(pixels))
+            });
+        if let Some(data) = data {
             chunks(out, &data, command.frame());
         }
     }
 
     // Local transports write the short object name immediately. Inline
-    // transfers return their body after the initial command header.
+    // transfers can borrow an existing raster or take ownership of a
+    // resampled one. Drop the latter here if compression succeeded.
     pub fn begin_packet<'a>(
         &mut self,
-        pixels: &'a [u8],
+        pixels: Cow<'a, [u8]>,
         packed: &'a Packed,
         size: (usize, usize),
         command: Command,
         out: &mut String,
-    ) -> Option<Cow<'a, [u8]>> {
+    ) -> Result<Option<Cow<'a, [u8]>>, std::collections::TryReserveError> {
         if let Some(local) = &mut self.local
-            && let Some((kind, name)) = local.store(pixels)
+            && let Some((kind, name)) = local.store(&pixels)
         {
             self.mode = if kind == 's' {
                 "kitty shm"
@@ -191,12 +292,12 @@ impl Transport<'_> {
             command.write(out, size, Some(kind), false);
             base64(name.as_bytes(), out);
             out.push_str("\x1b\\");
-            return None;
+            return Ok(None);
         }
         let compressed = match packed {
             Packed::Zlib(bytes) if self.zlib => Some(Cow::Borrowed(&bytes[..])),
             Packed::Untried if self.zlib && pixels.len() >= 16384 => {
-                deflate::graphics(pixels).map(Cow::Owned)
+                deflate::try_graphics(&pixels, &|| false)?.map(Cow::Owned)
             }
             _ => None,
         };
@@ -204,7 +305,7 @@ impl Transport<'_> {
             self.mode = "kitty zlib";
         }
         command.write(out, size, None, compressed.is_some());
-        Some(compressed.unwrap_or(Cow::Borrowed(pixels)))
+        Ok(Some(compressed.unwrap_or(pixels)))
     }
 }
 pub(super) fn chunks(out: &mut String, data: &[u8], frame: bool) {
@@ -214,12 +315,16 @@ pub(super) fn chunks(out: &mut String, data: &[u8], frame: bool) {
     }
 }
 
+fn continuation(frame: bool) -> &'static str {
+    if frame { "\x1b_Ga=f,q=2," } else { "\x1b_G" }
+}
+
 pub(super) fn chunk(out: &mut String, data: &[u8], last: bool, frame: bool) {
     out.push_str(if last { "m=0;" } else { "m=1;" });
     base64(data, out);
     out.push_str("\x1b\\");
     if !last {
-        out.push_str(if frame { "\x1b_Ga=f,q=2," } else { "\x1b_G" });
+        out.push_str(continuation(frame));
     }
 }
 
@@ -264,10 +369,14 @@ mod tests {
             expected.push_str("tail");
             let inline = Inline {
                 offset: 4,
-                bytes: Cow::Borrowed(data),
+                source: Source::Ready(Packet {
+                    frame: false,
+                    data: Body::Bytes(Cow::Borrowed(data)),
+                }),
             };
             let mut dest = Short::default();
-            let count = inline.write(b"headtail", &mut dest).unwrap();
+            let count =
+                write_frame(b"headtail", vec![inline], &mut Stats::default(), &mut dest).unwrap();
             assert_eq!(count, expected.len());
             assert!(dest.output == expected.as_bytes());
             assert!(dest.largest <= 16 * (4096 + 9));

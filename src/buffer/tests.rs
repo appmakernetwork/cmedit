@@ -2,6 +2,23 @@ use super::*;
 const P: fn(usize, usize) -> Pos = Pos::new;
 
 #[test]
+fn owned_chunks_match_a_normal_edit_across_utf8_crlf_and_reversed_selections() {
+    let suffix = "β\n".repeat(174_741);
+    for middle in ["\r\n", "🦀", "あ", "ü", "\n\r\n", "x\r"] {
+        // The first 512 KiB - 64 B cut lands on the last byte of middle.
+        let text = format!("{}{middle}{suffix}", "ĥello\r\n".repeat(114_000));
+        let mut ordinary = Buffer::new("first\nsecond\nthird");
+        let mut shared = ordinary.clone();
+        let a = P(2, 2);
+        let b = P(0, 3);
+        let end = ordinary.replace(a, b, &text);
+        let insert = Buffer::from_owned(text).unwrap();
+        assert_eq!(shared.splice(a, b, insert), end);
+        assert_eq!(shared.text(), ordinary.text());
+    }
+}
+
+#[test]
 fn reference_text_buffer() {
     let (b, fin) = Buffer::from_file("hello\nworld");
     assert!(!fin);

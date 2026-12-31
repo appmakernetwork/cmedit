@@ -2,6 +2,7 @@
 //! straight alpha. No filename, process, terminal or filesystem access here.
 use crate::document::Place;
 mod gif;
+pub(crate) use gif::stream as stream_gif;
 pub(crate) mod packed;
 #[cfg(test)]
 pub(crate) use gif::frames as gif_frames;
@@ -20,7 +21,9 @@ pub use jpeg::{
     stored as jpeg_stored,
 };
 mod parallel;
-pub(crate) use parallel::{cores as parallelism, run_checked as parallel_bands};
+pub(crate) use parallel::{
+    cores as parallelism, run_checked as resample_rows, run_checked as parallel_bands,
+};
 
 /// Pixel and scan estimate for a JPEG or its leading bytes. Like the
 /// original hint, this counts SOS markers without decoding coefficients.
@@ -113,6 +116,35 @@ pub struct Geometry {
     pub left: usize,
     pub top: usize,
 }
+const MEMORY: &str = "Not enough memory for the picture";
+
+/// A decoder's pixel limit cannot account for other open documents or
+/// an address-space limit. The caller has checked its own shape budget.
+pub(crate) fn try_pixels(len: usize, bg: Pixel) -> Result<Vec<Pixel>> {
+    let pixels = if len != 0 && bg == [0; 4] {
+        // Let the allocator supply untouched zero pages for sparse layers.
+        // Reserving and then filling the entire canvas faults every page in.
+        let layout = std::alloc::Layout::array::<Pixel>(len).map_err(|_| MEMORY)?;
+        // SAFETY: Pixel is [u8; 4], so this checked layout is nonempty
+        // and every all-zero element is valid. The global allocator is
+        // also Vec's allocator. Transfer sole ownership with the exact
+        // element type, length and capacity used to allocate the block.
+        unsafe {
+            let ptr = std::alloc::alloc_zeroed(layout).cast::<Pixel>();
+            if ptr.is_null() {
+                return Err(MEMORY);
+            }
+            Vec::from_raw_parts(ptr, len, len)
+        }
+    } else {
+        let mut pixels = Vec::new();
+        pixels.try_reserve_exact(len).map_err(|_| MEMORY)?;
+        pixels.resize(len, bg);
+        pixels
+    };
+    Ok(pixels)
+}
+
 impl Image {
     pub(crate) fn valid_raster(&self) -> bool {
         raster_area(self.width, self.height).ok() == Some(self.pixels.len())
@@ -123,7 +155,7 @@ impl Image {
             mode: Mode::Auto,
             width,
             height,
-            pixels: vec![[0; 4]; n],
+            pixels: try_pixels(n, [0; 4])?,
             kind,
             zoom: 0,
             x: 0,
@@ -132,7 +164,8 @@ impl Image {
     }
     pub(crate) fn reduced(&self, k: usize, stop: &dyn Fn() -> bool) -> Option<Self> {
         let (width, height) = (self.width.div_ceil(k), self.height.div_ceil(k));
-        let mut pixels = Vec::with_capacity(width * height);
+        let mut pixels = Vec::new();
+        pixels.try_reserve_exact(width * height).ok()?;
         for y in (0..self.height).step_by(k) {
             if stop() {
                 return None;
@@ -171,6 +204,16 @@ impl Image {
         let n = (x1 - x0) * (y1 - y0);
         if n == 1 {
             return self.pixels[y0 * self.width + x0];
+        }
+        if x1 - x0 == 2 && y1 - y0 == 2 {
+            let at = y0 * self.width + x0;
+            let a = self.pixels[at];
+            let b = self.pixels[at + 1];
+            let c = self.pixels[at + self.width];
+            let d = self.pixels[at + self.width + 1];
+            return std::array::from_fn(|i| {
+                ((a[i] as u16 + b[i] as u16 + c[i] as u16 + d[i] as u16) / 4) as u8
+            });
         }
         let mut total = [0u64; 4];
         for y in y0..y1 {
@@ -270,7 +313,7 @@ pub(crate) fn expensive(bytes: &[u8]) -> bool {
         || bytes.starts_with(png::MAGIC)
         || bytes.starts_with(&[255, 216, 255])
 }
-fn gif_signature(bytes: &[u8]) -> bool {
+pub(crate) fn gif_signature(bytes: &[u8]) -> bool {
     bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")
 }
 
@@ -354,6 +397,14 @@ pub(crate) fn read_with(bytes: &[u8], stop: &(dyn Fn() -> bool + Sync)) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pixel_storage_checks_layout_before_allocating() {
+        for bg in [[0; 4], [12, 34, 56, 255]] {
+            assert_eq!(try_pixels(usize::MAX / 2, bg).unwrap_err(), MEMORY);
+            assert!(try_pixels(0, bg).unwrap().is_empty());
+            assert_eq!(try_pixels(12, bg).unwrap(), [bg; 12]);
+        }
+    }
     #[test]
     fn document_jpegs_remain_cancellable_through_the_last_sample_row() {
         for data in [

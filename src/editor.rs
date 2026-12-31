@@ -139,6 +139,7 @@ impl Layout {
 pub struct Editor {
     pub docs: Vec<Document>,
     next_id: u64,
+    pub(crate) retired_large_document: bool,
     pub root: PathBuf,
     pub home: Option<PathBuf>,
     pub sessions: Vec<(PathBuf, String)>,
@@ -221,6 +222,7 @@ impl Editor {
         Self {
             docs: vec![Document::default()],
             next_id: 2,
+            retired_large_document: false,
             root: PathBuf::from("."),
             home: None,
             sessions: vec![],
@@ -399,6 +401,13 @@ impl Editor {
     }
 
     fn dispatch(&mut self, mut key: Key, shortcuts: bool) -> Vec<Effect> {
+        if matches!(key, Key::PasteFailed) {
+            self.status = "Not enough memory to paste".into();
+            if let Some(d) = self.dialog.as_mut() {
+                d.note.clone_from(&self.status);
+            }
+            return Vec::new();
+        }
         if matches!(key, Key::Unknown) {
             return Vec::new();
         }
@@ -817,7 +826,10 @@ impl Editor {
                 follow = true;
             }
             Key::Ctrl('c') => {
-                self.clipboard = doc.clipboard_text();
+                if doc.copy_clipboard(&mut self.clipboard).is_err() {
+                    self.status = "Not enough memory to copy".into();
+                    return effects;
+                }
                 self.status = if doc.selection().is_some() {
                     "Copied"
                 } else {
@@ -881,7 +893,10 @@ impl Editor {
                 }
             }
             Key::Ctrl('x' | 'k') => {
-                self.clipboard = doc.clipboard_text();
+                if doc.copy_clipboard(&mut self.clipboard).is_err() {
+                    self.status = "Not enough memory to cut".into();
+                    return effects;
+                }
                 self.status = if doc.selection().is_some() {
                     "Cut"
                 } else {
@@ -923,15 +938,19 @@ impl Editor {
                 doc.delete(false, m.ctrl);
                 desired = true;
             }
-            Key::Paste(ref s) | Key::Truncated(ref s) if !s.is_empty() => {
-                doc.insert(s, Edit::Other);
-                desired = true;
-                self.status = if matches!(key, Key::Truncated(_)) {
-                    "Paste was too large — only the first part was inserted"
-                } else {
-                    "Pasted"
+            Key::Paste(ref mut s) | Key::Truncated(ref mut s) if !s.is_empty() => {
+                match doc.paste(std::mem::take(s)) {
+                    Err(msg) => self.status = msg.into(),
+                    Ok(()) => {
+                        desired = true;
+                        self.status = if matches!(key, Key::Truncated(_)) {
+                            "Paste was too large — only the first part was inserted"
+                        } else {
+                            "Pasted"
+                        }
+                        .into();
+                    }
                 }
-                .into();
             }
             Key::Ctrl('d') => {
                 doc.duplicate(true);
@@ -1217,6 +1236,43 @@ impl Editor {
             d.format.eol.name()
         )
     }
+}
+
+#[test]
+fn clipboard_reuses_a_large_selection_and_shrinks_when_copying_one_line() {
+    let mut e = Editor::new(40, 120, Config::default());
+    let text = format!("first 🐚\n{}", "note\n".repeat(180_000));
+    e.doc_mut().buffer = crate::buffer::Buffer::new(&text);
+    e.doc_mut().select_all();
+    e.update(Key::Ctrl('c'));
+    assert_eq!(e.clipboard, text);
+    let storage = e.clipboard.as_ptr();
+    e.update(Key::Ctrl('c'));
+    assert_eq!(storage, e.clipboard.as_ptr());
+    e.doc_mut().move_to(crate::buffer::Pos::ZERO, false);
+    e.update(Key::Ctrl('c'));
+    assert_eq!(e.clipboard, "first 🐚\n");
+    assert!(e.clipboard.capacity() < 1024);
+}
+
+#[test]
+fn a_large_paste_is_one_undoable_edit_and_failure_keeps_the_selection() {
+    let mut e = Editor::new(40, 120, Config::default());
+    e.doc_mut().buffer = crate::buffer::Buffer::new("original");
+    e.doc_mut().select_all();
+    let selection = e.doc().selection();
+    let revision = e.doc().revision;
+    e.update(Key::PasteFailed);
+    assert_eq!(e.doc().selection(), selection);
+    assert_eq!(e.doc().revision, revision);
+    let pasted = "🐚\r\n".repeat(190_000);
+    e.update(Key::Paste(pasted));
+    assert_eq!(e.doc().cursor, crate::buffer::Pos::start(190_000));
+    assert_eq!(e.doc().buffer.bytes(), 950_000);
+    e.update(Key::Ctrl('z'));
+    assert_eq!(e.doc().buffer.text(), "original");
+    e.update(Key::Ctrl('y'));
+    assert_eq!(e.doc().buffer.lines(), 190_001);
 }
 
 #[cfg(test)]

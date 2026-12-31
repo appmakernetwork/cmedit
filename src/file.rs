@@ -10,6 +10,7 @@ use std::{
     io::{self, BufWriter, Read, Write},
     path::{Path, PathBuf},
 };
+pub(crate) use stream::journal_body;
 
 pub const MAX_OPEN: u64 = 100 * 1024 * 1024;
 const BOM: &[u8] = b"\xef\xbb\xbf";
@@ -91,6 +92,14 @@ impl<R: Read> Read for Checked<'_, R> {
         self.0.read(data)
     }
 }
+fn input_buffer(size: usize) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(size)
+        .map_err(|_| io::Error::other("Not enough memory to read the file"))?;
+    Ok(bytes)
+}
+
 fn open_text(
     path: &Path,
     readonly: bool,
@@ -106,7 +115,7 @@ fn open_text(
             && m.len() <= crate::formats::svg::LIMIT as u64
         {
             use crate::formats::svg;
-            let mut bytes = Vec::with_capacity(m.len() as usize);
+            let mut bytes = input_buffer(m.len() as usize)?;
             file.take(svg::LIMIT as u64 + 1).read_to_end(&mut bytes)?;
             let encoded = svg::encoded(&bytes);
             let source = svg::decode_checked(&bytes, &|| {
@@ -120,14 +129,14 @@ fn open_text(
             d.readonly = encoded;
             d
         } else if m.len() < 128 * 1024 {
-            let mut bytes = Vec::with_capacity(m.len() as usize);
+            let mut bytes = input_buffer(m.len() as usize)?;
             file.take(MAX_OPEN + 1).read_to_end(&mut bytes)?;
             if bytes.len() as u64 > MAX_OPEN {
                 return Err(io::Error::other("File grew past editing limit"));
             }
             decode(&bytes)?
         } else {
-            stream::read(file)?
+            stream::read(file.0, m.len(), stop)?
         };
         doc.readonly |= m.permissions().readonly();
         doc.stamp = Some(stamp_of(&m)?);
@@ -456,21 +465,30 @@ fn open_for(
         } else {
             None
         };
-        if let Some(raster) = streamed {
-            let raster = raster.map_err(io::Error::other)?;
+        let picture = |path, frames, warning| -> io::Result<_> {
             let mut d = Document::default();
-            d.load_frames(vec![(raster.image, 0)]);
-            d.image_warning = raster.warning;
+            d.load_frames(frames);
+            d.image_warning = warning;
             d.readonly = true;
             d.path = Some(path);
             d.stamp = Some(stamp_of(&m)?);
-            return Ok(d);
+            Ok(d)
+        };
+        if let Some(raster) = streamed {
+            let raster = raster.map_err(io::Error::other)?;
+            return picture(path, vec![(raster.image, 0)], raster.warning);
+        }
+        if image::gif_signature(signature) {
+            let source = io::BufReader::with_capacity(64 * 1024, Checked(input, stop));
+            let frames =
+                image::stream_gif(source, usize::MAX, &cancelled).map_err(io::Error::other)?;
+            return picture(path, frames, None);
         }
         // A streaming probe may already have consumed the header.
         if stream_png {
             input.rewind()?;
         }
-        let mut bytes = Vec::with_capacity(m.len() as usize);
+        let mut bytes = input_buffer(m.len() as usize)?;
         Checked(&mut input, stop)
             .take(limit + 1)
             .read_to_end(&mut bytes)?;
@@ -495,9 +513,7 @@ fn open_for(
         };
         match loaded {
             Ok(frames) => {
-                let mut d = Document::default();
-                d.load_frames(frames);
-                d.image_warning = warning;
+                let mut d = picture(path, frames, warning)?;
                 if let Some((full, den)) = large {
                     d.track_photo(full, den).map_err(io::Error::other)?;
                     if warning.is_some()
@@ -506,9 +522,6 @@ fn open_for(
                         p.failed = true;
                     }
                 }
-                d.readonly = true;
-                d.path = Some(path);
-                d.stamp = Some(stamp_of(&m)?);
                 return Ok(d);
             }
             Err(_)
@@ -542,7 +555,15 @@ fn open_for(
     if paged && m.len() > MAX_OPEN {
         return crate::pager::Pager::open_checked(&path, stop);
     }
-    let mut d = open_text(&path, readonly, stop)?;
+    let mut d = match open_text(&path, readonly, stop) {
+        Err(err) if err.kind() == io::ErrorKind::OutOfMemory && paged => {
+            return crate::pager::Pager::open_checked(&path, stop);
+        }
+        Err(err) if err.kind() == io::ErrorKind::OutOfMemory => {
+            return Err(io::Error::other("Not enough memory to edit this file"));
+        }
+        other => other?,
+    };
     if d.is_rtf() && crate::formats::rtf::looks_like(signature) {
         let _ = d.show_rtf();
     }
@@ -568,7 +589,7 @@ fn container_reader(
         if size > crate::formats::pdf::MAX_FILE as u64 {
             return Err(io::Error::other("PDF exceeds 128 MiB"));
         }
-        let mut bytes = Vec::with_capacity(size as usize);
+        let mut bytes = input_buffer(size as usize)?;
         Checked(input, stop)
             .take(crate::formats::pdf::MAX_FILE as u64 + 1)
             .read_to_end(&mut bytes)?;
@@ -668,6 +689,12 @@ pub(crate) fn read_pipe(path: &Path, stop: &crate::jobs::Cancellation) -> io::Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_unavailable_input_buffer_fails_the_open() {
+        assert!(input_buffer(usize::MAX).is_err());
+        let bytes = input_buffer(4096).unwrap();
+        assert!(bytes.is_empty() && bytes.capacity() >= 4096);
+    }
     #[test]
     fn command_output_matches_conversion_and_validates_before_writing() {
         use crate::formats::zip::original_archive::package;

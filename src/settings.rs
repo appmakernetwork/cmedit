@@ -400,7 +400,7 @@ pub const ADVANCED: &[Row] = &[
     toggle!(
         "paged-view",
         "Large-file paging",
-        "Use a read-only window for files over 100 MiB.",
+        "Use a read-only window over 100 MiB or when text won’t fit.",
         paged
     ),
     toggle!(

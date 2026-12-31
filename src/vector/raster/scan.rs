@@ -125,9 +125,9 @@ impl Scan {
         cost
     }
 
-    // Two opposite vertical edges with identical, integral spans are
-    // a fully covered rectangle. Charge exactly the general scan's row
-    // and span costs, including its last empty active-edge pass.
+    // Opposite vertical edges sharing both endpoints in y form a
+    // rectangle. Fill its interior directly and composite just the
+    // fractional edges. Charge the same cuts and spans as sample_row.
     fn solid_rect(
         &self,
         dst: &mut Rows<'_>,
@@ -146,17 +146,49 @@ impl Scan {
             return None;
         }
         let (x0, x1) = (a.x.min(b.x) as f32, a.x.max(b.x) as f32);
-        if ![a.first, a.end(), x0, x1].iter().all(|x| x.fract() == 0.) {
-            return None;
-        }
-        let (left, right) = ((x0 as usize).min(dst.width), (x1 as usize).min(dst.width));
+        let left = (x0 as usize).min(dst.width);
+        let right = (x1.ceil() as usize).min(dst.width);
         let cost = (x1 - x0).min(dst.width as f32) as usize;
-        let end = a.end() as usize;
+        let end = a.end().ceil() as usize;
         for y in (a.first as usize).max(dst.first)..end.min(dst.end) {
-            if !budget.spend(5) || (cost > 0 && !budget.spend(cost)) {
+            let top = y as f32;
+            let bottom = top + 1.;
+            if (a.first > top && !budget.spend(5))
+                || !budget.spend(5)
+                || !budget.spend(cost)
+                || (a.end() < bottom && !budget.spend(5))
+            {
                 return Some(false);
             }
-            dst.row(y)[left..right].fill(color);
+            if left >= right {
+                continue;
+            }
+            let height = a.end().min(bottom) - a.first.max(top);
+            let row = &mut dst.row(y)[left..right];
+            if left + 1 == right {
+                let coverage = height * (x1.min(right as f32) - x0.max(left as f32));
+                Blend::Normal.over(&mut row[0], color, coverage);
+                continue;
+            }
+            let (first, rest) = row.split_first_mut().unwrap();
+            let (last, inside) = rest.split_last_mut().unwrap();
+            Blend::Normal.over(
+                first,
+                color,
+                height * ((left + 1) as f32 - x0.max(left as f32)),
+            );
+            Blend::Normal.over(
+                last,
+                color,
+                height * (x1.min(right as f32) - (right - 1) as f32),
+            );
+            if height == 1. {
+                inside.fill(color);
+            } else {
+                for p in inside {
+                    Blend::Normal.over(p, color, height);
+                }
+            }
         }
         Some(end < dst.first || end >= dst.end || budget.spend(1))
     }

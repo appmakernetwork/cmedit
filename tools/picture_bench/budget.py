@@ -9,10 +9,9 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 
 from fixtures import HERE, LABELS, ROOT, generate
-from render import host, version
-from terminal import viewport
 from format_bench import digest, environment, source_hash
 import image_open
 from page_bench import REPLY
@@ -30,13 +29,25 @@ def status(pid):
     return [stats[k] for k in MEMORY]
 
 
+def anonymous_kib(pid):
+    """Exclude executable pages and libraries first touched by the renderer."""
+    proc = Path(f"/proc/{pid}")
+    try:
+        lines = (proc / "smaps_rollup").read_text().splitlines()
+        field = "Anonymous:"
+    except (FileNotFoundError, PermissionError):
+        lines = (proc / "status").read_text().splitlines()
+        field = "RssAnon:"
+    return next(int(line.split()[1]) for line in lines if line.startswith(field))
+
+
 def command(exe, limit):
     if not limit:
         return exe, []
     return Path(shutil.which("prlimit")), [f"--as={limit << 20}", "--core=0:0", "--", str(exe)]
 
 
-def cycles(exe, limit, sources, expected, count, cases=CYCLE):
+def cycles(exe, limit, sources, expected, count, cases=CYCLE, *, profile=False):
     """One continuous editor, including the normal Open dialog and tab close."""
     with tempfile.TemporaryDirectory(prefix="repeat-") as home:
         folder = Path(home)
@@ -53,22 +64,30 @@ def cycles(exe, limit, sources, expected, count, cases=CYCLE):
             child.send(REPLY_ZLIB)
             child.pump(.05)
             report = dict(limit_mib=limit, initial=status(child.pid), rows=[])
+            if profile:
+                report["anonymous_kib"] = anonymous_kib(child.pid)
             for key in cases * count:
-                child.send(b"\x0f\x0c" + sources[key].name.encode() + b"\r")
-                _, data = image_open.receive(child, True, True, True)
+                keys = b"\x0f\x0c" + sources[key].name.encode() + b"\r"
+                start = time.perf_counter_ns()
+                child.send(keys)
+                end, data = image_open.receive(child, True, True, True)
                 frame = image_open.verify(data, True, True)
-                if frame["rgba_sha256"] != expected[key]:
+                if expected is not None and frame["rgba_sha256"] != expected[key]:
                     raise ValueError(f"wrong picture on reopening {key}")
                 opened = status(child.pid)
                 child.screen.feed(data)
+                if child.screen.has("Waiting on the dock."):
+                    raise ValueError(f"stale memo while viewing {key}")
                 child.send(b"\x17")
                 if not child.wait_screen("Waiting on the dock.", 5):
                     raise ValueError(f"did not return to memo after {key}")
                 # Allow the display driver to finish the close. No clocked
                 # comparison includes this wait or the screen parser.
                 child.pump(.05)
-                report["rows"].append(dict(id=key, rgba=frame["rgba_sha256"], opened=opened,
-                                           closed=status(child.pid)))
+                row = dict(id=key, rgba=frame["rgba_sha256"], opened=opened, closed=status(child.pid))
+                if profile:
+                    row.update(open_ms=(end-start)/1e6, anonymous_kib=anonymous_kib(child.pid))
+                report["rows"].append(row)
             child.send(pty.CTRL_Q)
             if not child.wait_exit(6) or child.status != 0:
                 raise ValueError("unclean exit after close cycles")
@@ -110,6 +129,9 @@ def check(report):
 
 
 def main():
+    from render import host, version
+    from terminal import viewport
+
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--output", type=Path, required=True)
     cli.add_argument("--editor", type=Path, default=ROOT/"cmedit")

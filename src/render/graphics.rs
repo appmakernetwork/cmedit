@@ -7,8 +7,9 @@ use crate::{
     formats::image::{Image, Mode, fit_samples},
 };
 use crate::{formats::deflate::Packed, picture::retouch::Live};
-use std::fmt::Write;
+use std::{borrow::Cow, fmt::Write};
 mod animation;
+pub(super) use animation::Deferred;
 use animation::Upload;
 mod sprites;
 mod tools;
@@ -37,6 +38,47 @@ pub(super) struct Placement {
     full_h: usize,
 }
 pub(super) const DELETE: &str = "\x1b_Ga=d,d=A\x1b\\";
+
+pub(super) struct Samples<'a> {
+    img: &'a Image,
+    columns: Vec<usize>,
+    rows: Vec<usize>,
+    photo: Option<crate::dialog::Rect>,
+}
+
+impl Samples<'_> {
+    pub(super) fn len(&self) -> usize {
+        self.columns.len() * self.rows.len()
+    }
+    pub(super) fn pixels(&self) -> impl Iterator<Item = [u8; 4]> + '_ {
+        // For photographs the next sample starts at this box's far
+        // edge. Magnification still takes at least one source pixel.
+        self.rows.iter().enumerate().flat_map(move |(row, &y)| {
+            let end = self.photo.map(|r| {
+                self.rows
+                    .get(row + 1)
+                    .copied()
+                    .unwrap_or(r.y + r.h)
+                    .max(y + 1)
+            });
+            self.columns
+                .iter()
+                .enumerate()
+                .map(move |(col, &x)| match (self.photo, end) {
+                    (Some(r), Some(y1)) => {
+                        let x1 = self
+                            .columns
+                            .get(col + 1)
+                            .copied()
+                            .unwrap_or(r.x + r.w)
+                            .max(x + 1);
+                        self.img.box_mean(x, x1, y, y1)
+                    }
+                    _ => self.img.pixels[y * self.img.width + x],
+                })
+        })
+    }
+}
 
 impl Placement {
     pub(super) fn active(e: &Editor) -> Option<Self> {
@@ -353,14 +395,14 @@ impl Placement {
     pub(super) fn draw<'a>(
         self,
         (img, packed): (&'a Image, &'a Packed),
-        e: &Editor,
+        e: &'a Editor,
         live: Option<&Live>,
         tx: &mut Transport,
         out: &mut String,
-        stream: bool,
-    ) -> Option<transport::Inline<'a>> {
+        stream: Option<&mut Vec<transport::Inline<'a>>>,
+    ) {
         if self.upload != Upload::Still {
-            self.draw_animation(img, e, tx, out);
+            self.draw_animation(img, e, tx, out, stream);
         } else if !self.kitty()
             && (self.drag.is_some()
                 || e.doc()
@@ -408,12 +450,11 @@ impl Placement {
             }
             .draw_base(&surface, &Packed::Untried, tx, out);
         } else {
-            return self.base(img, packed, tx, out, stream);
+            self.base(img, packed, tx, out, stream);
         }
-        None
     }
     fn draw_base(self, img: &Image, packed: &Packed, tx: &mut Transport, out: &mut String) {
-        self.base(img, packed, tx, out, false);
+        self.base(img, packed, tx, out, None);
     }
     fn base<'a>(
         self,
@@ -421,9 +462,8 @@ impl Placement {
         packed: &'a Packed,
         tx: &mut Transport,
         out: &mut String,
-        stream: bool,
-    ) -> Option<transport::Inline<'a>> {
-        let mut body = None;
+        stream: Option<&mut Vec<transport::Inline<'a>>>,
+    ) {
         let _ = write!(out, "\x1b7\x1b[{};{}H", self.y + 1, self.x + 1);
         let (w, h) = self.raster_size();
         match self.protocol {
@@ -431,21 +471,33 @@ impl Placement {
                 let (w, h) = self.photo.map_or((w, h), |p| p.pixels);
                 tx.begin(1, w, h);
                 let command = Command::Display(self.w, self.h);
-                if stream && img.pixels.len() >= 16384 && self.direct(img, w, h) {
-                    body = tx
-                        .begin_packet(img.pixels.as_flattened(), packed, (w, h), command, out)
-                        .map(|bytes| transport::Inline {
+                if let Some(stream) = stream
+                    && w * h >= 16384
+                {
+                    if let Some(packet) = self.inline(img, (w, h), packed, command, tx, out) {
+                        stream.push(transport::Inline {
                             offset: out.len(),
-                            bytes,
+                            source: transport::Source::Ready(packet),
                         });
+                    }
                 } else {
                     self.kitty_payload(img, (w, h), packed, command, tx, out);
                 }
             }
-            Protocol::Sixel => self.sixel(img, out, w, h),
+            Protocol::Sixel => {
+                if let Some(parts) = stream
+                    && w * h >= 16384
+                {
+                    parts.push(transport::Inline {
+                        offset: out.len(),
+                        source: transport::Source::Sixel(self.samples(img, w, h)),
+                    });
+                } else {
+                    self.sixel(img, out, w, h);
+                }
+            }
         }
         out.push_str("\x1b8");
-        body
     }
     fn direct(self, img: &Image, w: usize, h: usize) -> bool {
         self.photo.is_none()
@@ -455,6 +507,80 @@ impl Placement {
             && self.full_h == self.h
             && (img.width, img.height) == (w, h)
     }
+    // Direct images already have an immutable backing store. For a
+    // zoomed or fitted image, only build a second raster if a negotiated
+    // transport needs one. Raw Kitty also works with a single chunk.
+    fn inline<'a>(
+        self,
+        img: &'a Image,
+        (w, h): (usize, usize),
+        packed: &'a Packed,
+        command: Command,
+        tx: &mut Transport,
+        out: &mut String,
+    ) -> Option<transport::Packet<'a>> {
+        let mut samples = None;
+        let ready = if self.direct(img, w, h) {
+            Some((Cow::Borrowed(img.pixels.as_flattened()), packed))
+        } else {
+            let map = samples.insert(self.samples(img, w, h));
+            let mut pixels = Vec::new();
+            if tx.enabled() && pixels.try_reserve_exact(w * h).is_ok() {
+                pixels.extend(map.pixels());
+                Some((Cow::Owned(pixels.into_flattened()), &Packed::Untried))
+            } else {
+                None
+            }
+        };
+        let data = if let Some((pixels, packed)) = ready
+            && let Ok(bytes) = tx.begin_packet(pixels, packed, (w, h), command, out)
+        {
+            transport::Body::Bytes(bytes?)
+        } else {
+            let source = samples.unwrap_or_else(|| self.samples(img, w, h));
+            if tx.zlib
+                && let Ok(scratch) = crate::formats::deflate::Bands::new()
+            {
+                command.write(out, (w, h), None, true);
+                tx.mode = "kitty zlib";
+                transport::Body::Banded(source, scratch)
+            } else {
+                command.write(out, (w, h), None, false);
+                transport::Body::Samples(source)
+            }
+        };
+        Some(transport::Packet {
+            frame: command.frame(),
+            data,
+        })
+    }
+
+    fn samples(self, img: &Image, w: usize, h: usize) -> Samples<'_> {
+        // Every row of a cropped image shares the same column mapping.
+        let (columns, rows) = if let Some(photo) = self.photo {
+            let r = photo.source;
+            (
+                (0..w).map(|x| r.x + x * r.w / w).collect(),
+                (0..h).map(|y| r.y + y * r.h / h).collect(),
+            )
+        } else {
+            (
+                (0..w)
+                    .map(|x| self.source_pixel(img, x, 0, w, h).0)
+                    .collect(),
+                (0..h)
+                    .map(|y| self.source_pixel(img, 0, y, w, h).1)
+                    .collect(),
+            )
+        };
+        Samples {
+            img,
+            columns,
+            rows,
+            photo: self.photo.map(|p| p.source),
+        }
+    }
+
     fn kitty_payload(
         self,
         img: &Image,
@@ -469,12 +595,9 @@ impl Placement {
             tx.send(img.pixels.as_flattened(), packed, (w, h), command, out);
         } else if tx.enabled() {
             // Only negotiated transports need a contiguous sampled raster.
+            let samples = self.samples(img, w, h);
             let mut pixels = Vec::with_capacity(w * h);
-            for y in 0..h {
-                for x in 0..w {
-                    pixels.push(self.sample(img, x, y, w, h));
-                }
-            }
+            pixels.extend(samples.pixels());
             tx.send(
                 pixels.as_flattened(),
                 &Packed::Untried,
@@ -533,12 +656,127 @@ impl Placement {
 }
 
 mod sixel;
-pub(super) use sixel::encode as sixel;
+pub(super) use sixel::{encode as sixel, stream as stream_sixel};
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::picture::{Picture, Point, Shape, Style, Tool};
+
+    #[test]
+    fn photo_sampling_matches_integer_box_averages_when_cropped_or_enlarged() {
+        use crate::dialog::Rect;
+        let mut e = Editor::new(32, 90, Default::default());
+        e.caps.receive("_Gi=31;OK");
+        e.caps.receive("[6;16;8t");
+        let mut image = crate::render::strips::empty(79, 65);
+        for (i, p) in image.pixels.iter_mut().enumerate() {
+            *p = (i as u32).wrapping_mul(1_664_525).to_le_bytes();
+        }
+        e.doc_mut().load_frames(vec![(image, 0)]);
+        let mut p = Placement::active(&e).unwrap();
+        let img = e.overlay_image().unwrap();
+        let source = Rect {
+            x: 7,
+            y: 5,
+            w: 72,
+            h: 60,
+        };
+        for (w, h) in [(36, 30), (1, 1), (31, 28), (72, 60), (144, 119), (80, 12)] {
+            p.photo = Some(crate::document::photo::Placement {
+                area: source,
+                source,
+                pixels: (w, h),
+            });
+            let map = p.samples(img, w, h);
+            let mut actual = map.pixels();
+            for y in 0..h {
+                for x in 0..w {
+                    let mut sums = [0u32; 4];
+                    let mut n = 0;
+                    let x0 = x * source.w / w;
+                    let y0 = y * source.h / h;
+                    for sy in y0..((y + 1) * source.h / h).max(y0 + 1) {
+                        for sx in x0..((x + 1) * source.w / w).max(x0 + 1) {
+                            let pixel = img.pixels[(sy + source.y) * img.width + sx + source.x];
+                            for (sum, v) in sums.iter_mut().zip(pixel) {
+                                *sum += u32::from(v);
+                            }
+                            n += 1;
+                        }
+                    }
+                    assert_eq!(actual.next(), Some(sums.map(|sum| (sum / n) as u8)));
+                }
+            }
+            assert_eq!(actual.next(), None);
+        }
+    }
+
+    #[test]
+    fn banded_transfer_preserves_alpha_samples_and_kitty_frame_boundaries() {
+        use crate::formats::{deflate::Bands, inflate::zlib};
+        use transport::{Body, Inline, Packet, Source, Stats};
+
+        let mut e = Editor::new(32, 90, Default::default());
+        e.caps.receive("_Gi=31;OK");
+        e.caps.receive("[6;16;8t");
+        let mut image = crate::render::strips::empty(565, 307);
+        for (i, p) in image.pixels.iter_mut().enumerate() {
+            *p = (i as u32).wrapping_mul(1_664_525).to_le_bytes();
+        }
+        e.doc_mut().load_frames(vec![(image, 0)]);
+        let placement = Placement::active(&e).unwrap();
+        let img = e.overlay_image().unwrap();
+        let size = (437, 211);
+        let raw: Vec<_> = (0..size.1)
+            .flat_map(|y| {
+                (0..size.0).flat_map(move |x| placement.sample(img, x, y, size.0, size.1))
+            })
+            .collect();
+        for cmd in [Command::Display(90, 32), Command::Frame(80)] {
+            let samples = placement.samples(img, size.0, size.1);
+            let mut header = String::new();
+            cmd.write(&mut header, size, None, true);
+            let part = Inline {
+                offset: header.len(),
+                source: Source::Ready(Packet {
+                    frame: cmd.frame(),
+                    data: Body::Banded(samples, Bands::new().unwrap()),
+                }),
+            };
+            let mut out = Vec::new();
+            let n = transport::write_frame(
+                header.as_bytes(),
+                vec![part],
+                &mut Stats::default(),
+                &mut out,
+            )
+            .unwrap();
+            assert_eq!(n, out.len());
+            let wire = std::str::from_utf8(&out).unwrap();
+            let mut packets = wire.split_terminator("\x1b\\").peekable();
+            let mut compressed = vec![];
+            let mut prefix = header.as_str();
+            while let Some(packet) = packets.next() {
+                let last = packets.peek().is_none();
+                let (m, data) = packet
+                    .strip_prefix(prefix)
+                    .unwrap()
+                    .split_once(';')
+                    .unwrap();
+                assert_eq!(m, if last { "m=0" } else { "m=1" });
+                assert!(data.len() <= 4096 && (last || data.len() == 4096));
+                crate::encoding::append64(data, &mut compressed).unwrap();
+                prefix = if cmd.frame() {
+                    "\x1b_Ga=f,q=2,"
+                } else {
+                    "\x1b_G"
+                };
+            }
+            assert!(compressed.len() > 64 * 1024);
+            assert!(zlib(&compressed, raw.len()).unwrap() == raw);
+        }
+    }
 
     #[test]
     fn large_kitty_crop_shares_one_transform_for_pixels_draft_and_committed_ink() {

@@ -346,12 +346,7 @@ impl Editor {
             Key::Ctrl('v') => return Some(vec![Effect::Paste]),
             _ if p.selected.is_none() => {
                 let field = &mut p.fields[p.focus];
-                let old = field.text.clone();
-                let did = field.edit(key);
-                if field.text.len() > 8192 {
-                    field.text = old;
-                    field.cursor = field.text.chars().count();
-                } else if did {
+                if field.edit_limited(key, 8192) {
                     p.note.clear()
                 }
             }

@@ -4,7 +4,9 @@
 use super::inflate::{DISTANCES, LENGTHS, adler32};
 mod graphics;
 mod literals;
-pub(crate) use graphics::{Packed, compress as graphics, stream as graphics_stream};
+#[cfg(test)]
+pub(crate) use graphics::compress as graphics;
+pub(crate) use graphics::{Bands, Packed, stream as graphics_stream, try_compress as try_graphics};
 
 const LENGTH_CODE: [u8; 259] = {
     let mut out = [0; 259];

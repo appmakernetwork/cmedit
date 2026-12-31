@@ -45,6 +45,22 @@ fn docx(contents: &str) -> Vec<u8> {
         &format!("<w:document><w:body>{contents}</w:body></w:document>"),
     )])
 }
+
+#[test]
+fn padded_archive_view_matches_the_export_across_storage_blocks() {
+    use cmedit::formats::zip::Archive;
+    let wide = "a".repeat(1024);
+    let names: Vec<_> = (0..1200).map(|n| format!("sub/file-{n:04}.txt")).collect();
+    let mut files = vec![(wide.as_str(), "")];
+    files.extend(names.iter().map(|name| (name.as_str(), "x")));
+    let data = zip(&files);
+    let expected = Archive::open(Cursor::new(&data)).unwrap().listing();
+    assert!(expected.len() > 1024 * 1024);
+    let reader = office::open(Cursor::new(&data)).unwrap();
+    assert_eq!(reader.kind, Kind::Zip);
+    assert_eq!(reader.body().text(), expected.strip_suffix('\n').unwrap());
+}
+
 fn open(bytes: &[u8]) -> Book {
     Book::open(Cursor::new(bytes), &|_, _, _| None, &|| false).unwrap()
 }

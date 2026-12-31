@@ -107,7 +107,7 @@ pub(super) fn crew<J: Send, S>(
                     let _done = done;
                     run(&|| stop.shared.is_some_and(|f| f()))
                 };
-                thread::Builder::new().spawn_scoped(scope, helper).ok()
+                parallel::row_worker().spawn_scoped(scope, helper).ok()
             })
             .collect();
         drop(done);

@@ -15,7 +15,7 @@ mod gradient;
 mod scan;
 mod solid;
 mod stamp;
-pub(crate) use bitmap::prescale;
+pub(crate) use bitmap::{ScanRows, prescale};
 use scan::Sweep;
 const MAX_PIXELS: usize = 16 * 1024 * 1024;
 const MAX_DEPTH: usize = 48;
@@ -59,17 +59,27 @@ fn layer_room(w: usize, h: usize) -> usize {
     (default_max_layer_bytes(w, h) / SAMPLE_BYTES).saturating_sub(w * h)
 }
 
+#[cfg(test)]
 pub(super) fn blank(w: usize, h: usize, bg: Pixel) -> Image {
-    Image {
+    try_blank(w, h, bg).unwrap()
+}
+
+// The geometric layer budget cannot account for system fonts, other
+// documents or a smaller process address-space limit. Reserve the whole
+// destination before touching it, including temporary layers.
+pub(super) fn try_blank(w: usize, h: usize, bg: Pixel) -> Result<Image, &'static str> {
+    let len = w.checked_mul(h).ok_or("Invalid vector image dimensions")?;
+    let pixels = crate::formats::image::try_pixels(len, bg)?;
+    Ok(Image {
         width: w,
         height: h,
-        pixels: vec![bg; w * h],
+        pixels,
         kind: "Vector",
         mode: Mode::Auto,
         x: 0,
         y: 0,
         zoom: 0,
-    }
+    })
 }
 pub fn render(
     scene: &Scene,
@@ -103,7 +113,7 @@ pub(crate) fn render_limited(
     if stop() {
         return Err("Cancelled");
     }
-    let mut canvas = blank(w, h, bg);
+    let mut canvas = try_blank(w, h, bg)?;
     let mut cx = Context {
         stop,
         skipped: 0,
@@ -280,7 +290,7 @@ fn ink_bounds(nodes: &[Node], m: Matrix, left: &mut usize, depth: usize) -> Opti
                 *left = left.checked_sub(tg.len())?;
                 node.bounds()?.map(m)
             }
-            Kind::Image(..) => Rect::new(0., 0., 1., 1.).map(t),
+            Kind::Image(..) | Kind::Scan(..) => Rect::new(0., 0., 1., 1.).map(t),
             Kind::Fill(p, ..) | Kind::Stroke(p, ..) => {
                 *left = left.checked_sub(p.0.len())?;
                 let local = p.bounds()?;
@@ -365,16 +375,39 @@ fn mask_rect(img: &mut Image, lo: Point, hi: Point, stop: &dyn Fn() -> bool) -> 
     if (255. * (dy * dx)).round() == 255. {
         return true;
     }
+    let x0 = (lo.x as usize).min(img.width);
+    let x1 = (hi.x.ceil() as usize).clamp(x0, img.width);
     for (j, row) in img.pixels.chunks_exact_mut(img.width).enumerate() {
         if stop() {
             return false;
         }
         let dy = overlap(j, lo.y, hi.y);
-        for (i, pixel) in row.iter_mut().enumerate() {
-            let alpha = (255. * (dy * overlap(i, lo.x, hi.x))).round();
+        if dy == 0. || x0 == x1 {
+            row.fill([0; 4]);
+            continue;
+        }
+        row[..x0].fill([0; 4]);
+        row[x1..].fill([0; 4]);
+        let mask = |pixel: &mut Pixel, dx: f32| {
+            let alpha = (255. * (dy * dx)).round();
             pixel[3] = paint::byte(pixel[3] as f32 * (alpha / 255.));
             if pixel[3] == 0 {
                 *pixel = [0; 4];
+            }
+        };
+        mask(&mut row[x0], overlap(x0, lo.x, hi.x));
+        if x1 > x0 + 1 {
+            mask(&mut row[x1 - 1], overlap(x1 - 1, lo.x, hi.x));
+            if dy < 1. {
+                for p in &mut row[x0 + 1..x1 - 1] {
+                    mask(p, 1.);
+                }
+            } else {
+                for p in &mut row[x0 + 1..x1 - 1] {
+                    if p[3] == 0 {
+                        *p = [0; 4];
+                    }
+                }
             }
         }
     }
@@ -465,7 +498,12 @@ impl Context<'_> {
                     let ink = match brush {
                         Brush::Solid(c) => Ink::Color(*c),
                         Brush::Sampled(src, transform) => {
-                            match self.texture(img, m * *transform, src, true) {
+                            match self.texture(
+                                img,
+                                m * *transform,
+                                bitmap::Source::color(src),
+                                true,
+                            ) {
                                 Ok(Some(t)) => Ink::Sampled(t),
                                 Ok(None) => continue,
                                 Err(()) => return false,
@@ -494,7 +532,10 @@ impl Context<'_> {
                             }
                             self.room -= w * h;
                             self.fuel = self.fuel.saturating_sub((w * h) as u64);
-                            let mut tmp = blank(w, h, [0; 4]);
+                            let Ok(mut tmp) = try_blank(w, h, [0; 4]) else {
+                                self.skipped += 1;
+                                return false;
+                            };
                             let view = tile.fit(Rect::new(0., 0., w as f32, h as f32), "none");
                             if !self.draw(&mut tmp, items, view, depth + 1) {
                                 return false;
@@ -542,7 +583,12 @@ impl Context<'_> {
                     }
                 }
                 Kind::Image(src, smooth) => {
-                    if !self.bitmap(img, node, m, src, *smooth) {
+                    if !self.bitmap(img, node, m, bitmap::Source::color(src), *smooth) {
+                        return false;
+                    }
+                }
+                Kind::Scan(src, smooth) => {
+                    if !self.bitmap(img, node, m, bitmap::Source::Scan(src), *smooth) {
                         return false;
                     }
                 }
@@ -579,7 +625,7 @@ impl Context<'_> {
                 && child.blend == Blend::Normal
                 && matches!(
                     child.op,
-                    Kind::Fill(..) | Kind::Stroke(..) | Kind::Image(..)
+                    Kind::Fill(..) | Kind::Stroke(..) | Kind::Image(..) | Kind::Scan(..)
                 )
             {
                 return self.draw(img, &[child.clone().alpha(node.opacity)], m, depth);
@@ -621,15 +667,14 @@ impl Context<'_> {
         // The first isolated group on an empty destination can draw
         // there directly. A full-size filter then has space for two
         // simultaneous results, e.g. a softened mask and its lighting.
-        let in_place = clear
-            && w == img.width
+        let isolated_canvas = w == img.width
             && h == img.height
             && !g.backdrop
             && !g.knockout
             && g.mask.is_none()
             && node.opacity == 1.
             && node.blend == Blend::Normal;
-        if in_place && !g.filters.is_empty() && g.clip.is_none() {
+        if clear && isolated_canvas && !g.filters.is_empty() && g.clip.is_none() {
             if !self.clear_layer(img, &g.children, m, depth) {
                 img.pixels.fill([0; 4]);
                 return false;
@@ -655,20 +700,46 @@ impl Context<'_> {
             }
             return self.fuel > 0;
         }
-        if in_place
+        // PDF pages typically put a clipped isolated group on white
+        // paper. A uniform backing can be reconstructed exactly after
+        // drawing, so the destination itself can be the isolated layer.
+        if isolated_canvas
+            && (clear || depth == 1)
             && g.filters.is_empty()
             && let Some((lo, hi)) = g.clip.as_deref().and_then(|c| clip_rect(c, m))
+            && (clear || img.pixels.iter().all(|&p| p == [255; 4]))
         {
+            if !clear {
+                img.pixels.fill([0; 4]);
+            }
             if !self.clear_layer(img, &g.children, m, depth) || !mask_rect(img, lo, hi, self.stop) {
                 // An incomplete isolated group is never published.
-                img.pixels.fill([0; 4]);
+                img.pixels.fill(if clear { [0; 4] } else { [255; 4] });
                 return false;
+            }
+            if !clear {
+                for row in img.pixels.chunks_exact_mut(w) {
+                    if (self.stop)() {
+                        return false;
+                    }
+                    for p in row {
+                        let a = u16::from(p[3]);
+                        // Exact normal source-over on opaque white.
+                        for c in &mut p[..3] {
+                            *c = 255 - (((255 - u16::from(*c)) * a + 127) / 255) as u8;
+                        }
+                        p[3] = 255;
+                    }
+                }
             }
             self.fuel = self.fuel.saturating_sub(count as u64);
             return self.fuel > 0;
         }
         self.room -= count;
-        let mut tmp = blank(w, h, [0; 4]);
+        let Ok(mut tmp) = try_blank(w, h, [0; 4]) else {
+            self.skipped += 1;
+            return false;
+        };
         let backdrop =
             g.backdrop && !g.knockout && g.filters.is_empty() && node.blend == Blend::Normal;
         if backdrop {
@@ -684,7 +755,10 @@ impl Context<'_> {
                 return self.fuel > 0;
             }
             self.room -= count;
-            let mut piece = blank(w, h, [0; 4]);
+            let Ok(mut piece) = try_blank(w, h, [0; 4]) else {
+                self.skipped += 1;
+                return false;
+            };
             for child in g.children.iter() {
                 self.fuel = self.fuel.saturating_sub(2 * count as u64);
                 piece.pixels.fill([0; 4]);
@@ -753,7 +827,10 @@ impl Context<'_> {
             }
             self.room -= count;
             self.fuel = self.fuel.saturating_sub(count as u64 * 2);
-            let mut cover = blank(w, h, [0; 4]);
+            let Ok(mut cover) = try_blank(w, h, [0; 4]) else {
+                self.skipped += 1;
+                return false;
+            };
             if !self.draw(&mut cover, mask, m, depth) {
                 return false;
             }
@@ -793,7 +870,7 @@ impl Context<'_> {
                     for (v, &s) in out[x..x + w].iter_mut().zip(src) {
                         if backdrop {
                             *v = combine(*v, s, 1. - opacity, opacity);
-                        } else {
+                        } else if s[3] != 0 {
                             blend.over(v, s, opacity);
                         }
                     }
@@ -994,6 +1071,45 @@ mod tests {
         assert_eq!(at(4, 5), [0; 4]);
     }
     #[test]
+    fn canvas_reservation_rejects_overflow_and_preserves_the_background() {
+        assert!(try_blank(usize::MAX, 2, [0; 4]).is_err());
+        assert!(try_blank(usize::MAX / 2, 1, [0; 4]).is_err());
+        let empty = try_blank(0, 4, [0; 4]).unwrap();
+        assert!(empty.pixels.is_empty());
+        let mut transparent = try_blank(512, 513, [0; 4]).unwrap();
+        assert!(transparent.pixels.iter().all(|p| *p == [0; 4]));
+        transparent.pixels.push([1; 4]);
+        assert_eq!(transparent.pixels[512 * 513], [1; 4]);
+        let small = try_blank(2, 3, [7, 21, 56, 170]).unwrap();
+        assert_eq!(small.pixels, [[7, 21, 56, 170]; 6]);
+    }
+
+    #[test]
+    fn clipped_white_page_preserves_isolation_and_rounding() {
+        use std::sync::Arc;
+        let r = Rect::new(0., 0., 32., 32.);
+        let mut child = Node::fill(Path::rect(r), [20, 143, 227, 139]);
+        child.blend = Blend::Multiply;
+        let shade = Node::fill(Path::rect(Rect::new(3.1, 0.2, 12., 4.)), [162, 72, 59, 107]);
+        let layer = Node::new(Kind::Group(Group {
+            children: Arc::new([child, shade]),
+            clip: Some(Arc::new([Node::fill(
+                Path::rect(Rect::new(0.45, 1.25, 31., 30.)),
+                [255; 4],
+            )])),
+            ..Default::default()
+        }));
+        // A nested group uses the ordinary explicit temporary layer.
+        let paint = |node| {
+            let scene = Scene::new(32., 32., vec![Node::fill(Path::rect(r), [255; 4]), node]);
+            let out = render(&scene, 32, 32, Matrix::ID, [0; 4], &|| false).unwrap();
+            assert!(!out.exhausted && out.skipped == 0);
+            out.image.pixels
+        };
+        assert_eq!(paint(layer.clone()), paint(Node::group(vec![layer])));
+    }
+
+    #[test]
     fn clipping_partial_pixel_corners_and_empty_edges_in_place() {
         let mut img = blank(6, 6, [111, 123, 222, 255]);
         assert!(mask_rect(
@@ -1106,15 +1222,82 @@ mod tests {
             clip: Some(vec![Node::fill(Path::rect(rect), [255; 4])].into()),
             ..Group::default()
         }));
-        let draw = |n| {
+        let draw = |n, view, bg| {
             let scene = Scene::new(rect.w, rect.h, vec![n]);
-            let result = render(&scene, w, h, Matrix::ID, [255; 4], &|| false).unwrap();
+            let result = render(&scene, w, h, view, bg, &|| false).unwrap();
             assert!(result.warning().is_none());
             result.image.pixels
         };
-        let pixels = draw(clipped);
+        // A coloured backdrop still needs the separate clip layer.
+        let desk = [51, 53, 57, 255];
+        let pixels = draw(clipped.clone(), Matrix::ID, desk);
         assert_eq!(pixels[0], [128, 144, 192, 255]);
-        assert_eq!(pixels, draw(picture));
+        assert_eq!(pixels, draw(picture.clone(), Matrix::ID, desk));
+        // Zooming into a white page adds a border of filter taps on all
+        // four sides. A separate clip layer leaves too little space for
+        // that border. The scan must stay visible and match a direct draw.
+        let zoom = Matrix(1.25, 0., 0., 1.25, -60., -80.);
+        let pixels = draw(clipped, zoom, [255; 4]);
+        assert!(pixels.iter().any(|p| p[0] < 190));
+        assert_eq!(pixels, draw(picture, zoom, [255; 4]));
+    }
+
+    #[test]
+    fn fractional_rectangles_match_the_general_sweep_and_budget() {
+        let draw = |[l, t, r, b]: [f32; 4], fast, mut fuel| {
+            let mut image = blank(13, 11, [85, 28, 41, 205]);
+            let mut scan = Scan::default();
+            scan.edge(Point::new(l, t), Point::new(l, b), 11);
+            scan.edge(Point::new(r, b), Point::new(r, t), 11);
+            let mut rows = Rows::all(&mut image);
+            let mut budget = Budget {
+                fuel: &mut fuel,
+                stop: &|| false,
+            };
+            let color = [183, 88, 101, 255];
+            let done = if fast {
+                scan.draw(
+                    &mut rows,
+                    Ink::Color(color),
+                    Rule::Nonzero,
+                    1.,
+                    Blend::Normal,
+                    &mut budget,
+                )
+            } else {
+                scan.sweep.paint(
+                    &mut rows,
+                    &Prepared {
+                        edges: &scan.edges,
+                        ink: Ink::Color(color),
+                        rule: Rule::Nonzero,
+                        opacity: 1.,
+                        blend: Blend::Normal,
+                    },
+                    None,
+                    &mut budget,
+                )
+            };
+            (done, fuel, image.pixels)
+        };
+        for rect in [
+            [0., 0., 12.81, 10.35],
+            [-1.2, 2.4, 12.6, 7.5],
+            [7.04, 0.16, 7.96, 0.71],
+            [11.7, 3., 10.2, 4.71],
+            [0.3, 0.2, 22.9, 20.7],
+            [-11.5, -1., -0.1, 12.5],
+            [2.5, 0., 2.5, 10.5],
+            [0.25, 1., 0.76, 11.],
+        ] {
+            for fuel in [1, 5, 10, 11, 17, 28, 90, 5000] {
+                assert_eq!(
+                    draw(rect, true, fuel),
+                    draw(rect, false, fuel),
+                    "{rect:?}, {fuel}"
+                );
+            }
+        }
     }
 
     #[test]

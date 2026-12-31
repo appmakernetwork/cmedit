@@ -960,13 +960,12 @@ impl Renderer {
         out: &mut impl std::io::Write,
         local: Option<&mut dyn transport::Local>,
     ) -> std::io::Result<usize> {
-        let body = self.plan(editor, local, true);
-        let frame = self.out.as_bytes();
-        let result = if let Some(body) = body {
-            body.write(frame, out)
-        } else {
-            out.write_all(frame).map(|_| frame.len())
-        };
+        let bodies = self.plan(editor, local, true);
+        let result =
+            transport::write_frame(self.out.as_bytes(), bodies, &mut self.graphics_stats, out);
+        if let Ok(n) = result {
+            self.graphics_stats.wire += (n - self.out.len()) as u64;
+        }
         // No subsequent repaint is guaranteed on an idle connection.
         self.release_large_frame();
         result
@@ -981,18 +980,22 @@ impl Renderer {
         editor: &'a Editor,
         local: Option<&mut dyn transport::Local>,
         stream: bool,
-    ) -> Option<transport::Inline<'a>> {
+    ) -> Vec<transport::Inline<'a>> {
         self.release_large_frame();
-        let mut body = None;
+        let mut bodies = Vec::new();
         let popup = folder_menu::plan(editor);
         let pictures = draw_base(editor, &mut self.screen, &mut self.highlight, true);
         // Keep the normal cell fallback even with a menu open, but never
         // rasterise the menu into a document row (especially a zoomed one).
         // Retain no document cells here outside a graphical popup.
-        if editor.graphics()
+        let overlay = editor.graphics()
             && popup.is_none()
-            && (editor.has_modal() || editor.menu.as_ref().is_some_and(|m| m.open))
-        {
+            && (editor.has_modal() || editor.menu.as_ref().is_some_and(|m| m.open));
+        let needed = if overlay { self.screen.cells.len() } else { 0 };
+        if screen::oversized(self.underlay.capacity(), needed) {
+            self.underlay = Vec::new();
+        }
+        if overlay {
             self.underlay.clone_from(&self.screen.cells);
         } else {
             self.underlay.clear();
@@ -1063,10 +1066,15 @@ impl Renderer {
             }
             if let (Some(p), Some((img, packed))) = (next, editor.overlay_raster()) {
                 let start = self.out.len();
-                body = p.draw((img, packed), editor, brush, &mut tx, &mut self.out, stream);
-                tx.record(
-                    self.out.len() - start + body.as_ref().map_or(0, transport::Inline::wire_size),
+                p.draw(
+                    (img, packed),
+                    editor,
+                    brush,
+                    &mut tx,
+                    &mut self.out,
+                    stream.then_some(&mut bodies),
                 );
+                tx.record(self.out.len() - start);
             }
             self.out.push_str(END);
         }
@@ -1238,8 +1246,12 @@ impl Renderer {
         }
         self.placement = next;
         std::mem::swap(&mut self.screen, &mut self.previous);
+        // This spare may not be reset again on an idle connection.
+        if screen::oversized(self.screen.cells.capacity(), self.previous.cells.len()) {
+            self.screen = Screen::default();
+        }
         self.valid = true;
-        body
+        bodies
     }
 }
 
@@ -1429,6 +1441,175 @@ fn draw_picker(s: &mut Screen, p: &crate::picker::Picker, graphics: bool) {
     let what = if p.command_mode() { "run" } else { "open" };
     let status = format!("{state}   ↑↓ move   ↵ {what}   Esc cancel");
     s.clip(r.y + r.h - 2, x, w, &status, Style::Border);
+}
+
+#[test]
+fn large_sixel_uses_bounded_writes_with_identical_palette_and_pixels() {
+    #[derive(Default)]
+    struct Sink {
+        largest: usize,
+        bytes: Vec<u8>,
+    }
+    impl std::io::Write for Sink {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.largest = self.largest.max(b.len());
+            let n = b.len().min(231);
+            self.bytes.extend_from_slice(&b[..n]);
+            Ok(n)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut e = Editor::new(42, 103, Default::default());
+    e.caps.receive("[?62;4;22c");
+    e.caps.receive("[6;16;8t");
+    let mut img = strips::empty(1301, 861);
+    for (i, p) in img.pixels.iter_mut().enumerate() {
+        *p = (i as u32).wrapping_mul(0x9e3779b9).to_le_bytes();
+    }
+    e.doc_mut().load_frames(vec![(img, 0)]);
+    let (mut buffered, mut streamed) = (Renderer::default(), Renderer::default());
+    for key in [crate::input::Key::Unknown, crate::input::Key::Char('+')] {
+        e.update(key);
+        let frame = buffered.frame(&e);
+        assert!(frame.contains("\x1bP0;1;0q") && frame.len() > 256 * 1024);
+        let mut out = Sink::default();
+        let sent = streamed.write_frame(&e, &mut out, None).unwrap();
+        assert!(out.largest <= 128 * 1024);
+        assert!(out.bytes == frame.as_bytes());
+        assert_eq!(sent, frame.len());
+        assert!(streamed.out.len() < 16384);
+        let (a, b) = (buffered.graphics_stats, streamed.graphics_stats);
+        assert_eq!(
+            (a.wire, a.placements, a.mode),
+            (b.wire, b.placements, b.mode)
+        );
+    }
+}
+
+#[test]
+fn streaming_gif_preserves_all_frame_boundaries_and_placement_commands() {
+    for native in [false, true] {
+        for zlib in [false, true] {
+            let mut e = Editor::new(24, 80, Default::default());
+            e.caps.receive("_Gi=31;OK");
+            e.caps.receive("[6;16;8t");
+            if native {
+                e.caps.receive("P>|kitty(0.39.1)");
+            }
+            if zlib {
+                e.caps.receive("_Gi=33;OK");
+            }
+            let frames = (1..=4)
+                .map(|i| {
+                    let mut frame = strips::empty(657, 355);
+                    for (j, pixel) in frame.pixels.iter_mut().enumerate() {
+                        *pixel = [i, (j % 657 / 16) as u8, (j / 657) as u8, 255];
+                    }
+                    (frame, 50 * u32::from(i))
+                })
+                .collect();
+            e.doc_mut().load_frames(frames);
+            let (mut buffered, mut streamed) = (Renderer::default(), Renderer::default());
+            let frame = buffered.frame(&e);
+            assert_eq!(
+                frame.matches("\x1b_Ga=f,i=1,").count(),
+                if native { 3 } else { 0 }
+            );
+            assert_eq!(
+                frame.matches("\x1b_Ga=t,").count(),
+                if native { 0 } else { 4 }
+            );
+            assert_eq!(frame.contains("o=z,"), zlib);
+            let mut received = Vec::new();
+            let n = streamed.write_frame(&e, &mut received, None).unwrap();
+            assert_eq!(n, frame.len());
+            assert!(received == frame.as_bytes());
+            assert!(streamed.out.len() < 16384);
+            let (a, b) = (buffered.graphics_stats, streamed.graphics_stats);
+            assert_eq!(
+                (a.wire, a.placements, a.mode),
+                (b.wire, b.placements, b.mode)
+            );
+        }
+    }
+}
+
+#[test]
+fn resampled_kitty_frames_stream_with_identical_pixels_headers_and_stats() {
+    use crate::input::Key;
+    for zlib in [false, true] {
+        let mut e = Editor::new(30, 80, Default::default());
+        e.caps.receive("_Gi=31;OK");
+        e.caps.receive("[6;16;8t");
+        if zlib {
+            e.caps.receive("_Gi=33;OK");
+        }
+        let mut image = strips::empty(1001, 673);
+        for (i, pixel) in image.pixels.iter_mut().enumerate() {
+            *pixel = [(i / 1001) as u8, (i % 1001 / 32) as u8, 80, 255];
+        }
+        e.doc_mut().load_frames(vec![(image, 0)]);
+        let (mut buffered, mut streamed) = (Renderer::default(), Renderer::default());
+        for key in [Key::Unknown, Key::Char('+'), Key::Char('0')] {
+            e.update(key);
+            let frame = buffered.frame(&e);
+            assert!(frame.contains("\x1b_Ga=T,"));
+            assert_eq!(frame.contains("o=z,"), zlib);
+            let mut received = Vec::new();
+            let n = streamed.write_frame(&e, &mut received, None).unwrap();
+            assert_eq!(n, frame.len());
+            assert!(received == frame.as_bytes());
+            assert!(streamed.out.len() < 16 * 1024);
+            let (a, b) = (buffered.graphics_stats, streamed.graphics_stats);
+            assert_eq!(
+                (a.wire, a.placements, a.mode),
+                (b.wire, b.placements, b.mode)
+            );
+        }
+    }
+}
+
+#[test]
+fn closing_a_graphical_dialog_releases_its_large_underlay() {
+    let mut editor = Editor::new(80, 200, crate::config::Config::default());
+    editor.caps = crate::caps::Caps::window((8, 16));
+    editor.config.graphics = true;
+    let mut renderer = Renderer::default();
+    editor.open_find(false);
+    renderer.frame(&editor);
+    assert_eq!(renderer.underlay.len(), 80 * 200);
+    editor.update(crate::input::Key::Esc);
+    renderer.frame(&editor);
+    assert_eq!(renderer.underlay.capacity(), 0);
+    assert_eq!(renderer.previous.cells.len(), 80 * 200);
+}
+
+#[test]
+fn one_smaller_frame_releases_both_large_grids_and_the_popup_copy() {
+    let mut editor = Editor::new(120, 300, crate::config::Config::default());
+    let mut renderer = Renderer::default();
+    renderer.frame(&editor);
+    renderer.frame(&editor);
+    renderer.underlay.clone_from(&renderer.previous.cells);
+    let big = renderer.previous.cells.capacity();
+    assert!(big >= 120 * 300);
+    editor.resize(115, 290);
+    renderer.frame(&editor);
+    assert_eq!(renderer.previous.cells.capacity(), big);
+    assert_eq!(renderer.screen.cells.capacity(), big);
+    editor.resize(24, 80);
+    renderer.frame(&editor);
+    assert_eq!(renderer.previous.cells.len(), 24 * 80);
+    assert!(renderer.previous.cells.capacity() < big);
+    assert!(renderer.screen.cells.capacity() < big);
+    assert!(renderer.underlay.capacity() < big);
+    let mut reference = Screen::default();
+    draw(&editor, &mut reference);
+    assert_eq!(renderer.previous.cells, reference.cells);
+    renderer.frame(&editor);
+    assert_eq!(renderer.previous.cells, reference.cells);
 }
 
 #[cfg(test)]

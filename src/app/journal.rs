@@ -1,7 +1,7 @@
 //! Prepare snapshots off the UI thread. Only the driver publishes a completed
 //! temporary file, after checking the document is still dirty and still owns
 //! that journal. Saves, discards and clean shutdown cannot race a late rename.
-use super::store::{cache_dir, private_dir, read_bytes};
+use super::store::{cache_dir, private_dir};
 use crate::{
     dialog::{Dialog, Kind},
     document::{Document, Format},
@@ -13,7 +13,7 @@ use crate::{
 use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
-    io::{self, BufWriter, Write},
+    io::{self, BufRead, BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -69,26 +69,47 @@ struct Lease {
     source: Option<PathBuf>,
 }
 
-/// Only the text payload permits damaged UTF-8. In particular a
-/// replacement character must never redirect a recovery write target.
-fn read_journal(path: &Path, max: u64) -> io::Result<String> {
-    let data = read_bytes(path, max)?;
-    match String::from_utf8(data) {
-        Ok(s) => Ok(s),
-        Err(err) => {
-            let end = err.utf8_error().valid_up_to();
-            let data = err.into_bytes();
-            if !data[..end].windows(4).any(|w| w == b"\n--\n") {
-                return Err(io::Error::other("Invalid journal header"));
-            }
-            let text = String::from_utf8_lossy(&data).into_owned();
-            if text.len() as u64 > max {
-                return Err(io::Error::other("Journal body too large"));
-            }
-            Ok(text)
+pub(super) enum Source {
+    Recovery,
+    Snapshot(u64),
+}
+
+/// Only the text payload of a recovery draft permits damaged UTF-8.
+/// A replacement character must never redirect a recovery write target.
+pub(super) fn read_journal(path: &Path, budget: &mut u64, source: Source) -> io::Result<Journal> {
+    let meta = path.symlink_metadata()?;
+    let limit = match source {
+        Source::Recovery => *budget,
+        Source::Snapshot(max) => max.min(*budget),
+    };
+    if !meta.is_file() || meta.len() > limit {
+        return Err(io::Error::other("Oversized or non-regular journal"));
+    }
+    *budget -= meta.len();
+    // Stop at the exact separator. A 64 KiB header is the parser's limit.
+    let mut input = BufReader::new(File::open(path)?);
+    let mut header = Vec::new();
+    let mut prefix = input.by_ref().take((65536 + 4).min(meta.len()));
+    while !header.ends_with(b"\n--\n") {
+        if prefix.read_until(b'\n', &mut header)? == 0 {
+            return Err(io::Error::other("Missing journal header"));
         }
     }
+    let mut journal = std::str::from_utf8(&header)
+        .ok()
+        .and_then(Journal::parse)
+        .ok_or_else(|| io::Error::other("Invalid journal header"))?;
+    let size = meta.len() - header.len() as u64;
+    journal.buffer = file::journal_body(
+        input,
+        size,
+        limit - header.len() as u64,
+        matches!(source, Source::Recovery),
+    )?;
+    *budget -= (journal.buffer.bytes() as u64).saturating_sub(size);
+    Ok(journal)
 }
+
 struct Offer {
     lease: Lease,
     data: Journal,
@@ -110,7 +131,11 @@ pub(super) struct Journals {
     dir: Option<PathBuf>,
 }
 
-fn prepare(path: &Path, data: &Journal, stop: Option<&Cancellation>) -> io::Result<Pending> {
+pub(super) fn prepare(
+    path: &Path,
+    data: &Journal,
+    stop: Option<&Cancellation>,
+) -> io::Result<Pending> {
     let (tmp, mut file) = file::temporary(path)?;
     {
         let mut out = BufWriter::with_capacity(65536, &mut file);
@@ -145,6 +170,7 @@ impl Journals {
         let Some(dir) = &self.dir else { return };
         let Ok(entries) = dir.read_dir() else { return };
         let mut budget = 128 * 1024 * 1024;
+        let mut deferred = false;
         for entry in entries
             .flatten()
             .filter(|e| e.path().extension().is_some_and(|s| s == "cmj"))
@@ -158,12 +184,12 @@ impl Journals {
                 continue;
             }
             let Ok(handle) = lock(&path) else { continue };
-            let Ok(text) = read_journal(&path, budget) else {
-                continue;
-            };
-            budget -= text.len() as u64;
-            let Some(data) = Journal::parse(&text) else {
-                continue;
+            let data = match read_journal(&path, &mut budget, Source::Recovery) {
+                Ok(data) => data,
+                Err(err) => {
+                    deferred |= err.kind() == io::ErrorKind::OutOfMemory;
+                    continue;
+                }
             };
             self.serial += 1;
             let lease = Lease {
@@ -175,6 +201,9 @@ impl Journals {
                 source: data.path.clone(),
             };
             self.offers.push(Offer { lease, data });
+        }
+        if deferred {
+            e.status = "Not enough memory to recover a draft — journal kept for later".into();
         }
         if self.offers.is_empty() {
             return;
@@ -388,6 +417,29 @@ impl Journals {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn recovery_validates_the_header_and_counts_the_decoded_bytes() {
+    let tmp = crate::original::Scratch::new();
+    for bytes in [
+        b"cmedit-journal 1\npath: /tmp/a\xff\n--\nbody".as_slice(),
+        b"cmedit-journal 1\npath: /tmp/a\x00\n--\nbody",
+        b"cmedit-journal 1\npath: relative\n--\nbody",
+        b"cmedit-journal 1\n--\nbody\x00",
+    ] {
+        let path = tmp.file("invalid.cmj", bytes);
+        assert!(read_journal(&path, &mut 2048, Source::Recovery).is_err());
+    }
+    let data = b"cmedit-journal 1\n--\n\xFF\r\n";
+    let path = tmp.file("draft.cmj", data);
+    let mut budget = data.len() as u64 + 2;
+    let draft = read_journal(&path, &mut budget, Source::Recovery).unwrap();
+    assert_eq!(draft.buffer.text(), "�\r\n");
+    assert_eq!(budget, 0);
+    assert!(read_journal(&path, &mut 2048, Source::Snapshot(2048)).is_err());
+    assert_eq!(fs::read(path).unwrap(), data);
 }
 
 #[cfg(test)]

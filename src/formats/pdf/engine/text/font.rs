@@ -357,7 +357,7 @@ impl PdfFont {
             .as_ref()
             .and_then(|f| {
                 let by_name = || name.and_then(|k| f.named(k));
-                let by_char = || ch.and_then(|c| f.glyph(c));
+                let by_char = || ch.and_then(|c| f.pdf_glyph(c));
                 let symbol = || {
                     [0, 0xf000, 0xf100, 0xf200]
                         .into_iter()
@@ -366,7 +366,7 @@ impl PdfFont {
                 };
                 if self.map.is_some() {
                     if self.substitute {
-                        return text.chars().next().and_then(|c| f.glyph(c));
+                        return text.chars().next().and_then(|c| f.pdf_glyph(c));
                     }
                     if let Some(gids) = &self.cid_to_gid {
                         let pos = (cid as usize).checked_mul(2)?;

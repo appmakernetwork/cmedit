@@ -1,0 +1,88 @@
+--- a/src/vector/raster/bitmap/rows.rs
++++ b/src/vector/raster/bitmap/rows.rs
+@@ -55,43 +55,27 @@
+         None
+     };
+-    // At most three weights of 256 on each axis. The intensity and
+-    // the area times alpha are each at most 255 * 768 * 768.
+-    let height = rows.mass() as u32;
+-    let factors = |width: u32| {
+-        let area = height * width * 255;
+-        (1. / area as f64, (area as f64 * norm + 0.5) as u8)
+-    };
+-    // Rounding the two endpoints normally gives the first column's
+-    // weight or one of its neighbours. Share the reciprocal and alpha
+-    // across the row, with an exact fallback for other weights.
+-    let low = columns[0].mass() as u32 - 1;
+-    let table = [low, low + 1, low + 2].map(factors);
++    let height = rows.mass();
+     for (&col, p) in columns.iter().zip(dest) {
+         let sum = |row: &[[u8; N]]| {
+-            let mut sample = u32::from(row[col.first][0]) * col.left as u32;
++            let mut sample = u64::from(row[col.first][0]) * col.left;
+             if col.first != col.last {
+-                sample += u32::from(row[col.last][0]) * col.right as u32;
++                sample += u64::from(row[col.last][0]) * col.right;
+                 if col.last > col.first + 1 {
+-                    sample += u32::from(row[col.first + 1][0]) * 256;
++                    sample += u64::from(row[col.first + 1][0]) * 256;
+                 }
+             }
+             sample
+         };
+-        let mut value = sum(first) * rows.left as u32;
++        let mut value = sum(first) * rows.left;
+         if offset > 0 {
+-            value += sum(last) * rows.right as u32;
++            value += sum(last) * rows.right;
+         }
+         if let Some(m) = middle {
+             value += sum(m) * 256;
+         }
+-        let mass = col.mass() as u32;
+-        let (scale, alpha) = table
+-            .get(mass.wrapping_sub(low) as usize)
+-            .copied()
+-            .unwrap_or_else(|| factors(mass));
+-        // The extra factor of 255 can exceed u32, but is exact in f64.
+-        p[0] = (value as f64 * 255. * scale + 0.5) as u8;
++        let area = height * col.mass() * 255;
++        p[0] = ((value * 255) as f64 * (1. / area as f64) + 0.5) as u8;
+         if M == 2 {
+-            p[1] = alpha;
++            p[1] = (area as f64 * norm + 0.5) as u8;
+         }
+     }
+@@ -267,32 +251,4 @@
+     }
+
+-    #[test]
+-    fn bright_gray_samples_and_unusual_weights_match_the_rgba_filter() {
+-        // White at 2:1 along both axes exceeds u32 if multiplied by alpha
+-        // before conversion. Also force both ends of the lookup fallback.
+-        let src = [[255], [255], [254], [255], [255], [255], [254], [255]];
+-        let rgba = src.map(|[v]| [v, v, v, 255]);
+-        let rows = Span::new(0, 2., 2);
+-        let norm = 1. / (4. * 65536.);
+-        let mut columns = [
+-            Span::new(0, 2., 4),
+-            Span::new(1, 2., 4),
+-            Span::new(0, 1.5, 4),
+-        ];
+-        for _ in 0..2 {
+-            let mut pixels = [[0; 2]; 3];
+-            gray_row(&src, 4, rows, &columns, &mut pixels, norm);
+-            for (col, pixel) in columns.iter().zip(pixels) {
+-                let mut sum = [0; 4];
+-                for row in rgba.as_chunks::<4>().0 {
+-                    col.add(row, 256, &mut sum);
+-                }
+-                let [v, _, _, alpha] = average::<4>(sum, norm);
+-                assert_eq!(pixel, [v, alpha]);
+-            }
+-            columns.reverse();
+-        }
+-    }
+-
+     #[test]
+     fn cancelled_or_short_bands_do_not_produce_an_image() {

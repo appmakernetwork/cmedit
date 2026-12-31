@@ -1,7 +1,11 @@
 //! A bounded cache of alpha coverage. Layout positions keep their full
 //! precision. Only a raster stamp uses quarter-pixel phases. The caller
 //! applies color, opacity and blend mode when compositing the stamp.
-use super::{Blend, Brush, Budget, Image, Ink, Kind, Matrix, Node, Pixel, Rect, Rule, Scan, blank};
+#[cfg(test)]
+use super::blank;
+use super::{
+    Blend, Brush, Budget, Image, Ink, Kind, Matrix, Node, Pixel, Rect, Rule, Scan, try_blank,
+};
 use crate::vector::{Path, font::hint::Size};
 use std::{collections::HashMap, sync::Arc};
 const LIMIT: usize = 8 * 1024 * 1024;
@@ -144,7 +148,7 @@ impl Mask {
                 }
             }
         }
-        let mut stamp = blank(w, h, [0; 4]);
+        let mut stamp = try_blank(w, h, [0; 4]).ok()?;
         if !scan.draw(
             &mut super::Rows::all(&mut stamp),
             Ink::Color([255; 4]),

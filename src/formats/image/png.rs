@@ -169,7 +169,7 @@ fn process_rows(
     thread::scope(|scope| {
         let (tx, rx) = mpsc::sync_channel(2);
         let parts = || source.lock().unwrap().take().unwrap();
-        let Ok(worker) = thread::Builder::new().spawn_scoped(scope, move || {
+        let Ok(worker) = super::parallel::row_worker().spawn_scoped(scope, move || {
             zlib_segments(parts(), size, stop, missing_crcs, |block| {
                 tx.send(block.to_vec()).map_err(|_| "PNG consumer stopped")
             })
@@ -323,7 +323,7 @@ fn read_passes(
     };
     let failed = AtomicBool::new(false);
     std::thread::scope(|inner| {
-        let Ok(check) = std::thread::Builder::new().spawn_scoped(inner, || {
+        let Ok(check) = super::parallel::row_worker().spawn_scoped(inner, || {
             let result = verify();
             failed.store(result.is_err(), Ordering::Relaxed);
             result

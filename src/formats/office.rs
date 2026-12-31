@@ -10,7 +10,10 @@ use super::{
     xml::{self, Event::*},
     zip::{Archive, Result},
 };
-use crate::{buffer::Buffer, csv::quote};
+use crate::{
+    buffer::{Buffer, Pos},
+    csv::quote,
+};
 use std::{
     borrow::Cow,
     collections::HashMap,
@@ -26,6 +29,37 @@ pub(crate) enum Usage {
     Editor,
     SingleView,
     Search,
+}
+
+// The directory entries are no longer needed once the listing exists.
+// A single wide column can make the padded text tens of MiB even for a
+// small ZIP. Release each chunk of the original text as the rope grows.
+fn listing<R: Read + Seek>(
+    zip: Archive<R>,
+    title: &str,
+    stop: &dyn Fn() -> bool,
+) -> Result<Buffer> {
+    let mut text = zip.listing_named(title, stop)?;
+    drop(zip);
+    if text.ends_with('\n') {
+        text.pop();
+    }
+    Buffer::from_owned(text)
+}
+
+fn archive_reader(mut body: Buffer, warning: Option<&str>) -> Reader {
+    if let Some(message) = warning {
+        body.replace(Pos::ZERO, Pos::ZERO, &format!("⚠ {message}\n\n"));
+    }
+    Reader::new(
+        Kind::Zip,
+        vec![Section {
+            title: "Archive".into(),
+            body,
+            spans: Vec::new(),
+            formatted: None,
+        }],
+    )
 }
 
 pub(crate) fn read<R: Read + Seek>(
@@ -65,12 +99,7 @@ pub(crate) fn read<R: Read + Seek>(
         return if usage == Usage::Search {
             Err("No readable document")
         } else {
-            let listing = zip.listing_named(&title, stop)?;
-            drop(zip);
-            Ok(Reader::new(
-                Kind::Zip,
-                vec![Section::text("Archive", &listing)],
-            ))
+            Ok(archive_reader(listing(zip, &title, stop)?, None))
         };
     };
     if stop() {
@@ -89,21 +118,12 @@ pub(crate) fn read<R: Read + Seek>(
             // Search, Quick Look and conversion never toggle back to a
             // listing. Avoid materialising a second view for those calls.
             if usage == Usage::Editor {
-                let listing = zip.listing_named(&title, stop)?;
-                drop(zip);
-                reader.listing = Some(Buffer::from_file(&listing).0);
+                reader.listing = Some(listing(zip, &title, stop)?);
             }
             Ok(reader)
         }
         Err(msg) if usage == Usage::Search => Err(msg),
-        Err(msg) => {
-            let listing = zip.listing_named(&title, stop)?;
-            drop(zip);
-            Ok(Reader::new(
-                Kind::Zip,
-                vec![Section::text("Archive", &format!("⚠ {msg}\n\n{listing}"))],
-            ))
-        }
+        Err(msg) => Ok(archive_reader(listing(zip, &title, stop)?, Some(msg))),
     }
 }
 

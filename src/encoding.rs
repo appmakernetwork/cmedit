@@ -1,3 +1,21 @@
+/// Reserve once, including a replacement character for each invalid
+/// subsequence. The caller bounds the input (a paste or a journal block).
+pub(crate) fn try_lossy(bytes: &[u8]) -> Result<String, std::collections::TryReserveError> {
+    let size = bytes
+        .utf8_chunks()
+        .map(|c| c.valid().len() + if c.invalid().is_empty() { 0 } else { 3 })
+        .sum();
+    let mut out = String::new();
+    out.try_reserve_exact(size)?;
+    for chunk in bytes.utf8_chunks() {
+        out.push_str(chunk.valid());
+        if !chunk.invalid().is_empty() {
+            out.push(char::REPLACEMENT_CHARACTER);
+        }
+    }
+    Ok(out)
+}
+
 pub(crate) fn base64(bytes: &[u8], s: &mut String) {
     const CHARS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     // Two 12-bit lookups per input triple. Keep a single read-only

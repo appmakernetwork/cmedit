@@ -1,0 +1,182 @@
+{
+ "(80, 24)": {
+  "reference": {
+   "output": [
+    504,
+    336,
+    "67b590687f31b53e599af3dcf1e55686c4b4cc72a3bab61aa2e4c76a0e4c7d36"
+   ],
+   "status": 0
+  },
+  "limits": {
+   "40": [
+    {
+     "output": [
+      504,
+      336,
+      "94023d4ae63c792ed52bc352bd34ee6ab7e3ab6e57be5231d9e0ebbf9f2608e9"
+     ],
+     "status": 0
+    },
+    {
+     "output": [
+      504,
+      336,
+      "94023d4ae63c792ed52bc352bd34ee6ab7e3ab6e57be5231d9e0ebbf9f2608e9"
+     ],
+     "status": 0
+    },
+    {
+     "output": [
+      504,
+      336,
+      "94023d4ae63c792ed52bc352bd34ee6ab7e3ab6e57be5231d9e0ebbf9f2608e9"
+     ],
+     "status": 0
+    }
+   ],
+   "48": [
+    {
+     "output": [
+      504,
+      336,
+      "67b590687f31b53e599af3dcf1e55686c4b4cc72a3bab61aa2e4c76a0e4c7d36"
+     ],
+     "status": 0
+    },
+    {
+     "output": [
+      504,
+      336,
+      "67b590687f31b53e599af3dcf1e55686c4b4cc72a3bab61aa2e4c76a0e4c7d36"
+     ],
+     "status": 0
+    },
+    {
+     "output": [
+      504,
+      336,
+      "67b590687f31b53e599af3dcf1e55686c4b4cc72a3bab61aa2e4c76a0e4c7d36"
+     ],
+     "status": 0
+    }
+   ]
+  }
+ },
+ "(96, 30)": {
+  "reference": {
+   "output": [
+    648,
+    432,
+    "ce022fbaac5bba4f040b246306dc55ee1ee8b329f7cd85345db0bb56e0ea30a5"
+   ],
+   "status": 0
+  },
+  "limits": {
+   "40": [
+    {
+     "output": [
+      648,
+      432,
+      "ba50ec55b1446f3ea402e430b5d716c734682e6eb145a125df21dae17296d729"
+     ],
+     "status": 0
+    },
+    {
+     "output": [
+      648,
+      432,
+      "ba50ec55b1446f3ea402e430b5d716c734682e6eb145a125df21dae17296d729"
+     ],
+     "status": 0
+    },
+    {
+     "output": [
+      648,
+      432,
+      "ba50ec55b1446f3ea402e430b5d716c734682e6eb145a125df21dae17296d729"
+     ],
+     "status": 0
+    }
+   ],
+   "48": [
+    {
+     "output": [
+      648,
+      432,
+      "ce022fbaac5bba4f040b246306dc55ee1ee8b329f7cd85345db0bb56e0ea30a5"
+     ],
+     "status": 0
+    },
+    {
+     "output": [
+      648,
+      432,
+      "ce022fbaac5bba4f040b246306dc55ee1ee8b329f7cd85345db0bb56e0ea30a5"
+     ],
+     "status": 0
+    },
+    {
+     "output": [
+      648,
+      432,
+      "ce022fbaac5bba4f040b246306dc55ee1ee8b329f7cd85345db0bb56e0ea30a5"
+     ],
+     "status": 0
+    }
+   ]
+  }
+ },
+ "(120, 40)": {
+  "reference": {
+   "output": [
+    888,
+    592,
+    "db0ee62264a25d3fd5cd452dbb6f1b306ea4f33d6189373a64ba57e54f07b532"
+   ],
+   "status": 0
+  },
+  "limits": {
+   "40": [
+    {
+     "output": "memory allocation of 2102784 bytes failed",
+     "status": 6
+    },
+    {
+     "output": "memory allocation of 2102784 bytes failed",
+     "status": 6
+    },
+    {
+     "output": "memory allocation of 2102784 bytes failed",
+     "status": 6
+    }
+   ],
+   "48": [
+    {
+     "output": [
+      888,
+      592,
+      "db0ee62264a25d3fd5cd452dbb6f1b306ea4f33d6189373a64ba57e54f07b532"
+     ],
+     "status": 0
+    },
+    {
+     "output": [
+      888,
+      592,
+      "db0ee62264a25d3fd5cd452dbb6f1b306ea4f33d6189373a64ba57e54f07b532"
+     ],
+     "status": 0
+    },
+    {
+     "output": [
+      888,
+      592,
+      "db0ee62264a25d3fd5cd452dbb6f1b306ea4f33d6189373a64ba57e54f07b532"
+     ],
+     "status": 0
+    }
+   ]
+  }
+ }
+}

@@ -29,9 +29,37 @@ impl std::ops::Add for Size {
     }
 }
 
+// Keep a large file read in a single allocation. A leaf still has
+// its own index and detaches at most LEAF bytes on the first edit.
+#[derive(Clone, Debug)]
+enum Text {
+    Owned(String),
+    Part(Arc<String>, std::ops::Range<u32>),
+}
+
+impl std::ops::Deref for Text {
+    type Target = str;
+    fn deref(&self) -> &str {
+        match self {
+            Self::Owned(s) => s,
+            Self::Part(data, range) => &data[range.start as usize..range.end as usize],
+        }
+    }
+}
+
+impl Text {
+    fn editable(&mut self) -> &mut String {
+        if let Self::Part(..) = self {
+            *self = Self::Owned(self.to_string());
+        }
+        let Self::Owned(s) = self else { unreachable!() };
+        s
+    }
+}
+
 #[derive(Clone, Debug)]
 enum Content {
-    Leaf(String, Vec<u16>),
+    Leaf(Text, Vec<u16>),
     Branch(Rope, Rope),
 }
 
@@ -53,6 +81,7 @@ fn simple(text: &str) -> bool {
         .all(|b| (b' '..=b'~').contains(&b) || b == b'\n')
 }
 
+#[inline(always)]
 fn newline_mask(bytes: &[u8; BLOCK]) -> u32 {
     let mut mask = 0;
     for (i, &b) in bytes.iter().enumerate() {
@@ -84,11 +113,9 @@ fn dense_start(text: &str, ends: &[u16], line: usize) -> usize {
     start + mask.trailing_zeros() as usize + 1
 }
 
-fn index(text: &str, breaks: &mut Vec<u16>) -> (Size, bool) {
-    debug_assert!(text.len() <= LEAF);
-    // Classify each block once, then allocate only the needed index.
+#[inline(always)]
+fn classify_blocks(text: &str, masks: &mut [u32; LEAF / BLOCK]) -> (bool, usize) {
     let (groups, tail) = text.as_bytes().as_chunks::<BLOCK>();
-    let mut masks = [0u32; LEAF / BLOCK];
     let mut plain = true;
     for (mask, bytes) in masks.iter_mut().zip(groups) {
         *mask = newline_mask(bytes);
@@ -104,6 +131,33 @@ fn index(text: &str, breaks: &mut Vec<u16>) -> (Size, bool) {
         }
     }
     let count = masks.iter().map(|x| x.count_ones()).sum::<u32>() as usize;
+    (plain, count)
+}
+
+// The same loop can use a full 32-byte register per block and count
+// bits directly. Keep the portable implementation for short edits and
+// hosts without both instructions.
+fn classify(text: &str, masks: &mut [u32; LEAF / BLOCK]) -> (bool, usize) {
+    #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
+    if text.len() >= 512
+        && std::is_x86_feature_detected!("avx2")
+        && std::is_x86_feature_detected!("popcnt")
+    {
+        #[target_feature(enable = "avx2,popcnt")]
+        fn accelerated(text: &str, masks: &mut [u32; LEAF / BLOCK]) -> (bool, usize) {
+            classify_blocks(text, masks)
+        }
+        // SAFETY: both target features were checked on this host.
+        return unsafe { accelerated(text, masks) };
+    }
+    classify_blocks(text, masks)
+}
+
+fn index(text: &str, breaks: &mut Vec<u16>) -> (Size, bool) {
+    debug_assert!(text.len() <= LEAF);
+    // Classify each block once, then allocate only the needed index.
+    let mut masks = [0u32; LEAF / BLOCK];
+    let (plain, count) = classify(text, &mut masks);
     breaks.clear();
     if count > DIRECT {
         // Extend to the leaf limit. Appending a run without any new
@@ -154,10 +208,20 @@ fn leaf_end(text: &str) -> usize {
 
 // Leave at most one leaf pending. This makes the leaf boundaries independent
 // of the filesystem's read sizes, including for a split multi-byte character.
-fn full_leaves<'a>(mut text: &'a str, leaves: &mut Vec<Rope>) -> &'a str {
+fn full_leaves<'a>(
+    mut text: &'a str,
+    leaves: &mut Vec<Rope>,
+    chunk: Option<&Arc<String>>,
+) -> &'a str {
     while text.len() > LEAF {
         let cut = leaf_end(text);
-        leaves.push(Rope::leaf(&text[..cut]));
+        leaves.push(match chunk {
+            Some(data) => {
+                let at = data.len() - text.len();
+                Rope::with_text(Text::Part(data.clone(), at as u32..(at + cut) as u32))
+            }
+            None => Rope::leaf(&text[..cut]),
+        });
         text = &text[cut..];
     }
     text
@@ -168,7 +232,20 @@ pub(super) struct Builder {
     pending: String,
 }
 impl Builder {
-    pub(super) fn push(&mut self, mut s: &str) {
+    pub(super) fn push(&mut self, s: &str) {
+        self.add(s, None)
+    }
+    pub(super) fn push_chunk(&mut self, text: String) {
+        // Never let one small leaf pin an entire file or a mostly
+        // empty read buffer. Ranges in a shared chunk fit in u32.
+        if text.len() < 128 * 1024 || text.capacity() > 512 * 1024 {
+            self.push(&text);
+            return;
+        }
+        let text = Arc::new(text);
+        self.add(&text, Some(&text))
+    }
+    fn add(&mut self, mut s: &str, chunk: Option<&Arc<String>>) {
         // Join only the carry across reads. The rest of a large input
         // goes straight to its final leaves, without a second full copy.
         while !self.pending.is_empty() && self.pending.len() + s.len() > LEAF {
@@ -185,7 +262,8 @@ impl Builder {
                 s = &s[n..];
             }
         }
-        self.pending.push_str(full_leaves(s, &mut self.leaves));
+        self.pending
+            .push_str(full_leaves(s, &mut self.leaves, chunk));
     }
     pub(super) fn finish(mut self) -> (Rope, bool) {
         let final_newline = self.pending.ends_with('\n');
@@ -204,13 +282,17 @@ impl Builder {
 
 impl Rope {
     fn leaf(text: &str) -> Self {
+        Self::with_text(Text::Owned(text.to_owned()))
+    }
+
+    fn with_text(text: Text) -> Self {
         let mut breaks = Vec::new();
-        let (size, simple) = index(text, &mut breaks);
+        let (size, simple) = index(&text, &mut breaks);
         Self(Arc::new(Node {
             size,
             height: 1,
             simple,
-            content: Content::Leaf(text.into(), breaks),
+            content: Content::Leaf(text, breaks),
         }))
     }
 
@@ -219,7 +301,7 @@ impl Rope {
             return Self::leaf(text);
         }
         let mut leaves = Vec::with_capacity(text.len() / LEAF + 1);
-        let last = full_leaves(text, &mut leaves);
+        let last = full_leaves(text, &mut leaves, None);
         leaves.push(Self::leaf(last));
         balanced(&leaves)
     }
@@ -336,6 +418,7 @@ impl Rope {
                 if new_len > LEAF || new_len == 0 {
                     return false;
                 }
+                let s = s.editable();
                 // No newline indexes change when appending a single-line run.
                 if lo == s.len() && !text.contains('\n') {
                     s.push_str(text);
@@ -373,9 +456,13 @@ impl Rope {
         if text.len() <= LEAF && self.edit_leaf(lo, hi, text) {
             return;
         }
+        self.splice(lo, hi, Self::new(text))
+    }
+
+    pub(super) fn splice(&mut self, lo: usize, hi: usize, insert: Self) {
         let (left, rest) = self.split(lo);
         let (_, right) = rest.split(hi - lo);
-        *self = Self::join(Self::join(left, Self::new(text)), right);
+        *self = Self::join(Self::join(left, insert), right);
     }
 
     /// Leaf containing a byte, and total size of all preceding leaves.
@@ -552,6 +639,46 @@ impl Rope {
             _ => 0,
         }
     }
+}
+
+#[test]
+fn block_classification_matches_scalar_text_at_every_alignment() {
+    for unit in ["abc def", "x\n", "ab\t\r\n", "ë\n🙌\u{7f}", "\n"] {
+        let s = unit.repeat(LEAF / unit.len() + 1);
+        for n in (480..550).chain(LEAF - 34..=LEAF) {
+            let text = &s[..s.floor_char_boundary(n)];
+            let mut masks = [0u32; LEAF / BLOCK];
+            let (plain, count) = classify(text, &mut masks);
+            let mut portable = [0u32; LEAF / BLOCK];
+            assert_eq!(classify_blocks(text, &mut portable), (plain, count));
+            assert_eq!(portable, masks);
+            assert_eq!(plain, simple(text));
+            assert_eq!(count, text.matches('\n').count());
+            for (i, b) in text.bytes().enumerate() {
+                assert_eq!(masks[i / BLOCK] & (1 << (i % BLOCK)) != 0, b == b'\n');
+            }
+        }
+    }
+}
+
+#[test]
+fn a_file_read_shares_storage_until_an_edit_detaches_a_leaf() {
+    let mut builder = Builder::default();
+    let data = "ab🌲c\n".repeat(24_000);
+    let start = data.as_ptr();
+    let bytes = data.len();
+    builder.push_chunk(data);
+    let mut r = builder.into_rope();
+    let saved = r.clone();
+    assert_eq!(r.at(0).0.as_ptr(), start);
+    let other = r.at(bytes / 2).0.as_ptr();
+    r.replace(0, 2, "cd");
+    assert!(r.at(0).0.starts_with("cd🌲"));
+    assert!(saved.at(0).0.starts_with("ab🌲"));
+    assert_eq!(r.at(bytes / 2).0.as_ptr(), other);
+    assert_ne!(r.at(0).0.as_ptr(), start);
+    r.check();
+    saved.check();
 }
 
 #[test]

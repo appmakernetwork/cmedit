@@ -1,7 +1,7 @@
 //! DEC sixel output using CMeDit's 6 × 7 × 6 colour cube.
-//! Build sparse colour planes for one six-row band. Each pixel is
-//! sampled once, even when the source is a magnified document view.
-use std::fmt::Write;
+//! Build sparse colour planes for one six-row band. Inline uploads
+//! determine the palette first so the band can go straight to the PTY.
+use std::{fmt::Write, io};
 
 const COLORS: usize = 6 * 7 * 6;
 const TRANSPARENT: u8 = 255;
@@ -49,9 +49,85 @@ pub(in crate::render) fn encode(
     h: usize,
     pixel: impl Fn(usize, usize) -> [u8; 4],
 ) {
-    let _ = write!(out, "\x1bP0;1;0q\"1;1;{w};{h}");
-    let header = out.len();
+    header(out, w, h);
+    let offset = out.len();
     let mut used = [false; COLORS];
+    bands(out, w, h, pixel, &mut used, |_| Ok(())).expect("buffered sixel output");
+    let mut colors = String::new();
+    palette(&mut colors, used);
+    out.insert_str(offset, &colors);
+    out.push_str("\x1b\\");
+}
+
+fn header(out: &mut String, w: usize, h: usize) {
+    let _ = write!(out, "\x1bP0;1;0q\"1;1;{w};{h}");
+}
+
+fn palette(out: &mut String, used: [bool; COLORS]) {
+    for (i, seen) in used.into_iter().enumerate() {
+        if seen {
+            let _ = write!(
+                out,
+                "#{i};2;{};{};{}",
+                i / 42 * 20,
+                i / 6 % 7 * 100 / 6,
+                i % 6 * 20
+            );
+        }
+    }
+}
+
+/// Sixel palette definitions precede the image. Walk the borrowed
+/// samples until we know the palette, then reuse the column and row
+/// maps for encoding. A noisy image can fill the palette very early.
+pub(in crate::render) fn stream(
+    samples: super::Samples<'_>,
+    buffer: &mut String,
+    out: &mut impl io::Write,
+) -> io::Result<usize> {
+    let (w, h) = (samples.columns.len(), samples.rows.len());
+    let mut used = [false; COLORS];
+    let mut left = COLORS;
+    for pixel in samples.pixels() {
+        let c = index(pixel);
+        if c != TRANSPARENT && !std::mem::replace(&mut used[c as usize], true) {
+            left -= 1;
+            if left == 0 {
+                break;
+            }
+        }
+    }
+    header(buffer, w, h);
+    palette(buffer, used);
+    let mut sent = 0;
+    let mut flush = |part: &mut String| {
+        out.write_all(part.as_bytes())?;
+        sent += part.len();
+        part.clear();
+        Ok(())
+    };
+    let mut pixels = samples.pixels();
+    bands(
+        buffer,
+        w,
+        h,
+        |_, _| pixels.next().unwrap(),
+        &mut used,
+        &mut flush,
+    )?;
+    buffer.push_str("\x1b\\");
+    flush(buffer)?;
+    Ok(sent)
+}
+
+fn bands(
+    out: &mut String,
+    w: usize,
+    h: usize,
+    mut pixel: impl FnMut(usize, usize) -> [u8; 4],
+    used: &mut [bool; COLORS],
+    mut flush: impl FnMut(&mut String) -> io::Result<()>,
+) -> io::Result<()> {
     let mut band = vec![[TRANSPARENT; 6]; w];
     // Each nontransparent pixel can create at most one entry. The low
     // six bits are its vertical mask and the rest are the column index.
@@ -106,23 +182,11 @@ pub(in crate::render) fn encode(
             let _ = write!(out, "#{i}");
             plane(out, w, &columns[from[i]..ends[i]]);
         }
-    }
-    // Put definitions before all the colour selections without retaining a
-    // second full frame of palette indices or scanning the source twice.
-    let mut palette = String::new();
-    for (i, seen) in used.into_iter().enumerate() {
-        if seen {
-            let _ = write!(
-                palette,
-                "#{i};2;{};{};{}",
-                i / 42 * 20,
-                i / 6 % 7 * 100 / 6,
-                i % 6 * 20
-            );
+        if out.len() >= 32 * 1024 {
+            flush(out)?;
         }
     }
-    out.insert_str(header, &palette);
-    out.push_str("\x1b\\");
+    Ok(())
 }
 
 #[cfg(test)]

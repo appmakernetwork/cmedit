@@ -6,7 +6,7 @@ use super::{
     literals::{Code, codes},
 };
 use crate::formats::inflate::adler32;
-use std::sync::Arc;
+use std::{collections::TryReserveError, sync::Arc};
 
 /// The result belongs to a particular immutable raster. A negative result
 /// is useful too. Reopening a menu must not retry a noisy page every time.
@@ -70,9 +70,8 @@ const DISTS: [u8; 30] = [
 pub(super) static LITERALS: [Code; 286] = codes(&LENS);
 pub(super) static DISTANCES: [Code; 30] = codes(&DISTS);
 
-fn header(bits: &mut Bits) {
-    bits.out.extend_from_slice(&[0x78, 0x01]);
-    bits.put(5, 3); // final dynamic block
+fn header(bits: &mut Bits, last: bool) {
+    bits.put(4 + usize::from(last), 3); // dynamic block
     bits.put(286 - 257, 5);
     bits.put(30 - 1, 5);
     bits.put(16 - 4, 4);
@@ -137,30 +136,37 @@ fn photographic(data: &[u8]) -> bool {
     true
 }
 
-fn photo(data: &[u8], stop: &dyn Fn() -> bool) -> Option<Vec<u8>> {
+type Attempt = Result<Option<Vec<u8>>, TryReserveError>;
+
+fn photo(data: &[u8], stop: &dyn Fn() -> bool) -> Attempt {
     let mut bits = Bits {
         out: vec![0x78, 0x01],
         acc: 0,
         n: 0,
     };
-    if !super::literals::block::<true>(data, &mut bits, stop) {
-        return None;
+    if !super::literals::block::<true>(data, &mut bits, stop)? {
+        return Ok(None);
     }
     if bits.n != 0 {
         bits.out.push(bits.acc as u8);
     }
     bits.out.extend_from_slice(&adler32(1, data).to_be_bytes());
-    Some(bits.out)
+    Ok(Some(bits.out))
 }
 
-/// Return only smaller payloads. A noisy region can follow a compressible
-/// letterbox or border, so abandon the attempt on a bad 64 KiB window too.
+#[cfg(test)]
 pub(crate) fn compress(data: &[u8]) -> Option<Vec<u8>> {
     limited(data, &|| false)
 }
 fn limited(data: &[u8], stop: &dyn Fn() -> bool) -> Option<Vec<u8>> {
+    try_compress(data, stop).ok().flatten()
+}
+
+/// Distinguish an unprofitable stream from a shortage of scratch space.
+/// Only the latter can benefit from retrying with short independent bands.
+pub(crate) fn try_compress(data: &[u8], stop: &dyn Fn() -> bool) -> Attempt {
     if !(96..=16 * 1024 * 1024).contains(&data.len()) || stop() {
-        return None;
+        return Ok(None);
     }
     if photographic(data) {
         return photo(data, stop);
@@ -171,30 +177,54 @@ fn limited(data: &[u8], stop: &dyn Fn() -> bool) -> Option<Vec<u8>> {
 /// Explicit o=z streams, including the capability query, must use a
 /// dynamic code even if the payload would be shorter uncompressed.
 pub(crate) fn stream(data: &[u8]) -> Vec<u8> {
-    encode(data, false, &|| false).expect("unconditional graphics stream")
+    encode(data, false, &|| false)
+        .unwrap()
+        .expect("unconditional graphics stream")
 }
 
-fn encode(data: &[u8], only_smaller: bool, stop: &dyn Fn() -> bool) -> Option<Vec<u8>> {
-    let mut bits = Bits {
-        out: Vec::with_capacity(data.len().min(64 * 1024)),
-        acc: 0,
-        n: 0,
-    };
-    header(&mut bits);
+fn encode(data: &[u8], only_smaller: bool, stop: &dyn Fn() -> bool) -> Attempt {
+    let mut out = Vec::new();
+    out.try_reserve_exact(data.len().clamp(256, 64 * 1024))?;
+    out.extend_from_slice(&[0x78, 0x01]);
+    let mut bits = Bits { out, acc: 0, n: 0 };
+    header(&mut bits, true);
+    if !block(data, &mut bits, only_smaller, stop)? {
+        return Ok(None);
+    }
+    if bits.n > 0 {
+        bits.out.push(bits.acc as u8);
+    }
+    if only_smaller && bits.out.len() + 4 >= data.len() {
+        return Ok(None);
+    }
+    bits.out.extend_from_slice(&adler32(1, data).to_be_bytes());
+    Ok(Some(bits.out))
+}
+
+fn block(
+    data: &[u8],
+    bits: &mut Bits,
+    only_smaller: bool,
+    stop: &dyn Fn() -> bool,
+) -> Result<bool, TryReserveError> {
     // Keep only the low 16 bits of each candidate offset. A distance
     // in the 32 KiB window is unambiguous. A stale or colliding entry
     // still has to pass both the range and the actual byte comparison.
-    let mut offsets = vec![0u16; 8192];
+    let mut offsets = [0u16; 8192];
     let mut last_far = 0usize;
     let mut i = 0;
     let (mut input_mark, mut output_mark) = (0, 0);
     while i + 4 <= data.len() {
+        // Even the longest length-distance pair fits in eight bytes.
+        // Compression is optional, so a failed growth can fall back to
+        // the original pixels before writing a compressed header.
+        bits.out.try_reserve(8)?;
         // A small photographic inset can occupy part of a flat
         // slide. Judge the whole 64 KiB region, including its borders.
         if only_smaller && i - input_mark >= 65536 {
             let written = bits.out.len();
             if stop() || (written - output_mark) * 100 >= (i - input_mark) * 95 {
-                return None;
+                return Ok(false);
             }
             (input_mark, output_mark) = (i, written);
         }
@@ -231,24 +261,119 @@ fn encode(data: &[u8], only_smaller: bool, stop: &dyn Fn() -> bool) -> Option<Ve
             i += 1;
         }
     }
+    bits.out.try_reserve(12)?;
     for &byte in &data[i..] {
         bits.lit::<true>(byte as usize);
     }
     bits.lit::<true>(256);
-    if bits.n > 0 {
-        bits.out.push(bits.acc as u8);
+    Ok(true)
+}
+
+/// One zlib stream made of independent dynamic blocks. Once a compressed
+/// header is on the wire we must finish, even for a noisy later band.
+pub(crate) struct Bands {
+    raw: Vec<[u8; 4]>,
+    bits: Bits,
+}
+impl Bands {
+    const PIXELS: usize = 16 * 1024;
+
+    pub fn new() -> Result<Self, TryReserveError> {
+        // The longest literal uses nine bits. Matches start at four
+        // bytes and take at most 32 bits. Leave room for the tree,
+        // alignment and the lookahead of both encoders.
+        let mut raw = Vec::new();
+        let mut out = Vec::new();
+        raw.try_reserve_exact(Self::PIXELS)?;
+        out.try_reserve_exact(Self::PIXELS * 4 * 9 / 8 + 512)?;
+        Ok(Self {
+            raw,
+            bits: Bits { out, acc: 0, n: 0 },
+        })
     }
-    if only_smaller && bits.out.len() + 4 >= data.len() {
-        return None;
+
+    pub fn encode(
+        self,
+        mut pixels: impl Iterator<Item = [u8; 4]>,
+        mut emit: impl FnMut(&[u8]) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        let Self { mut raw, mut bits } = self;
+        let mut adler = 1;
+        emit(&[0x78, 0x01])?;
+        loop {
+            raw.clear();
+            raw.extend(pixels.by_ref().take(Self::PIXELS));
+            if raw.is_empty() {
+                break;
+            }
+            let data = raw.as_flattened();
+            if !photographic(data)
+                || !super::literals::block::<false>(data, &mut bits, &|| false)
+                    .map_err(std::io::Error::other)?
+            {
+                header(&mut bits, false);
+                block(data, &mut bits, false, &|| false).map_err(std::io::Error::other)?;
+            }
+            bits.align();
+            adler = adler32(adler, data);
+            emit(&bits.out)?;
+            bits.out.clear();
+        }
+        emit(&super::footer(adler))
     }
-    bits.out.extend_from_slice(&adler32(1, data).to_be_bytes());
-    Some(bits.out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::formats::inflate::zlib;
+
+    #[test]
+    fn short_graphics_blocks_share_one_checksum_across_different_encoders() {
+        let n = Bands::PIXELS;
+        let mut seed = 7u32;
+        let mut pixels = vec![[54, 34, 0, 255]; n];
+        pixels.extend((0..n).map(|_| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let [a, b, c, _] = seed.to_le_bytes();
+            [a, b, c, 255]
+        }));
+        pixels.extend((0..n + 1).map(|i| (i as u32).to_le_bytes()));
+        assert!(photographic(pixels[n..2 * n].as_flattened()));
+        for len in [0, 1, n - 1, n, n + 1, 2 * n, 2 * n + 3, 3 * n + 1] {
+            let mut encoded = vec![];
+            Bands::new()
+                .unwrap()
+                .encode(pixels[..len].iter().copied(), |block| {
+                    encoded.extend_from_slice(block);
+                    Ok(())
+                })
+                .unwrap();
+            if len > 0 {
+                assert_eq!(encoded[2] & 7, 4);
+            }
+            assert!(zlib(&encoded, len * 4).unwrap() == pixels[..len].as_flattened());
+        }
+    }
+
+    #[test]
+    fn interrupted_graphics_transfer_stops_sampling() {
+        let mut count = 0;
+        let source = std::iter::repeat_with(|| {
+            count += 1;
+            [0; 4]
+        });
+        let result = Bands::new().unwrap().encode(source, |part| {
+            if part.len() == 2 {
+                Ok(())
+            } else {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+        });
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::BrokenPipe);
+        assert_eq!(count, Bands::PIXELS);
+    }
+
     #[test]
     fn graphics_only_use_dynamic_codes_and_round_trip() {
         for raw in [

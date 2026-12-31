@@ -22,7 +22,6 @@ import tempfile
 import time
 import zlib
 
-from PIL import Image
 from compare import FRAME
 from format_bench import ROOT, PHOTO, digest, environment
 from format_fixtures import curves, rasters, vector_pages
@@ -33,6 +32,7 @@ CANDIDATE = ROOT/"cmedit"
 END = b"\x1b\\"
 BLOCKS = "▀▄"
 KITTY = b"\x1b_Ga=T,"
+SIXEL = b"\x1bP0;1;0q"
 SHOW = b"\x1b[?25h"
 EDITORS = ("current", "before")
 INPUTS = ["small.jpg", "workshop.png", "photo-420.jpg", "photo-prog.jpg", "photo.png",
@@ -67,12 +67,13 @@ def options(mode, cpus):
     return dict(current=[], before=[], chafa=chafa, timg=timg)
 
 
-def receive(child, editor, kitty, compressed=False, telemetry=None, pace=None):
+def receive(child, editor, kitty, compressed=False, telemetry=None, pace=None, *, limit=LIMIT,
+            sixel=False):
     buf = bytearray()
     deadline = time.monotonic()+15
     responded = False
     first_picture = preview = -1
-    while len(buf) < LIMIT and time.monotonic() < deadline:
+    while len(buf) < limit and time.monotonic() < deadline:
         if not select.select([child.fd], [], [], .2)[0]:
             continue
         start = max(0, len(buf)-32)
@@ -102,7 +103,9 @@ def receive(child, editor, kitty, compressed=False, telemetry=None, pace=None):
                 child.send(b"\x1bP>|kitty(0.39.1)\x1b\\\x1b[0n")
                 responded = True
         if first_picture < 0:
-            if kitty:
+            if sixel:
+                first_picture = buf.find(SIXEL, start)
+            elif kitty:
                 first_picture = buf.find(KITTY, start)
             else:
                 first_picture = max(buf.find(c.encode(), start) for c in BLOCKS)
@@ -117,7 +120,7 @@ def receive(child, editor, kitty, compressed=False, telemetry=None, pace=None):
     raise RuntimeError(f"missing complete picture after {len(buf)} bytes, tail {buf[-120:]!r}")
 
 
-def payload(data, capture=None):
+def payload(data, capture=None, *, bounds=(960, 640)):
     """Read raw CMeDit/Chafa chunks and timg's inline PNG, outside the clock."""
     start = pos = data.index(KITTY)
     raw = bytearray()
@@ -133,9 +136,11 @@ def payload(data, capture=None):
         pos = end+2
         if params.get(b"m", b"0") == b"0":
             break
+    if header[b"f"] != b"32" or capture is not None:
+        from PIL import Image
     if header[b"f"] in (b"32", b"24"):
         width, height = int(header[b"s"]), int(header[b"v"])
-        if not (0 < width <= 960 and 0 < height <= 640):
+        if not (0 < width <= bounds[0] and 0 < height <= bounds[1]):
             raise ValueError("invalid pixel dimensions")
         if b"o" in header:
             if header[b"o"] != b"z":
@@ -159,7 +164,7 @@ def payload(data, capture=None):
             raw = image.convert("RGBA").tobytes()
     else:
         raise ValueError("unknown pixel encoding")
-    if not (0 < width <= 960 and 0 < height <= 640 and len(raw) == 4*width*height):
+    if not (0 < width <= bounds[0] and 0 < height <= bounds[1] and len(raw) == 4*width*height):
         raise ValueError("invalid pixel dimensions")
     if raw == raw[:4]*(width*height):
         raise ValueError("empty image")

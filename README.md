@@ -335,7 +335,11 @@ In a PDF, dragging over part of a ligature selects just those letters.
 An accent stays with its base letter. A superscript keeps its position
 on the page and copies with the original line. The reader uses the
 document's Unicode mappings for composite fonts and skips unmapped
-glyph numbers when copying.
+glyph numbers when copying. When an unembedded font resolves to a large
+supported CID-keyed CFF collection, the viewer reads the outlines needed
+on that page. If the prediction misses an outline, it discards the
+incomplete page and retries with the full font.
+
 Embedded PDF pictures use up to 600 dpi of their placed size, capped
 at eight million pixels per picture. A larger placement can request
 more detail. Zooming out averages the pixels of a scan and respects
@@ -343,7 +347,11 @@ transparency. If a clipped page has room for the reduced image alone,
 the renderer recalculates column weights as it goes. This keeps the scan
 visible within the page memory limit. `make pdf-raster-bench` compares
 three synthetic scans with the Haskell renderer and requires identical
-RGBA pixels.
+RGBA pixels. Large opaque 8-bit Flate scans in device gray or RGB can
+be read in bands, without holding the full decoded stream alongside a
+second RGBA copy. Colour keys, masks and predictors use the general
+decoder. The viewer keeps any partial coverage introduced by filtering.
+
 Repeated table rows can share character data on the same page. The
 [Word benchmark](docs/parity/rendering.md#word-layout-measurements)
 measures time and peak memory through the last page.
@@ -695,11 +703,21 @@ fallback colours. The four named themes keep their own RGB palettes.
   (`wl-copy`/`wl-paste`, `xclip`, `xsel`, `pbcopy`/`pbpaste`) or the Windows
   Unicode clipboard. Copy can fall back to OSC 52 for up to 64 KiB. Paste
   never queries the terminal for clipboard contents.
+  If a large Cut cannot fit in the clipboard, the selection and previous
+  clipboard stay intact. Bracketed paste accepts up to 32 MiB. An allocation
+  failure while receiving a paste discards the rest through its terminator.
 - Text IO expects UTF-8. A UTF-8 BOM and LF, CRLF or CR conventions are
   tracked. Mixed line endings can be normalised on save. UTF-8 is decoded
   in bounded chunks. Large files and selected rich formats load in a
-  cancellable worker. Inputs above 100 MiB use a sparse, read-only pager
-  by default.
+  cancellable worker. The default sparse, read-only pager handles text
+  above 100 MiB. It can also open smaller text when the editable buffer
+  would exceed a small Linux address-space limit. With paging disabled,
+  the editor reports the failed open. A CSV that fits as text but cannot
+  fit its table index remains editable as text.
+- A recovery draft is read in blocks, including its literal line breaks.
+  If it cannot fit, the editor keeps the journal on disk for a later
+  recovery attempt. A large selection can be replaced even when it exceeds
+  Find's 1 MiB limit. Replacement text over 1 MiB is used for one command.
 
 ## Verification
 
@@ -834,6 +852,73 @@ PTY tests use
 simulated terminal replies on a real PTY. Physical terminal checks are
 still needed. `make pty-svg pty-pdf pty-docx`
 runs the document scenarios.
+
+The [session memory study](docs/benchmarks/session/README.md) tracks a
+running editor across file opens, tab closes, Undo, Replace and terminal
+resizes. Its [interactive comparison](docs/benchmarks/session/comparison.html)
+separates resident memory from virtual address space and first opens
+from repeated opens. On Linux with glibc, the editor asks for unused
+heap pages back after a large tab closes, a large redo is discarded or
+a large file list shrinks. Switching tabs keeps the document available.
+
+Across [1,024 graphical opens](docs/benchmarks/session/README.md#what-happens-after-hundreds-of-opens)
+in one editor per build, the highest anonymous memory sampled after a
+close fell from 19.39 to 4.04 MiB compared with the PDF follow-up.
+The final readings were similar at about 3.7 MiB. The same sequence
+completed under a 64 MiB address-space limit, with peak resident memory
+of 53.97 MiB. The editor came within 48 KiB of the address-space limit.
+
+The Linux `make pty` checks include a terminal that ignores all probes.
+Under a 40 MiB address-space limit the editor recovered a 12 MiB paste
+after SIGTERM, saved it byte for byte and preserved a separate 48 MiB
+draft that could not fit. The [archive stress test](docs/benchmarks/session/README.md#zip-listings-on-small-hosts)
+checked 96 combinations of file and address-space limit. The earlier
+build aborted on 70 allocation failures. The updated build opened 51
+listings and reported insufficient memory in 45 cases. A second file
+opened in all 96 updated processes.
+
+On the session build, `make verify parity-extended` passed, including
+934 tests in each of the debug and release suites, with 13 ignored in
+each. The ZIP comparison matched 2,200,379 listing bytes across 509
+archives. The CSV comparison stopped 252 of 10,032 sessions at the
+known Undo difference where CMeDit restores the original short row.
+The JPEG tests covered 141 files at four scales and raw output.
+`make verify-rendering png-parity` passed, including 356 PNG files
+on one and multiple cores. `make image-fuzz` ran 26,400 mutations.
+`make fuzz FUZZ_START=5401` completed 105,600 format mutations, 200,000
+editor steps and 40,000 text cases. The [session report](docs/benchmarks/session/README.md)
+gives the remaining measurements and reference differences.
+The limits apply to these Linux binaries and fixtures. The Windows check
+is a cross-build check. Native Windows and macOS memory use remains untested.
+
+The [PDF display study](docs/benchmarks/pdf/README.md) checks first-frame
+pixels under a Linux 40 MiB address-space limit, opening time, editor
+CPU, peak resident memory and a separate Poppler raster comparison.
+The Noto Serif CJK regression is covered at 80×24, 96×30 and 120×40.
+The two smaller views previously differed from the uncapped page and
+the largest could abort while allocating a canvas. The tests include a real PTY
+ignoring all probes, simulated Kitty and Sixel replies, selection and
+zoom. The updated build completed 48 consecutive PDF opens and closes
+under the limit.
+
+On Linux with glibc, interactive sessions now keep the initial 128 KiB
+mapping threshold unless the user sets arena, mapping, trim or top-pad
+options. In the PDF follow-up's [six sessions per build](docs/benchmarks/pdf/README.md#memory-after-closing)
+without a process limit, median RSS after 48 PDF closes fell from
+28.4 to 12.1 MiB. Reopening took about 0.39 ms longer on average.
+After a grayscale filter optimization, overall CPU per open and close
+was similar. For fresh launches, the median per-file change in opening
+time was under 1% on both one and four CPUs. A separate test using
+60 distinct filenames finished at 12.34 MiB RSS after 1,020 closes.
+
+The allocator follow-up passed `make`, `make test`, `make lint`,
+`make windows-check` and `make pty-pdf pty-svg pty-picture pty-docx`.
+The PDF target checks anonymous memory after repeatedly opening and
+closing a large scan. Results depend on the installed fonts, viewport,
+allocator and PDF.
+
+The earlier format fuzz run used seeds 4801–5400 and completed 105,600
+cases, including 15,000 PDF mutations.
 
 The PDF regression test `page_and_body_clips_fit_the_layer_budget_at_zoom`
 checks nested rectangular clips, fractional edges and a separately drawn

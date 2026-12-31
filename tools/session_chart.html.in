@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CMeDit · Memory and display timings</title>
+<style>
+:root{color-scheme:light dark;--ink:var(--foreground,CanvasText);--low:var(--muted-foreground,GrayText);--rule:var(--border,color-mix(in srgb,CanvasText 16%,transparent));--prior:color-mix(in srgb,var(--chart-4,slategray) 64%,var(--ink));--now:var(--chart-2,teal);--wash:var(--secondary,color-mix(in srgb,CanvasText 6%,transparent));--round:var(--radius,9px)}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);font:14px/1.45 var(--font-sans,system-ui,sans-serif);font-variant-numeric:tabular-nums}
+main{max-width:850px;margin:auto}
+nav,.tools,.key{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+nav{gap:3px;padding-bottom:9px;border-bottom:1px solid var(--rule)}
+button,select{font:inherit;color:inherit;background:none;border:1px solid transparent;border-radius:var(--round);padding:6px 9px;cursor:pointer}
+button{font-weight:520;font-size:13px;min-height:32px}
+button:hover,button[aria-pressed=true]{background:var(--wash)}
+button[aria-pressed=true]{font-weight:670;border-color:var(--rule)}
+:focus-visible{outline:2px solid var(--ring,Highlight);outline-offset:1px}
+.tools{justify-content:space-between;margin:12px 0}
+select{max-width:100%;padding:5px;background-color:var(--card,Canvas);color:var(--ink);border-color:var(--rule);font-size:12px}
+.key{font-size:12px;gap:7px;color:var(--low)}
+.key span{display:inline-flex;align-items:center;gap:5px}
+i{display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--prior)}
+.now{background:var(--now)}
+.row{display:grid;grid-template-columns:minmax(118px,1.22fr) minmax(64px,2.8fr) 67px 67px;gap:10px;align-items:center;min-height:36px;border-top:1px solid var(--rule);font-size:13px}
+.row div:nth-last-child(-n+2){text-align:right}
+.row div:last-child{font-weight:660}
+.head{min-height:25px;border:none;color:var(--low);font-size:11px}
+.head div:last-child{font-weight:500}
+.bars{display:grid;align-content:center;gap:3px;height:24px;background:repeating-linear-gradient(to right,var(--rule),var(--rule) 1px,transparent 1px,transparent 25%);box-shadow:inset -1px 0 var(--rule)}
+.bars b{height:6px;min-width:1px;background:var(--prior);border-radius:0 3px 3px 0}
+.bars b:last-child{background:var(--now)}
+.ticks{display:flex;justify-content:space-between}
+#rows{max-height:378px;overflow:auto;padding-right:1px;overscroll-behavior:auto}
+#foot{font-size:12px;color:var(--low);margin:10px 0 0;line-height:1.5}
+details{margin-top:12px;border-top:1px solid var(--rule);padding:10px 0 2px}
+summary{cursor:pointer;font-size:13px;font-weight:610}
+details p{font-size:12px;color:var(--low);margin:7px 0}
+.axis{display:flex;justify-content:space-between;color:var(--low);font-size:11px}
+#plot{display:block;width:100%;height:155px;border-bottom:1px solid var(--rule);background:repeating-linear-gradient(to bottom,var(--rule),var(--rule) 1px,transparent 1px,transparent 25%)}
+table{border-collapse:collapse;width:100%;font-size:12px;margin-top:8px}
+th,td{text-align:right;font-weight:500;padding:5px 0 5px 4px;border-top:1px solid var(--rule)}
+th{font-size:11px;color:var(--low)}
+th:first-child,td:first-child{text-align:left;padding-left:0}
+td:first-child i{margin-right:5px}
+td:last-child{font-weight:660}
+@media(max-width:570px){body{font-size:13px}.row{font-size:12px;grid-template-columns:minmax(89px,1.15fr) minmax(59px,1fr) 45px 45px;gap:6px;min-height:39px}.row div:first-child{line-height:1.15}.head{font-size:11px;min-height:25px}nav{display:grid;grid-template-columns:repeat(4,1fr)}button{padding:5px 3px;font-size:12px}.tools{gap:7px;margin:9px 0}.key{font-size:11px}.bars b{height:5px}#rows{max-height:403px}}
+</style>
+</head>
+<body>
+<main>
+<nav aria-label="Measure"></nav>
+<div class="tools">
+<div class="key"><i></i><select id="base" aria-label="Earlier version"><option value="3">After PDF memory fix</option><option value="2">Before PDF memory fix</option></select>
+<span><i class="now"></i>Updated</span></div>
+<select id="cores" aria-label="Available logical CPUs" hidden></select>
+<select id="group" aria-label="Workloads"><option value="focus">Highlights</option><option value="files">Text and documents</option><option value="pixels">Images and vectors</option><option value="raw">Raw, Sixel or cells</option><option value="actions">Editor actions</option><option value="all">All file cases</option></select>
+</div>
+<div class="row head"><div id="units"></div><div class="ticks"><span>0</span><span id="max"></span></div><div>Earlier</div><div>Updated</div></div>
+<div id="rows" tabindex="0" role="region" aria-label="Paired results"></div>
+<p id="foot" aria-live="polite"></p>
+<details id="historyPanel" hidden>
+<summary>Memory through a long session</summary>
+<div class="tools">
+<select id="terminal" aria-label="Terminal mode"><option value="graphics">Kitty</option><option value="cells">Silent</option></select>
+<select id="measure" aria-label="Resident memory"><option value="anon">Anonymous</option><option value="rss">RSS</option></select>
+<select id="sample" aria-label="Reading per pass"><option value="0">Highest after a close</option><option value="1">After the final close</option></select>
+</div>
+<p id="aboutRun"></p>
+<div class="axis"><span id="ceiling"></span></div>
+<svg id="plot" viewBox="0 0 640 155" preserveAspectRatio="none" role="img" aria-label="Idle memory by pass"></svg>
+<div class="axis"><span>0 MiB · Pass 1</span><span id="lastPass"></span></div>
+<table aria-label="Memory in MiB by pass">
+<thead><tr><th>Build</th><th>First</th><th>Last</th><th>Highest</th></tr></thead>
+<tbody id="summaries"></tbody>
+</table>
+<p id="comparisonNote" aria-live="polite"></p>
+</details>
+</main>
+<script>
+const runs=/*DATA*/;
+const histories=/*LAPS*/;
+let data=runs[0];
+const el=id=>document.getElementById(id), nav=document.querySelector('nav');
+let m=0;
+const mainCases=['orders.csv','readings.txt','large.rs','wide.csv','eight-mib.log','book.epub','book.odt','book.rtf','tree.zip'];
+const pictureCases=['orders.csv','eight-mib.log','tree.zip','photo-420.jpg','photo.png','large.png','anim.gif','curves.svg','log.pdf'];
+const peaks=['Replace¹','Replace All¹','raw/anim.gif','anim.gif','orders.csv','sixel/random.ppm','photo-420.jpg','photo.png','large.png'];
+const explanations=['Anonymous memory in the running editor after the final close. A small memo stays open.','Total resident memory after the final close, including code and mapped files.','Highest observed resident memory across each open and close session.','Peak virtual address space includes reservations for workers and allocator arenas. Some of those pages never enter RAM.','First open in an editor with the memo already displayed.','Repeats in the same editor, excluding its first open.','Editor CPU per open and close, including a share of startup and exit.','Time to redisplay the memo. Cleanup can continue after that frame.'];
+const number=n=>n.toFixed(n>=100?1:2);
+function show(){
+ const group=el('group'), rows=el('rows'), ref=+el('base').value;
+ if(m>3&&group.value==='actions')group.value='focus';
+ group.querySelector('[value=actions]').disabled=m>3;
+ const choice=group.value;
+ [...nav.children].forEach((b,i)=>b.setAttribute('aria-pressed',String(i===m)));
+ const ids=choice==='focus'?(m<2?mainCases:m===2?peaks:pictureCases):choice==='actions'?data.actions:Object.keys(data.rows).filter(k=>choice==='all'?data.rows[k][1]!=='actions':data.rows[k][1]===choice);
+ const samples=ids.map(k=>[data.rows[k][0],data.rows[k][ref][m],data.rows[k][4][m]]);
+ const top=Math.max(...samples.flatMap(r=>r.slice(1))),power=10**Math.floor(Math.log10(top));
+ const max=power*([1,1.25,1.5,2,2.5,3,4,5,6,8,10].find(n=>power*n>=top)||10);
+ el('units').textContent=m<4?'MiB':'Milliseconds';
+ el('max').textContent=Number(max.toFixed(3));
+ rows.replaceChildren();
+ for(const [name,a,b] of samples){
+   const r=document.createElement('div'); r.className='row';
+   for(const v of [name,null,number(a),number(b)]){
+     const d=document.createElement('div'); if(v!==null)d.textContent=v;
+     else {d.className='bars';d.setAttribute('aria-hidden','true');for(const n of [a,b]){const bar=document.createElement('b');bar.style.width=(n/max*100)+'%';d.append(bar)}}
+     r.append(d)
+   }
+   rows.append(r)
+ }
+ rows.scrollTop=0;
+ const isAction=choice==='actions', mixed=isAction||m===2&&choice==='focus';
+ const desc=isAction?['Anonymous memory after each action.','Total resident memory after each action.','Peak resident memory through each action.','Peak address space through each action, including untouched reservations.'][m]:explanations[m];
+ const sessions=data.n+(data.n===1?' session':' sessions');
+ const n=mixed?sessions+' per row':sessions+' of '+data.r+' opens per file';
+ const cpus=data.cpus===1?'1 CPU':data.cpus+' CPUs';
+ el('foot').textContent=desc+' Medians from '+n+' on Linux with '+cpus+'. '+(mixed?'¹ Select all in the 8 MiB log. Replacement runs include Undo and close.':'Lower values are better.');
+}
+data.metrics.forEach((name,i)=>{const b=document.createElement('button');b.type='button';b.textContent=name;b.onclick=()=>{m=i;show()};nav.append(b)});
+if(runs.length>1){
+ const selector=el('cores');
+ runs.forEach((run,i)=>selector.add(new Option(run.cpus===1?'1 CPU':run.cpus+' CPUs',i)));
+ selector.hidden=false;
+ selector.onchange=()=>{data=runs[+selector.value];show()};
+}
+el('group').onchange=show;el('base').onchange=show;show();
+function longSession(){
+ const {modes,laps,cap,cpus}=histories;
+ const {size,series}=modes[el('terminal').value], sample=+el('sample').value;
+ const lines=series[el('measure').value].map(samples=>samples[sample].map(kib=>kib/1024));
+ const peak=Math.max(...lines.flat()), top=Math.ceil(peak/(peak>10?4:1))*(peak>10?4:1);
+ const labels=['PDF follow-up','Updated','Updated · '+cap+' MiB'];
+ const colours=['var(--prior)','var(--now)','var(--chart-1,royalblue)'];
+ el('aboutRun').textContent='Each of '+laps+' passes opens and closes the same '+size+' files. Each line tracks one editor through '+(size*laps).toLocaleString('en-US')+' closes on '+cpus+' CPUs.';
+ el('ceiling').textContent=top+' MiB';el('lastPass').textContent='Pass '+laps;
+ const plot=el('plot'),summary=el('summaries');plot.replaceChildren();summary.replaceChildren();
+ lines.forEach((values,i)=>{
+   const line=document.createElementNS('http://www.w3.org/2000/svg','polyline');
+   line.setAttribute('points',values.map((v,j)=>[640*j/(laps-1),155*(1-v/top)].join(',')).join(' '));
+   line.setAttribute('vector-effect','non-scaling-stroke');line.setAttribute('fill','none');
+   line.setAttribute('stroke',colours[i]);line.setAttribute('stroke-width','2.1');
+   if(i===2)line.setAttribute('stroke-dasharray','5 3');
+   plot.append(line);
+   const row=summary.insertRow(),build=row.insertCell(),key=document.createElement('i');
+   key.style.background=colours[i];build.append(key,labels[i]);
+   for(const v of [values[0],values.at(-1),Math.max(...values)])row.insertCell().textContent=number(v);
+ });
+ el('comparisonNote').textContent=(sample?'Only the last file in each pass is shown. Earlier closes may leave more memory resident.':'Each point is the highest idle reading in a pass. Switch to the final close to see what remained at the end.')+' All readings include the open memo.';
+}
+if(histories){
+ el('historyPanel').hidden=false;
+ for(const k of ['terminal','measure','sample'])el(k).onchange=longSession;
+ longSession();
+}
+</script>
+</body></html>

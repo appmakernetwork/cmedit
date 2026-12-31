@@ -229,7 +229,9 @@ It also avoids a rising threshold for large mapped allocations when
 that threshold has not been set explicitly. Closing a large picture can
 request that glibc [release unused heap pages](https://man7.org/linux/man-pages/man3/malloc_trim.3.html).
 This is a best-effort hint. Other allocators and operating systems can
-behave differently.
+behave differently. A later [PDF session study](../pdf/README.md#memory-after-closing)
+also applies the fixed mapping threshold to unrestricted interactive
+sessions. The picture measurements here predate that change.
 
 ## Visual checks and selection
 

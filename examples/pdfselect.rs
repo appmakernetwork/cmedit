@@ -25,7 +25,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let job = job?;
         let mut fields = job.split_whitespace();
         let path = fields.next().ok_or("missing PDF path")?;
-        let page = Pdf::open(fs::read(path)?)?.render(0, &fonts::resolve, &|| false)?;
+        let pdf = Pdf::open(fs::read(path)?)?;
+        let page = fonts::render_page(&pdf, 0, &|| false)?;
         println!("P\t{path}");
         for g in page.glyphs.iter() {
             let [x, y, u, v] = coords(g.bounds);

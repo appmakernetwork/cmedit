@@ -1,4 +1,4 @@
-//! Document-local reading of large system fonts for SVG labels. The caller
+//! Document-local reading of large system fonts for document text. The caller
 //! supplies checked random access on a worker. The finished scene owns all
 //! the data it needs, with no file handles, mappings or deferred reads.
 use super::{
@@ -132,11 +132,73 @@ mod tests {
             let id = full.glyph(ch).unwrap();
             assert_eq!(selected.glyph(ch), Some(id));
             assert_eq!(selected.glyph(omitted), None);
+            let unloaded = selected.pdf_glyph(omitted).unwrap();
+            assert_eq!(Some(unloaded), full.glyph(omitted));
+            assert!(selected.omitted(unloaded));
+            assert!(!selected.omitted(id));
             assert!(!full.path(id).0.is_empty());
             assert_eq!(selected.path(id).0, full.path(id).0);
             assert_eq!(selected.advance(id), full.advance(id));
             assert_eq!(selected.cid(id + 99), Some(id));
             assert!(selected.path(full.glyph(omitted).unwrap()).0.is_empty());
+        }
+    }
+
+    #[test]
+    fn pdf_retries_a_missed_outline_once_before_publishing_the_page() {
+        use crate::{
+            formats::pdf::Pdf,
+            vector::{self, Matrix},
+        };
+        use std::{cell::Cell, sync::Arc};
+        let data = collection();
+        let pdf = Pdf::open(
+            b"%PDF-1.5\n1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj
+2 0 obj <</Type/Pages/MediaBox [0 0 100 100]/Kids[3 0 R]>> endobj
+3 0 obj <</Type/Page/Parent 2 0 R/Resources <</Font <</F 5 0 R>>>>/Contents 4 0 R>> endobj
+4 0 obj <<>> stream
+BT /F 40 Tf 20 30 Td (B) Tj ET
+endstream
+endobj
+5 0 obj <</Type/Font/Subtype/TrueType/BaseFont/Test/Encoding/WinAnsiEncoding>> endobj
+"
+            .to_vec(),
+        )
+        .unwrap();
+        let full = Arc::new(Face::parse(data.as_slice().into(), 0).unwrap());
+        let expected = pdf
+            .render(0, &|_, _, _| Some(full.clone()), &|| false)
+            .unwrap();
+        let raster = |page: &vector::Scene| {
+            vector::render(page, 100, 100, Matrix::ID, [0; 4], &|| false)
+                .unwrap()
+                .image
+                .pixels
+        };
+        let pixels = raster(&expected);
+        assert!(pixels.iter().any(|&p| p != [255; 4]));
+        for preview in [None, Some(false), Some(true)] {
+            let calls = Cell::new(0);
+            let page = pdf
+                .display(
+                    0,
+                    &|_, _, _, letters| {
+                        calls.set(calls.get() + 1);
+                        if let Some(requested) = letters() {
+                            assert_eq!(&*requested, &['B']);
+                            // Simulate a program that the prediction pass missed.
+                            Some(Arc::new(load(&data, &['A']).unwrap()))
+                        } else {
+                            Some(full.clone())
+                        }
+                    },
+                    &|| false,
+                    preview,
+                )
+                .unwrap();
+            assert_eq!(calls.get(), 2);
+            assert_eq!(page.glyphs.len(), 1);
+            assert_eq!(raster(&page), pixels);
         }
     }
 

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PDF display measurements</title>
+<style>
+:root{color-scheme:light dark;--ink:var(--foreground,light-dark(#192e31,#e0eeef));--dim:color-mix(in srgb,var(--ink) 72%,transparent);--line:var(--border,color-mix(in srgb,var(--ink) 16%,transparent));--now:light-dark(#00796a,#55d5b9);--old:light-dark(#8995a6,#8e9db3);--base:var(--card,light-dark(#fff,#20282d))}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.4 var(--font-sans,system-ui,sans-serif);color:var(--ink);font-variant-numeric:tabular-nums}
+main{max-width:820px;margin:auto}
+h2{font-size:20px;letter-spacing:-.4px;line-height:1.25;margin:2px 0 6px}
+p{margin:5px 0 10px;color:var(--dim);font-size:13px}
+nav,.legend{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+select{font:inherit;color:var(--ink);font-size:13px;background:var(--base);border:1px solid var(--line);border-radius:7px;padding:6px 5px;max-width:100%}
+select:focus-visible{outline:2px solid var(--now)}
+select:disabled{opacity:.7}
+.legend{gap:14px;font-size:12px;margin:15px 0 7px}
+.key{display:inline-flex;align-items:center;gap:5px}
+.key:before{content:"";width:10px;height:10px;border-radius:2px;background:var(--old)}
+.key.new:before{background:var(--now)}
+.unit{margin-left:auto;color:var(--dim)}
+.row{display:grid;grid-template-columns:25% minmax(20px,1fr) 55px 70px;align-items:center;column-gap:9px;min-height:55px;border-top:1px solid var(--line);padding:6px 0}
+.name{font-weight:550;font-size:13px}
+small{display:block;font-size:11px;font-weight:400;color:var(--dim)}
+.track{height:28px;display:flex;flex-direction:column;gap:6px;justify-content:center}
+.bar{display:block;height:9px;border-radius:1px 4px 4px 1px;background:var(--old);min-width:1px}
+.bar.next{background:var(--now)}
+.values,.change{text-align:right;font-size:13px}
+.values{line-height:1.25}
+.values b{display:block;color:var(--now)}
+.change{font-weight:650}
+.change.lower{color:var(--now)}
+.change.higher{color:var(--destructive,light-dark(#a34a1e,#ffb490))}
+#note{border-top:1px solid var(--line);padding-top:10px;margin-bottom:0;font-size:12px}
+@media(max-width:500px){.row{grid-template-columns:30% 1fr 42px 51px;column-gap:5px;min-height:58px}.values,.change,.name{font-size:12px}.legend{gap:8px;font-size:11px}select{font-size:12px}.unit{margin-left:0}nav{display:grid;grid-template-columns:1fr 1fr}.name{overflow-wrap:anywhere}}
+</style>
+</head>
+<body>
+<main>
+<h2 id="heading">Time to the first PDF page</h2>
+<p id="method"></p>
+<nav aria-label="Measurement options">
+<select id="mode" aria-label="Operation"><option value="pty">Local terminal</option><option value="ssh">OpenSSH</option><option value="ppm">144 dpi raster</option><option value="poppler">Poppler comparison</option></select>
+<select id="metric" aria-label="Metric"><option value="time">Elapsed time</option><option value="rss">Peak memory</option><option value="cpu">CPU time</option></select>
+<select id="cores" aria-label="Logical CPUs"><option value="1">1 CPU</option><option value="4">4 CPUs</option></select>
+<select id="group" aria-label="Document group"></select>
+</nav>
+<div class="legend"><span class="key" id="baseline"></span><span class="key new" id="candidate">Updated</span><span class="unit" id="unit"></span></div>
+<div id="rows" aria-live="polite"></div>
+<p id="note"></p>
+</main>
+<script>
+const data=/*DATA*/;
+const get=id=>document.getElementById(id);
+const groups={
+ "Highlights":["noto-serif","noto-both","scan","inset","spread","embedded-text","mime-spec"],
+ "Text and fonts":["text","embedded-text","substitute-text","noto-sans","noto-serif","noto-alias","noto-both"],
+ "Scans and forms":["scan","inset","spread","print-test","cups-en","cups-ru","mime-spec"],
+ "Graphics":["images","meshes","paths","patterns","shadings","transparency","rectangles"],
+ "Other fixtures":["forms","text","type3","rotate90"]
+};
+const labels={"noto-serif":"Noto Serif CJK","noto-both":"Both CJK fonts","noto-sans":"Noto Sans CJK","noto-alias":"Two font aliases","scan":"Grayscale scan","inset":"RGB inset","spread":"RGB spread","mime-spec":"MIME manual","cups-en":"English form","cups-ru":"Russian form","print-test":"Print test","embedded-text":"Embedded text","substitute-text":"System font","type3":"Type 3 font","rotate90":"Rotated page"};
+const mode=get("mode"),metric=get("metric"),cores=get("cores"),group=get("group");
+for(const key of Object.keys(groups))group.add(new Option(key,key));
+if(!data.charts["ssh-4"])mode.querySelector("[value=ssh]").remove();
+function update(){
+ const ssh=mode.value==="ssh",peer=mode.value==="poppler",raster=peer||mode.value==="ppm";
+ cores.disabled=ssh;if(ssh)cores.value="4";
+ const chart=data.charts[mode.value+"-"+cores.value];
+ const metricName=metric.value;
+ const unit=metricName==="rss"?"MiB":"ms";
+ const title=metricName==="rss"?"Peak resident memory":metricName==="cpu"?"CPU time":raster?"Time to render the first page":"Time to the first complete PDF frame";
+ get("heading").textContent=title;
+ get("method").textContent=ssh?"OpenSSH at 10 Mbit/s and 40 ms round trip, starting after login.":raster?"First page to RGB pixels at 144 dpi, including process startup and PPM output.":"120 × 40 cells, page fit, including startup and the complete Kitty transfer.";
+ get("candidate").textContent=peer?"CMeDit":"Updated";
+ get("baseline").textContent=peer?"Poppler pdftoppm":"Before · b67ebba";
+ get("unit").textContent="Median "+unit+" · lower is better";
+ for(const opt of group.options)opt.disabled=!groups[opt.value].some(k=>chart[k]);
+ if(group.selectedOptions[0].disabled)group.selectedIndex=0;
+ const keys=groups[group.value].filter(k=>chart[k]);
+ const max=Math.max(...keys.flatMap(k=>chart[k][metricName].slice(0,2)));
+ get("rows").replaceChildren();
+ for(const key of keys){
+  const [a,b,p]=chart[key][metricName];
+  const row=document.createElement("div");row.className="row";
+  const label=labels[key]||key[0].toUpperCase()+key.slice(1);
+  const [diff,warn]=data.differences[key];
+  const diffText=diff<0?"Size differs":diff>0&&diff<0.1?"&lt;0.1% differ":diff.toFixed(1)+"% differ";
+  const remark=peer?'<small>'+diffText+(warn?' · warning':'')+'</small>':'';
+  const v=x=>x.toFixed(x<10?2:1);
+  const change=(p>0?"−":p<0?"+":"")+Math.abs(p).toFixed(1)+"%";
+  row.innerHTML='<div class="name">'+label+remark+'</div><div class="track" aria-hidden="true"><i class="bar" style="width:'+100*a/max+'%"></i><i class="bar next" style="width:'+100*b/max+'%"></i></div><div class="values">'+v(a)+'<b>'+v(b)+'</b></div><div class="change '+(p>0?'lower':'higher')+'">'+change+'</div>';
+  get("rows").append(row);
+ }
+ get("note").textContent=peer?"Different pixels have a gap above 38/255 in any channel. Poppler reported warnings on some fixtures. Speed figures include cases where the renderings differ.":ssh?"Editor CPU and memory exclude the SSH processes. The link was shaped locally. Timing excludes the terminal emulator’s paint.":"The two builds produced identical first-page pixels. Changes compare each file’s medians. The CJK pages and scans are synthetic stress tests.";
+}
+for(const n of [mode,metric,cores,group])n.addEventListener("change",update);
+update();
+</script>
+</body>
+</html>

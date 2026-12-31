@@ -657,3 +657,86 @@ fn page_and_body_clips_fit_the_layer_budget_at_zoom() {
         assert_eq!(row[48 * scale * w + 100 * scale], [255, 0, 0, 255]);
     }
 }
+
+#[test]
+fn packed_pdf_scans_match_rgba_at_zoom_in_a_clip_and_on_reuse() {
+    use cmedit::{
+        formats::deflate::Zlib,
+        vector::{Kind, Node, ScanImage},
+    };
+    fn packed<'a>(nodes: &'a [Node], out: &mut Vec<&'a ScanImage>) {
+        for node in nodes {
+            match &node.op {
+                Kind::Scan(im, _) => out.push(im),
+                Kind::Group(g) => packed(&g.children, out),
+                _ => (),
+            }
+        }
+    }
+    for (space, n) in [("DeviceGray", 1), ("DeviceRGB", 3)] {
+        let raw: Vec<_> = (0..(515 * 513 * n))
+            .map(|i| ((i * 119) ^ (i / 7)) as u8)
+            .collect();
+        let mut enc = Zlib::default();
+        let mut data = enc.feed(&raw);
+        data.extend(enc.finish());
+        let make = |bytes: &[u8], opts: &str| {
+            page(document(
+                "q 70 0 0 70 3 2 cm /I Do Q q 66 0 0 66 86 5 cm /I Do Q",
+                "/XObject <</I 5 0 R>>",
+                "",
+                &[stream(
+                    bytes,
+                    &format!(
+                        "/Type/XObject/Subtype/Image/Width 515/Height 513/ColorSpace/{space}/BitsPerComponent 8 {opts}"
+                    ),
+                )],
+            ))
+        };
+        let control = make(&raw, "");
+        let scan = make(&data, "/Filter /FlateDecode");
+        assert!(scan.warnings.is_empty());
+        let mut saved = vec![];
+        packed(&scan.nodes, &mut saved);
+        assert_eq!(saved.len(), 2);
+        assert!(std::ptr::eq(saved[0], saved[1]));
+        assert!(scan.retained_bytes() < control.retained_bytes());
+        for transform in [
+            Matrix::ID,
+            Matrix(9.51, 0., 0., 9.7, -204.4, -108.75),
+            Matrix(0., -10., 10., 0., -50., 555.),
+            Matrix(1.4, 0.32, -0.1, 1.38, 8., -5.3),
+        ] {
+            let paint = |s: &Scene| {
+                let out = vector::render(s, 200, 100, transform, [0; 4], &|| false).unwrap();
+                assert!(!out.exhausted && out.skipped == 0);
+                out.image.pixels
+            };
+            assert_eq!(paint(&scan), paint(&control));
+        }
+        // A colour key must be applied before averaging. Partial streams
+        // retain their existing warning and zero-padding semantics.
+        let key = if n == 1 {
+            "[0 30]"
+        } else {
+            "[0 30 0 55 10 50]"
+        };
+        let keyed = make(&data, &format!("/Filter/FlateDecode /Mask {key}"));
+        assert_eq!(retained_images(&keyed).len(), 2);
+        assert_eq!(render(&keyed), render(&make(&raw, &format!("/Mask {key}"))));
+        let mut corrupt = data.clone();
+        *corrupt.last_mut().unwrap() ^= 1;
+        let broken = make(&corrupt, "/Filter/FlateDecode");
+        assert!(!broken.warnings.is_empty());
+        let mut invalid = vec![];
+        packed(&broken.nodes, &mut invalid);
+        assert!(invalid.is_empty());
+        let short = make(&[120, 156, 3, 0, 0, 0, 0, 1], "/Filter/Fl");
+        assert!(
+            short
+                .warnings
+                .iter()
+                .any(|w| w.contains("Truncated PDF image"))
+        );
+    }
+}

@@ -75,12 +75,13 @@ fn animation(upload: Upload, ms: u32, local: bool, zlib: bool, prepared: bool) -
         };
         p.draw_frames(
             (img.width, img.height),
-            [(&img, ms, bytes.clone()), (&img, ms, bytes)].into_iter(),
+            [(&img, ms, &bytes), (&img, ms, &bytes)].into_iter(),
             &mut writer,
             &mut s,
+            None,
         );
     } else {
-        p.draw_animation(&img, &e, &mut writer, &mut s);
+        p.draw_animation(&img, &e, &mut writer, &mut s, None);
     }
     s
 }

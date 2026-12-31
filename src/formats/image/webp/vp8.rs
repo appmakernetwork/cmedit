@@ -375,7 +375,7 @@ fn pipeline(
                 recycle.send(Vec::with_capacity(BATCH)).ok()?;
             }
             let read = &mut read;
-            let worker = thread::Builder::new()
+            let worker = super::super::parallel::row_worker()
                 .spawn_scoped(scope, move || -> Result<()> {
                     for start in (0..count).step_by(BATCH) {
                         let mut batch = free.recv().map_err(|_| "Image decoding cancelled")?;

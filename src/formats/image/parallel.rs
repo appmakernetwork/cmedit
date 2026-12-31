@@ -46,15 +46,33 @@ pub(super) fn run<T: Send>(
     large: bool,
     f: impl Fn(T) -> Result<()> + Sync,
 ) -> Result<()> {
-    run_checked(tasks, large, &|| false, |t, _| f(t))
+    run_bands(tasks, large, &|| false, thread::Builder::new, |t, _| f(t))
 }
 
 /// A non-Sync cancellation callback belongs to the initiating thread.
 /// Check it between bounded jobs there and relay a stop to the helpers.
 pub(crate) fn run_checked<T: Send>(
+    tasks: impl ExactSizeIterator<Item = T> + Send,
+    large: bool,
+    stop: &dyn Fn() -> bool,
+    f: impl Fn(T, &dyn Fn() -> bool) -> Result<()> + Sync,
+) -> Result<()> {
+    run_bands(tasks, large, stop, row_worker, f)
+}
+
+// Only for row, scan and checksum helpers with bounded stack work. A
+// joined helper's stack mapping can outlive the thread. Three default
+// stacks can crowd out the next image even after its predecessor closes.
+// Keep document parsing and recursive codec work on the normal stack.
+pub(super) fn row_worker() -> thread::Builder {
+    thread::Builder::new().stack_size(512 * 1024)
+}
+
+fn run_bands<T: Send>(
     mut tasks: impl ExactSizeIterator<Item = T> + Send,
     large: bool,
     stop: &dyn Fn() -> bool,
+    worker: fn() -> thread::Builder,
     f: impl Fn(T, &dyn Fn() -> bool) -> Result<()> + Sync,
 ) -> Result<()> {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -108,7 +126,7 @@ pub(crate) fn run_checked<T: Send>(
             // The decoding thread drains remaining work if a helper
             // cannot be started, e.g. near a process's thread limit.
             let (task, flag, signal) = (&work, &cancelled, running.clone());
-            let Ok(helper) = thread::Builder::new().spawn_scoped(scope, move || {
+            let Ok(helper) = worker().spawn_scoped(scope, move || {
                 task(&|| flag.load(Ordering::Relaxed));
                 drop(signal);
             }) else {
@@ -162,7 +180,7 @@ pub(super) fn ordered<T: Default + Send>(
             for k in 0..workers {
                 let (send, ready) = mpsc::sync_channel(1);
                 let (recycle, free) = mpsc::sync_channel(1);
-                let Ok(helper) = thread::Builder::new().spawn_scoped(scope, move || {
+                let Ok(helper) = row_worker().spawn_scoped(scope, move || {
                     let mut batch = T::default();
                     for i in (k..count).step_by(workers) {
                         prepare(i, &mut batch);

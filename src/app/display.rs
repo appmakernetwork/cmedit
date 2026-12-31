@@ -30,25 +30,32 @@ pub(super) enum Batch {
     End,
 }
 
-/// Remember the last large picture we drew. Only check the list of open
-/// documents on a switch, and never trim while the picture is still open.
+/// Coalesce large disposals into one trim after repaint. Keep the
+/// directory check constant-time, even during a large tree scan.
 #[cfg(any(test, all(target_os = "linux", target_env = "gnu")))]
-pub(super) fn closed_picture(previous: &mut Option<u64>, editor: &Editor) -> bool {
-    let doc = editor.doc();
-    let large = doc
-        .image
-        .as_ref()
-        .is_some_and(|im| im.pixels.len() >= 256 * 1024)
-        || doc.vector.as_ref().is_some_and(|view| {
-            doc.buffer.bytes() >= 1024 * 1024
-                || view.scene_bytes >= 1024 * 1024
-                || view
-                    .pixels
-                    .as_ref()
-                    .is_some_and(|p| p.image.pixels.len() >= 256 * 1024)
-        });
-    let last = std::mem::replace(previous, large.then_some(doc.id));
-    last.is_some_and(|id| id != doc.id && !editor.docs.iter().any(|d| d.id == id))
+#[derive(Default)]
+pub(super) struct Reclaim {
+    files: usize,
+}
+
+#[cfg(any(test, all(target_os = "linux", target_env = "gnu")))]
+impl Reclaim {
+    pub(super) fn after_frame(&mut self, editor: &mut Editor) -> bool {
+        let doc = editor.doc();
+        let files = editor.explorer.modal.as_ref().map_or(0, |t| t.rows.len())
+            + editor.explorer.panel.as_ref().map_or(0, |t| t.rows.len())
+            + editor.picker.as_ref().map_or(0, |p| p.entries.len())
+            + doc
+                .folder
+                .as_ref()
+                .and_then(|f| f.search.as_ref())
+                .map_or(0, |s| s.picker.entries.len());
+        let dismissed = std::mem::replace(&mut self.files, files) >= files + 4096;
+
+        let closed = std::mem::take(&mut editor.retired_large_document);
+        let discarded = std::mem::take(&mut editor.doc_mut().discarded_large_redo);
+        closed || discarded || dismissed
+    }
 }
 
 /// A poll may end early for a frame, a child PTY or a worker wakeup.
@@ -269,25 +276,137 @@ mod tests {
     use super::*;
 
     #[test]
-    fn release_pages_only_after_closing_a_large_picture() {
+    fn switching_tabs_does_not_release_an_open_picture() {
         let mut editor = Editor::new(40, 120, crate::config::Config::default());
         let mut view = crate::vector::view::View::svg(false);
         view.scene_bytes = 2 << 20;
         let old = editor.doc().id;
         editor.doc_mut().vector = Some(view);
-        let mut previous = None;
-        assert!(!closed_picture(&mut previous, &editor));
-        assert!(!closed_picture(&mut previous, &editor));
+        let mut reclaim = Reclaim::default();
+        assert!(!reclaim.after_frame(&mut editor));
+        assert!(!reclaim.after_frame(&mut editor));
         let mut text = crate::document::Document::default();
         text.id = old + 1;
         editor.docs.push(text);
         editor.active = 1;
-        assert!(!closed_picture(&mut previous, &editor));
+        assert!(!reclaim.after_frame(&mut editor));
         editor.active = 0;
-        assert!(!closed_picture(&mut previous, &editor));
-        editor.docs.remove(0);
-        assert!(closed_picture(&mut previous, &editor));
-        assert!(!closed_picture(&mut previous, &editor));
+        assert!(!reclaim.after_frame(&mut editor));
+        editor.update(Key::Ctrl('w'));
+        assert!(reclaim.after_frame(&mut editor));
+        assert!(!reclaim.after_frame(&mut editor));
+    }
+
+    #[test]
+    fn one_batch_can_switch_and_close_or_undo_and_discard_before_repaint() {
+        let mut e = Editor::new(40, 120, crate::config::Config::default());
+        let mut reclaim = Reclaim::default();
+        e.update(Key::Ctrl('n'));
+        e.doc_mut().buffer = crate::buffer::Buffer::new(&"x".repeat(600_000));
+        e.doc_mut().mark_saved();
+        assert!(!reclaim.after_frame(&mut e));
+        e.update(Key::Alt('1'));
+        assert!(!reclaim.after_frame(&mut e));
+        e.update(Key::Alt('2'));
+        e.update(Key::Ctrl('w'));
+        assert_eq!(e.docs.len(), 1);
+        assert!(reclaim.after_frame(&mut e));
+        assert!(!reclaim.after_frame(&mut e));
+        e.update(Key::Paste("x".repeat(600_000)));
+        e.update(Key::Ctrl('z'));
+        e.update(Key::Char('y'));
+        assert!(reclaim.after_frame(&mut e));
+        assert!(!reclaim.after_frame(&mut e));
+    }
+
+    #[test]
+    fn closing_a_large_paste_after_undo_releases_pages_once() {
+        let mut e = Editor::new(40, 120, crate::config::Config::default());
+        let mut reclaim = Reclaim::default();
+        for _ in 0..2 {
+            e.update(Key::Ctrl('n'));
+            assert!(!reclaim.after_frame(&mut e));
+            e.update(Key::Ctrl('w'));
+            assert!(!reclaim.after_frame(&mut e));
+        }
+        e.update(Key::Ctrl('n'));
+        e.update(Key::Paste("ě".repeat(300_000)));
+        assert!(!reclaim.after_frame(&mut e));
+        e.update(Key::Ctrl('z'));
+        assert!(e.doc().buffer.is_empty());
+        assert!(!reclaim.after_frame(&mut e));
+        e.update(Key::Ctrl('y'));
+        assert_eq!(e.doc().buffer.bytes(), 600_000);
+        e.update(Key::Ctrl('z'));
+        e.update(Key::Ctrl('w'));
+        assert!(reclaim.after_frame(&mut e));
+        assert!(!reclaim.after_frame(&mut e));
+    }
+
+    #[test]
+    fn a_new_edit_discards_a_large_redo_but_redo_itself_does_not() {
+        let mut e = Editor::new(40, 120, crate::config::Config::default());
+        let mut reclaim = Reclaim::default();
+        e.update(Key::Paste("a".repeat(600_000)));
+        assert!(!reclaim.after_frame(&mut e));
+        for key in [Key::Ctrl('z'), Key::Ctrl('y'), Key::Ctrl('z')] {
+            e.update(key);
+            assert!(!reclaim.after_frame(&mut e));
+        }
+        e.update(Key::Char('x'));
+        assert_eq!(e.doc().history_depths().1, 0);
+        assert!(reclaim.after_frame(&mut e));
+        e.update(Key::Char('y'));
+        assert!(!reclaim.after_frame(&mut e));
+    }
+
+    #[test]
+    fn release_large_file_lists_only_when_dismissed_or_collapsed() {
+        use crate::browser::{Entry, Target};
+        let mut e = Editor::new(40, 120, crate::config::Config::default());
+        let mut reclaim = Reclaim::default();
+        let files = vec![
+            Entry {
+                path: "/w/path".into(),
+                dir: false,
+                bytes: 0
+            };
+            4096
+        ];
+        e.listed(Target::Open, "/w".into(), files, true);
+        assert!(!reclaim.after_frame(&mut e));
+        assert!(!reclaim.after_frame(&mut e));
+        e.update(Key::Esc);
+        assert!(reclaim.after_frame(&mut e));
+        assert!(!reclaim.after_frame(&mut e));
+        e.folder_ready("/w".into(), vec![], crate::folder::Visit::Open);
+        let folder = e.doc_mut().folder.as_mut().unwrap();
+        folder.start_search();
+        let search = folder.search.as_mut().unwrap();
+        search
+            .picker
+            .add_files((0..4096).map(|i| format!("/w/{i}").into()).collect());
+        assert!(!reclaim.after_frame(&mut e));
+        e.doc_mut().folder.as_mut().unwrap().close_search();
+        assert!(reclaim.after_frame(&mut e));
+        assert!(!reclaim.after_frame(&mut e));
+    }
+
+    #[test]
+    fn a_reader_can_have_a_small_visible_section_and_a_large_archive() {
+        use crate::formats::{Kind, Reader, Section};
+        let mut e = Editor::new(40, 120, crate::config::Config::default());
+        let mut reclaim = Reclaim::default();
+        let mut doc = crate::document::Document::reader(Reader::new(
+            Kind::Zip,
+            vec![Section::text("Root", "contents")],
+        ));
+        doc.id = e.doc().id + 1;
+        e.docs.push(doc);
+        e.active = 1;
+        assert!(!reclaim.after_frame(&mut e));
+        e.update(Key::Ctrl('w'));
+        assert!(reclaim.after_frame(&mut e));
     }
 
     #[test]

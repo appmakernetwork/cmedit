@@ -8,6 +8,12 @@ use std::{
 
 const HELP: &str = include_str!("help.txt");
 
+#[cfg(unix)]
+unsafe extern "C" {
+    fn cm_startup_memory();
+    fn cm_display_memory();
+}
+
 fn run() -> Result<(), String> {
     if cmedit::platform::control::client()? {
         return Ok(());
@@ -119,18 +125,20 @@ fn run() -> Result<(), String> {
     if !gui && !io::stdin().is_terminal() {
         return Err("Interactive editing requires a terminal on stdin".into());
     }
+    // SAFETY: argument handling is single-threaded. Only interactive
+    // sessions reach this point, before starting the display or workers.
+    #[cfg(unix)]
+    unsafe {
+        cm_display_memory();
+    }
     app::run_display(cfg, &paths, stats, gui).map_err(|e| e.to_string())
 }
 
 fn main() -> ExitCode {
+    // SAFETY: configure the allocator before any threads can start.
     #[cfg(unix)]
-    {
-        unsafe extern "C" {
-            fn cm_startup_memory();
-        }
-        // SAFETY: the allocator is configured only at process startup,
-        // before control clients, the display or workers can start threads.
-        unsafe { cm_startup_memory() };
+    unsafe {
+        cm_startup_memory();
     }
     match run() {
         Ok(()) => ExitCode::SUCCESS,

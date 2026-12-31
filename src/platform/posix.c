@@ -18,28 +18,72 @@
 #include <string.h>
 #endif
 
-/* Run once before worker threads start. Separate glibc arenas can use
- * more address space than a small VM grants the entire editor, even
- * with only a few MiB of live allocations. Leave explicit tuning alone. */
-void cm_startup_memory(void) {
 #if defined(__linux__) && defined(__GLIBC__) && defined(M_ARENA_MAX) && defined(RLIMIT_AS)
+static int arena_tuned(const char *tuning) {
+    return getenv("MALLOC_ARENA_MAX") || getenv("MALLOC_ARENA_TEST") ||
+           (tuning && (strstr(tuning, "glibc.malloc.arena_max=") ||
+                       strstr(tuning, "glibc.malloc.arena_test=")));
+}
+
+/* Freeing a large mapping can raise both glibc thresholds. The next scan
+ * then goes into a worker heap whose free tail can stay resident even
+ * after malloc_trim. Keep the initial mapping threshold for the session.
+ * These four options also disable glibc's dynamic adjustment themselves. */
+static int fixed_mapping_threshold(const char *tuning) {
+    if (getenv("MALLOC_MMAP_THRESHOLD_") || getenv("MALLOC_TRIM_THRESHOLD_") ||
+        getenv("MALLOC_TOP_PAD_") || getenv("MALLOC_MMAP_MAX_") ||
+        (tuning && (strstr(tuning, "glibc.malloc.mmap_threshold=") ||
+                    strstr(tuning, "glibc.malloc.trim_threshold=") ||
+                    strstr(tuning, "glibc.malloc.top_pad=") ||
+                    strstr(tuning, "glibc.malloc.mmap_max="))))
+        return 0;
+    return mallopt(M_MMAP_THRESHOLD, 128 * 1024);
+}
+
+/* Separate arenas can reserve more address space than a small VM grants
+ * the entire process. This also affects conversions and control clients. */
+void cm_startup_memory(void) {
     struct rlimit r;
     if (getrlimit(RLIMIT_AS, &r) != 0 || r.rlim_cur > (rlim_t)256 * 1024 * 1024)
         return;
     const char *tuning = getenv("GLIBC_TUNABLES");
-    if (getenv("MALLOC_ARENA_MAX") || getenv("MALLOC_ARENA_TEST") ||
-        (tuning && (strstr(tuning, "glibc.malloc.arena_max=") ||
-                    strstr(tuning, "glibc.malloc.arena_test="))))
+    if (arena_tuned(tuning))
         return;
     (void)mallopt(M_ARENA_MAX, 1);
-    /* Do not let one closed picture raise the mmap threshold for all
-     * subsequent opens. Large temporary buffers can be returned on free. */
-    if (!getenv("MALLOC_MMAP_THRESHOLD_") && !getenv("MALLOC_TRIM_THRESHOLD_") &&
-        (!tuning || (!strstr(tuning, "glibc.malloc.mmap_threshold=") &&
-                     !strstr(tuning, "glibc.malloc.trim_threshold="))))
-        (void)mallopt(M_MMAP_THRESHOLD, 128 * 1024);
+    fixed_mapping_threshold(tuning);
+}
+
+/* With more address space, keep parallel arenas. Only interactive
+ * sessions repeatedly load and discard documents in worker heaps. */
+void cm_display_memory(void) {
+    struct rlimit r;
+    if (getrlimit(RLIMIT_AS, &r) != 0 || r.rlim_cur <= (rlim_t)256 * 1024 * 1024)
+        return;
+    const char *tuning = getenv("GLIBC_TUNABLES");
+    if (arena_tuned(tuning) || !fixed_mapping_threshold(tuning))
+        return;
+#ifdef M_MXFAST
+    /* On 64-bit glibc the 112-byte chunks for rope nodes can keep
+     * adjacent text leaves apart until after the worker heap's trim
+     * opportunity. Keep fastbins for smaller objects. Set this before
+     * starting workers, and defer to explicit malloc tuning. */
+    if (sizeof(size_t) == 8 && !(tuning && strstr(tuning, "glibc.malloc.")))
+        (void)mallopt(M_MXFAST, 96);
 #endif
 }
+#else
+void cm_startup_memory(void) {}
+void cm_display_memory(void) {}
+#endif
+
+#if defined(__linux__)
+unsigned long long cm_address_limit(void) {
+    struct rlimit r;
+    if (getrlimit(RLIMIT_AS, &r) || r.rlim_cur == RLIM_INFINITY)
+        return 0;
+    return r.rlim_cur;
+}
+#endif
 
 long cm_proc_clock_ticks(void) { return sysconf(_SC_CLK_TCK); }
 

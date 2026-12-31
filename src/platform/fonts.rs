@@ -300,8 +300,23 @@ pub fn resolve(families: &str, bold: bool, italic: bool) -> Option<Arc<Face>> {
     resolve_with(families, bold, italic, match_family)
 }
 
-/// One resolver per SVG parse, including all nested content.
-pub(crate) fn svg(
+/// Render a page on a document worker, with the same font selection
+/// used for interactive viewing and the display comparison adapter.
+pub fn render_page(
+    source: &dyn crate::vector::pages::Source,
+    page: usize,
+    stop: &dyn Fn() -> bool,
+) -> Result<crate::vector::Scene, &'static str> {
+    if let Some(pdf) = source.pdf() {
+        pdf.display(page, &document(stop), stop, None)
+    } else {
+        source.render(page, &resolve, stop)
+    }
+}
+
+/// One resolver per SVG document or PDF page. An incomplete face
+/// must never answer a request from a different page.
+pub(crate) fn document(
     stop: &dyn Fn() -> bool,
 ) -> impl Fn(&str, bool, bool, &font::Letters<'_>) -> Option<Arc<Face>> {
     let local = RefCell::new(BTreeMap::new());

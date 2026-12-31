@@ -197,17 +197,26 @@ pub struct ResultSheet {
     pub scenes: BTreeMap<usize, (Arc<Scene>, usize)>,
     pub partial: bool,
 }
+pub(crate) const DESK: super::Pixel = [47, 49, 54, 255];
 impl Job {
     pub fn paint(
         self,
         fonts: &super::font::Resolver<'_>,
         stop: &dyn Fn() -> bool,
     ) -> Result<ResultSheet, &'static str> {
-        self.paint_with_desk(fonts, stop, Some([47, 49, 54, 255]))
+        self.paint_with_desk(fonts, stop, Some(DESK))
     }
     pub(crate) fn paint_with_desk(
-        mut self,
+        self,
         fonts: &super::font::Resolver<'_>,
+        stop: &dyn Fn() -> bool,
+        desk: Option<super::Pixel>,
+    ) -> Result<ResultSheet, &'static str> {
+        self.paint_pages(|source, page| source.render(page, fonts, stop), stop, desk)
+    }
+    pub(crate) fn paint_pages(
+        mut self,
+        render: impl Fn(&dyn Source, usize) -> Result<Scene, &'static str>,
         stop: &dyn Fn() -> bool,
         desk: Option<super::Pixel>,
     ) -> Result<ResultSheet, &'static str> {
@@ -231,7 +240,7 @@ impl Job {
         if !crate::formats::image::fits_pixels(MAX_SAMPLES, width, height) {
             return Err("Page view too large");
         }
-        let mut surface = super::raster::blank(width, height, desk.unwrap_or([0; 4]));
+        let mut surface = super::raster::try_blank(width, height, desk.unwrap_or([0; 4]))?;
         let mut bands = vec![];
         #[cfg(test)]
         let mut rendered = vec![];
@@ -246,7 +255,7 @@ impl Job {
             let (scene, bytes) = match self.scenes.get(&page) {
                 Some(c) => c.clone(),
                 None => {
-                    let s = self.source.render(page, fonts, stop)?;
+                    let s = render(self.source.as_ref(), page)?;
                     let cost = s.retained_bytes();
                     (Arc::new(s), cost)
                 }
@@ -362,7 +371,7 @@ impl Job {
         // Cache a cell-sized copy for terminals without graphics and for
         // menus that have to occlude the pixel layer.
         let (cells, composite) = if plan.protocol.is_some() {
-            let mut cells = super::raster::blank(w, h * 2, [0; 4]);
+            let mut cells = super::raster::try_blank(w, h * 2, [0; 4])?;
             let source = crate::dialog::Rect {
                 x: 0,
                 y: 0,

@@ -86,8 +86,8 @@ pub(super) fn finite(nodes: &[Node]) -> bool {
                         && g.mask.as_ref().is_none_or(|(items, _)| finite(items))
                 }
                 Kind::Image(..) => true,
-                // Neither chart nor drawing geometry uses PDF meshes.
-                Kind::Mesh(_) | Kind::RampMesh(..) => false,
+                // Neither chart nor drawing geometry uses PDF meshes or packed scans.
+                Kind::Mesh(_) | Kind::RampMesh(..) | Kind::Scan(..) => false,
             }
     })
 }

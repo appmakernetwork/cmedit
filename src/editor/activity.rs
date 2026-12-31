@@ -100,7 +100,7 @@ impl Editor {
         if let Some(i) = index {
             doc.id = self.docs[i].id;
             doc.revision = self.docs[i].revision.wrapping_add(1);
-            self.docs[i] = doc;
+            self.replace_tab(i, doc);
             self.ensure_visible();
         } else {
             self.install(doc, false)

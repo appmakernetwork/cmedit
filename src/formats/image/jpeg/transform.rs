@@ -239,7 +239,7 @@ impl Painter {
 }
 /// An empty image. Its size was checked by Frame::new against the
 /// JPEG-specific output budget.
-pub(super) fn canvas(frame: &Frame, meta: Metadata) -> Image {
+pub(super) fn canvas(frame: &Frame, meta: Metadata) -> super::Result<Image> {
     let (w, h) = (
         frame.width.div_ceil(frame.den),
         frame.height.div_ceil(frame.den),
@@ -249,7 +249,7 @@ pub(super) fn canvas(frame: &Frame, meta: Metadata) -> Image {
     } else {
         (w, h)
     };
-    Image {
+    Ok(Image {
         width,
         height,
         kind: "JPEG",
@@ -257,8 +257,8 @@ pub(super) fn canvas(frame: &Frame, meta: Metadata) -> Image {
         zoom: 0,
         x: 0,
         y: 0,
-        pixels: vec![[0; 4]; w * h],
-    }
+        pixels: super::super::try_pixels(w * h, [0; 4])?,
+    })
 }
 pub(super) fn raster<'a>(
     frame: &Frame,

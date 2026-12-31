@@ -209,6 +209,7 @@ pub struct Document {
     saved_format: Format,
     undo: VecDeque<Snapshot>,
     redo: VecDeque<Snapshot>,
+    pub(crate) discarded_large_redo: bool,
     last: Edit,
 }
 
@@ -219,6 +220,7 @@ impl Default for Document {
 }
 
 const UNDO_LIMIT: usize = 1000;
+const LARGE_TEXT: usize = 512 * 1024;
 fn push(history: &mut VecDeque<Snapshot>, s: Snapshot) {
     push_with_limit(history, s, UNDO_LIMIT);
 }
@@ -272,6 +274,7 @@ impl Document {
             saved_format: format,
             undo: VecDeque::new(),
             redo: VecDeque::new(),
+            discarded_large_redo: false,
             last: Edit::None,
             bookmarks: BTreeSet::new(),
             revision: 0,
@@ -378,6 +381,37 @@ impl Document {
         }
         (self.undo.len(), self.redo.len())
     }
+    // Inspect bounded history only when disposing of the document. A
+    // large paste can be invisible on screen but still available to Undo.
+    pub(crate) fn has_large_storage(&self) -> bool {
+        self.buffer.bytes() >= LARGE_TEXT
+            || self.saved.bytes() >= LARGE_TEXT
+            || self.discarded_large_redo
+            // A tiny archive may contain many separately allocated parts.
+            || self.reader.is_some()
+            || self.pager.is_some()
+            || self.table.as_ref().is_some_and(|t| t.rows() >= 4096)
+            || self.folder.as_ref().is_some_and(|f| f.entries.len() >= 4096)
+            || self.animation.is_some()
+            || self.image.as_ref().is_some_and(|im| im.pixels.len() >= 256 * 1024)
+            || self.vector.as_ref().is_some_and(|view| {
+                view.scene_bytes >= 1024 * 1024
+                    || view.pixels.as_ref().is_some_and(|p| p.image.pixels.len() >= 256 * 1024)
+            })
+            || self.undo.iter().chain(&self.redo).any(|s| s.buffer.bytes() >= LARGE_TEXT)
+    }
+
+    fn discard_redo(&mut self) {
+        // Undo retains a paste for Redo. A new edit can release it even
+        // if no frame ever showed the intermediate, undone state.
+        if !self.redo.is_empty() {
+            self.discarded_large_redo |= self
+                .redo
+                .iter()
+                .any(|s| s.buffer.bytes().saturating_sub(self.buffer.bytes()) >= LARGE_TEXT);
+            self.redo.clear();
+        }
+    }
     fn snapshot(&self) -> Snapshot {
         Snapshot {
             reload: None,
@@ -395,7 +429,7 @@ impl Document {
             let s = self.snapshot();
             push(&mut self.undo, s);
         }
-        self.redo.clear();
+        self.discard_redo();
         self.last = kind;
         self.revision += 1;
     }
@@ -482,15 +516,34 @@ impl Document {
         }
     }
     pub fn clipboard_text(&self) -> String {
+        let mut text = String::new();
+        self.copy_clipboard(&mut text)
+            .expect("clipboard allocation");
+        text
+    }
+
+    pub(crate) fn copy_clipboard(
+        &self,
+        dest: &mut String,
+    ) -> Result<(), std::collections::TryReserveError> {
         if self.pdf_all()
             && let Some(r) = &self.reader
         {
-            return r.export().text().into_owned();
+            let mut text = String::new();
+            r.visit_export(|s| {
+                text.try_reserve(s.len())?;
+                text.push_str(s);
+                Ok::<_, std::collections::TryReserveError>(())
+            })?;
+            *dest = text;
+            return Ok(());
         }
         if let Some((a, b)) = self.selection() {
-            self.buffer.range(a, b).into_owned()
+            self.buffer.copy_into(a, b, dest, false)
         } else {
-            format!("{}\n", self.buffer.line(self.cursor.line))
+            let line = self.cursor.line;
+            self.buffer
+                .copy_into(Pos::start(line), self.buffer.eol(line), dest, true)
         }
     }
     pub fn move_to(&mut self, p: Pos, extend: bool) {
@@ -770,6 +823,19 @@ impl Document {
         self.cursor = self.buffer.replace(a, end, s);
         self.anchor = None;
     }
+    pub(crate) fn paste(&mut self, text: String) -> Result<(), &'static str> {
+        if text.len() < 128 * 1024 {
+            self.insert(&text, Edit::Other);
+        } else {
+            let insert = Buffer::from_owned(text)?;
+            let (a, b) = self.selection().unwrap_or((self.cursor, self.cursor));
+            self.begin(Edit::Other);
+            self.cursor = self.buffer.splice(a, b, insert);
+            self.anchor = None;
+        }
+        Ok(())
+    }
+
     pub fn newline(&mut self, auto: bool) {
         let mut text = String::from("\n");
         if auto {
@@ -1103,7 +1169,7 @@ impl Document {
         // Recovery installs the starting point for this editing session.
         // The first Undo must never silently discard the entire draft.
         self.undo.clear();
-        self.redo.clear();
+        self.discard_redo();
         self.last = Edit::None;
         self.source_quotes = None;
         self.revision += 1;
@@ -1194,7 +1260,7 @@ impl Document {
             snapshot.cell_row = Some(RowChange::Edit(cell, edit.index));
             snapshot.buffer = edit.before;
             push(&mut self.undo, snapshot);
-            self.redo.clear();
+            self.discard_redo();
             self.last = Edit::None;
         }
     }
@@ -1211,7 +1277,7 @@ impl Document {
         before.cell_row = change;
         let result = apply(table, &mut self.buffer)?;
         push(&mut self.undo, before);
-        self.redo.clear();
+        self.discard_redo();
         self.last = Edit::None;
         self.changed_table();
         Ok(result)

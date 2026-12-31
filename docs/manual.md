@@ -80,6 +80,8 @@ usual defaults these are under `~/.config` and `~/.cache`.
 A journal stores text drafts as you work. After an unexpected exit you
 may be offered unsaved text on startup. Check the file on disk before
 saving recovered work, especially if it has been edited elsewhere.
+If a draft cannot fit in the available address space, CMeDit leaves its
+journal on disk so you can try again with more memory.
 The first checkpoint takes about two seconds. A crash can lose recent
 edits. Image edits have no text journal. Export them as you go.
 
@@ -138,6 +140,10 @@ CMeDit keeps an internal clipboard. It can also use available desktop
 helpers. Copying can fall back to the terminal's OSC 52 on supported
 terminals. Pasting never asks a remote terminal to reveal its clipboard.
 Use your terminal's own paste shortcut when working over SSH.
+Bracketed paste accepts up to 32 MiB. CMeDit reports when it inserts
+only the first part. If it runs out of room while receiving a paste, it
+discards that paste and keeps your selection. Open and Save As reject
+path pastes that would exceed 128 KiB.
 
 Edit → Filter Selection Through Command runs a shell command with the
 selected text as input. If there is no selection it uses the document.
@@ -155,6 +161,9 @@ focused checkbox. You can choose case-sensitive and whole-word matches.
 Use Up and Down at the ends of a search field to recall earlier terms.
 F3 repeats the last search and Shift+F3 goes in reverse. In a read-only
 document you can find and copy text without changing it.
+Find accepts up to 1 MiB of text. You can still use Replace on a larger
+selection. The previous Find term stays available for F3. A replacement
+over 1 MiB is used once and left out of the next dialog.
 
 ## Find and replace in files
 
@@ -375,6 +384,11 @@ It reads a window of lines around your position. Space and ] page down,
 [ pages up. Ctrl+Home and Ctrl+End go to the beginning and end.
 Very long lines and copying are limited. Use a smaller working copy
 for editing and full-text search.
+
+On Linux, the viewer can also open a smaller text file if the process
+has a tight address-space limit. Turn off Large-file paging in Settings
+to get an error instead. If a CSV fits as text but its table index is
+too large, you can still edit and save the text.
 
 ### RTF documents
 

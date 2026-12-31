@@ -175,6 +175,8 @@ pty-terminal: all
 
 pty: all
 	python3 tools/pty_test.py
+	python3 -B tools/pty_session_memory.py
+	python3 -B tools/session_archives.py --quick
 
 .PHONY: pty-desktop
 pty-desktop: all
@@ -471,6 +473,7 @@ pty-pdf: all
 	python3 tools/pty_pdf.py
 	python3 tools/pty_pdf.py strip
 	python3 -B tools/pty_pdf.py ligature
+	python3 -B tools/pty_pdf_memory.py
 
 pdf-parity:
 	$(CARGO) build --release --example pdfcheck

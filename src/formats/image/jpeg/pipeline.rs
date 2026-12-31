@@ -75,22 +75,23 @@ pub(super) fn stream<T: Copy + Default + Send, L: FnMut(&Frame, usize, &mut [T])
             // Each worker gets its own three-row ring, and no persistent
             // coefficients.
             let mut local = ring.ring()?;
-            let result = thread::Builder::new().spawn_scoped(scope, move || -> Result<()> {
-                let mut line = line();
-                for Strip { band, start, rows } in rx {
-                    let load = |frame: &mut Frame, row: usize, owned: bool| {
-                        for (&(id, x), block) in order.iter().zip(rows[row - start].iter()) {
-                            if owned || halo[id] {
-                                let c = &mut frame.parts[id];
-                                c.store(row * c.v * c.cols + x, block)?;
+            let result =
+                super::super::parallel::row_worker().spawn_scoped(scope, move || -> Result<()> {
+                    let mut line = line();
+                    for Strip { band, start, rows } in rx {
+                        let load = |frame: &mut Frame, row: usize, owned: bool| {
+                            for (&(id, x), block) in order.iter().zip(rows[row - start].iter()) {
+                                if owned || halo[id] {
+                                    let c = &mut frame.parts[id];
+                                    c.store(row * c.v * c.cols + x, block)?;
+                                }
                             }
-                        }
-                        Ok(())
-                    };
-                    band.paint(&mut local, orientation, count, load, &mut line)?;
-                }
-                Ok(())
-            });
+                            Ok(())
+                        };
+                        band.paint(&mut local, orientation, count, load, &mut line)?;
+                    }
+                    Ok(())
+                });
             let Ok(handle) = result else {
                 break;
             };

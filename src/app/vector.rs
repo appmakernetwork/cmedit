@@ -6,6 +6,7 @@ use crate::{
     editor::Editor,
     formats::{deflate::Packed, image::Mode, svg},
     jobs::{Cancellation, Worker},
+    platform::fonts::render_page,
     vector::{
         self, Scene,
         pages::Cached,
@@ -196,11 +197,12 @@ impl Driver {
                 reuse: p.sheet.as_ref().map_or_else(Vec::new, |s| s.bands.clone()),
             };
             self.jobs.start(move |stop, tx| {
-                let mut result = if plan.protocol.is_none() {
-                    job.paint_with_desk(&crate::platform::fonts::resolve, &|| stop.stopped(), None)
-                } else {
-                    job.paint(&crate::platform::fonts::resolve, &|| stop.stopped())
-                };
+                let cancelled = || stop.stopped();
+                let mut result = job.paint_pages(
+                    |source, page| render_page(source, page, &cancelled),
+                    &cancelled,
+                    plan.protocol.map(|_| strip::DESK),
+                );
                 if pack && let Ok(sheet) = &mut result {
                     // Reused bands carry their previous decision. Bound the
                     // extra bytes independently of the raw tile budget.
@@ -261,53 +263,48 @@ impl Driver {
             let grid = e.vector_grid();
             let graphics = e.image_protocol().is_some();
             self.jobs.start(move |stop, tx| {
-                let result = source
-                    .render(page, &crate::platform::fonts::resolve, &|| stop.stopped())
-                    .map(|scene| {
-                        let bytes = scene.retained_bytes();
-                        if req.ahead.is_none() {
-                            return Product::Scene(scene, bytes);
+                let page_scene = render_page(source.as_ref(), page, &|| stop.stopped());
+                let result = page_scene.map(|scene| {
+                    let bytes = scene.retained_bytes();
+                    if req.ahead.is_none() {
+                        return Product::Scene(scene, bytes);
+                    }
+                    let mut v = vector::view::View::svg(false);
+                    let scene = Arc::new(scene);
+                    v.scene = Some(scene.clone());
+                    let paint = |pixels| {
+                        if stop.stopped() || bytes > 80 * 1024 * 1024 {
+                            return None;
                         }
-                        let mut v = vector::view::View::svg(false);
-                        let scene = Arc::new(scene);
-                        v.scene = Some(scene.clone());
-                        let paint = |pixels| {
-                            if stop.stopped() || bytes > 80 * 1024 * 1024 {
-                                return None;
-                            }
-                            let target = v.geometry(grid)?.target(pixels);
-                            let t = target.sampled(limit);
-                            let output = vector::render(
-                                &scene,
-                                t.width,
-                                t.height,
-                                t.transform,
-                                [0; 4],
-                                &|| stop.stopped(),
-                            )
-                            .ok()?;
-                            if output.skipped > 0 || output.exhausted {
-                                return None;
-                            }
-                            Some(Surface {
-                                packed: Packed::prepare(
-                                    output.image.pixels.as_flattened(),
-                                    pack && pixels,
-                                    &|| stop.stopped(),
-                                ),
-                                image: output.image,
-                                target,
-                                serial: 0,
-                                epoch: 0,
+                        let target = v.geometry(grid)?.target(pixels);
+                        let t = target.sampled(limit);
+                        let output =
+                            vector::render(&scene, t.width, t.height, t.transform, [0; 4], &|| {
+                                stop.stopped()
                             })
-                        };
-                        Product::Ahead(Box::new(Cached {
-                            scene: scene.clone(),
-                            bytes,
-                            cells: paint(false),
-                            pixels: if graphics { paint(true) } else { None },
-                        }))
-                    });
+                            .ok()?;
+                        if output.skipped > 0 || output.exhausted {
+                            return None;
+                        }
+                        Some(Surface {
+                            packed: Packed::prepare(
+                                output.image.pixels.as_flattened(),
+                                pack && pixels,
+                                &|| stop.stopped(),
+                            ),
+                            image: output.image,
+                            target,
+                            serial: 0,
+                            epoch: 0,
+                        })
+                    };
+                    Product::Ahead(Box::new(Cached {
+                        scene: scene.clone(),
+                        bytes,
+                        cells: paint(false),
+                        pixels: if graphics { paint(true) } else { None },
+                    }))
+                });
                 if !stop.stopped() {
                     let _ = tx.send(result);
                 }
@@ -325,7 +322,7 @@ impl Driver {
                     Err("SVG exceeds 16 MiB")
                 } else {
                     let cancelled = || stop.stopped();
-                    let fonts = crate::platform::fonts::svg(&cancelled);
+                    let fonts = crate::platform::fonts::document(&cancelled);
                     svg::parse_with_text_fonts(
                         &buffer.text(),
                         &resolver,

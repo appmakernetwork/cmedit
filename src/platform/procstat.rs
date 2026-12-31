@@ -14,7 +14,11 @@ pub(crate) fn resident_mb() -> Option<u64> {
     None
 }
 #[cfg(target_os = "linux")]
-pub(crate) use linux::resident_mb;
+pub(crate) use linux::{address_headroom, resident_mb};
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn address_headroom() -> Option<usize> {
+    None
+}
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn tree(_: u32, _: &dyn Fn() -> bool) -> Snapshot {
     Snapshot::default()
@@ -41,12 +45,26 @@ mod linux {
 
     unsafe extern "C" {
         fn cm_proc_clock_ticks() -> c_long;
+        fn cm_address_limit() -> u64;
     }
 
     fn read<'a>(path: &str, buf: &'a mut Vec<u8>, max: u64) -> Option<Cow<'a, str>> {
         buf.clear();
         File::open(path).ok()?.take(max).read_to_end(buf).ok()?;
         Some(String::from_utf8_lossy(buf))
+    }
+    // A small address-space budget also counts file mappings,
+    // cached stacks and free, nonresident pages inside the heap.
+    pub(crate) fn address_headroom() -> Option<usize> {
+        // SAFETY: reads this process's limit, without borrowing any data.
+        let cap = unsafe { cm_address_limit() };
+        if cap == 0 || cap > 256 * 1024 * 1024 {
+            return None;
+        }
+        let mut buf = Vec::new();
+        let status = read("/proc/self/status", &mut buf, 8192)?;
+        let used = field(&status, "VmSize:")?.checked_mul(1024)?;
+        Some(cap.saturating_sub(used) as usize)
     }
     pub(crate) fn resident_mb() -> Option<u64> {
         let mut buf = Vec::new();

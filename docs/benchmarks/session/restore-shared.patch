@@ -1,0 +1,281 @@
+--- a/src/formats/image/mod.rs
++++ b/src/formats/image/mod.rs
+@@ -2,7 +2,6 @@
+ //! straight alpha. No filename, process, terminal or filesystem access here.
+ use crate::document::Place;
+ mod gif;
+-pub(crate) use gif::stream as stream_gif;
+ pub(crate) mod packed;
+ #[cfg(test)]
+ pub(crate) use gif::frames as gif_frames;
+@@ -21,9 +20,7 @@
+     stored as jpeg_stored,
+ };
+ mod parallel;
+-pub(crate) use parallel::{
+-    cores as parallelism, run_checked as resample_rows, run_checked as parallel_bands,
+-};
++pub(crate) use parallel::{cores as parallelism, resample_rows, run_checked as parallel_bands};
+
+ /// Pixel and scan estimate for a JPEG or its leading bytes. Like the
+ /// original hint, this counts SOS markers without decoding coefficients.
+@@ -116,35 +113,6 @@
+     pub left: usize,
+     pub top: usize,
+ }
+-const MEMORY: &str = "Not enough memory for the picture";
+-
+-/// A decoder's pixel limit cannot account for other open documents or
+-/// an address-space limit. The caller has checked its own shape budget.
+-pub(crate) fn try_pixels(len: usize, bg: Pixel) -> Result<Vec<Pixel>> {
+-    let pixels = if len != 0 && bg == [0; 4] {
+-        // Let the allocator supply untouched zero pages for sparse layers.
+-        // Reserving and then filling the entire canvas faults every page in.
+-        let layout = std::alloc::Layout::array::<Pixel>(len).map_err(|_| MEMORY)?;
+-        // SAFETY: Pixel is [u8; 4], so this checked layout is nonempty
+-        // and every all-zero element is valid. The global allocator is
+-        // also Vec's allocator. Transfer sole ownership with the exact
+-        // element type, length and capacity used to allocate the block.
+-        unsafe {
+-            let ptr = std::alloc::alloc_zeroed(layout).cast::<Pixel>();
+-            if ptr.is_null() {
+-                return Err(MEMORY);
+-            }
+-            Vec::from_raw_parts(ptr, len, len)
+-        }
+-    } else {
+-        let mut pixels = Vec::new();
+-        pixels.try_reserve_exact(len).map_err(|_| MEMORY)?;
+-        pixels.resize(len, bg);
+-        pixels
+-    };
+-    Ok(pixels)
+-}
+-
+ impl Image {
+     pub(crate) fn valid_raster(&self) -> bool {
+         raster_area(self.width, self.height).ok() == Some(self.pixels.len())
+@@ -155,7 +123,7 @@
+             mode: Mode::Auto,
+             width,
+             height,
+-            pixels: try_pixels(n, [0; 4])?,
++            pixels: vec![[0; 4]; n],
+             kind,
+             zoom: 0,
+             x: 0,
+@@ -164,8 +132,7 @@
+     }
+     pub(crate) fn reduced(&self, k: usize, stop: &dyn Fn() -> bool) -> Option<Self> {
+         let (width, height) = (self.width.div_ceil(k), self.height.div_ceil(k));
+-        let mut pixels = Vec::new();
+-        pixels.try_reserve_exact(width * height).ok()?;
++        let mut pixels = Vec::with_capacity(width * height);
+         for y in (0..self.height).step_by(k) {
+             if stop() {
+                 return None;
+@@ -204,16 +171,6 @@
+         let n = (x1 - x0) * (y1 - y0);
+         if n == 1 {
+             return self.pixels[y0 * self.width + x0];
+-        }
+-        if x1 - x0 == 2 && y1 - y0 == 2 {
+-            let at = y0 * self.width + x0;
+-            let a = self.pixels[at];
+-            let b = self.pixels[at + 1];
+-            let c = self.pixels[at + self.width];
+-            let d = self.pixels[at + self.width + 1];
+-            return std::array::from_fn(|i| {
+-                ((a[i] as u16 + b[i] as u16 + c[i] as u16 + d[i] as u16) / 4) as u8
+-            });
+         }
+         let mut total = [0u64; 4];
+         for y in y0..y1 {
+@@ -313,7 +270,7 @@
+         || bytes.starts_with(png::MAGIC)
+         || bytes.starts_with(&[255, 216, 255])
+ }
+-pub(crate) fn gif_signature(bytes: &[u8]) -> bool {
++fn gif_signature(bytes: &[u8]) -> bool {
+     bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")
+ }
+
+@@ -397,14 +354,6 @@
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+-    #[test]
+-    fn pixel_storage_checks_layout_before_allocating() {
+-        for bg in [[0; 4], [12, 34, 56, 255]] {
+-            assert_eq!(try_pixels(usize::MAX / 2, bg).unwrap_err(), MEMORY);
+-            assert!(try_pixels(0, bg).unwrap().is_empty());
+-            assert_eq!(try_pixels(12, bg).unwrap(), [bg; 12]);
+-        }
+-    }
+     #[test]
+     fn document_jpegs_remain_cancellable_through_the_last_sample_row() {
+         for data in [
+--- a/src/formats/image/parallel.rs
++++ b/src/formats/image/parallel.rs
+@@ -46,7 +46,7 @@
+     large: bool,
+     f: impl Fn(T) -> Result<()> + Sync,
+ ) -> Result<()> {
+-    run_bands(tasks, large, &|| false, thread::Builder::new, |t, _| f(t))
++    run_checked(tasks, large, &|| false, |t, _| f(t))
+ }
+
+ /// A non-Sync cancellation callback belongs to the initiating thread.
+@@ -57,22 +57,26 @@
+     stop: &dyn Fn() -> bool,
+     f: impl Fn(T, &dyn Fn() -> bool) -> Result<()> + Sync,
+ ) -> Result<()> {
+-    run_bands(tasks, large, stop, row_worker, f)
+-}
+-
+-// Only for row, scan and checksum helpers with bounded stack work. A
+-// joined helper's stack mapping can outlive the thread. Three default
+-// stacks can crowd out the next image even after its predecessor closes.
+-// Keep document parsing and recursive codec work on the normal stack.
+-pub(super) fn row_worker() -> thread::Builder {
+-    thread::Builder::new().stack_size(512 * 1024)
++    run_bands(tasks, large, stop, None, f)
++}
++
++// Area averaging uses fixed-size accumulators and borrowed rows. Reserve
++// smaller stacks for these shallow workers only. Their virtual stack
++// reservations can otherwise outlive the cell preview on a small VM.
++pub(crate) fn resample_rows<T: Send>(
++    tasks: impl ExactSizeIterator<Item = T> + Send,
++    large: bool,
++    stop: &dyn Fn() -> bool,
++    f: impl Fn(T, &dyn Fn() -> bool) -> Result<()> + Sync,
++) -> Result<()> {
++    run_bands(tasks, large, stop, Some(512 * 1024), f)
+ }
+
+ fn run_bands<T: Send>(
+     mut tasks: impl ExactSizeIterator<Item = T> + Send,
+     large: bool,
+     stop: &dyn Fn() -> bool,
+-    worker: fn() -> thread::Builder,
++    stack: Option<usize>,
+     f: impl Fn(T, &dyn Fn() -> bool) -> Result<()> + Sync,
+ ) -> Result<()> {
+     use std::sync::atomic::{AtomicBool, Ordering};
+@@ -126,7 +130,11 @@
+             // The decoding thread drains remaining work if a helper
+             // cannot be started, e.g. near a process's thread limit.
+             let (task, flag, signal) = (&work, &cancelled, running.clone());
+-            let Ok(helper) = worker().spawn_scoped(scope, move || {
++            let mut builder = thread::Builder::new();
++            if let Some(bytes) = stack {
++                builder = builder.stack_size(bytes);
++            }
++            let Ok(helper) = builder.spawn_scoped(scope, move || {
+                 task(&|| flag.load(Ordering::Relaxed));
+                 drop(signal);
+             }) else {
+@@ -180,7 +188,7 @@
+             for k in 0..workers {
+                 let (send, ready) = mpsc::sync_channel(1);
+                 let (recycle, free) = mpsc::sync_channel(1);
+-                let Ok(helper) = row_worker().spawn_scoped(scope, move || {
++                let Ok(helper) = thread::Builder::new().spawn_scoped(scope, move || {
+                     let mut batch = T::default();
+                     for i in (k..count).step_by(workers) {
+                         prepare(i, &mut batch);
+--- a/src/platform/posix.c
++++ b/src/platform/posix.c
+@@ -29,15 +29,15 @@
+  * then goes into a worker heap whose free tail can stay resident even
+  * after malloc_trim. Keep the initial mapping threshold for the session.
+  * These four options also disable glibc's dynamic adjustment themselves. */
+-static int fixed_mapping_threshold(const char *tuning) {
++static void fixed_mapping_threshold(const char *tuning) {
+     if (getenv("MALLOC_MMAP_THRESHOLD_") || getenv("MALLOC_TRIM_THRESHOLD_") ||
+         getenv("MALLOC_TOP_PAD_") || getenv("MALLOC_MMAP_MAX_") ||
+         (tuning && (strstr(tuning, "glibc.malloc.mmap_threshold=") ||
+                     strstr(tuning, "glibc.malloc.trim_threshold=") ||
+                     strstr(tuning, "glibc.malloc.top_pad=") ||
+                     strstr(tuning, "glibc.malloc.mmap_max="))))
+-        return 0;
+-    return mallopt(M_MMAP_THRESHOLD, 128 * 1024);
++        return;
++    (void)mallopt(M_MMAP_THRESHOLD, 128 * 1024);
+ }
+
+ /* Separate arenas can reserve more address space than a small VM grants
+@@ -53,36 +53,19 @@
+     fixed_mapping_threshold(tuning);
+ }
+
+-/* With more address space, keep parallel arenas. Only interactive
+- * sessions repeatedly load and discard documents in worker heaps. */
++/* With more address space, keep parallel arenas. Apply the mapping
++ * policy only to editors, where pictures can be opened repeatedly. */
+ void cm_display_memory(void) {
+     struct rlimit r;
+     if (getrlimit(RLIMIT_AS, &r) != 0 || r.rlim_cur <= (rlim_t)256 * 1024 * 1024)
+         return;
+     const char *tuning = getenv("GLIBC_TUNABLES");
+-    if (arena_tuned(tuning) || !fixed_mapping_threshold(tuning))
+-        return;
+-#ifdef M_MXFAST
+-    /* On 64-bit glibc the 112-byte chunks for rope nodes can keep
+-     * adjacent text leaves apart until after the worker heap's trim
+-     * opportunity. Keep fastbins for smaller objects. Set this before
+-     * starting workers, and defer to explicit malloc tuning. */
+-    if (sizeof(size_t) == 8 && !(tuning && strstr(tuning, "glibc.malloc.")))
+-        (void)mallopt(M_MXFAST, 96);
+-#endif
++    if (!arena_tuned(tuning))
++        fixed_mapping_threshold(tuning);
+ }
+ #else
+ void cm_startup_memory(void) {}
+ void cm_display_memory(void) {}
+-#endif
+-
+-#if defined(__linux__)
+-unsigned long long cm_address_limit(void) {
+-    struct rlimit r;
+-    if (getrlimit(RLIMIT_AS, &r) || r.rlim_cur == RLIM_INFINITY)
+-        return 0;
+-    return r.rlim_cur;
+-}
+ #endif
+
+ long cm_proc_clock_ticks(void) { return sysconf(_SC_CLK_TCK); }
+--- a/src/vector/raster.rs
++++ b/src/vector/raster.rs
+@@ -69,7 +69,28 @@
+ // destination before touching it, including temporary layers.
+ pub(super) fn try_blank(w: usize, h: usize, bg: Pixel) -> Result<Image, &'static str> {
+     let len = w.checked_mul(h).ok_or("Invalid vector image dimensions")?;
+-    let pixels = crate::formats::image::try_pixels(len, bg)?;
++    const MEMORY: &str = "Not enough memory for the picture";
++    let pixels = if len != 0 && bg == [0; 4] {
++        // Let the allocator supply untouched zero pages for sparse layers.
++        // Reserving and then filling the entire canvas faults every page in.
++        let layout = std::alloc::Layout::array::<Pixel>(len).map_err(|_| MEMORY)?;
++        // SAFETY: Pixel is [u8; 4], so this checked layout is nonempty
++        // and every all-zero element is valid. The global allocator is
++        // also Vec's allocator. Transfer sole ownership with the exact
++        // element type, length and capacity used to allocate the block.
++        unsafe {
++            let ptr = std::alloc::alloc_zeroed(layout).cast::<Pixel>();
++            if ptr.is_null() {
++                return Err(MEMORY);
++            }
++            Vec::from_raw_parts(ptr, len, len)
++        }
++    } else {
++        let mut pixels = Vec::new();
++        pixels.try_reserve_exact(len).map_err(|_| MEMORY)?;
++        pixels.resize(len, bg);
++        pixels
++    };
+     Ok(Image {
+         width: w,
+         height: h,

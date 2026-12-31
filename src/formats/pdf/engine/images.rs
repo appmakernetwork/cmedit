@@ -14,8 +14,29 @@ use std::borrow::Cow;
 // Keep the raw decode budget independent of retained scene pixels.
 // In particular, a second larger placement still pays for the re-decode.
 pub(super) struct SavedImage {
-    pixels: Arc<Image>,
+    pixels: Picture,
     original: (usize, usize),
+}
+
+#[derive(Clone)]
+enum Picture {
+    Color(Arc<Image>),
+    Scan(Arc<ScanImage>),
+}
+impl Picture {
+    fn size(&self) -> (usize, usize) {
+        match self {
+            Self::Color(im) => (im.width, im.height),
+            Self::Scan(im) => (im.width, im.height),
+        }
+    }
+}
+
+fn samples<T>(n: usize) -> Result<Vec<T>> {
+    let mut data = Vec::new();
+    data.try_reserve_exact(n)
+        .map_err(|_| "Not enough memory for the picture")?;
+    Ok(data)
 }
 
 fn placement(f: &Frame) -> Option<(f32, f32)> {
@@ -153,6 +174,7 @@ fn inline<'a>(lex: &mut Lexer<'a>, left: &mut usize) -> Option<(Value, &'a [u8])
     lex.at = lex.bytes.len();
     None
 }
+mod scans;
 impl Engine<'_> {
     fn raw_image(
         &mut self,
@@ -282,7 +304,7 @@ impl Engine<'_> {
             x: 0,
             y: 0,
             zoom: 0,
-            pixels: Vec::with_capacity(w * h),
+            pixels: samples(w * h)?,
             kind: "PDF",
         };
         let cost = space.cost();
@@ -384,7 +406,7 @@ impl Engine<'_> {
                         .pixels
                         .checked_sub(n - img.pixels.len())
                         .ok_or("PDF image mask limit")?;
-                    let mut samples = Vec::with_capacity(n);
+                    let mut samples = samples(n)?;
                     for y in 0..mask.height {
                         if (self.stop)() {
                             return Err("Cancelled");
@@ -425,22 +447,43 @@ impl Engine<'_> {
         let size = (original.0.max(img.width), original.1.max(img.height));
         Ok((img, size))
     }
-    fn picture(
-        &mut self,
-        f: &Frame,
-        d: &Value,
-        raw: &[u8],
-        id: Option<usize>,
-    ) -> Result<Arc<Image>> {
+    fn prepare(&mut self, f: &Frame, d: &Value, raw: &[u8]) -> Result<(Picture, (usize, usize))> {
+        let placed = placement(f);
+        if let Some(original) = dimensions(self.file, d)
+            && original.0 * original.1 >= 256 * 1024
+            && let Some(picture) = self.scan(
+                d,
+                raw,
+                original,
+                target(original, placed, self.retained_pixels),
+            )?
+        {
+            return Ok((picture, original));
+        }
+        let (src, original) = self.with_mask(f, d, raw)?;
+        let (w, h) = target(original, placed, self.retained_pixels);
+        let pixels = if (w, h) == (src.width, src.height) {
+            Arc::new(src)
+        } else {
+            let mut image =
+                prescale(&src.pixels, original, (w, h), self.stop).ok_or("Cancelled")?;
+            image.kind = src.kind;
+            Arc::new(image)
+        };
+        Ok((Picture::Color(pixels), original))
+    }
+
+    fn picture(&mut self, f: &Frame, d: &Value, raw: &[u8], id: Option<usize>) -> Result<Picture> {
         self.image_uses += 1;
         let placed = placement(f);
         if let Some(saved) = id.and_then(|k| self.images.get(&k)) {
             let (w, h) = target(saved.original, placed, self.retained_pixels);
-            if saved.pixels.width >= w && saved.pixels.height >= h {
+            let (sw, sh) = saved.pixels.size();
+            if sw >= w && sh >= h {
                 return Ok(saved.pixels.clone());
             }
         }
-        let (src, original) = match self.with_mask(f, d, raw) {
+        let (pixels, original) = match self.prepare(f, d, raw) {
             Ok(img) => img,
             Err(reason) => {
                 // A previous placement can still be drawn at its original
@@ -456,15 +499,7 @@ impl Engine<'_> {
                 return Err(reason);
             }
         };
-        let (w, h) = target(original, placed, self.retained_pixels);
-        let pixels = if (w, h) == (src.width, src.height) {
-            Arc::new(src)
-        } else {
-            let mut image =
-                prescale(&src.pixels, original, (w, h), self.stop).ok_or("Cancelled")?;
-            image.kind = src.kind;
-            Arc::new(image)
-        };
+        let (w, h) = pixels.size();
         self.retained_pixels += w * h;
         if let Some(id) = id
             && (self.images.len() < 1024 || self.images.contains_key(&id))
@@ -479,18 +514,22 @@ impl Engine<'_> {
         }
         Ok(pixels)
     }
-    fn placed(&mut self, f: &mut Frame, d: &Value, result: Result<Arc<Image>>) {
+    fn placed(&mut self, f: &mut Frame, d: &Value, result: Result<Picture>) {
         let place = f.gs.m * Matrix(1., 0., 0., -1., 0., 1.);
         self.commands = self.commands.saturating_sub(1);
         let node = match result {
             Ok(img) => {
                 // The interpolation threshold refers to the declared
                 // source pixels, even if the scene retains a smaller copy.
-                let (w, h) = dimensions(self.file, d).unwrap_or((img.width, img.height));
+                let (w, h) = dimensions(self.file, d).unwrap_or_else(|| img.size());
                 let smooth = self.file.field(d, "Interpolate").flag()
                     || placement(f)
                         .is_none_or(|(x, y)| (x / w as f32).min(y / h as f32) * (100. / 72.) < 4.);
-                let bitmap = Node::new(Kind::Image(img, smooth)).at(place);
+                let bitmap = Node::new(match img {
+                    Picture::Color(im) => Kind::Image(im, smooth),
+                    Picture::Scan(im) => Kind::Scan(im, smooth),
+                })
+                .at(place);
                 if self.file.field(d, "ImageMask").flag() {
                     // The stencil already contains edge coverage. Clipping
                     // a second unit-square fill would square that coverage.

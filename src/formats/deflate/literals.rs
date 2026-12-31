@@ -13,7 +13,8 @@ pub(super) struct Code {
 // nodes. Stable symbol IDs break ties. Give rare values a small floor
 // and fall back to the regular LZ path if any code still exceeds 15 bits.
 fn lengths(freq: &[u32; 257]) -> Option<[u8; 257]> {
-    let mut queue = BinaryHeap::with_capacity(257);
+    let mut queue = BinaryHeap::new();
+    queue.try_reserve_exact(257).ok()?;
     for (i, &n) in freq.iter().enumerate() {
         if n > 0 {
             queue.push(Reverse((n.max(8), i)))
@@ -121,20 +122,20 @@ pub(super) fn encode(data: &[u8], bits: &mut Bits) -> bool {
     if !candidate(data) {
         return false;
     }
-    block::<false>(data, bits, &|| false)
+    block::<false>(data, bits, &|| false).unwrap_or(false)
 }
 
-// A PNG band uses a non-final block, an inline terminal photo a single
-// final block. Check cancellation between bounded pieces of either pass.
+// A band uses a non-final block, a whole terminal photo a single final
+// block. Check cancellation between bounded pieces of either pass.
 pub(super) fn block<const PHOTO: bool>(
     data: &[u8],
     bits: &mut Bits,
     stop: &dyn Fn() -> bool,
-) -> bool {
+) -> Result<bool, std::collections::TryReserveError> {
     let mut freq = [0u32; 257];
     for piece in data.chunks(65536) {
         if PHOTO && stop() {
-            return false;
+            return Ok(false);
         }
         for &c in piece {
             freq[c as usize] += 1;
@@ -156,7 +157,7 @@ pub(super) fn block<const PHOTO: bool>(
         freq
     };
     let Some(lens) = lengths(&weights) else {
-        return false;
+        return Ok(false);
     };
     const HEADER: usize = 3 + 5 + 5 + 4 + 19 * 3 + 258 * 4;
     let size = HEADER
@@ -168,9 +169,12 @@ pub(super) fn block<const PHOTO: bool>(
     // Uniform random RGB with constant alpha is slightly compressible
     // as RGBA. Reject marginal savings before allocating a frame buffer.
     if size + 3 > data.len() * 8 || PHOTO && (size.div_ceil(8) + 6) * 100 > data.len() * 85 {
-        return false;
+        return Ok(false);
     }
     let end = bits.out.len() + size.div_ceil(8);
+    // Reserve before changing the stream. If this fails, the caller can
+    // retry with a series of short blocks or send the original pixels.
+    bits.out.try_reserve_exact(end + 8 - bits.out.len())?;
     let codes = codes(&lens);
     bits.put(4 + usize::from(PHOTO), 3);
     bits.put(0, 10); // 256 bytes, an end marker and one distance
@@ -187,16 +191,13 @@ pub(super) fn block<const PHOTO: bool>(
     // overlapping words into the existing bounded block buffer. The
     // next word replaces any bytes that were not yet complete.
     let mut pos = bits.out.len();
-    if PHOTO {
-        bits.out.reserve_exact(end + 8 - bits.out.len());
-    }
     bits.out.resize(end + 8, 0);
     let mut acc = u64::from(bits.acc);
     let mut n = bits.n;
     let (groups, tail) = data.as_chunks::<3>();
     for part in groups.chunks(65536 / 3) {
         if PHOTO && stop() {
-            return false;
+            return Ok(false);
         }
         for &[a, b, c] in part {
             for ch in [a, b, c] {
@@ -218,7 +219,7 @@ pub(super) fn block<const PHOTO: bool>(
         bits.put(codes[i].bits as usize, codes[i].len as usize);
     }
     debug_assert_eq!(bits.out.len() + usize::from(bits.n != 0), end);
-    true
+    Ok(true)
 }
 
 #[cfg(test)]

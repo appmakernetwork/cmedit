@@ -141,9 +141,7 @@ fn parsing(t: &mut Checks) {
     t.eq(3911, j.map(|j| j.path), Some(None));
     let tmp = Scratch::new();
     let path = tmp.file("malformed.cmj", b"cmedit-journal 1\n--\na\xff\xfeb");
-    let parsed = read_journal(&path, 1024)
-        .ok()
-        .and_then(|s| Journal::parse(&s));
+    let parsed = read_journal(&path, &mut 1024, super::Source::Recovery).ok();
     t.eq(
         3912,
         parsed.map(|j| j.buffer.text().into_owned()).as_deref(),

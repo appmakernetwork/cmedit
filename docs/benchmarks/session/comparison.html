@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CMeDit · Memory and display timings</title>
+<style>
+:root{color-scheme:light dark;--ink:var(--foreground,CanvasText);--low:var(--muted-foreground,GrayText);--rule:var(--border,color-mix(in srgb,CanvasText 16%,transparent));--prior:color-mix(in srgb,var(--chart-4,slategray) 64%,var(--ink));--now:var(--chart-2,teal);--wash:var(--secondary,color-mix(in srgb,CanvasText 6%,transparent));--round:var(--radius,9px)}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);font:14px/1.45 var(--font-sans,system-ui,sans-serif);font-variant-numeric:tabular-nums}
+main{max-width:850px;margin:auto}
+nav,.tools,.key{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+nav{gap:3px;padding-bottom:9px;border-bottom:1px solid var(--rule)}
+button,select{font:inherit;color:inherit;background:none;border:1px solid transparent;border-radius:var(--round);padding:6px 9px;cursor:pointer}
+button{font-weight:520;font-size:13px;min-height:32px}
+button:hover,button[aria-pressed=true]{background:var(--wash)}
+button[aria-pressed=true]{font-weight:670;border-color:var(--rule)}
+:focus-visible{outline:2px solid var(--ring,Highlight);outline-offset:1px}
+.tools{justify-content:space-between;margin:12px 0}
+select{max-width:100%;padding:5px;background-color:var(--card,Canvas);color:var(--ink);border-color:var(--rule);font-size:12px}
+.key{font-size:12px;gap:7px;color:var(--low)}
+.key span{display:inline-flex;align-items:center;gap:5px}
+i{display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--prior)}
+.now{background:var(--now)}
+.row{display:grid;grid-template-columns:minmax(118px,1.22fr) minmax(64px,2.8fr) 67px 67px;gap:10px;align-items:center;min-height:36px;border-top:1px solid var(--rule);font-size:13px}
+.row div:nth-last-child(-n+2){text-align:right}
+.row div:last-child{font-weight:660}
+.head{min-height:25px;border:none;color:var(--low);font-size:11px}
+.head div:last-child{font-weight:500}
+.bars{display:grid;align-content:center;gap:3px;height:24px;background:repeating-linear-gradient(to right,var(--rule),var(--rule) 1px,transparent 1px,transparent 25%);box-shadow:inset -1px 0 var(--rule)}
+.bars b{height:6px;min-width:1px;background:var(--prior);border-radius:0 3px 3px 0}
+.bars b:last-child{background:var(--now)}
+.ticks{display:flex;justify-content:space-between}
+#rows{max-height:378px;overflow:auto;padding-right:1px;overscroll-behavior:auto}
+#foot{font-size:12px;color:var(--low);margin:10px 0 0;line-height:1.5}
+details{margin-top:12px;border-top:1px solid var(--rule);padding:10px 0 2px}
+summary{cursor:pointer;font-size:13px;font-weight:610}
+details p{font-size:12px;color:var(--low);margin:7px 0}
+.axis{display:flex;justify-content:space-between;color:var(--low);font-size:11px}
+#plot{display:block;width:100%;height:155px;border-bottom:1px solid var(--rule);background:repeating-linear-gradient(to bottom,var(--rule),var(--rule) 1px,transparent 1px,transparent 25%)}
+table{border-collapse:collapse;width:100%;font-size:12px;margin-top:8px}
+th,td{text-align:right;font-weight:500;padding:5px 0 5px 4px;border-top:1px solid var(--rule)}
+th{font-size:11px;color:var(--low)}
+th:first-child,td:first-child{text-align:left;padding-left:0}
+td:first-child i{margin-right:5px}
+td:last-child{font-weight:660}
+@media(max-width:570px){body{font-size:13px}.row{font-size:12px;grid-template-columns:minmax(89px,1.15fr) minmax(59px,1fr) 45px 45px;gap:6px;min-height:39px}.row div:first-child{line-height:1.15}.head{font-size:11px;min-height:25px}nav{display:grid;grid-template-columns:repeat(4,1fr)}button{padding:5px 3px;font-size:12px}.tools{gap:7px;margin:9px 0}.key{font-size:11px}.bars b{height:5px}#rows{max-height:403px}}
+</style>
+</head>
+<body>
+<main>
+<nav aria-label="Measure"></nav>
+<div class="tools">
+<div class="key"><i></i><select id="base" aria-label="Earlier version"><option value="3">After PDF memory fix</option><option value="2">Before PDF memory fix</option></select>
+<span><i class="now"></i>Updated</span></div>
+<select id="cores" aria-label="Available logical CPUs" hidden></select>
+<select id="group" aria-label="Workloads"><option value="focus">Highlights</option><option value="files">Text and documents</option><option value="pixels">Images and vectors</option><option value="raw">Raw, Sixel or cells</option><option value="actions">Editor actions</option><option value="all">All file cases</option></select>
+</div>
+<div class="row head"><div id="units"></div><div class="ticks"><span>0</span><span id="max"></span></div><div>Earlier</div><div>Updated</div></div>
+<div id="rows" tabindex="0" role="region" aria-label="Paired results"></div>
+<p id="foot" aria-live="polite"></p>
+<details id="historyPanel" hidden>
+<summary>Memory through a long session</summary>
+<div class="tools">
+<select id="terminal" aria-label="Terminal mode"><option value="graphics">Kitty</option><option value="cells">Silent</option></select>
+<select id="measure" aria-label="Resident memory"><option value="anon">Anonymous</option><option value="rss">RSS</option></select>
+<select id="sample" aria-label="Reading per pass"><option value="0">Highest after a close</option><option value="1">After the final close</option></select>
+</div>
+<p id="aboutRun"></p>
+<div class="axis"><span id="ceiling"></span></div>
+<svg id="plot" viewBox="0 0 640 155" preserveAspectRatio="none" role="img" aria-label="Idle memory by pass"></svg>
+<div class="axis"><span>0 MiB · Pass 1</span><span id="lastPass"></span></div>
+<table aria-label="Memory in MiB by pass">
+<thead><tr><th>Build</th><th>First</th><th>Last</th><th>Highest</th></tr></thead>
+<tbody id="summaries"></tbody>
+</table>
+<p id="comparisonNote" aria-live="polite"></p>
+</details>
+</main>
+<script>
+const runs=[{"rows":{"small.txt":["Small text","files",[0.8301,8.4434,8.4434,14.3906,0.4635,0.3886,1.1793,0.2357],[0.8281,8.3945,8.3945,14.3906,0.4538,0.4179,1.2581,0.2392],[0.8281,8.5039,8.5039,14.6055,0.4783,0.3963,1.199,0.236]],"eight-mib.log":["8 MiB log","files",[9.5898,17.5547,17.5547,144.2832,27.6178,12.4685,15.6786,1.9128],[9.5898,17.582,17.582,144.3945,13.4714,11.1893,14.4657,1.5908],[1.0391,9.7109,18.2969,208.875,14.274,10.0641,15.897,2.1263]],"readings.txt":["Short-line log","files",[16.9375,24.7949,24.7949,144.1719,25.8331,16.6323,21.0641,2.5078],[16.9375,24.9316,24.9316,144.1719,25.123,15.8465,20.2266,2.4367],[1.0391,9.6152,25.627,208.875,21.3413,17.1081,23.4903,3.321]],"large.rs":["11 MiB source","files",[13.3359,21.3398,21.3398,144.1719,18.4206,10.4435,14.7165,1.5795],[13.3398,21.3574,21.3574,144.2832,20.0333,11.2528,15.2503,1.6201],[1.0781,9.7793,22.1191,208.875,12.7754,10.1562,16.7233,1.924]],"orders.csv":["432,000-row CSV","files",[36.752,44.7012,44.7676,144.2832,89.8151,91.3034,99.6007,2.6582],[17.0684,25.084,44.8613,144.2832,107.8072,95.9251,103.5017,3.1234],[1.0566,9.7305,39.207,208.875,80.3923,88.3645,110.8729,2.999]],"orders.xlsx":["XLSX","files",[6.293,14.8086,14.8086,144.3945,33.5635,32.6029,34.837,0.301],[1.6641,10.248,13.7949,144.3945,34.3489,34.1959,37.844,0.3664],[1.0469,9.8066,13.8223,144.6094,31.7434,32.6479,33.51,0.3186]],"multiline.csv":["Multiline CSV","files",[5.6094,13.1875,13.2773,20.6523,11.7075,11.2694,12.1377,0.4484],[2.6836,10.3574,13.3965,19.7773,12.1765,11.6985,12.9235,0.5247],[0.8828,8.7637,12.7207,18.9648,11.1906,11.4522,12.4269,0.5358]],"wide.csv":["10-column CSV","files",[5.25,13.1895,26.6582,144.2832,24.7668,23.8257,38.1523,4.1353],[11.8418,19.8535,26.7207,144.1719,28.1843,25.5315,30.9077,3.0551],[0.9492,9.3711,24.8789,144.498,24.5818,24.4156,33.1774,4.0923]],"orders.ods":["ODS","files",[10.709,18.9258,18.9258,144.3945,39.0689,37.242,39.2681,0.3023],[1.6523,9.9805,18.0527,144.3945,40.3691,39.0316,41.8268,0.3441],[1.043,9.625,18.0664,144.6094,37.1172,37.064,37.8869,0.3131]],"totals.xlsx":["XLSX formulas","files",[11.2168,19.9297,19.9297,144.2832,62.6049,64.8049,62.2375,0.4361],[2.6074,11.1699,17.1562,144.3945,72.6874,70.3071,66.9612,0.5315],[1.1113,9.9199,18.584,144.3867,45.2608,62.7381,62.0439,0.5548]],"tree.zip":["30,000-file ZIP","files",[3.416,11.5957,18.2324,144.2832,40.592,37.8332,36.9171,0.6793],[3.3496,11.5215,15.8867,144.1719,37.9535,36.0433,36.1825,0.6796],[1.1445,9.6914,16.5859,144.3867,44.5363,43.3606,42.2732,0.778]],"book.docx":["DOCX","files",[1.2539,9.6797,15.9531,144.3945,48.9738,48.5985,45.8242,1.0652],[1.1406,9.5078,14.8477,144.3945,50.8046,47.3941,45.2256,0.8605],[1.1406,9.6562,15.0117,144.3867,47.5944,50.4406,46.1292,1.0339]],"book.epub":["EPUB","files",[7.2715,15.8105,15.8105,144.2832,36.307,31.845,31.165,0.8522],[5.502,14.0371,15.4492,144.1719,36.5009,34.0066,32.1828,1.0073],[1.8711,10.7266,15.832,144.3867,39.3704,32.3011,33.2295,1.248]],"book.odt":["ODT","files",[7.3867,15.8594,15.8594,144.1719,39.3817,30.6476,31.624,0.7086],[5.1484,13.6035,15.3203,144.1719,31.5492,34.1402,32.6899,0.808],[1.0625,9.7227,15.1055,144.3867,37.2912,33.6555,33.4907,1.1724]],"book.rtf":["RTF","files",[6.7207,14.6816,14.6816,144.1719,22.8415,21.1039,20.7336,0.8388],[3.9277,11.8027,13.2871,144.1719,23.2488,20.607,21.2625,0.7958],[2.375,10.752,13.6172,144.3867,23.0084,22.8955,22.1723,0.8606]],"photo-420.jpg":["JPEG","pixels",[1.334,10.1406,18.4805,345.0293,29.1832,31.4998,31.1649,0.4429],[1.3301,9.9297,17.9414,347.543,31.5419,30.2901,31.9857,1.0497],[1.3262,9.9902,17.4141,343.2578,37.2401,31.8283,33.6947,0.8748]],"photo-prog.jpg":["Progressive JPEG","pixels",[6.3711,15.0215,22.2598,346.3828,24.0901,21.5301,26.5439,0.3021],[1.3613,10.0098,18.0156,346.3828,22.3592,21.228,26.0935,0.3918],[1.3555,10.1445,17.377,342.0977,25.8688,23.4578,28.4531,0.4279]],"large.jpg":["Large JPEG","pixels",[1.5371,10.25,25.1133,353.0742,44.3971,41.7072,57.9284,0.2869],[1.4453,10.0801,24.0879,353.0742,50.0329,43.5493,56.37,0.495],[1.4453,10.127,23.1777,348.7891,37.5085,35.6308,49.7394,0.3807]],"photo.png":["Photo PNG","pixels",[5.9258,14.6797,18.1113,215.3633,17.1405,15.9391,18.6302,0.2312],[0.9883,9.7812,17.666,215.3633,18.273,16.197,36.4854,0.3897],[1.0,9.7441,16.916,214.0781,17.2097,16.5841,19.8045,0.2955]],"screen.png":["Screen PNG","pixels",[9.0391,17.5117,19.6543,218.3242,6.4895,6.1416,8.4619,0.2416],[1.1211,9.6328,19.3945,218.3242,6.5834,6.5277,9.1272,0.3404],[1.0645,9.834,19.6035,217.0391,7.6399,7.0386,9.569,0.3446]],"large.png":["Large PNG","pixels",[0.9844,9.7031,53.4434,250.4141,42.7308,41.6023,62.5549,0.3772],[0.9824,9.7129,53.5527,250.4141,42.5542,42.156,62.8786,0.387],[0.9824,9.7148,52.5938,249.1289,45.5528,42.931,64.7412,0.3464]],"noise.png":["Noise PNG","pixels",[4.0781,12.6289,17.9141,213.4141,16.0678,14.7421,12.2945,0.2435],[1.0078,9.5527,16.5527,213.4141,15.9843,14.3966,12.6214,0.3625],[1.002,9.5898,14.2285,212.1289,15.1734,13.9745,12.5105,0.3612]],"large.bmp":["Large BMP","pixels",[0.9102,9.1641,52.9453,144.3945,33.498,31.8317,31.486,0.3723],[0.9141,9.1074,52.9141,144.3945,31.9571,31.3186,30.0969,0.3341],[0.9141,9.043,51.916,144.6094,33.1338,32.4576,31.5294,0.3523]],"indexed.bmp":["Indexed BMP","pixels",[0.9219,9.166,51.998,144.3945,29.951,35.1417,36.917,0.4915],[0.9219,9.1973,51.7598,144.3945,24.5717,24.8013,29.3479,0.4365],[0.916,9.0957,51.4961,144.6094,34.0477,27.4819,35.6715,0.5735]],"large.ppm":["Large PPM","pixels",[0.9121,9.082,52.916,144.3945,30.5935,30.7914,29.8436,0.3896],[0.9141,9.1152,52.9766,144.3945,30.6668,29.7508,30.1115,0.3953],[0.9102,9.1641,52.0684,144.6094,32.2213,31.5625,31.5041,0.341]],"photo-lossy.webp":["Lossy WebP","pixels",[5.9219,14.4082,17.7207,215.3633,25.0551,24.1937,28.1917,0.2263],[0.9688,9.4883,17.25,215.3633,24.864,24.2843,28.8565,0.3379],[0.9688,9.7402,17.1094,214.0781,25.4682,25.1621,29.5454,0.3078]],"photo-lossless.webp":["Lossless WebP","pixels",[6.3848,14.4551,17.7168,144.3945,26.7227,26.2753,25.489,0.2699],[0.9609,9.1055,17.0859,144.3945,28.4019,26.8196,26.3496,0.393],[0.9609,9.2285,16.459,144.6094,29.8847,29.262,28.43,0.3122]],"alpha.webp":["Alpha WebP","pixels",[14.2148,22.7402,26.7949,223.6562,48.1328,47.1428,55.6542,0.2157],[1.0156,9.5918,26.2852,223.6562,48.3785,47.8501,56.5929,0.3563],[1.0176,9.7988,25.6133,222.3711,48.6709,48.3567,57.2831,0.3005]],"photo.gif":["Still GIF","pixels",[6.1289,14.2266,16.4883,144.3945,10.7589,10.3734,10.4676,0.2149],[1.166,9.3066,16.1191,144.3945,10.592,11.1492,10.9327,0.3162],[0.9473,9.0801,15.7598,144.6094,11.7752,11.1171,11.5226,0.3145]],"anim.gif":["24-frame GIF","pixels",[2.1328,10.3516,49.1094,144.3945,157.4358,157.4495,147.6907,0.3816],[0.8867,9.0918,44.1406,144.3945,164.7338,162.079,153.0866,2.7693],[0.957,9.2227,39.918,144.6094,157.8568,156.0768,149.5366,2.5764]],"curves.svg":["SVG","pixels",[4.3984,13.9629,16.25,346.6992,49.3735,47.7873,101.9674,0.8461],[1.9336,11.498,15.6016,347.0234,48.0026,48.5304,113.5751,0.9538],[1.9395,11.3984,15.5449,342.7383,44.4288,51.948,111.3184,0.972]],"log.pdf":["PDF","pixels",[3.6484,13.5234,20.0605,210.4102,87.5778,76.3312,90.3654,0.8405],[2.3203,12.2773,16.6504,210.4102,85.9722,85.1282,96.4638,0.7449],[2.3184,12.3125,16.707,210.625,83.1563,82.4393,94.6049,0.7451]],"raw/large.png":["Large PNG (raw)","raw",[0.9844,9.6973,52.834,250.4141,44.3328,42.9438,63.023,0.6769],[0.9922,9.7031,52.4199,250.4141,47.2172,44.2715,67.1114,0.6779],[0.9805,9.7656,50.0859,249.1289,44.2491,46.2993,68.017,0.5345]],"raw/anim.gif":["24-frame GIF (raw)","raw",[2.1328,10.3672,66.0996,151.6445,143.0452,121.634,98.4487,0.3177],[0.8887,9.043,59.3945,148.0898,123.0295,131.1687,102.5288,2.2243],[0.9492,9.2324,39.0215,144.6094,118.2793,128.9109,97.5491,1.9431]],"sixel/large.png":["Large PNG (Sixel)","raw",[1.1719,9.8652,50.2344,250.4141,86.0625,81.3017,125.2527,0.9674],[1.1641,9.9121,50.2852,250.4141,99.8315,95.2478,130.6065,2.2264],[0.9805,9.5996,49.9316,249.1289,121.2352,127.6816,142.7132,2.2769]],"sixel/random.ppm":["Noisy PPM (Sixel)","raw",[1.9961,10.2031,61.1328,145.4727,147.1091,154.383,141.484,1.2963],[1.9961,10.2871,60.168,145.4727,190.5199,199.4867,177.4484,0.8064],[1.9883,10.1973,50.334,145.6875,166.886,183.0404,159.8406,1.3619]],"cells/photo-420.jpg":["JPEG (cells)","raw",[1.3555,9.9199,15.2637,347.543,4.9066,5.048,9.98,0.3541],[1.3535,9.9766,15.2871,347.5371,5.0615,5.0739,9.9451,0.3778],[1.3457,9.9922,15.2773,343.2578,4.7786,4.5925,9.3924,0.386]],"cells/photo.png":["Photo PNG (cells)","raw",[5.9355,14.5605,15.0352,215.3633,7.0481,7.263,12.1633,0.319],[1.002,9.668,15.0977,215.3633,7.3837,7.3612,11.4827,0.4865],[1.0449,9.7793,15.1914,214.0781,8.0219,7.9121,14.7069,0.4222]],"cells/screen.png":["Screen PNG (cells)","raw",[8.9922,17.5273,17.9062,218.3242,5.4754,4.5963,7.3085,0.2953],[1.0781,9.5078,17.8125,218.3242,5.5697,5.2357,9.1414,0.4993],[1.0586,9.75,18.0625,217.0391,8.6465,5.9656,9.0077,0.4404]],"cells/photo-lossy.webp":["Lossy WebP (cells)","raw",[5.957,14.4023,14.9219,215.3633,20.2485,20.5862,27.4103,0.2679],[1.002,9.3438,14.8242,215.3633,20.2924,19.5015,25.6763,0.4007],[1.0,9.7578,15.2383,214.0781,19.1945,19.6978,26.8559,0.3555]],"cells/anim.gif":["24-frame GIF (cells)","raw",[2.1641,10.2441,42.1543,144.1719,55.132,62.0318,66.0779,1.3424],[0.9121,9.0,41.7031,144.2832,54.9949,58.7199,64.4165,2.1251],[0.9766,9.1758,39.1055,144.3867,83.044,73.304,75.3435,2.493]],"Rejected Find\u00b9":["Rejected Find\u00b9","actions",[17.5645,25.5781,33.2383,144.2832],[17.5684,25.541,33.0742,144.1719],[1.0156,9.6406,26.2383,208.875]],"Replace\u00b9":["Replace\u00b9","actions",[25.5703,33.5684,137.123,200.4727],[17.5703,25.5527,137.1172,200.4258],[1.0156,9.666,25.8125,208.875]],"Replace All\u00b9":["Replace All\u00b9","actions",[25.5703,33.627,137.2012,200.4727],[17.5742,25.6035,129.0938,192.4219],[1.0195,9.627,25.709,208.875]],"New edit after Undo":["New edit after Undo","actions",[8.9062,16.248,23.5723,30.4453],[8.9023,16.2441,23.3789,30.4863],[1.041,8.6992,16.7578,23.1699]],"Shrink terminal":["Shrink terminal","actions",[8.2715,15.5762,15.5762,21.8594],[8.2715,15.7988,15.7988,21.8594],[0.5781,8.1816,15.873,22.0742]],"Collapse folder":["Collapse folder","actions",[6.7422,14.5645,15.1895,22.3477],[6.7402,14.5371,15.1621,22.3008],[0.8867,8.8633,15.3398,22.5156]],"Dismiss file picker":["Dismiss file picker","actions",[8.9902,17.5312,19.1289,151.0977],[7.4199,15.8926,18.7246,151.0508],[1.3496,9.8906,17.9297,149.4844]],"EPUB fast close":["EPUB fast close","actions",[7.2715,15.7891,15.7891,144.3945],[5.6797,14.2383,15.4512,144.1719],[1.875,10.6797,16.0156,144.3867]],"30,000-file ZIP fast close":["30,000-file ZIP fast close","actions",[3.418,11.6328,17.959,144.3945],[3.291,11.4062,16.9551,144.1719],[1.1484,9.6816,16.4434,144.3867]]},"metrics":["Idle anon.","Idle RSS","Peak RSS","Peak VM","First open","Reopen","CPU","Close"],"n":6,"r":4,"cpus":4,"actions":["Rejected Find\u00b9","Replace\u00b9","Replace All\u00b9","New edit after Undo","Shrink terminal","Collapse folder","Dismiss file picker","EPUB fast close","30,000-file ZIP fast close"]}];
+const histories={"modes":{"cells":{"size":10,"series":{"anon":[[[17464,18056,18292,18300,18240,18244,18280,18284,18408,18292],[2144,2456,2448,2512,2508,2536,2532,2556,2556,2572]],[[1948,2136,2272,2320,2312,2320,2336,2332,2332,2360],[1948,2124,2268,2308,2304,2316,2332,2312,2324,2360]],[[1580,1780,1860,1860,1876,1888,1904,1924,1940,1924],[1580,1756,1844,1844,1864,1884,1888,1908,1924,1900]]],"rss":[[[25732,27344,27580,27588,27528,27532,27568,27572,27696,27580],[11432,11744,11736,11800,11796,11824,11820,11844,11844,11860]],[[11684,11872,12008,12056,12048,12056,12072,12068,12068,12096],[11684,11860,12004,12044,12040,12052,12068,12048,12060,12096]],[[11316,11516,11596,11596,11612,11624,11640,11660,11676,11660],[11316,11492,11580,11580,11600,11620,11624,11644,11660,11636]]]}},"graphics":{"size":16,"series":{"anon":[[[17476,19128,18988,19196,19164,19404,19288,19264,19560,19612],[3076,3128,3104,3156,3648,3412,3384,3620,3636,3416]],[[3432,3756,3396,3880,4024,3768,4044,3728,3844,3676],[3012,3352,3384,3416,3572,3512,3584,3544,3648,3540]],[[2524,2748,3140,2972,2984,3060,3064,3096,3352,3136],[2524,2748,2856,2924,2948,3024,3056,3064,3096,3088]]],"rss":[[[25848,29696,29556,29764,29732,29972,29856,29832,30128,30180],[13644,13696,13672,13724,14216,13980,13952,14188,14204,13984]],[[14192,14516,14156,14640,14784,14528,14804,14488,14604,14436],[13772,14112,14144,14176,14332,14272,14344,14304,14408,14300]],[[13368,13592,13984,13816,13828,13904,13908,13940,14196,13980],[13368,13592,13700,13768,13792,13868,13900,13908,13940,13932]]]}}},"laps":10,"cap":64,"cpus":4};
+let data=runs[0];
+const el=id=>document.getElementById(id), nav=document.querySelector('nav');
+let m=0;
+const mainCases=['orders.csv','readings.txt','large.rs','wide.csv','eight-mib.log','book.epub','book.odt','book.rtf','tree.zip'];
+const pictureCases=['orders.csv','eight-mib.log','tree.zip','photo-420.jpg','photo.png','large.png','anim.gif','curves.svg','log.pdf'];
+const peaks=['Replace¹','Replace All¹','raw/anim.gif','anim.gif','orders.csv','sixel/random.ppm','photo-420.jpg','photo.png','large.png'];
+const explanations=['Anonymous memory in the running editor after the final close. A small memo stays open.','Total resident memory after the final close, including code and mapped files.','Highest observed resident memory across each open and close session.','Peak virtual address space includes reservations for workers and allocator arenas. Some of those pages never enter RAM.','First open in an editor with the memo already displayed.','Repeats in the same editor, excluding its first open.','Editor CPU per open and close, including a share of startup and exit.','Time to redisplay the memo. Cleanup can continue after that frame.'];
+const number=n=>n.toFixed(n>=100?1:2);
+function show(){
+ const group=el('group'), rows=el('rows'), ref=+el('base').value;
+ if(m>3&&group.value==='actions')group.value='focus';
+ group.querySelector('[value=actions]').disabled=m>3;
+ const choice=group.value;
+ [...nav.children].forEach((b,i)=>b.setAttribute('aria-pressed',String(i===m)));
+ const ids=choice==='focus'?(m<2?mainCases:m===2?peaks:pictureCases):choice==='actions'?data.actions:Object.keys(data.rows).filter(k=>choice==='all'?data.rows[k][1]!=='actions':data.rows[k][1]===choice);
+ const samples=ids.map(k=>[data.rows[k][0],data.rows[k][ref][m],data.rows[k][4][m]]);
+ const top=Math.max(...samples.flatMap(r=>r.slice(1))),power=10**Math.floor(Math.log10(top));
+ const max=power*([1,1.25,1.5,2,2.5,3,4,5,6,8,10].find(n=>power*n>=top)||10);
+ el('units').textContent=m<4?'MiB':'Milliseconds';
+ el('max').textContent=Number(max.toFixed(3));
+ rows.replaceChildren();
+ for(const [name,a,b] of samples){
+   const r=document.createElement('div'); r.className='row';
+   for(const v of [name,null,number(a),number(b)]){
+     const d=document.createElement('div'); if(v!==null)d.textContent=v;
+     else {d.className='bars';d.setAttribute('aria-hidden','true');for(const n of [a,b]){const bar=document.createElement('b');bar.style.width=(n/max*100)+'%';d.append(bar)}}
+     r.append(d)
+   }
+   rows.append(r)
+ }
+ rows.scrollTop=0;
+ const isAction=choice==='actions', mixed=isAction||m===2&&choice==='focus';
+ const desc=isAction?['Anonymous memory after each action.','Total resident memory after each action.','Peak resident memory through each action.','Peak address space through each action, including untouched reservations.'][m]:explanations[m];
+ const sessions=data.n+(data.n===1?' session':' sessions');
+ const n=mixed?sessions+' per row':sessions+' of '+data.r+' opens per file';
+ const cpus=data.cpus===1?'1 CPU':data.cpus+' CPUs';
+ el('foot').textContent=desc+' Medians from '+n+' on Linux with '+cpus+'. '+(mixed?'¹ Select all in the 8 MiB log. Replacement runs include Undo and close.':'Lower values are better.');
+}
+data.metrics.forEach((name,i)=>{const b=document.createElement('button');b.type='button';b.textContent=name;b.onclick=()=>{m=i;show()};nav.append(b)});
+if(runs.length>1){
+ const selector=el('cores');
+ runs.forEach((run,i)=>selector.add(new Option(run.cpus===1?'1 CPU':run.cpus+' CPUs',i)));
+ selector.hidden=false;
+ selector.onchange=()=>{data=runs[+selector.value];show()};
+}
+el('group').onchange=show;el('base').onchange=show;show();
+function longSession(){
+ const {modes,laps,cap,cpus}=histories;
+ const {size,series}=modes[el('terminal').value], sample=+el('sample').value;
+ const lines=series[el('measure').value].map(samples=>samples[sample].map(kib=>kib/1024));
+ const peak=Math.max(...lines.flat()), top=Math.ceil(peak/(peak>10?4:1))*(peak>10?4:1);
+ const labels=['PDF follow-up','Updated','Updated · '+cap+' MiB'];
+ const colours=['var(--prior)','var(--now)','var(--chart-1,royalblue)'];
+ el('aboutRun').textContent='Each of '+laps+' passes opens and closes the same '+size+' files. Each line tracks one editor through '+(size*laps).toLocaleString('en-US')+' closes on '+cpus+' CPUs.';
+ el('ceiling').textContent=top+' MiB';el('lastPass').textContent='Pass '+laps;
+ const plot=el('plot'),summary=el('summaries');plot.replaceChildren();summary.replaceChildren();
+ lines.forEach((values,i)=>{
+   const line=document.createElementNS('http://www.w3.org/2000/svg','polyline');
+   line.setAttribute('points',values.map((v,j)=>[640*j/(laps-1),155*(1-v/top)].join(',')).join(' '));
+   line.setAttribute('vector-effect','non-scaling-stroke');line.setAttribute('fill','none');
+   line.setAttribute('stroke',colours[i]);line.setAttribute('stroke-width','2.1');
+   if(i===2)line.setAttribute('stroke-dasharray','5 3');
+   plot.append(line);
+   const row=summary.insertRow(),build=row.insertCell(),key=document.createElement('i');
+   key.style.background=colours[i];build.append(key,labels[i]);
+   for(const v of [values[0],values.at(-1),Math.max(...values)])row.insertCell().textContent=number(v);
+ });
+ el('comparisonNote').textContent=(sample?'Only the last file in each pass is shown. Earlier closes may leave more memory resident.':'Each point is the highest idle reading in a pass. Switch to the final close to see what remained at the end.')+' All readings include the open memo.';
+}
+if(histories){
+ el('historyPanel').hidden=false;
+ for(const k of ['terminal','measure','sample'])el(k).onchange=longSession;
+ longSession();
+}
+</script>
+</body></html>

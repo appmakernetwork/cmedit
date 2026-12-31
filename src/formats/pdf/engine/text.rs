@@ -135,6 +135,18 @@ impl Engine<'_> {
                 }
             }
             bytes = &bytes[glyph.n..];
+            if let Some(set) = &mut self.collecting {
+                // Use the same decoding and ToUnicode logic as the actual
+                // renderer, including variable-width codes and form text.
+                if let Some(c) = glyph.text.chars().next() {
+                    set.insert(c);
+                }
+                if set.len() > crate::vector::font::MAX_LABEL_CHARS {
+                    self.letters = 0;
+                    break;
+                }
+                continue;
+            }
             let m = f.tm
                 * Matrix::translate(0., f.gs.rise)
                 * Matrix::scale(f.gs.size * f.gs.horiz, f.gs.size)
@@ -205,6 +217,10 @@ impl Engine<'_> {
             let (Some(gid), Some(face)) = (glyph.gid, &font.face) else {
                 continue;
             };
+            if face.omitted(gid) {
+                self.incomplete_font = true;
+                return;
+            }
             let key = (font.id, gid);
             let path = if let Some(p) = self.outlines.get(&key) {
                 p.clone()

@@ -232,6 +232,19 @@ impl Gradient {
 }
 
 pub(super) fn bitmap(img: &Image, x: f32, y: f32, smooth: bool, wrap: bool) -> Pixel {
+    bitmap_with((img.width, img.height), x, y, smooth, wrap, |i| {
+        img.pixels[i]
+    })
+}
+
+pub(super) fn bitmap_with(
+    (width, height): (usize, usize),
+    x: f32,
+    y: f32,
+    smooth: bool,
+    wrap: bool,
+    pixel: impl Fn(usize) -> Pixel,
+) -> Pixel {
     let at = |x: i32, y: i32| {
         let axis = |i: i32, w: usize| {
             if wrap {
@@ -240,7 +253,7 @@ pub(super) fn bitmap(img: &Image, x: f32, y: f32, smooth: bool, wrap: bool) -> P
                 i.clamp(0, w as i32 - 1) as usize
             }
         };
-        img.pixels[axis(y, img.height) * img.width + axis(x, img.width)]
+        pixel(axis(y, height) * width + axis(x, width))
     };
     if !smooth {
         return at(x.floor() as i32, y.floor() as i32);

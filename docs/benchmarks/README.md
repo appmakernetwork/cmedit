@@ -1,5 +1,18 @@
 # Release benchmark results
 
+The [session memory study](session/README.md) follows the editor through
+repeated opens, closes and edits. The [interactive comparison](session/comparison.html)
+shows memory after closing, peak RSS, first opens, reopens and CPU time
+for 41 cases. The [method](session/method.md) explains how to repeat the
+tests in an isolated terminal or over a local OpenSSH link.
+
+The [PDF display study](pdf/README.md) covers first-page opening, zoom,
+large substitute fonts and scans on local PTYs and a shaped OpenSSH
+connection. The [comparison](pdf/comparison.html) separates time to the
+first terminal frame from rendering a page at 144 dpi with Poppler.
+The [tab-close follow-up](pdf/README.md#memory-after-closing) compares
+resident memory and reopening costs before and after glibc tuning.
+
 Start with the [picture performance study](pictures/README.md) for current
 SVG, PNG and JPEG comparisons. The [interactive results](pictures/comparison.html)
 separate in-memory rendering, file export, terminal display and OpenSSH.

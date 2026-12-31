@@ -1,17 +1,26 @@
 //! GIF87a/89a. Read LZW codes directly across sub-blocks and paint into
 //! the destination canvas. Disposal refers to an already stored frame, so
 //! restore-previous does not require another full-size snapshot.
-use super::{Image, Pixel, Result, area};
+use super::{Image, MEMORY, Pixel, Result, area};
+use std::io::{self, Read, Seek};
 
 const FRAME_BYTES: usize = 256 * 1024 * 1024;
 const FRAME_LIMIT: usize = 4096;
 const WORK_LIMIT: usize = 128 * 1024 * 1024;
 const CANCELLED: &str = "Image decoding cancelled";
 
-fn take<'a>(data: &mut &'a [u8], n: usize) -> Result<&'a [u8]> {
-    let (part, rest) = data.split_at_checked(n).ok_or("Incomplete GIF")?;
-    *data = rest;
-    Ok(part)
+const IO_ERROR: &str = "Cannot read GIF";
+
+fn fill(data: &mut impl Read, dst: &mut [u8]) -> Result<()> {
+    data.read_exact(dst).map_err(|err| match err.kind() {
+        io::ErrorKind::UnexpectedEof => "Incomplete GIF",
+        _ => IO_ERROR,
+    })
+}
+fn take<const N: usize>(data: &mut impl Read) -> Result<[u8; N]> {
+    let mut buf = [0; N];
+    fill(data, &mut buf)?;
+    Ok(buf)
 }
 fn u16le(data: &[u8]) -> usize {
     u16::from_le_bytes([data[0], data[1]]) as usize
@@ -22,29 +31,31 @@ struct Palette {
     len: usize,
 }
 
-fn palette(data: &mut &[u8], flag: u8) -> Result<Option<Palette>> {
+fn palette(data: &mut impl Read, flag: u8) -> Result<Option<Palette>> {
     if flag & 128 == 0 {
         return Ok(None);
     }
     let len = 2 << (flag & 7);
     let mut colours = [[0; 4]; 256];
-    for (pixel, rgb) in colours
-        .iter_mut()
-        .zip(take(data, 3 * len)?.as_chunks::<3>().0)
-    {
+    let mut raw = [0u8; 3 * 256];
+    let entries = &mut raw[..3 * len];
+    fill(data, entries)?;
+    for (pixel, rgb) in colours.iter_mut().zip(entries.as_chunks::<3>().0) {
         *pixel = [rgb[0], rgb[1], rgb[2], 255];
     }
     Ok(Some(Palette { colours, len }))
 }
 
-fn block<'a>(data: &mut &'a [u8]) -> Result<&'a [u8]> {
-    let n = take(data, 1)?[0] as usize;
-    take(data, n)
+fn block<'a>(data: &mut impl Read, buf: &'a mut [u8; 255]) -> Result<&'a [u8]> {
+    let n = take::<1>(data)?[0] as usize;
+    fill(data, &mut buf[..n])?;
+    Ok(&buf[..n])
 }
 
-fn skip(data: &mut &[u8], stop: &dyn Fn() -> bool) -> Result<()> {
+fn skip(data: &mut impl Read, stop: &dyn Fn() -> bool) -> Result<()> {
+    let mut buf = [0; 255];
     let mut budget = 0;
-    while !block(data)?.is_empty() {
+    while !block(data, &mut buf)?.is_empty() {
         budget += 1;
         if budget % 256 == 0 && stop() {
             return Err(CANCELLED);
@@ -76,13 +87,13 @@ impl Entry {
 }
 
 fn decode(
-    data: &mut &[u8],
+    data: &mut impl Read,
     count: usize,
     recover: bool,
     stop: &dyn Fn() -> bool,
     mut put: impl FnMut(&[u8]),
 ) -> Result<()> {
-    let bits = take(data, 1)?[0];
+    let bits = take::<1>(data)?[0];
     if !(2..=8).contains(&bits) {
         return Err("Invalid GIF code size");
     }
@@ -95,13 +106,14 @@ fn decode(
     let mut remaining = count;
     let mut previous: Option<(usize, usize)> = None;
     let mut first = 0;
+    let mut sub_block = [0; 255];
     let mut chunk = &[][..];
     let (mut buffer, mut have) = (0u64, 0);
     let mut work = 0;
     loop {
         while have < width {
             if chunk.is_empty() {
-                chunk = block(data)?;
+                chunk = block(data, &mut sub_block)?;
                 if chunk.is_empty() {
                     return Err("Missing GIF end code");
                 }
@@ -236,11 +248,11 @@ struct Canvas<'a> {
 }
 
 impl Canvas<'_> {
-    fn extension(&mut self, data: &mut &[u8]) -> Result<()> {
-        if take(data, 1)?[0] != 0xf9 {
+    fn extension(&mut self, data: &mut impl Read) -> Result<()> {
+        if take::<1>(data)?[0] != 0xf9 {
             return skip(data, self.stop);
         }
-        let ext = take(data, 6)?;
+        let ext = take::<6>(data)?;
         if ext[0] != 4 || ext[5] != 0 {
             return Err("Malformed GIF control extension");
         }
@@ -251,10 +263,14 @@ impl Canvas<'_> {
         };
         Ok(())
     }
-    fn frame(&mut self, data: &mut &[u8], preserve_hidden: bool) -> Result<()> {
+    fn frame<R: Read + Seek>(
+        &mut self,
+        data: &mut io::Take<R>,
+        preserve_hidden: bool,
+    ) -> Result<()> {
         let (w, h) = (self.width, self.height);
-        let desc = take(data, 9)?;
-        let (x, y) = (u16le(desc), u16le(&desc[2..]));
+        let desc = take::<9>(data)?;
+        let (x, y) = (u16le(&desc), u16le(&desc[2..]));
         let (fw, fh) = (u16le(&desc[4..]), u16le(&desc[6..]));
         let count = area(fw, fh)?;
         if count > 16 * w * h + 65536 || count > self.work {
@@ -272,21 +288,19 @@ impl Canvas<'_> {
             delay,
         } = std::mem::take(&mut self.control);
         let replace = transparent.is_none() && x == 0 && y == 0 && fw >= w && fh >= h;
-        let raster = |data: &mut &[u8], recover: bool| -> Result<Image> {
-            let mut image = if let Some(i) = self.base
+        let raster = |data: &mut io::Take<R>, recover: bool| -> Result<Image> {
+            let mut image = Image::new(w, h, "GIF")?;
+            if let Some(i) = self.base
                 && !replace
             {
-                let mut image = self.frames[i].0.clone();
+                image.pixels.copy_from_slice(&self.frames[i].0.pixels);
                 if let Some(r) = self.clear {
                     for row in r.y..(r.y + r.h).min(h) {
                         image.pixels[row * w + r.x.min(w)..row * w + (r.x + r.w).min(w)]
                             .fill([0; 4]);
                     }
                 }
-                image
-            } else {
-                Image::new(w, h, "GIF")?
-            };
+            }
             let interlace = desc[8] & 64 != 0;
             let mut row = 0;
             let mut col = 0;
@@ -343,17 +357,27 @@ impl Canvas<'_> {
         };
         // Retry from the clean canvas. A failed pass may already have
         // drawn opaque pixels under transparent ones on the next pass.
-        let original = *data;
+        let original = data.limit();
         let image = match raster(data, false) {
             Ok(image) => image,
-            Err(err @ (CANCELLED | "Incomplete GIF" | "Invalid GIF code size")) => return Err(err),
+            Err(
+                err @ (CANCELLED | MEMORY | IO_ERROR | "Incomplete GIF" | "Invalid GIF code size"),
+            ) => {
+                return Err(err);
+            }
             Err(err) if count > self.work => return Err(err),
             Err(_) => {
                 if (self.stop)() {
                     return Err(CANCELLED);
                 }
                 self.work -= count;
-                *data = original;
+                // Only the late-growth recovery pass needs a seek. The
+                // input limit doubles as a byte counter on either source.
+                let consumed = original - data.limit();
+                data.get_mut()
+                    .seek_relative(-(consumed as i64))
+                    .map_err(|_| IO_ERROR)?;
+                data.set_limit(original);
                 raster(data, true)?
             }
         };
@@ -378,9 +402,22 @@ pub(crate) fn frames(
     limit: usize,
     stop: &dyn Fn() -> bool,
 ) -> Result<Vec<(Image, u32)>> {
-    let mut data = bytes.get(6..).ok_or("Incomplete GIF")?;
-    let head = take(&mut data, 7)?;
-    let (width, height) = (u16le(head), u16le(&head[2..]));
+    stream(io::Cursor::new(bytes), limit, stop)
+}
+
+/// Decode in file order. A file-backed view can keep one buffered reader
+/// alongside the canvases, even when hundreds of frames are compressed.
+pub(crate) fn stream(
+    source: impl Read + Seek,
+    limit: usize,
+    stop: &dyn Fn() -> bool,
+) -> Result<Vec<(Image, u32)>> {
+    let mut data = source.take(super::MAX_FILE as u64);
+    if !super::gif_signature(&take::<6>(&mut data)?) {
+        return Err("Invalid GIF signature");
+    }
+    let head = take::<7>(&mut data)?;
+    let (width, height) = (u16le(&head), u16le(&head[2..]));
     let pixels = area(width, height)?;
     let cap = limit.min(FRAME_LIMIT).min(FRAME_BYTES / (4 * pixels));
     let mut canvas = Canvas {
@@ -398,13 +435,17 @@ pub(crate) fn frames(
         if stop() {
             return Err(CANCELLED);
         }
-        let result = match take(&mut data, 1).map(|s| s[0]) {
+        let result = match take::<1>(&mut data).map(|s| s[0]) {
             Ok(0x21) => canvas.extension(&mut data),
             Ok(0x2c) => canvas.frame(&mut data, limit == 1),
+            Err(IO_ERROR) => Err(IO_ERROR),
             _ => Err("Missing GIF frame"),
         };
         if let Err(err) = result {
-            if canvas.frames.is_empty() || err == CANCELLED {
+            if err == IO_ERROR && stop() {
+                return Err(CANCELLED);
+            }
+            if canvas.frames.is_empty() || matches!(err, CANCELLED | MEMORY | IO_ERROR) {
                 return Err(err);
             }
             break;
@@ -562,8 +603,39 @@ mod tests {
             frames(&data, 10, &|| false).unwrap()[1].0.pixels,
             [GREEN; 4]
         );
+        // The recovery seek can cross both input and sub-block boundaries.
+        for n in [1, 3, 7, 64] {
+            let reader = io::BufReader::with_capacity(n, io::Cursor::new(&data));
+            let result = stream(reader, 10, &|| false).unwrap();
+            assert_eq!(result.len(), 2);
+            assert_eq!(result[0].0.pixels, [RED; 4]);
+            assert_eq!(result[1].0.pixels, [GREEN; 4]);
+        }
         data.pop();
         assert_eq!(frames(&data, 10, &|| false).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn input_errors_are_not_treated_as_a_truncated_animation() {
+        struct Broken(io::Cursor<Vec<u8>>);
+        impl Read for Broken {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                match self.0.read(buf)? {
+                    0 if !buf.is_empty() => Err(io::Error::other("lost input")),
+                    n => Ok(n),
+                }
+            }
+        }
+        impl Seek for Broken {
+            fn seek(&mut self, pos: io::SeekFrom) -> io::Result<u64> {
+                self.0.seek(pos)
+            }
+        }
+        let mut data = animation();
+        data.truncate(data.len() - 3);
+        assert_eq!(frames(&data, 10, &|| false).unwrap().len(), 2);
+        let reader = Broken(io::Cursor::new(data));
+        assert_eq!(stream(reader, 10, &|| false).unwrap_err(), IO_ERROR);
     }
 
     #[test]

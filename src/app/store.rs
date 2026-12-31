@@ -51,6 +51,10 @@ pub fn atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     file.write_all(data)?;
     file.sync_all()?;
     drop(file);
+    publish(path, tmp)
+}
+
+fn publish(path: &Path, tmp: file::Pending) -> io::Result<()> {
     fs::rename(&tmp.0, path)?;
     #[cfg(unix)]
     if let Some(parent) = path.parent() {
@@ -63,7 +67,7 @@ pub fn read_limited(path: &Path, max: u64) -> io::Result<String> {
     String::from_utf8(read_bytes(path, max)?)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
 }
-pub(super) fn read_bytes(path: &Path, max: u64) -> io::Result<Vec<u8>> {
+fn read_bytes(path: &Path, max: u64) -> io::Result<Vec<u8>> {
     let m = path.symlink_metadata()?;
     if !m.is_file() || m.len() > max {
         return Err(io::Error::other("Oversized or non-regular state file"));
@@ -464,20 +468,15 @@ fn write_snapshots(e: &Editor, session: &Session) -> io::Result<()> {
         }
         let data = crate::persistence::Journal::capture(d);
         let path = dir.join(persistence::journal_name(d.path.as_deref(), d.id));
-        let mut bytes = data.header().into_bytes();
-        for part in data.buffer.chunks() {
-            bytes.extend_from_slice(part.as_bytes());
-        }
-        atomic(&path, &bytes)?;
+        let tmp = super::journal::prepare(&path, &data, None)?;
+        publish(&path, tmp)?;
     }
     atomic(&stamp, session.closed.to_string().as_bytes())
 }
 
 fn changed_files(e: &mut Editor, session: &Session) {
-    use crate::{
-        dialog::{Dialog, Kind},
-        persistence::Journal,
-    };
+    use super::journal::{Source, read_journal};
+    use crate::dialog::{Dialog, Kind};
     e.snapshots.clear();
     let dir = snapshot_dir(session).filter(|dir| {
         e.config.journal
@@ -502,9 +501,12 @@ fn changed_files(e: &mut Editor, session: &Session) {
                 return None;
             }
             let path = root.join(persistence::journal_name(Some(&f.path), 0));
-            let s = read_limited(&path, ((SNAPSHOT_LIMIT + 65536) as u64).min(budget)).ok()?;
-            budget -= s.len() as u64;
-            let journal = Journal::parse(&s)?;
+            let journal = read_journal(
+                &path,
+                &mut budget,
+                Source::Snapshot((SNAPSHOT_LIMIT + 65536) as u64),
+            )
+            .ok()?;
             (journal.path.as_ref() == Some(&f.path) && journal.mtime == f.mtime).then_some(journal)
         });
         if let Some(copy) = copy {

@@ -123,63 +123,111 @@ pub fn quote(s: &str, sep: char) -> Cow<'_, str> {
     }
 }
 
-// Packing the field array into short records avoids a heap allocation
-// per row. Wider rows still have random access to the same packed u32s.
+// Keep the seven packed field offsets inline even for common multiline
+// records. Each row fits in 32 bytes on 64-bit targets. The header uses
+// three bits for the field count, three for the optional quote count and
+// one for a missing closing quote.
 const INLINE: usize = 7;
+const OPEN_QUOTE: u8 = 1 << 6;
+const MEMORY: &str = "Not enough memory for the table index";
 
 #[derive(Debug, PartialEq, Eq)]
-enum Fields {
-    Short { len: u8, data: [u32; INLINE] },
-    Wide(Box<[u32]>),
+enum Record {
+    Short {
+        flags: u8,
+        lines: u8,
+        height: u8,
+        data: [u32; INLINE],
+    },
+    Full {
+        data: Box<[u32]>,
+        optional_quotes: u16,
+        unclosed: bool,
+        lines: u32,
+        height: u32,
+    },
 }
 
-impl Default for Fields {
+impl Default for Record {
     fn default() -> Self {
-        Self::from(&[][..])
-    }
-}
-
-impl std::ops::Deref for Fields {
-    type Target = [u32];
-    fn deref(&self) -> &[u32] {
-        match self {
-            Self::Short { len, data } => &data[..*len as usize],
-            Self::Wide(v) => v,
+        Self::Short {
+            flags: 0,
+            lines: 0,
+            height: 0,
+            data: [0; INLINE],
         }
     }
 }
-impl std::ops::DerefMut for Fields {
-    fn deref_mut(&mut self) -> &mut [u32] {
-        match self {
-            Self::Short { len, data } => &mut data[..*len as usize],
-            Self::Wide(v) => v,
-        }
+impl Record {
+    fn compact(count: usize, lines: u32) -> bool {
+        count <= INLINE && lines <= u8::MAX as u32
     }
-}
-
-impl From<&[u32]> for Fields {
-    fn from(ends: &[u32]) -> Self {
-        if ends.len() <= INLINE {
+    fn flags(count: usize, quotes: u16, unclosed: bool) -> u8 {
+        debug_assert!(count <= INLINE && quotes as usize <= count);
+        count as u8 | (quotes as u8) << 3 | if unclosed { OPEN_QUOTE } else { 0 }
+    }
+    fn new(fields: &[u32], lines: u32, height: u32, quotes: u16, unclosed: bool) -> Result<Self> {
+        if Self::compact(fields.len(), lines) {
+            debug_assert!(height <= lines);
             let mut data = [0; INLINE];
-            data[..ends.len()].copy_from_slice(ends);
-            Self::Short {
-                len: ends.len() as u8,
+            data[..fields.len()].copy_from_slice(fields);
+            Ok(Self::Short {
+                flags: Self::flags(fields.len(), quotes, unclosed),
+                lines: lines as u8,
+                height: height as u8,
                 data,
-            }
+            })
         } else {
-            Self::Wide(ends.into())
+            let mut data = Vec::new();
+            data.try_reserve_exact(fields.len()).map_err(|_| MEMORY)?;
+            data.extend_from_slice(fields);
+            Ok(Self::Full {
+                data: data.into_boxed_slice(),
+                optional_quotes: quotes,
+                unclosed,
+                lines,
+                height,
+            })
         }
     }
-}
-
-#[derive(Debug, Default)]
-struct Record {
-    unclosed: bool,
-    optional_quotes: u16,
-    fields: Fields,
-    // Both are bounded by the number of bytes in the record plus one.
-    lines: u32,
-    height: u32,
+    fn fields(&self) -> &[u32] {
+        match self {
+            Self::Short { flags, data, .. } => &data[..usize::from(flags & 7)],
+            Self::Full { data, .. } => data,
+        }
+    }
+    fn fields_mut(&mut self) -> &mut [u32] {
+        match self {
+            Self::Short { flags, data, .. } => &mut data[..usize::from(*flags & 7)],
+            Self::Full { data, .. } => data,
+        }
+    }
+    fn optional_quotes(&self) -> u16 {
+        match self {
+            Self::Short { flags, .. } => u16::from((flags >> 3) & 7),
+            Self::Full {
+                optional_quotes, ..
+            } => *optional_quotes,
+        }
+    }
+    fn unclosed(&self) -> bool {
+        match self {
+            Self::Short { flags, .. } => flags & OPEN_QUOTE != 0,
+            Self::Full { unclosed, .. } => *unclosed,
+        }
+    }
+    fn lines(&self) -> usize {
+        match self {
+            Self::Short { lines, .. } => usize::from(*lines),
+            Self::Full { lines, .. } => *lines as usize,
+        }
+    }
+    fn height(&self) -> usize {
+        match self {
+            Self::Short { height, .. } => usize::from(*height),
+            Self::Full { height, .. } => *height as usize,
+        }
+    }
 }
 
 fn optional_quotes(raw: &str, sep: char) -> bool {
@@ -221,6 +269,7 @@ impl Offsets {
         if self.ends.len() == MAX_FIELDS {
             return Err("Too many columns for table view");
         }
+        self.ends.try_reserve(1).map_err(|_| MEMORY)?;
         self.ends.push(end as u32);
         Ok(())
     }
@@ -253,61 +302,51 @@ impl Offsets {
         Ok(())
     }
 
-    fn indexed(&self, s: &str, sep: char, lines: usize) -> Record {
-        let mut record = Record {
-            unclosed: self.quoted,
-            optional_quotes: 0,
-            fields: Fields::from(self.ends.as_slice()),
-            lines: lines as u32,
-            height: 1,
-        };
+    fn indexed(&mut self, s: &str, sep: char, lines: usize) -> Result<Record> {
+        // The scanner clears these ends after each row. Pack widths
+        // into the same scratch space before copying it to the index.
+        let (mut quotes, mut tallest) = (0u16, 1);
         let mut start = 0;
         let ascii = lines == 1 && s.is_ascii();
-        for end in record.fields.iter_mut() {
+        for end in &mut self.ends {
             let raw = &s[start..*end as usize];
             start = *end as usize + 1;
             if ascii && !raw.starts_with('"') {
                 *end |= (raw.len().clamp(3, 32) as u32) << 24;
                 continue;
             }
-            record.optional_quotes += u16::from(optional_quotes(raw, sep));
+            quotes += u16::from(optional_quotes(raw, sep));
             let (w, height) = if raw.len() > 4096 && raw.starts_with('"') {
                 measure(decoded(raw.chars()))
             } else {
                 dimensions(&unquote(raw))
             };
-            record.height = record.height.max(height as u32);
+            tallest = tallest.max(height as u32);
             *end |= (w as u32) << 24;
         }
-        record
+        Record::new(&self.ends, lines as u32, tallest, quotes, self.quoted)
     }
 }
 
 impl Record {
-    fn lines(&self) -> usize {
-        self.lines as usize
-    }
-    fn height(&self) -> usize {
-        self.height as usize
-    }
     fn parse(s: &str, sep: char, lines: usize) -> Result<Self> {
         if s.len() > MAX_RECORD {
             return Err("Record exceeds 16 MiB table limit");
         }
         let mut offsets = Offsets::default();
         offsets.scan(s, 0, sep, true)?;
-        Ok(offsets.indexed(s, sep, lines))
+        offsets.indexed(s, sep, lines)
     }
 
     fn end(&self, col: usize) -> usize {
-        (self.fields[col] as usize) & MAX_RECORD
+        (self.fields()[col] as usize) & MAX_RECORD
     }
     fn width(&self, col: usize) -> usize {
-        (self.fields[col] >> 24) as usize
+        (self.fields()[col] >> 24) as usize
     }
     fn bounds(&self, col: usize) -> (usize, usize) {
-        if col >= self.fields.len() {
-            let n = self.end(self.fields.len() - 1);
+        if col >= self.fields().len() {
+            let n = self.end(self.fields().len() - 1);
             return (n, n);
         }
         let start = if col == 0 { 0 } else { self.end(col - 1) + 1 };
@@ -321,7 +360,7 @@ fn records(
     buf: &Buffer,
     sep: char,
     stop: impl Fn() -> bool,
-    mut visit: impl FnMut(usize, &str, &Offsets, usize) -> bool,
+    mut visit: impl FnMut(usize, &str, &mut Offsets, usize) -> Result<bool>,
 ) -> Result<()> {
     let mut offsets = Offsets::default();
     let mut first = 0;
@@ -343,15 +382,15 @@ fn records(
             if partial.len() + data.len() > MAX_RECORD {
                 return Err("Record exceeds 16 MiB table limit");
             }
-            if end.is_none() {
+            let s = if end.is_none() || !partial.is_empty() {
+                partial.try_reserve(data.len() + 1).map_err(|_| MEMORY)?;
                 partial.push_str(data);
-                continue;
-            }
-            let s = if partial.is_empty() {
-                data
-            } else {
-                partial.push_str(data);
+                if end.is_none() {
+                    continue;
+                }
                 &partial
+            } else {
+                data
             };
             line += 1;
             if line.is_multiple_of(512) && stop() {
@@ -361,6 +400,7 @@ fn records(
             offsets.scan(s, from, sep, last)?;
             if offsets.quoted && !last {
                 if partial.is_empty() {
+                    partial.try_reserve(data.len() + 1).map_err(|_| MEMORY)?;
                     partial.push_str(data);
                 }
                 partial.push('\n');
@@ -371,7 +411,7 @@ fn records(
             if cells > MAX_CELLS {
                 return Err("Too many cells for table view");
             }
-            if !visit(row, s, &offsets, line - first) {
+            if !visit(row, s, &mut offsets, line - first)? {
                 return Ok(());
             }
             row += 1;
@@ -416,11 +456,11 @@ pub fn scan(
         let mut start = 0;
         for (col, &end) in offsets.ends.iter().enumerate() {
             if !visit(Cell::new(row, col), &unquote(&s[start..end as usize])) {
-                return false;
+                return Ok(false);
             }
             start = end as usize + 1;
         }
-        !stop()
+        Ok(!stop())
     })
 }
 
@@ -490,33 +530,55 @@ impl Table {
         // room for row insertions when capping the last growth step.
         let bound = buf.lines().saturating_add(32).min(MAX_ROWS);
         records(buf, sep, stop, |_, s, offsets, lines| {
-            let record = offsets.indexed(s, sep, lines);
-            t.cells += record.fields.len();
-            t.quoted_rows += usize::from(record.optional_quotes != 0);
-            t.counts
-                .resize(t.counts.len().max(record.fields.len()), [0; 33]);
-            for (col, hist) in t.counts.iter_mut().enumerate().take(record.fields.len()) {
-                hist[record.width(col)] += 1
+            let record = offsets.indexed(s, sep, lines)?;
+            let fields = &offsets.ends;
+            t.cells += fields.len();
+            t.quoted_rows += usize::from(record.optional_quotes() != 0);
+            if fields.len() > t.counts.len() {
+                t.counts
+                    .try_reserve(fields.len() - t.counts.len())
+                    .map_err(|_| MEMORY)?;
+                t.counts.resize(fields.len(), [0; 33]);
             }
-            t.reserve_row(bound);
+            for (hist, end) in t.counts.iter_mut().zip(fields) {
+                hist[(end >> 24) as usize] += 1;
+            }
+            t.reserve_row(bound)?;
             t.records.push(record);
-            true
+            Ok(true)
         })?;
-        t.widths = t
-            .counts
-            .iter()
-            .map(|hist| hist.iter().rposition(|&v| v > 0).unwrap_or(3))
-            .collect();
+        t.widths
+            .try_reserve_exact(t.counts.len())
+            .map_err(|_| MEMORY)?;
+        t.widths.extend(
+            t.counts
+                .iter()
+                .map(|hist| hist.iter().rposition(|&v| v > 0).unwrap_or(3)),
+        );
+        if t.rows() != buf.lines() {
+            t.line_index
+                .try_reserve_exact(t.rows())
+                .map_err(|_| MEMORY)?;
+        }
         t.index_breaks(buf.lines());
         t.spelling = t.save_spelling(buf);
+        if t.quoted_rows != 0 && t.spelling.is_none() {
+            return Err(MEMORY);
+        }
         Ok(t)
     }
 
-    fn reserve_row(&mut self, bound: usize) {
+    fn reserve_row(&mut self, bound: usize) -> Result<()> {
         let n = self.rows();
-        if n == self.records.capacity() && 2 * n > bound {
-            self.records.reserve_exact(bound - n);
+        if n == self.records.capacity() {
+            if 2 * n > bound {
+                self.records.try_reserve_exact(bound - n)
+            } else {
+                self.records.try_reserve(1)
+            }
+            .map_err(|_| MEMORY)?;
         }
+        Ok(())
     }
 
     pub fn rows(&self) -> usize {
@@ -526,7 +588,7 @@ impl Table {
         self.widths.len()
     }
     pub fn row_len(&self, row: usize) -> usize {
-        self.records[row].fields.len()
+        self.records[row].fields().len()
     }
     fn index_breaks(&mut self, physical: usize) {
         if physical == self.rows() {
@@ -609,7 +671,7 @@ impl Table {
         let p = buf.clamp(p);
         let a = self.row_at_line(p.line);
         let off = buf.byte(p) - buf.line_start_byte(self.first_line(a));
-        let fields = &self.records[a].fields;
+        let fields = self.records[a].fields();
         let col = fields
             .partition_point(|&field| ((field as usize) & MAX_RECORD) < off)
             .min(fields.len() - 1);
@@ -673,18 +735,18 @@ impl Table {
     fn account(&mut self, row: usize, record: Record) -> (usize, usize) {
         let prev = std::mem::replace(&mut self.records[row], record);
         let new = &self.records[row];
-        self.cells = self.cells - prev.fields.len() + new.fields.len();
-        self.quoted_rows = self.quoted_rows - usize::from(prev.optional_quotes != 0)
-            + usize::from(new.optional_quotes != 0);
+        self.cells = self.cells - prev.fields().len() + new.fields().len();
+        self.quoted_rows = self.quoted_rows - usize::from(prev.optional_quotes() != 0)
+            + usize::from(new.optional_quotes() != 0);
         self.counts
-            .resize(self.counts.len().max(new.fields.len()), [0; 33]);
+            .resize(self.counts.len().max(new.fields().len()), [0; 33]);
         self.widths.resize(self.counts.len(), 3);
-        for col in 0..prev.fields.len().max(new.fields.len()) {
+        for col in 0..prev.fields().len().max(new.fields().len()) {
             let hist = &mut self.counts[col];
-            if col < prev.fields.len() {
+            if col < prev.fields().len() {
                 hist[prev.width(col)] -= 1
             }
-            if col < new.fields.len() {
+            if col < new.fields().len() {
                 hist[new.width(col)] += 1
             }
             self.widths[col] = hist.iter().rposition(|&n| n > 0).unwrap_or(3);
@@ -734,9 +796,10 @@ impl Table {
             let n = after - before;
             let raw = buf.range(Pos::start(start), buf.eol(start + n - 1));
             let record = Record::parse(&raw, self.sep, n)?;
-            if self.cells + record.fields.len() > MAX_CELLS {
+            if self.cells + record.fields().len() > MAX_CELLS {
                 return Err("Too many cells for table view");
             }
+            self.reserve_row(MAX_ROWS)?;
             last = row == self.rows();
             if last && (!self.line_index.is_empty() || n > 1) {
                 let start = row & (row + 1);
@@ -746,7 +809,6 @@ impl Table {
                 }
                 self.line_index.push(extra + n - 1);
             }
-            self.reserve_row(MAX_ROWS);
             self.records.insert(row, Record::default());
             self.account(row, record);
         } else if after < before
@@ -846,12 +908,12 @@ mod tests {
             let buf = Buffer::new(&raw);
             let table = Table::build(&buf, ',').unwrap();
             assert_eq!(table.rows(), 3);
-            assert!(matches!(table.records[0].fields, Fields::Short { .. }));
-            assert!(matches!(table.records[1].fields, Fields::Wide(_)));
+            assert!(matches!(table.records[0], Record::Short { .. }));
+            assert!(matches!(table.records[1], Record::Full { .. }));
             assert_eq!(table.first_line(2), 3);
             assert_eq!(table.value(&buf, Cell::new(0, 1)), format!("{a}\"雪\nx"));
             assert_eq!(table.value(&buf, Cell::new(2, 1)), "open\n");
-            assert!(table.records[2].unclosed);
+            assert!(table.records[2].unclosed());
             let mut count = 0;
             scan(
                 &buf,

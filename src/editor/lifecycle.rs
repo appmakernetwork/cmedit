@@ -58,7 +58,7 @@ impl Editor {
         doc.install_pages(&self.config, self.caps.pixels().is_some());
         doc.id = self.next_id;
         self.next_id += 1;
-        self.docs[self.active] = doc;
+        self.replace_tab(self.active, doc);
         self.ensure_visible();
         self.status = "Reloaded from disk".into();
     }
@@ -73,7 +73,7 @@ impl Editor {
         doc.id = self.next_id;
         self.next_id += 1;
         self.status = photo_status(&doc);
-        self.docs[self.active] = doc;
+        self.replace_tab(self.active, doc);
     }
     pub(super) fn open_manual(&mut self) {
         if let Some(i) = self
@@ -122,6 +122,13 @@ impl Editor {
         };
         if doc.image.is_some() {
             self.status = photo_status(&doc);
+        }
+        if doc
+            .pager
+            .as_ref()
+            .is_some_and(|p| p.bytes <= crate::file::MAX_OPEN)
+        {
+            self.status = "Low memory — opened in read-only paged view".into();
         }
         if let Some(note) = doc.reader.as_ref().and_then(|r| r.load_note()) {
             self.status = note;
@@ -191,7 +198,7 @@ impl Editor {
             } else {
                 doc.id = self.docs[0].id;
             }
-            self.docs[0] = doc;
+            self.replace_tab(0, doc);
         } else {
             self.doc_mut().commit_table_edit();
             self.doc_mut().park_photo();
@@ -203,9 +210,20 @@ impl Editor {
         }
         self.ensure_visible();
     }
+    // Several keys, including a switch followed by a close, can run
+    // between frames. Signal a disposal when it actually happens.
+    pub(super) fn replace_tab(&mut self, index: usize, doc: Document) {
+        self.retired_large_document |= self.docs[index].has_large_storage();
+        self.docs[index] = doc;
+    }
+    pub(super) fn remove_tab(&mut self, index: usize) -> Document {
+        self.navigation.removed(index);
+        let closed = self.docs.remove(index);
+        self.retired_large_document |= closed.has_large_storage();
+        closed
+    }
     fn close_active(&mut self) {
-        self.navigation.removed(self.active);
-        let closed = self.docs.remove(self.active);
+        let closed = self.remove_tab(self.active);
         if let Some(path) = closed.path.as_ref()
             && self.recents.contains(path)
         {
@@ -465,7 +483,26 @@ impl Editor {
         // through Percent. Only recalculate after a value actually changes.
         let before = (d.kind == Kind::PictureResize)
             .then(|| ([0, 1, 2].map(|i| d.value(i).to_owned()), d.checks[0].1));
-        match d.update(&key) {
+        let result = match key {
+            Key::Paste(text) | Key::Truncated(text) if d.focus < d.fields.len() => {
+                let field = &mut d.fields[d.focus];
+                let kept = if field.pristine { 0 } else { field.text.len() };
+                if matches!(d.kind, Kind::Open | Kind::SaveAs | Kind::PictureSaveAs)
+                    && kept.saturating_add(text.len()) > crate::dialog::PATH_PASTE_LIMIT
+                {
+                    d.note = "Path too long".into();
+                    return vec![];
+                }
+                if field.paste(text).is_err() {
+                    self.status = "Not enough memory to paste".into();
+                    d.note.clone_from(&self.status);
+                    return vec![];
+                }
+                Result::Stay
+            }
+            _ => d.update(&key),
+        };
+        match result {
             Result::Stay => {
                 if let Some((values, locked)) = before {
                     let changed = (0..3)
@@ -508,6 +545,7 @@ impl Editor {
         let Some(mut d) = self.dialog.take() else {
             return vec![];
         };
+        self.search.recall = None;
         if d.kind == Kind::Changed {
             if button == 1 {
                 let mut count = 0;
@@ -688,6 +726,7 @@ impl Editor {
             self.layout_terminal();
         }
         self.dialog = None;
+        self.search.recall = None;
         self.menu = None;
         self.picker = None;
         self.completion = None;

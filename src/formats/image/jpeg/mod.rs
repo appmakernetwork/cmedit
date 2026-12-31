@@ -546,7 +546,7 @@ impl Output {
         // Frame::new checked both sizes against their output budgets.
         match self {
             Self::Image(slot) => {
-                let mut image = transform::canvas(frame, meta);
+                let mut image = transform::canvas(frame, meta)?;
                 source.run(frame, transform::raster(frame, meta, &mut image), || {
                     let mut painter = Painter::new(frame, meta);
                     move |frame: &Frame, y, dst: &mut [_]| painter.line(frame, y, dst)
