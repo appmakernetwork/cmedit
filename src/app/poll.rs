@@ -56,19 +56,29 @@ impl Poll {
         self.next = None
     }
 
-    pub fn tick(&mut self, e: &mut Editor) -> bool {
-        if let Some(read) = self.folders.receive()
-            && let Some(d) = e.docs.iter_mut().find(|d| d.id == read.id)
+    fn apply_folder(&mut self, e: &mut Editor, read: FolderRead) -> bool {
+        if let Some(d) = e.docs.iter_mut().find(|d| d.id == read.id)
             && let Some(f) = &mut d.folder
             && f.dir == read.dir
             && f.revision == read.revision
         {
-            if f.naming.is_some() || f.search.is_some() {
+            // A drag owns an index in this listing from press to release.
+            // Even an unchanged listing would reset the captured gesture.
+            if f.naming.is_some() || f.search.is_some() || f.drag.is_some() {
                 self.dirty.insert(read.dir);
             } else {
                 f.install(read.dir, read.entries, crate::folder::Visit::Refresh);
                 return true;
             }
+        }
+        false
+    }
+
+    pub fn tick(&mut self, e: &mut Editor) -> bool {
+        if let Some(read) = self.folders.receive()
+            && self.apply_folder(e, read)
+        {
+            return true;
         }
         if let Some(read) = self.reader.receive() {
             let d = e.doc();
@@ -249,6 +259,7 @@ impl Poll {
         if let Some(f) = doc.folder.as_ref()
             && f.naming.is_none()
             && f.search.is_none()
+            && f.drag.is_none()
             && !self.folders.running()
             && self.dirty.remove(&f.dir)
         {
@@ -281,5 +292,55 @@ impl Poll {
             t.scroll(h)
         }
         redraw
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::folder::{Entry, FileDrag, Visit};
+
+    #[test]
+    fn a_directory_read_finishing_during_a_drag_defers_the_refresh() {
+        let mut editor = Editor::new(35, 120, Default::default());
+        let dir = PathBuf::from("/project");
+        let label = Entry::new(dir.join("label.svg"), false, 10, 0);
+        editor.folder_ready(dir.clone(), vec![label], Visit::Open);
+        let mut poll = Poll::default();
+        let doc = editor.doc_mut();
+        let folder = doc.folder.as_mut().unwrap();
+        let revision = folder.revision;
+        let read = FolderRead {
+            id: doc.id,
+            revision,
+            dir: dir.clone(),
+            entries: vec![],
+        };
+        folder.drag = Some(FileDrag {
+            pressed: 1,
+            from: (44, 10),
+            at: None,
+            copy: false,
+            collapse: false,
+            target: None,
+        });
+        // A listing started before the press cannot replace the entries
+        // under a moving pointer. Request a fresh one after release.
+        assert!(!poll.apply_folder(&mut editor, read));
+        poll.refresh_dirs(&mut editor);
+        let folder = editor.doc().folder.as_ref().unwrap();
+        assert!(folder.drag.is_some());
+        assert_eq!(folder.revision, revision);
+        assert_eq!(folder.entries[1].path, dir.join("label.svg"));
+        assert!(poll.dirty.contains(&dir));
+        editor.doc_mut().folder.as_mut().unwrap().drag = None;
+        let read = FolderRead {
+            id: editor.doc().id,
+            revision,
+            dir,
+            entries: vec![],
+        };
+        assert!(poll.apply_folder(&mut editor, read));
+        assert!(editor.doc().folder.as_ref().unwrap().revision > revision);
     }
 }
