@@ -109,6 +109,9 @@ pub struct Node {
     /// Maximum device pixels per em for font hinting. Zero still
     /// allows reuse of an unhinted quarter-pixel glyph mask.
     pub hint_ppem: u8,
+    /// The local y axis is in ems with the baseline at zero. Snap a
+    /// small upright underline together with the adjacent glyphs.
+    pub hint_underline: bool,
     pub op: Kind,
     pub m: Matrix,
     pub opacity: f32,
@@ -119,6 +122,7 @@ impl Node {
         Self {
             glyph: None,
             hint_ppem: 96,
+            hint_underline: false,
             op,
             m: Matrix::ID,
             opacity: 1.,

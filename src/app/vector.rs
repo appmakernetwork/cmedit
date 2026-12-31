@@ -324,14 +324,15 @@ impl Driver {
                 let result = if buffer.bytes() > svg::LIMIT {
                     Err("SVG exceeds 16 MiB")
                 } else {
-                    svg::parse_with_fonts(
+                    let cancelled = || stop.stopped();
+                    let fonts = crate::platform::fonts::svg(&cancelled);
+                    svg::parse_with_text_fonts(
                         &buffer.text(),
                         &resolver,
-                        &|name, b, i| {
-                            crate::platform::fonts::resolve(name, b, i)
-                                .or_else(|| Some(vector::font::bundled(name)))
+                        &|name, b, i, letters| {
+                            fonts(name, b, i, letters).or_else(|| Some(vector::font::bundled(name)))
                         },
-                        &|| stop.stopped(),
+                        &cancelled,
                     )
                 };
                 if !stop.stopped() {

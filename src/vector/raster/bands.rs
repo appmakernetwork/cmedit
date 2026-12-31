@@ -44,6 +44,7 @@ impl<'a> Plan<'a> {
             if self.commands > MAX_COMMANDS
                 || (self.commands == 128 && self.score == 0)
                 || node.glyph.is_some()
+                || node.hint_underline
                 || stop()
             {
                 return None;

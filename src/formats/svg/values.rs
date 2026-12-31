@@ -1,3 +1,4 @@
+mod spaces;
 use super::path::{list, number};
 use crate::vector::{Blend, Pixel, Rect};
 pub(super) fn length(mut s: &str, base: f32, em: f32) -> Option<f32> {
@@ -34,16 +35,8 @@ pub(super) fn bounds(s: &str) -> Option<Rect> {
         _ => None,
     }
 }
-pub(super) fn fraction(mut s: &str) -> Option<f32> {
-    let n = number(&mut s)?;
-    Some(
-        match s.trim() {
-            "" => n,
-            "%" => n / 100.,
-            _ => return None,
-        }
-        .clamp(0., 1.),
-    )
+pub(super) fn fraction(s: &str) -> Option<f32> {
+    Some(component(s.trim(), 1.)?.clamp(0., 1.) as f32)
 }
 pub(super) fn opacity(s: &str) -> f32 {
     if s.is_empty() {
@@ -88,21 +81,171 @@ pub(crate) fn blend(s: &str) -> Blend {
 }
 
 fn hex(s: &str) -> Option<Pixel> {
-    if !s.is_ascii() {
-        return None;
+    fn digit(b: u8) -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
     }
     let mut rgba = [255; 4];
-    let bytes = match s.len() {
+    let width = match s.len() {
         3 | 4 => 1,
         6 | 8 => 2,
         _ => return None,
     };
-    for (i, p) in rgba.iter_mut().enumerate().take(s.len() / bytes) {
-        let v = u8::from_str_radix(&s[i * bytes..][..bytes], 16).ok()?;
-        *p = if bytes == 1 { v * 17 } else { v }
+    for (out, pair) in rgba.iter_mut().zip(s.as_bytes().chunks_exact(width)) {
+        let hi = digit(pair[0])?;
+        let lo = if width == 2 { digit(pair[1])? } else { hi };
+        *out = (hi << 4) | lo;
     }
     Some(rgba)
 }
+
+// Colour components are complete CSS tokens. The path parser permits
+// leading commas and a trailing decimal point, which would let bad
+// declarations mask an earlier valid paint.
+fn css_number(token: &str) -> Option<f64> {
+    if token.len() > 128
+        || token
+            .split_once('.')
+            .is_some_and(|(_, tail)| !tail.as_bytes().first().is_some_and(u8::is_ascii_digit))
+    {
+        return None;
+    }
+    let n = token.parse::<f64>().ok()?;
+    n.is_finite().then_some(n)
+}
+
+fn component(token: &str, scale: f64) -> Option<f64> {
+    Some(match token.strip_suffix('%') {
+        Some(percent) => css_number(percent)? / 100.,
+        None => css_number(token)? / scale,
+    })
+}
+
+// CSS Color 4 has two distinct syntaxes. Commas delimit every legacy
+// argument, while modern forms reserve '/' for the optional alpha.
+fn channels(args: &str, legacy: bool) -> Option<[&str; 4]> {
+    if legacy {
+        let mut fields = args.split(',').map(str::trim_ascii);
+        let values = [
+            fields.next()?,
+            fields.next()?,
+            fields.next()?,
+            fields.next().unwrap_or("1"),
+        ];
+        return (fields.next().is_none() && !values.contains(&"none")).then_some(values);
+    }
+    let (rgb, alpha) = args.split_once('/').unwrap_or((args, "1"));
+    let mut fields = rgb.split_ascii_whitespace();
+    let values = [
+        fields.next()?,
+        fields.next()?,
+        fields.next()?,
+        alpha.trim_ascii(),
+    ];
+    // For a resolved colour a missing component behaves as zero.
+    fields
+        .next()
+        .is_none()
+        .then(|| values.map(|s| if s == "none" { "0" } else { s }))
+}
+
+fn turns(hue: &str) -> Option<f64> {
+    let (value, circle) = if let Some(v) = hue.strip_suffix("grad") {
+        (v, 400.)
+    } else if let Some(v) = hue.strip_suffix("rad") {
+        (v, std::f64::consts::TAU)
+    } else if let Some(v) = hue.strip_suffix("turn") {
+        (v, 1.)
+    } else {
+        (hue.strip_suffix("deg").unwrap_or(hue), 360.)
+    };
+    Some(css_number(value)?.rem_euclid(circle) / circle)
+}
+
+fn hsl(hue: &str, sat: f64, light: f64) -> Option<[f64; 3]> {
+    let h = turns(hue)? * 12.;
+    let a = sat * light.min(1. - light);
+    Some([0., 8., 4.].map(|n| {
+        let k = (n + h).rem_euclid(12.);
+        light - a * (k - 3.).min(9. - k).clamp(-1., 1.)
+    }))
+}
+
+fn functional(name: &str, args: &str) -> Option<Pixel> {
+    let legacy = args.contains(',');
+    let (space, args) = if name == "color" {
+        args.trim_ascii_start()
+            .split_once(|c: char| c.is_ascii_whitespace())?
+    } else {
+        ("", args)
+    };
+    let [x, y, z, a] = channels(args, legacy)?;
+    let rgb = match name {
+        "rgb" | "rgba" => {
+            if legacy
+                && (x.ends_with('%') != y.ends_with('%') || x.ends_with('%') != z.ends_with('%'))
+            {
+                return None;
+            }
+            [
+                component(x, 255.)?,
+                component(y, 255.)?,
+                component(z, 255.)?,
+            ]
+        }
+        "hsl" | "hsla" => {
+            if legacy && !(y.ends_with('%') && z.ends_with('%')) {
+                return None;
+            }
+            hsl(
+                x,
+                component(y, 100.)?.max(0.),
+                component(z, 100.)?.clamp(0., 1.),
+            )?
+        }
+        "hwb" if !legacy => {
+            let base = hsl(x, 1., 0.5)?;
+            // Preserve the ratio of white and black when their sum
+            // exceeds 100%, even if one component already does.
+            let (w, b) = (component(y, 100.)?, component(z, 100.)?);
+            if w + b >= 1. {
+                [w / (w + b); 3]
+            } else {
+                base.map(|c| c * (1. - w - b) + w)
+            }
+        }
+        "lab" | "lch" | "oklab" | "oklch" if !legacy => spaces::lab(name, x, y, z)?,
+        "color" if !legacy => spaces::convert(
+            space,
+            [component(x, 1.)?, component(y, 1.)?, component(z, 1.)?],
+        )?,
+        _ => return None,
+    };
+    if !rgb.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let [r, g, b] = rgb;
+    // Keep the conversion in f64 until the channel is in byte units.
+    // Rounding to the rasteriser's f32 precision here keeps accumulated
+    // conversion noise from pushing an exact half-step just below a tie.
+    Some([r, g, b, component(a, 1.)?].map(|v| ((v.clamp(0., 1.) * 255.) as f32).round() as u8))
+}
+
+pub(super) fn current_color(s: &str, parent: Pixel) -> Pixel {
+    if s.is_empty() || s.len() > 1024 {
+        return parent;
+    }
+    if s.trim().eq_ignore_ascii_case("initial") {
+        super::BLACK
+    } else {
+        color(s, parent).unwrap_or(parent)
+    }
+}
+
 pub fn color(s: &str, current: Pixel) -> Option<Pixel> {
     if s.len() > 1024 {
         return None;
@@ -116,8 +259,24 @@ pub fn color(s: &str, current: Pixel) -> Option<Pixel> {
     {
         return hex(v);
     }
-    let lower = s.to_ascii_lowercase();
-    let s = lower.split("icc-color(").next()?.trim();
+    let lower;
+    let s = if s.bytes().any(|b| b.is_ascii_uppercase()) {
+        lower = s.to_ascii_lowercase();
+        lower.as_str()
+    } else {
+        s
+    };
+    // SVG 1.1 retains the sRGB paint when the ICC profile is unavailable.
+    let s = if let Some((base, tail)) = s.split_once("icc-color(") {
+        if !base.ends_with(|c: char| c.is_ascii_whitespace())
+            || tail.strip_suffix(')')?.contains(['(', ')'])
+        {
+            return None;
+        }
+        base.trim_end()
+    } else {
+        s
+    };
     if s == "currentcolor" {
         return Some(current);
     }
@@ -130,46 +289,7 @@ pub fn color(s: &str, current: Pixel) -> Option<Pixel> {
     let Some((name, args)) = s.split_once('(') else {
         return hex(named(s)?);
     };
-    let parts: Vec<_> = args
-        .strip_suffix(')')?
-        .split(|c: char| c.is_ascii_whitespace() || c == ',' || c == '/')
-        .filter(|x| !x.is_empty())
-        .take(5)
-        .collect();
-    if !matches!(parts.len(), 3 | 4) {
-        return None;
-    }
-    let alpha = if parts.len() == 4 {
-        fraction(parts[3])?
-    } else {
-        1.
-    };
-    let rgb = match name {
-        "rgb" | "rgba" => {
-            let chan = |mut s: &str| {
-                let x = number(&mut s)?;
-                Some(match s {
-                    "" => x / 255.,
-                    "%" => x / 100.,
-                    _ => return None,
-                })
-            };
-            [chan(parts[0])?, chan(parts[1])?, chan(parts[2])?]
-        }
-        "hsl" | "hsla" => {
-            let h = angle(parts[0])?.to_degrees() / 30.;
-            let sat = fraction(parts[1])?;
-            let l = fraction(parts[2])?;
-            let channel = |n: f32| {
-                let k = (n + h).rem_euclid(12.);
-                l - sat * l.min(1. - l) * (k - 3.).min(9. - k).clamp(-1., 1.)
-            };
-            [channel(0.), channel(8.), channel(4.)]
-        }
-        _ => return None,
-    };
-    let [r, g, b] = rgb.map(|v| (v * 255.).round() as u8);
-    Some([r, g, b, (alpha * 255.).round() as u8])
+    functional(name, args.strip_suffix(')')?)
 }
 // SVG named colours from Cmedit.SvgCss, including the grey aliases.
 fn named(s: &str) -> Option<&'static str> {
@@ -351,6 +471,68 @@ mod tests {
         assert_eq!(parse("#00f icc-color(foo,0.1)"), parse("blue"));
         for s in ["#ff", "foo", "rgb(1,2)", "#ggg", "rgb(1,2,3"] {
             assert!(parse(s).is_none())
+        }
+    }
+
+    #[test]
+    fn modern_colour_components_use_their_own_scales() {
+        for (s, expected) in [
+            ("hsl(120 100 50)", [0, 255, 0, 255]),
+            ("hsl(74 100 50)", [196, 255, 0, 255]),
+            ("hsl(-.5turn 60% 50 / 20%)", [51, 204, 204, 51]),
+            ("HSLA(300 70% 50% / 0.6)", [217, 38, 217, 153]),
+            ("hsl(600grad 100% 50%)", [0, 255, 255, 255]),
+            ("hsl(2e38turn 100% 50%)", [255, 0, 0, 255]),
+            ("hsl(120 -40 25)", [64, 64, 64, 255]),
+            ("rgb(none 50% 20 / 40%)", [0, 128, 20, 102]),
+            ("rgb(10 200 100/50%)", [10, 200, 100, 128]),
+            ("rgb(999 -1 5e1% / 3)", [255, 0, 128, 255]),
+            ("rgba(100%, 50%, 0%, 25%)", [255, 128, 0, 64]),
+            ("hsl(none 100% 50% / none)", [255, 0, 0, 0]),
+            ("hwb(150 20% 10%)", [51, 230, 140, 255]),
+            ("hwb(45 40 80 / .5)", [85, 85, 85, 128]),
+            ("hwb(45 150% 50%)", [191, 191, 191, 255]),
+            ("hwb(3 95% 7%)", [238, 238, 238, 255]),
+            ("color(srgb 0 .5 20% / 80%)", [0, 128, 51, 204]),
+            ("color(srgb-linear 0 .5 1)", [0, 188, 255, 255]),
+            ("rebeccapurple", [102, 51, 153, 255]),
+            (
+                "#0f0 icc-color(acmecmyk, 0.11, 0.48, 0.83, 0.00)",
+                [0, 255, 0, 255],
+            ),
+        ] {
+            assert_eq!(color(s, [1; 4]), Some(expected), "{s}");
+        }
+    }
+
+    #[test]
+    fn invalid_colour_tokens_keep_the_previous_declaration_available() {
+        for s in [
+            "#+1+2+3",
+            "#f☃",
+            "rgb(0,100%,30)",
+            "rgb(0,185,,0)",
+            "rgb(0,185,0/0.5)",
+            "rgb(0 185 0 0.5)",
+            "rgb(0,0,0,)",
+            "rgb(1, 2 3)",
+            "rgb(none,0,0)",
+            "rgb(0 0 0 /)",
+            "rgb(0 / 0 0)",
+            "rgba(0 0 0/20 %)",
+            "rgb(1. 0 0)",
+            "hsl(0,20% 30%)",
+            "hsl(30,100,50)",
+            "hsl(20foo 100% 50%)",
+            "hsl(1e9999turn 100% 50%)",
+            "hwb(0,0%,0%)",
+            "color(srgb 0 1)",
+            "color(srgb 1,0,0)",
+            "color(foo 1 1 1)",
+            "redicc-color(foo,1)",
+            "red icc-color(foo,0) extra",
+        ] {
+            assert_eq!(color(s, [1; 4]), None, "{s}");
         }
     }
 }

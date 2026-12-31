@@ -240,6 +240,24 @@ struct Context<'a> {
     scan: Scan,
     glyphs: glyph::Cache,
 }
+// At small text sizes a thin underline otherwise straddles the baseline
+// and disappears into the letters. Hint the rule in device space so
+// zoom, rotation and geometricPrecision retain the original metrics.
+#[inline]
+fn fill_matrix(node: &Node, mut m: Matrix, r: Rect) -> Matrix {
+    if node.hint_underline
+        && m.1 == 0.
+        && m.2 == 0.
+        && (2. ..=f32::from(node.hint_ppem)).contains(&m.3)
+        && r.h > 0.
+    {
+        let top = m.5.round_ties_even() + (m.3 * r.y).round().max(1.);
+        m.3 = (m.3 * r.h).round().max(1.) / r.h;
+        m.5 = top - m.3 * r.y;
+    }
+    m
+}
+
 // Conservative bounds for an isolated layer. If a filter can generate
 // colour outside its source, or inspecting the group costs too much,
 // use the parent extent. Never crop a shadow down to its source path.
@@ -265,7 +283,8 @@ fn ink_bounds(nodes: &[Node], m: Matrix, left: &mut usize, depth: usize) -> Opti
             Kind::Image(..) => Rect::new(0., 0., 1., 1.).map(t),
             Kind::Fill(p, ..) | Kind::Stroke(p, ..) => {
                 *left = left.checked_sub(p.0.len())?;
-                let b = p.bounds()?.map(t);
+                let local = p.bounds()?;
+                let b = local.map(fill_matrix(node, t, local));
                 if let Kind::Stroke(_, _, pen) = &node.op {
                     let k = if pen.fixed {
                         1.
@@ -409,6 +428,7 @@ impl Context<'_> {
                         self.skipped += usize::from(!path.0.is_empty());
                         continue;
                     };
+                    let m = fill_matrix(node, m, bounds);
                     let pad = pen.map_or(0., |p: &Pen| {
                         p.width.abs() * p.miter.max(1.) * if p.fixed { 1. } else { m.max_scale() }
                     });
@@ -569,7 +589,7 @@ impl Context<'_> {
         // filter chain, to the actual affected region.
         let mut r = Rect::new(0., 0., img.width as f32, img.height as f32);
         if let Some(b) = ink_bounds(&g.children, m, &mut 16384, 0)
-            && let Some(area) = filter::layer_bounds(&g.filters, m, b)
+            && let Some(area) = filter::layer_bounds(&g.filters, m, b, self.room)
         {
             r = r.intersection(area.pad(1.))
         }

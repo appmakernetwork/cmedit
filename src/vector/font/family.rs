@@ -1,4 +1,35 @@
 //! Common, bounded family-name matching for document runs and host fonts.
+/// Keep quoted family names intact. Returning slices lets resolvers that
+/// accept a whole CSS list distinguish a quoted name from a generic family.
+/// A literal apostrophe in a name such as O'Connor is not an opening quote.
+pub(crate) fn names(s: &str) -> impl Iterator<Item = &str> {
+    let mut quote = None;
+    let mut start = true;
+    let mut escaped = false;
+    s.split(move |c: char| {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+            start = false;
+        } else if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            }
+        } else if c == ',' {
+            start = true;
+            return true;
+        } else if !c.is_ascii_whitespace() {
+            if start && matches!(c, '\'' | '"') {
+                quote = Some(c);
+            }
+            start = false;
+        }
+        false
+    })
+    .map(str::trim)
+}
+
 pub(crate) fn normalize(name: &str) -> String {
     name.chars()
         .take(128)

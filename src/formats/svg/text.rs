@@ -1,96 +1,11 @@
 //! Collect positioned characters before laying out anchored chunks. This
 //! lets child spans override a parent position list without losing its index.
 use super::*;
-struct Track {
-    segments: Vec<(f32, Point, Point)>,
-    length: f32,
-    start: f32,
-}
-impl Track {
-    fn build(
-        path: &Path,
-        transform: Matrix,
-        start: &str,
-        em: f32,
-        work: &mut Work<'_>,
-    ) -> Option<Self> {
-        // The text layout uses 16 equal parameter steps per Bézier.
-        // Rendering can change its flattening tolerance at each zoom
-        // without changing where a character sits on the curve.
-        let mut segments = vec![];
-        let mut total = 0.;
-        let mut origin = None;
-        let mut prev = Point::default();
-        for &verb in &path.0 {
-            if let Verb::Move(p) = verb {
-                if origin.is_some() {
-                    break;
-                }
-                prev = transform.map(p);
-                origin = Some(prev);
-                continue;
-            }
-            let steps = if matches!(verb, Verb::Cubic(..)) {
-                16
-            } else {
-                1
-            };
-            if !work.charge((steps / 4).max(1)) {
-                return None;
-            }
-            if segments.len() + steps > 262_144 {
-                work.warn("SVG text path limit reached");
-                return None;
-            }
-            let origin_of_piece = prev;
-            let mut line = |p: Point| {
-                let delta = p - prev;
-                let length = delta.length();
-                if length > 0. && length.is_finite() {
-                    segments.push((total, prev, delta * length.recip()));
-                    total += length;
-                }
-                prev = p;
-            };
-            match verb {
-                Verb::Line(p) => line(transform.map(p)),
-                Verb::Close => line(origin?),
-                Verb::Cubic(a, b, c) => {
-                    let [a, b, c] = [a, b, c].map(|p| transform.map(p));
-                    let p0 = origin_of_piece;
-                    for i in 1..=steps {
-                        let t = i as f32 / steps as f32;
-                        let z = 1. - t;
-                        line(
-                            p0 * (z * z * z)
-                                + a * (3. * z * z * t)
-                                + b * (3. * z * t * t)
-                                + c * (t * t * t),
-                        );
-                    }
-                }
-                Verb::Move(_) => unreachable!(),
-            }
-        }
-        if segments.is_empty() || !total.is_finite() {
-            return None;
-        }
-        Some(Self {
-            segments,
-            length: total,
-            start: length(start, total, em).unwrap_or(0.),
-        })
-    }
-    fn at(&self, x: f32) -> Option<(Point, Point)> {
-        if !(0. ..=self.length).contains(&x) {
-            return None;
-        }
-        let i = self.segments.partition_point(|p| p.0 <= x).checked_sub(1)?;
-        let (t, p, v) = self.segments[i];
-        Some((p + v * (x - t), v))
-    }
-}
+mod track;
+use track::Track;
+
 struct Positions {
+    path: bool,
     start: usize,
     x: Vec<f32>,
     y: Vec<f32>,
@@ -108,6 +23,7 @@ impl Positions {
                 .collect()
         };
         Self {
+            path: e.tag == "textPath",
             start,
             x: list("x", st.size.x),
             y: list("y", st.size.y),
@@ -121,8 +37,10 @@ struct Run<'a> {
     id: usize,
     style: Style<'a>,
     track: Option<usize>,
+    anchor: f32,
     italic: bool,
     bold: bool,
+    kern: bool,
 }
 struct Character {
     c: char,
@@ -135,6 +53,15 @@ struct Character {
     width: f32,
     angle: f32,
     advance: f32,
+    stretch: f32,
+    fitted: bool,
+    gap_after: bool,
+}
+struct Fit {
+    start: usize,
+    end: usize,
+    length: f32,
+    stretch: bool,
 }
 #[derive(Default)]
 struct Block<'a> {
@@ -142,6 +69,8 @@ struct Block<'a> {
     letters: Vec<Character>,
     stack: Vec<Positions>,
     tracks: Vec<Track>,
+    fits: Vec<Fit>,
+    breaks: usize,
     last_space: bool,
 }
 impl<'a> Builder<'a, '_, '_> {
@@ -157,16 +86,7 @@ impl<'a> Builder<'a, '_, '_> {
         }
         let e = self.get(i);
         if e.tag == "textPath" {
-            let Some(j) = self.tree.by_id(e.href()) else {
-                return;
-            };
-            let style = self.definition(j, st);
-            let Some(path) = self.shape(j, &style) else {
-                return;
-            };
-            let transform = path::transform(self.get(j).get("transform")).unwrap_or_default();
-            let Some(t) = Track::build(&path, transform, e.get("startOffset"), st.em, self.work)
-            else {
+            let Some(t) = self.text_track(e, st) else {
                 return;
             };
             track = Some(block.tracks.len());
@@ -182,8 +102,7 @@ impl<'a> Builder<'a, '_, '_> {
             "bold" | "bolder" | "600" | "700" | "800" | "900"
         );
         let italic = matches!(st.prop("font-style"), "italic" | "oblique");
-        let primary = self.work.fonts.select(family, bold, italic);
-        let mut fallback: Option<Vec<u16>> = None;
+        let mut select = fallback::selector(family, bold, italic);
         let preserve =
             st.prop("xml:space") == "preserve" || st.prop("white-space").starts_with("pre");
         let kern = st.prop("font-kerning") != "none";
@@ -193,10 +112,18 @@ impl<'a> Builder<'a, '_, '_> {
             id: i,
             style: st.clone(),
             track,
+            anchor: match st.prop("text-anchor") {
+                "middle" => 0.5,
+                "end" => 1.,
+                _ => 0.,
+            },
             bold,
             italic,
+            kern,
         });
-        block.stack.push(Positions::new(e, st, block.letters.len()));
+        let start = block.letters.len();
+        let breaks = block.breaks;
+        block.stack.push(Positions::new(e, st, start));
         for &j in &e.children {
             let el = self.get(j);
             if el.tag.is_empty() {
@@ -206,6 +133,12 @@ impl<'a> Builder<'a, '_, '_> {
                         break;
                     }
                     self.work.chars -= 1;
+                    if fallback::format_char(c) {
+                        continue;
+                    }
+                    if preserve && matches!(c, '\n' | '\r') {
+                        block.breaks += 1;
+                    }
                     let c = if c.is_ascii_whitespace() { ' ' } else { c };
                     if c == ' ' && !preserve && (block.letters.is_empty() || block.last_space) {
                         continue;
@@ -217,63 +150,46 @@ impl<'a> Builder<'a, '_, '_> {
                     let mut dy = None;
                     let mut rotate = None;
                     let index = block.letters.len();
+                    // The path establishes its own coordinate system.
+                    // A nested tspan can still set absolute path distances.
+                    let mut detached = false;
                     for p in block.stack.iter().rev() {
                         let n = index - p.start;
-                        x = x.or_else(|| p.x.get(n).copied());
-                        y = y.or_else(|| p.y.get(n).copied());
+                        detached |= p.path;
+                        if !detached {
+                            x = x.or_else(|| p.x.get(n).copied());
+                        }
+                        if track.is_none() {
+                            y = y.or_else(|| p.y.get(n).copied());
+                        }
                         dx = dx.or_else(|| p.dx.get(n).copied());
                         dy = dy.or_else(|| p.dy.get(n).copied());
                         rotate =
                             rotate.or_else(|| p.rotate.get(n).or_else(|| p.rotate.last()).copied());
                     }
-                    // Absolute positions on the containing text are
-                    // ignored on a path. Relative offsets still apply.
-                    if track.is_some() {
-                        x = None;
-                        y = None;
-                    }
-                    let (face, gid) = if let Some(gid) = self.work.fonts.get(primary).glyph(c) {
-                        (primary, gid)
-                    } else {
-                        let faces = fallback.get_or_insert_with(|| {
-                            let mut faces = Vec::new();
-                            let names = if family.len() <= 512 { family } else { "" };
-                            for name in names.split(',').take(12).chain([
-                                "sans-serif",
-                                "serif",
-                                "monospace",
-                            ]) {
-                                let name = name.trim().trim_matches(['\'', '"']);
-                                if name.is_empty() {
-                                    continue;
-                                }
-                                let id = self.work.fonts.select(name, bold, italic);
-                                if id != primary && !faces.contains(&id) {
-                                    faces.push(id);
-                                }
-                            }
-                            faces
-                        });
-                        faces
-                            .iter()
-                            .find_map(|&id| self.work.fonts.get(id).glyph(c).map(|gid| (id, gid)))
-                            .unwrap_or((primary, 0))
-                    };
+                    let (face, gid) = select(&mut self.work.fonts, c);
                     if self.work.fonts.get(face).count == 0 {
                         self.work.warn("SVG text omitted: no font available");
+                    } else if gid == 0 && !c.is_whitespace() {
+                        self.work.warn("SVG text omitted: missing glyph");
                     }
                     let font = self.work.fonts.get(face);
-                    let k = block
-                        .letters
-                        .last()
-                        .filter(|g| {
-                            kern && dx.is_none()
-                                && x.is_none()
-                                && y.is_none()
-                                && g.face == face
-                                && (track.is_none() || block.runs[g.run].track == track)
-                        })
-                        .map_or(0., |g| font.kern(g.gid, gid) * st.em);
+                    if kern
+                        && gid != 0
+                        && dx.is_none()
+                        && x.is_none()
+                        && y.is_none()
+                        && let Some(prev) = block.letters.last_mut()
+                        && prev.face == face
+                        && prev.gid != 0
+                        && (prev.run == run || block.runs[prev.run].joins(track, st.em))
+                    {
+                        // GPOS adjusts the leading glyph's advance. On a
+                        // curve that moves its midpoint as well as the pen.
+                        let adjustment = font.pair_adjustment(prev.gid, gid) * st.em;
+                        prev.width += adjustment;
+                        prev.advance += adjustment;
+                    }
                     let width = if gid == 0 {
                         0.5 * st.em
                     } else {
@@ -288,9 +204,12 @@ impl<'a> Builder<'a, '_, '_> {
                         x,
                         y,
                         width,
-                        position: Point::new(dx.unwrap_or(k), dy.unwrap_or(0.)),
+                        position: Point::new(dx.unwrap_or(0.), dy.unwrap_or(0.)),
                         angle: rotate.unwrap_or(0.).to_radians(),
                         advance,
+                        stretch: 1.,
+                        fitted: false,
+                        gap_after: true,
                     })
                 }
             } else if matches!(el.tag, "a" | "tspan" | "textPath") && el.get("display") != "none" {
@@ -298,6 +217,22 @@ impl<'a> Builder<'a, '_, '_> {
             }
         }
         block.stack.pop();
+        // Descendants request their length before their parent. Wait for
+        // the final kerning pair and whitespace trim before measuring.
+        let end = block.letters.len();
+        if end > start
+            && block.breaks == breaks
+            && let Some(length) = length(e.get("textLength"), st.size.x, st.em)
+            && (0. ..=1e8).contains(&length)
+            && self.work.charge((end - start).div_ceil(8))
+        {
+            block.fits.push(Fit {
+                start,
+                end,
+                length,
+                stretch: e.get("lengthAdjust") == "spacingAndGlyphs",
+            });
+        }
     }
     fn glyph_path(&mut self, g: &Character) -> Option<Arc<Path>> {
         let key = (g.face, g.gid);
@@ -356,7 +291,7 @@ impl<'a> Builder<'a, '_, '_> {
             } else {
                 0.
             };
-            let scale = Matrix(st.em, 0., slant, st.em, 0., 0.);
+            let scale = Matrix(st.em * g.stretch, 0., slant * g.stretch, st.em, 0., 0.);
             if outlines {
                 // All glyphs in the run share one paint coordinate
                 // system. Never restart a gradient at each character.
@@ -379,23 +314,69 @@ impl<'a> Builder<'a, '_, '_> {
                 },
             );
             if !st.clip && run.bold && !face.bold {
-                out.push(Node::fill(path, ink).at(m * Matrix::translate(st.em * 0.035, 0.) * scale))
+                out.push(
+                    Node::fill(path, ink)
+                        .at(m * Matrix::translate(st.em * g.stretch * 0.035, 0.) * scale),
+                )
             }
         }
         let decoration = st.prop("text-decoration");
-        if run.track.is_none() && !st.clip && !decoration.is_empty() {
+        if !st.clip && !matches!(decoration, "" | "none") {
             let (left, right) = extents(chars);
             let y = chars[0].position.y;
             if right > left {
+                // Metrics are in ems, relative to the baseline with y up.
+                // The font reader supplies defaults for missing metrics.
+                let metrics = self.work.fonts.get(chars[0].face).metrics;
+                let bar = |(center, thickness): (f32, f32)| (-center - thickness * 0.5, thickness);
                 for kind in decoration.split_ascii_whitespace().take(4) {
-                    let off = match kind {
-                        "underline" => 0.1,
-                        "overline" => -0.8,
-                        "line-through" => -0.3,
+                    let (off, thickness) = match kind {
+                        "underline" => bar(metrics.underline),
+                        "overline" => (-metrics.ascent, metrics.underline.1),
+                        "line-through" => bar(metrics.strike),
                         _ => continue,
                     };
-                    let line =
-                        Path::rect(Rect::new(left, y + off * st.em, right - left, st.em / 16.));
+                    if let Some(track) = run.track {
+                        // Keep a small gap on rounded baselines where the
+                        // rule cannot be fitted to a single row of pixels.
+                        let off = if kind == "underline" && rendering != "geometricPrecision" {
+                            off.max(1. / 18.)
+                        } else {
+                            off
+                        };
+                        if let Some(line) =
+                            block.tracks[track].decoration(chars, run, (off, thickness), self.work)
+                        {
+                            if outlines {
+                                if shape.0.len() + line.0.len() > self.work.verbs {
+                                    self.work.warn("SVG text decoration limit");
+                                    break;
+                                }
+                                shape.0.extend(line.0)
+                            } else {
+                                out.push(Node::fill(self.work.geometry(line)?, ink))
+                            }
+                        }
+                        continue;
+                    }
+                    if kind == "underline"
+                        && !outlines
+                        && rendering != "geometricPrecision"
+                        && hint_ppem != 0
+                    {
+                        let line = Path::rect(Rect::new(left, off, right - left, thickness));
+                        let mut node = Node::fill(line, ink).at(Matrix(1., 0., 0., st.em, 0., y));
+                        node.hint_ppem = hint_ppem;
+                        node.hint_underline = true;
+                        out.push(node);
+                        continue;
+                    }
+                    let line = Path::rect(Rect::new(
+                        left,
+                        y + off * st.em,
+                        right - left,
+                        thickness * st.em,
+                    ));
                     if outlines {
                         shape.0.extend(line.0)
                     } else {
@@ -419,6 +400,12 @@ impl<'a> Builder<'a, '_, '_> {
         if block.last_space {
             block.letters.pop();
         }
+        for fit in &block.fits {
+            let end = fit.end.min(block.letters.len());
+            if fit.start < end {
+                fit.apply(&mut block.letters[fit.start..end]);
+            }
+        }
         block.layout(&self.work.fonts);
         let mut out = vec![];
         for chars in block.letters.chunk_by(|a, b| a.run == b.run) {
@@ -438,12 +425,78 @@ impl<'a> Builder<'a, '_, '_> {
     }
 }
 
+impl Fit {
+    // SVG 2 textLength. Apply relative shifts before anchoring, but
+    // keep the first character's origin. A previously fitted child
+    // contributes its full width and counts as one spacing unit.
+    fn apply(&self, chars: &mut [Character]) {
+        let last = chars.len() - 1;
+        let mut cursor = 0.;
+        let (mut lo, mut hi) = (0f32, 0f32);
+        let mut fixed = 0.;
+        let mut gaps = 0;
+        for (i, c) in chars.iter().enumerate() {
+            let dx = if i == 0 { 0. } else { c.position.x };
+            let width = if i == last { c.width } else { c.advance };
+            let origin = cursor + dx;
+            cursor = origin + width;
+            lo = lo.min(origin).min(cursor);
+            hi = hi.max(origin).max(cursor);
+            if c.fitted {
+                fixed += width + dx;
+            }
+            gaps += usize::from(i < last && c.gap_after);
+        }
+        let natural = hi - lo;
+        let (ratio, extra) = if self.stretch {
+            if natural <= fixed || self.length < fixed {
+                return;
+            }
+            ((self.length - fixed) / (natural - fixed), 0.)
+        } else {
+            if gaps == 0 {
+                return;
+            }
+            (1., (self.length - natural) / gaps as f32)
+        };
+        if !ratio.is_finite() || !extra.is_finite() {
+            return;
+        }
+        for (i, c) in chars.iter_mut().enumerate() {
+            if i == last {
+                c.advance = c.width;
+            }
+            if !c.fitted {
+                c.stretch = ratio;
+                c.advance *= ratio;
+                c.width *= ratio;
+                if i != 0 {
+                    c.position.x *= ratio;
+                }
+            }
+            if i < last && c.gap_after {
+                c.advance += extra;
+            }
+            c.fitted = true;
+            c.gap_after = i == last;
+        }
+    }
+}
+
 fn extents(chars: &[Character]) -> (f32, f32) {
     chars
         .iter()
         .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), g| {
-            (lo.min(g.position.x), hi.max(g.position.x + g.advance))
+            let x = g.position.x;
+            let end = x + g.advance;
+            (lo.min(x).min(end), hi.max(x).max(end))
         })
+}
+
+impl Run<'_> {
+    fn joins(&self, track: Option<usize>, em: f32) -> bool {
+        self.track == track && self.style.em == em && self.kern
+    }
 }
 
 impl Block<'_> {
@@ -456,20 +509,17 @@ impl Block<'_> {
         for i in 0..self.letters.len() {
             let g = &self.letters[i];
             let track = self.runs[g.run].track;
-            let entering = track.is_some() && track != previous;
-            if i > start && (entering || g.x.is_some() || g.y.is_some()) {
+            if i > start && (track != previous || g.x.is_some() || g.y.is_some()) {
                 self.anchor(start, i);
                 start = i;
             }
-            if let Some(id) = track.filter(|_| entering) {
-                pen = Point::new(self.tracks[id].start, 0.);
-            } else if track != previous
-                && let Some(id) = previous
-            {
-                let path = &self.tracks[id];
-                if let Some((end, _)) = path.at(pen.x.min(path.length)) {
-                    pen = end
-                }
+            if track != previous {
+                // Anchor in path coordinates before adding startOffset.
+                // Following text starts a fresh chunk at the path end.
+                pen = match (previous, track) {
+                    (Some(id), None) => self.tracks[id].after(),
+                    _ => Point::default(),
+                };
             }
             previous = track;
             let g = &mut self.letters[i];
@@ -495,24 +545,33 @@ impl Block<'_> {
 
     fn anchor(&mut self, start: usize, end: usize) {
         let chars = &mut self.letters[start..end];
-        let factor = match self.runs[chars[0].run].style.prop("text-anchor") {
-            "middle" => 0.5,
-            "end" => 1.,
-            _ => return,
-        };
+        let run = &self.runs[chars[0].run];
+        let factor = run.anchor;
+        if factor == 0. && run.track.is_none() {
+            return;
+        }
         let (lo, hi) = extents(chars);
-        for c in chars {
-            c.position.x -= (hi - lo) * factor;
+        let origin = if run.track.is_some() {
+            chars[0].position.x - lo
+        } else {
+            0.
+        };
+        let shift = origin - factor * (hi - lo);
+        if shift != 0. {
+            for c in chars {
+                c.position.x += shift;
+            }
         }
     }
 
     fn transform(&self, g: &Character) -> Option<Matrix> {
         let Point { x, y } = g.position;
-        let pivot = if let Some(track) = self.runs[g.run].track {
+        let run = &self.runs[g.run];
+        let pivot = if let Some(track) = run.track {
             // Letter and word spacing advance the pen, but the tangent
             // belongs at the midpoint of the glyph's own advance.
             let mid = g.width * 0.5;
-            let (p, v) = self.tracks[track].at(x + mid)?;
+            let (p, v) = self.tracks[track].at(x + mid, run.anchor)?;
             Matrix(v.x, v.y, -v.y, v.x, p.x, p.y) * Matrix::translate(-mid, y)
         } else {
             Matrix::translate(x, y)
@@ -520,6 +579,9 @@ impl Block<'_> {
         Some(pivot * Matrix::rotate(g.angle))
     }
 }
+
+#[cfg(test)]
+mod path_tests;
 
 #[cfg(test)]
 mod tests {

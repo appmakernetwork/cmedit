@@ -52,7 +52,7 @@ def render(args, cwd, env):
         return image.convert("RGBA")
 
 
-def compare(data, width, checker=CHECK):
+def compare(data, width, checker=CHECK, fit_pixels=False):
     with tempfile.TemporaryDirectory() as home:
         cwd = Path(home)
         env = environment(cwd)
@@ -63,7 +63,8 @@ def compare(data, width, checker=CHECK):
         second = render(["rsvg-convert", "-w", str(w), "-h", str(h), "case.svg"], cwd, env)
         if second.size != ref.size:
             raise ValueError("reference size mismatch")
-        job = f"case.svg {w} {h} ours.pam\n"
+        mode = " pixels" if fit_pixels else ""
+        job = f"case.svg {w} {h} ours.pam{mode}\n"
         result = subprocess.run([checker], input=job, text=True, check=True, env=env, cwd=cwd,
                                 capture_output=True, timeout=30)
         status = result.stdout.strip().split(maxsplit=4)
@@ -92,6 +93,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--svgcheck", type=Path, default=CHECK, help="release SVG pixel adapter")
+    p.add_argument("--fit-pixels", action="store_true",
+                   help="fit both axes to the output dimensions instead of using Haskell width scaling")
     p.add_argument("--icons-only", type=int, metavar="WIDTH", help="repeat only the installed icon set at this width")
     p.add_argument("--reference", type=Path, default=Path(os.environ.get("REFERENCE", "../cmedit-haskell")))
     args = p.parse_args()
@@ -116,7 +119,7 @@ def main():
                 sha = hashlib.sha256(data).hexdigest()
                 if sha not in cache:
                     try:
-                        cache[sha] = compare(data, width, checker)
+                        cache[sha] = compare(data, width, checker, args.fit_pixels)
                     except subprocess.CalledProcessError as exc:
                         cache[sha] = [""]*8 + [f"error {Path(exc.cmd[0]).name} exited {exc.returncode}"]
                     except (subprocess.SubprocessError, OSError, ValueError) as exc:

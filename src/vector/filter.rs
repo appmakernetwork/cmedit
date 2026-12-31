@@ -7,6 +7,9 @@ use super::{Blend, Image, Matrix, Pixel, Point, Rect, raster::Budget};
 pub enum Source {
     Graphic,
     Alpha,
+    /// A solid FillPaint or StrokePaint covers the filter region, even
+    /// outside the outline. No additional image is needed for it.
+    Paint(Pixel),
     Result(usize),
     Clear,
 }
@@ -163,23 +166,77 @@ fn scale(p: Point, m: Matrix) -> Point {
     Point::new(p.x * m.0.hypot(m.1), p.y * m.2.hypot(m.3))
 }
 
+fn displacement(p: Point, m: Matrix) -> (isize, isize) {
+    // An offset is a vector, independent of the translation of a cropped
+    // layer. Use the same rounding when reserving space and moving pixels.
+    let coord = |v: f32| v.round().clamp(-65536., 65536.) as isize;
+    (coord(m.0 * p.x + m.2 * p.y), coord(m.1 * p.x + m.3 * p.y))
+}
+
 // Include the unmodified input (possibly sampled at an offset) and
 // every primitive's output. Each primitive is clipped before the next
 // starts. Give box filters enough space for their intermediate passes,
 // even when the centre of a shadow would lie outside its final bounds.
 // The caller pads by one additional pixel for AA and Sobel neighbours.
-pub(super) fn layer_bounds(filters: &[Filter], m: Matrix, source: Rect) -> Option<Rect> {
-    let mut total = source;
-    for f in filters {
-        let mut area = f.region?.map(m);
-        if let Primitive::Blur(r) | Primitive::Shadow(_, r, _) = f.op {
-            let r = scale(r, m);
-            let reach = r.x.abs().max(r.y.abs()).min(512.).ceil();
-            area = area.pad(3. * reach);
-        }
-        total = total.union(area);
+pub(super) fn layer_bounds(
+    filters: &[Filter],
+    m: Matrix,
+    source: Rect,
+    room: usize,
+) -> Option<Rect> {
+    if filters.is_empty() {
+        return Some(source);
     }
-    Some(total)
+    let mut declared = Some(source);
+    let mut ink = Some(source);
+    let mut keeps_previous = false;
+    for (i, f) in filters.iter().enumerate() {
+        let pad = if let Primitive::Blur(r) | Primitive::Shadow(_, r, _) = f.op {
+            let r = scale(r, m);
+            3. * r.x.abs().max(r.y.abs()).min(512.).ceil()
+        } else {
+            0.
+        };
+        declared = declared
+            .zip(f.region)
+            .map(|(bounds, r)| bounds.union(r.map(m).pad(pad)));
+        // CSS filters need no declared clip. For a sequential chain,
+        // bound the furthest the original ink can travel.
+        // Generators and graphs with live branches keep the declared fallback.
+        ink = ink.and_then(|bounds| {
+            if matches!(f.input, Source::Paint(_)) || i != 0 && f.input != Source::Result(i - 1) {
+                return None;
+            }
+            match &f.op {
+                Primitive::Blur(_) => Some(bounds.pad(pad)),
+                Primitive::Shadow(p, ..) => {
+                    keeps_previous |= i != 0;
+                    let (dx, dy) = displacement(*p, m);
+                    let shifted = Rect::new(
+                        bounds.x + dx as f32,
+                        bounds.y + dy as f32,
+                        bounds.w,
+                        bounds.h,
+                    );
+                    Some(bounds.union(shifted.pad(pad)))
+                }
+                Primitive::Matrix(k) if k[15..18] == [0.; 3] && k[19] == 0. => Some(bounds),
+                _ => None,
+            }
+        });
+    }
+    if keeps_previous {
+        // A second-stage shadow needs its input during compositing. A
+        // cropped layer must have room for that input, the shadow and
+        // the source, including AA padding and rounding at both ends.
+        // Otherwise preserve the full canvas in-place path.
+        let span = |n: f32| (n.ceil() as usize).saturating_add(3);
+        ink = ink.filter(|r| span(r.w).saturating_mul(span(r.h)) <= room / 3);
+    }
+    match (declared, ink) {
+        (Some(a), Some(b)) => Some(a.intersection(b)),
+        (a, b) => a.or(b),
+    }
 }
 pub(super) fn apply(
     img: &mut Image,
@@ -236,16 +293,18 @@ pub(super) fn apply(
             Source::Result(n) => spaces.get(n).copied().unwrap_or(false),
             _ => false,
         };
-        let linear = if matches!(f.op, Primitive::Offset(_)) {
-            working(f.input)
-        } else {
-            f.linear_rgb
+        // Neither offsets nor floods perform colour operations. Defer
+        // conversion until a consumer asks for another colour space.
+        let linear = match f.op {
+            Primitive::Offset(_) => working(f.input),
+            Primitive::Flood(_) => false,
+            _ => f.linear_rgb,
         };
         // Offset, morphology and blur preserve the black RGB channels
         // of SourceAlpha even when a named result is reused later.
         let mask = match f.input {
             Source::Alpha | Source::Clear => true,
-            Source::Graphic => false,
+            Source::Graphic | Source::Paint(_) => false,
             Source::Result(i) => alpha_only.get(i).copied().unwrap_or(false),
         };
         alpha_only[step] = mask
@@ -260,6 +319,7 @@ pub(super) fn apply(
         let input = |src: Source, i: usize, old: Pixel| {
             let p = match src {
                 Source::Graphic => img.pixels[i],
+                Source::Paint(c) => c,
                 Source::Alpha => return [0, 0, 0, img.pixels[i][3]],
                 Source::Clear => return [0; 4],
                 Source::Result(n) if Some(n) == recycle => old,
@@ -272,12 +332,12 @@ pub(super) fn apply(
             }
         };
         let from_rgb = |p| if linear { convert(p, true) } else { p };
+        let shadow = match f.op {
+            Primitive::Shadow(_, _, color) => Some(from_rgb(color)),
+            _ => None,
+        };
         let (dx, dy) = match f.op {
-            Primitive::Offset(p) | Primitive::Shadow(p, ..) => {
-                let d = m.map(p) - m.map(Point::default());
-                let coord = |v: f32| v.round().clamp(-65536., 65536.) as isize;
-                (coord(d.x), coord(d.y))
-            }
+            Primitive::Offset(p) | Primitive::Shadow(p, ..) => displacement(p, m),
             _ => (0, 0),
         };
         let offset = |i: usize| {
@@ -303,7 +363,7 @@ pub(super) fn apply(
             {
                 out.copy_from_slice(&img.pixels)
             }
-            Primitive::Flood(c) => out.fill(from_rgb(c)),
+            Primitive::Flood(c) => out.fill(if c[3] == 0 { [0; 4] } else { c }),
             _ => {
                 for (i, dst) in out.iter_mut().enumerate() {
                     if i % 65536 == 0 && (budget.stop)() {
@@ -316,10 +376,10 @@ pub(super) fn apply(
                         | Primitive::Morphology { .. }
                         | Primitive::Diffuse { .. } => src,
                         Primitive::Offset(_) => offset(i).unwrap_or([0; 4]),
-                        Primitive::Shadow(_, _, c) => {
-                            let mut color = from_rgb(*c);
+                        Primitive::Shadow(..) => {
+                            let mut color = shadow.unwrap();
                             let a = offset(i).map_or(0, |p| p[3]);
-                            color[3] = ((a as u16 * c[3] as u16 + 127) / 255) as u8;
+                            color[3] = ((a as u16 * color[3] as u16 + 127) / 255) as u8;
                             color
                         }
                         Primitive::Flood(_) => unreachable!(),
@@ -351,7 +411,12 @@ pub(super) fn apply(
             }
         }
         if let Primitive::Blur(r) | Primitive::Shadow(_, r, _) = f.op {
-            let alpha = alpha_only[step] || matches!(f.op, Primitive::Shadow(_, _, [0, 0, 0, _]));
+            // Every contributing sample of a solid shadow has the same
+            // colour. Blur just its coverage, then restore the tint during
+            // the final composite. Intermediate colour operations may read
+            // hidden RGB at zero alpha, so keep those on the general path.
+            let tint = shadow.filter(|c| step + 1 == filter.len() && c[..3] != [0; 3]);
+            let alpha = alpha_only[step] || tint.is_some() || matches!(shadow, Some([0, 0, 0, _]));
             let radius = scale(r, m);
             let done = if alpha {
                 blur::run::<true>(&mut out, w, h, radius, budget)
@@ -361,10 +426,15 @@ pub(super) fn apply(
             if !done {
                 return false;
             }
-            if matches!(f.op, Primitive::Shadow(..)) {
+            if shadow.is_some() {
                 for (i, dst) in out.iter_mut().enumerate() {
                     if i % 65536 == 0 && (budget.stop)() {
                         return false;
+                    }
+                    if let Some(c) = tint
+                        && dst[3] > 0
+                    {
+                        dst[..3].copy_from_slice(&c[..3]);
                     }
                     Blend::Normal.over(dst, input(f.input, i, [0; 4]), 1.)
                 }
@@ -441,6 +511,89 @@ mod tests {
         };
         let ok = apply(&mut img, graph, Matrix::ID, 16 * slots, &mut budget);
         (ok, img.pixels[0])
+    }
+
+    #[test]
+    fn tiny_blurs_do_not_consume_a_viewport_of_filter_work() {
+        use crate::{formats::svg, vector::render_limited};
+        for effect in ["blur(2px)", "url(#soft)"] {
+            let scene = svg::parse(
+                format!("<svg width='640' height='480'>
+                    <filter id='soft' filterUnits='userSpaceOnUse'><feGaussianBlur stdDeviation='2'/></filter>
+                    <rect x='320' y='240' width='12' height='12' filter='{effect}'/>
+                  </svg>").as_bytes(),
+            ).unwrap();
+            // Reserve two full passes for the root viewport and clip.
+            // The remaining work cannot cover even one full-page blur.
+            let fuel = 2 * 640 * 480 + 100_000;
+            let out =
+                render_limited(&scene, 640, 480, Matrix::ID, [0; 4], &|| false, fuel).unwrap();
+            assert!(out.warning().is_none(), "{effect}");
+            let alpha = out.image.pixels[246 * 640 + 319][3];
+            assert!(0 < alpha && alpha < 128);
+        }
+    }
+
+    #[test]
+    fn a_generator_cannot_be_cropped_to_its_input() {
+        let source = Rect::new(4., 4., 2., 2.);
+        let mut matrix = [0.; 20];
+        matrix[19] = 1.;
+        for op in [Primitive::Flood([255; 4]), Primitive::Matrix(matrix)] {
+            let mut graph = [step(Source::Graphic, op)];
+            assert_eq!(layer_bounds(&graph, Matrix::ID, source, 1000), None);
+            let extent = Rect::new(0., 0., 10., 10.);
+            graph[0].region = Some(extent);
+            assert_eq!(layer_bounds(&graph, Matrix::ID, source, 1000), Some(extent));
+        }
+    }
+
+    #[test]
+    fn a_local_shadow_and_blur_preserve_the_full_canvas_result() {
+        use crate::vector::{Group, Kind, Node, Path, Scene, render};
+        let bounds = Rect::new(60., 58., 21., 12.);
+        let transform = Matrix(0., 1., -1.5, 0., 160., 0.);
+        let draw = |filters: &[Filter]| {
+            let group = Group {
+                children: [Node::fill(Path::rect(bounds), [21, 19, 250, 200])].into(),
+                filters: filters.to_vec().into(),
+                ..Group::default()
+            };
+            let scene = Scene::new(180., 150., vec![Node::new(Kind::Group(group))]);
+            let out = render(&scene, 180, 150, transform, [0; 4], &|| false).unwrap();
+            assert!(out.warning().is_none());
+            out.image.pixels
+        };
+        for d in [Point::new(-25.5, -12.), Point::new(17., 25.)] {
+            let mut graph = vec![
+                step(
+                    Source::Graphic,
+                    Primitive::Shadow(d, Point::new(2., 4.), [255, 0, 0, 255]),
+                ),
+                step(Source::Result(0), Primitive::Blur(Point::new(2., 2.))),
+            ];
+            let area = layer_bounds(&graph, transform, bounds.map(transform), 54000).unwrap();
+            assert!(area.w < 140. && area.h < 110.);
+            let cropped = draw(&graph);
+            assert!(cropped.iter().any(|p| p[0] > 150 && p[3] > 0));
+            graph.push(step(Source::Result(1), Primitive::Offset(Point::default())));
+            assert_eq!(
+                layer_bounds(&graph, transform, bounds.map(transform), 54000),
+                None
+            );
+            assert_eq!(cropped, draw(&graph));
+            graph.truncate(2);
+            graph.push(step(
+                Source::Result(1),
+                Primitive::Shadow(Point::new(1., 3.), Point::new(2., 2.), [0, 40, 0, 175]),
+            ));
+            assert!(layer_bounds(&graph, transform, bounds.map(transform), 54000).is_some());
+            assert!(layer_bounds(&graph, transform, bounds.map(transform), 100).is_none());
+            let twice = draw(&graph);
+            assert_ne!(twice, cropped);
+            graph.push(step(Source::Result(2), Primitive::Offset(Point::default())));
+            assert_eq!(twice, draw(&graph));
+        }
     }
 
     #[test]
@@ -556,5 +709,51 @@ mod tests {
             Primitive::Offset(Point::default()),
         )];
         assert_eq!(run(&forward, 1), (true, [0; 4]));
+    }
+
+    #[test]
+    fn last_shadow_coverage_matches_the_full_colour_intermediate() {
+        let mut original = blank(89, 55, [0; 4]);
+        for (i, p) in original.pixels.iter_mut().enumerate() {
+            if (i % 89).abs_diff(45) < 25 && (i / 89).abs_diff(27) < 17 {
+                *p = [210, 90, (11 * i) as u8, (73 * i) as u8];
+            }
+        }
+        for linear_rgb in [false, true] {
+            for r in [Point::default(), Point::new(1.2, 0.), Point::new(5.7, 2.4)] {
+                let shadow = Filter {
+                    linear_rgb,
+                    ..step(
+                        Source::Graphic,
+                        Primitive::Shadow(Point::new(2.5, -3.), r, [11, 81, 237, 176]),
+                    )
+                };
+                let draw = |steps: &[Filter]| {
+                    let mut img = original.clone();
+                    assert!(apply(
+                        &mut img,
+                        steps,
+                        Matrix::ID,
+                        89 * 55 * 2,
+                        &mut Budget {
+                            stop: &|| false,
+                            fuel: &mut 1_000_000
+                        }
+                    ));
+                    for p in &mut img.pixels {
+                        if p[3] == 0 {
+                            *p = [0; 4];
+                        }
+                    }
+                    img.pixels
+                };
+                let fast = draw(std::slice::from_ref(&shadow));
+                let reference = draw(&[
+                    shadow,
+                    step(Source::Result(0), Primitive::Offset(Point::default())),
+                ]);
+                assert_eq!(fast, reference);
+            }
+        }
     }
 }

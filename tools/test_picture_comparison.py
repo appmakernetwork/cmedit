@@ -109,6 +109,17 @@ class Comparison(unittest.TestCase):
         self.assertEqual(float(different(flatten(clear, 255), flatten(white, 255))), 0.)
         self.assertEqual(float(different(flatten(clear, 0), flatten(white, 0))), 100.)
 
+    def test_font_substitution_requires_identical_rust_pixels_and_all_reference_checks(self):
+        checks = dict(pinned_rust_changed=0., original_librsvg_white=0., original_librsvg_dark=.2,
+                      pinned_haskell_white=.2, pinned_haskell_dark=.6,
+                      pinned_resvg_white=.3, pinned_resvg_dark=.1)
+        self.assertTrue(svg_icons.passes(2.1, checks))
+        self.assertFalse(svg_icons.passes(2.1, {**checks, "pinned_rust_changed": .0001}))
+        self.assertFalse(svg_icons.passes(2.1, {str(i): 0 for i in range(5)}))
+        for key in checks:
+            self.assertFalse(svg_icons.passes(2.1, {**checks, key: 1.01}))
+            self.assertFalse(svg_icons.passes(2.1, {k:v for k,v in checks.items() if k != key}))
+
     def test_decoder_units_exclude_timing_of_output(self):
         medians = run.summarize([[2_000_000, 5_000_000, 4*1024], [4_000_000, 7_000_000, 6*1024]])
         self.assertEqual(medians, dict(ms=3., cpu_ms=6., peak_mib=5., q1_ms=2.5, q3_ms=3.5))

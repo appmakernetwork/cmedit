@@ -2,6 +2,7 @@
 //! The same list can be rasterised repeatedly for cells, graphics and print.
 mod css;
 mod dom;
+mod fallback;
 mod filters;
 mod markers;
 mod paint;
@@ -43,13 +44,25 @@ pub fn parse_with_fonts(
     fonts: &font::Resolver<'_>,
     stop: &dyn Fn() -> bool,
 ) -> Result<Scene, &'static str> {
+    parse_with_text_fonts(s, resources, &|name, b, i, _| fonts(name, b, i), stop)
+}
+pub(crate) fn parse_with_text_fonts(
+    s: &str,
+    resources: &Resources<'_>,
+    fonts: &font::TextResolver<'_>,
+    stop: &dyn Fn() -> bool,
+) -> Result<Scene, &'static str> {
     if s.len() > LIMIT {
         return Err("SVG exceeds 16 MiB");
     }
+    let tree = Tree::read(s, stop)?;
+    let chars = std::cell::OnceCell::new();
+    let letters = || chars.get_or_init(|| fallback::letters(&tree, stop)).clone();
+    let resolve = |name: &str, b, i| fonts(name, b, i, &letters);
     let mut work = Work {
         stop,
         resources,
-        fonts: font::Book::provided(fonts),
+        fonts: font::Book::provided(&resolve),
         bytes: LIMIT * 2,
         pixels: 16 * 1024 * 1024,
         steps: 300_000,
@@ -57,7 +70,7 @@ pub fn parse_with_fonts(
         chars: 200_000,
         notes: vec![],
     };
-    let mut scene = compile(s, &mut work, 0)?;
+    let mut scene = build(&tree, &mut work, 0)?;
     if stop() {
         return Err("Cancelled");
     }
@@ -121,12 +134,15 @@ fn compile(s: &str, work: &mut Work<'_>, level: usize) -> Result<Scene, &'static
         return Err("Nested SVG image limit");
     }
     let tree = Tree::read(s, work.stop)?;
+    build(&tree, work, level)
+}
+fn build(tree: &Tree<'_>, work: &mut Work<'_>, level: usize) -> Result<Scene, &'static str> {
     let dest = dimensions(tree.get(0));
     if !sized(dest) {
         return Err("Empty or invalid SVG viewport");
     }
     let mut cx = Builder {
-        tree: &tree,
+        tree,
         work,
         level,
         active: vec![],
@@ -237,14 +253,24 @@ impl<'a> Style<'a> {
                 return;
             }
             let v = v.trim();
-            if v == "inherit"
-                || (matches!(k, "fill" | "stroke")
-                    && v != "none"
-                    && !v.starts_with("url(")
-                    && color(v, self.current).is_none())
-            {
+            if v == "inherit" {
                 return;
             }
+            let v = match k {
+                // Empty values are the initial black fill, absent stroke and
+                // full opacity. Invalid or unset paints retain the parent.
+                "fill" | "stroke" | "fill-opacity" | "stroke-opacity"
+                    if v.eq_ignore_ascii_case("initial") =>
+                {
+                    ""
+                }
+                "fill" | "stroke" if v.eq_ignore_ascii_case("none") => "none",
+                "fill" | "stroke" if !v.starts_with("url(") && color(v, self.current).is_none() => {
+                    return;
+                }
+                "fill-opacity" | "stroke-opacity" if values::fraction(v).is_none() => return,
+                _ => v,
+            };
             st.props.set(k, v);
         });
         let size = e.get("font-size");
@@ -263,9 +289,9 @@ impl<'a> Style<'a> {
             "super" => self.shift - 0.4 * st.em,
             v => self.shift - length(v, st.em, st.em).unwrap_or(0.),
         };
-        st.current = color(e.get("color"), self.current).unwrap_or(self.current);
-        st.alpha = match e.get("opacity") {
-            "inherit" => self.alpha,
+        st.current = values::current_color(e.get("color"), self.current);
+        st.alpha = match e.get("opacity").trim() {
+            v if v.eq_ignore_ascii_case("inherit") => self.alpha,
             value => opacity(value),
         };
         st

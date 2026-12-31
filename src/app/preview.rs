@@ -301,8 +301,13 @@ impl Options<'_> {
                 || std::str::from_utf8(&data[..data.len().min(1024)]).is_ok_and(svg::sniff))
         {
             let source = svg::decode_checked(data, &|| self.stop.stopped())?;
-            let scene =
-                svg::parse_with_fonts(&source, &|_| None, &resolve, &|| self.stop.stopped())?;
+            let stop = || self.stop.stopped();
+            let scene = svg::parse_with_text_fonts(
+                &source,
+                &|_| None,
+                &crate::platform::fonts::svg(&stop),
+                &stop,
+            )?;
             return Ok(Preview::picture(
                 self.scene(&scene, false)?,
                 format!("SVG · {:.0} × {:.0}", scene.width, scene.height),

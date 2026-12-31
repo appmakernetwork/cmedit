@@ -6,7 +6,12 @@ use std::{
     sync::{Arc, OnceLock},
 };
 pub(super) const WORD_FACES: usize = 24;
+const BOOK_BYTES: usize = 48 * 1024 * 1024;
 pub type Resolver<'a> = dyn Fn(&str, bool, bool) -> Option<Arc<Face>> + 'a;
+/// Optional bounded character set for subsetting a large system font.
+/// The provider can decline, for example when more text can arrive later.
+pub(crate) type Letters<'a> = dyn Fn() -> Option<Arc<[char]>> + 'a;
+pub(crate) type TextResolver<'a> = dyn Fn(&str, bool, bool, &Letters<'_>) -> Option<Arc<Face>> + 'a;
 pub fn bundled(family: &str) -> Arc<Face> {
     bundled_face(family).load().expect("built-in TrueType font")
 }
@@ -101,7 +106,7 @@ impl<'a> Book<'a> {
         } else {
             (256, WORD_FACES)
         };
-        if self.keys.len() >= keys || self.faces.len() >= faces || self.bytes >= 48 * 1024 * 1024 {
+        if self.keys.len() >= keys || self.faces.len() >= faces || self.bytes >= BOOK_BYTES {
             return 0;
         }
         let face = (self.resolve)(name, bold, italic).unwrap_or_else(|| {
@@ -112,16 +117,21 @@ impl<'a> Book<'a> {
                 Face::missing()
             }
         });
-        // The book owns every indexed Arc until the book is dropped.
-        let id = *self
-            .ids
-            .entry(Arc::as_ptr(&face) as usize)
-            .or_insert_with(|| {
-                let i = self.faces.len() as u16;
-                self.bytes += face.bytes();
-                self.faces.push(face);
-                i
-            });
+        // Check the incoming face too. One collection can otherwise take
+        // the book far over budget. Aliases do not add any font data.
+        let ptr = Arc::as_ptr(&face) as usize;
+        let id = if let Some(&id) = self.ids.get(&ptr) {
+            id
+        } else if face.bytes() > BOOK_BYTES - self.bytes {
+            self.missing = true;
+            0
+        } else {
+            let id = self.faces.len() as u16;
+            self.bytes += face.bytes();
+            self.faces.push(face);
+            self.ids.insert(ptr, id);
+            id
+        };
         self.keys.insert(key, id);
         id
     }
@@ -130,5 +140,25 @@ impl<'a> Book<'a> {
     }
     pub fn shared(&self, id: u16) -> Arc<Face> {
         self.faces[id as usize].clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_last_face_cannot_overshoot_the_book_allowance() {
+        let resolve = |name: &str, _, _| Some(bundled(name));
+        let mut book = Book::provided(&resolve);
+        book.select("sans-serif", false, false);
+        let mono = book.select("monospace", false, false);
+        book.bytes = BOOK_BYTES - 1;
+        assert_eq!(book.select("mono", false, false), mono);
+        assert!(!book.missing);
+        assert_eq!(book.select("serif", false, false), 0);
+        assert!(book.missing);
+        assert_eq!(book.bytes, BOOK_BYTES - 1);
+        assert_eq!(book.faces.len(), 2);
     }
 }

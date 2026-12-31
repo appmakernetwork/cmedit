@@ -36,13 +36,13 @@ def command(exe, limit):
     return Path(shutil.which("prlimit")), [f"--as={limit << 20}", "--core=0:0", "--", str(exe)]
 
 
-def cycles(exe, limit, sources, expected, count):
+def cycles(exe, limit, sources, expected, count, cases=CYCLE):
     """One continuous editor, including the normal Open dialog and tab close."""
     with tempfile.TemporaryDirectory(prefix="repeat-") as home:
         folder = Path(home)
         memo = folder/"memo.txt"
         memo.write_text("Waiting on the dock.\n")
-        for key in CYCLE:
+        for key in cases:
             shutil.copyfile(sources[key], folder/sources[key].name)
         binary, args = command(exe, limit)
         pty.BINARY = str(binary)
@@ -53,7 +53,7 @@ def cycles(exe, limit, sources, expected, count):
             child.send(REPLY_ZLIB)
             child.pump(.05)
             report = dict(limit_mib=limit, initial=status(child.pid), rows=[])
-            for key in CYCLE * count:
+            for key in cases * count:
                 child.send(b"\x0f\x0c" + sources[key].name.encode() + b"\r")
                 _, data = image_open.receive(child, True, True, True)
                 frame = image_open.verify(data, True, True)
@@ -72,7 +72,7 @@ def cycles(exe, limit, sources, expected, count):
             child.send(pty.CTRL_Q)
             if not child.wait_exit(6) or child.status != 0:
                 raise ValueError("unclean exit after close cycles")
-            for key in CYCLE:
+            for key in cases:
                 if digest(sources[key]) != digest(folder/sources[key].name):
                     raise ValueError(f"changed drawing {key}")
             return report

@@ -6,13 +6,19 @@ use super::{
     names::{self, Encoding},
 };
 use crate::vector::{Matrix, Path, Point};
-use std::collections::HashMap;
+use std::{
+    collections::{BTreeMap, HashMap},
+    ops::Range,
+};
 
 #[derive(Default)]
 pub(super) enum Pool {
     #[default]
     Empty,
     Indexed(Index),
+    /// Document-local CID glyphs. Keep the font's original glyph numbers
+    /// so the metrics, kerning, FDSelect and cache keys remain valid.
+    Selected(usize, BTreeMap<usize, Range<usize>>),
     Owned(Vec<Vec<u8>>),
 }
 impl Pool {
@@ -20,6 +26,7 @@ impl Pool {
         match self {
             Self::Empty => 0,
             Self::Indexed(i) => i.len,
+            Self::Selected(n, _) => *n,
             Self::Owned(v) => v.len(),
         }
     }
@@ -27,6 +34,7 @@ impl Pool {
         match self {
             Self::Empty => None,
             Self::Indexed(index) => index.item(data, gid),
+            Self::Selected(_, ranges) => data.get(ranges.get(&gid)?.clone()),
             Self::Owned(v) => v.get(gid).map(Vec::as_slice),
         }
     }
@@ -51,10 +59,22 @@ pub(super) struct Dictionary {
     pub default_width: f32,
     pub nominal: f32,
 }
+pub(super) enum Cids {
+    Identity(usize),
+    Mapped(HashMap<usize, usize>),
+}
+impl Cids {
+    pub fn glyph(&self, cid: usize) -> Option<usize> {
+        match self {
+            Self::Identity(n) => (cid < *n).then_some(cid),
+            Self::Mapped(map) => map.get(&cid).copied(),
+        }
+    }
+}
 #[derive(Default)]
 pub(super) struct Program {
     pub type1: bool,
-    pub cid: Option<HashMap<usize, usize>>,
+    pub cid: Option<Cids>,
     pub names: Vec<String>,
     pub builtin: HashMap<u8, usize>,
     pub glyphs: Pool,

@@ -308,10 +308,12 @@ fn svg_underlines_and_gradient_fills_span_spaces_and_letters() {
     assert_eq!(fills.len(), 3);
     let (m, line) = fills[2];
     let r = line.bounds().unwrap().map(m);
+    let (center, thickness) = vector::font::bundled("monospace").metrics.underline;
     near(r.x, 10.);
-    near(r.y, 21.);
+    near(r.y + r.h / 2., 20. - center * 10.);
+    near(r.y, 21.2);
     near(r.w, 2. * mono_advance('A') + mono_advance(' '));
-    near(r.h, 10. / 16.);
+    near(r.h, thickness * 10.);
     let gradient=scene("<linearGradient id='p'><stop stop-color='red'/><stop offset='1' stop-color='blue'/></linearGradient>
         <text fill='url(#p)' font-size='32' x='0' y='50'>AA</text>");
     assert_eq!(text_fills(&gradient).len(), 1);

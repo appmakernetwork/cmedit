@@ -2,11 +2,14 @@
 //! their own data block. No copying of subroutine or charstring programs.
 use super::{
     names::{self, Encoding},
-    program::{self, Dictionary, Pool, Program},
+    program::{self, Cids, Dictionary, Pool, Program},
     u16_at,
 };
 use crate::vector::Matrix;
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    ops::Range,
+};
 #[derive(Default)]
 pub(super) struct Index {
     pub len: usize,
@@ -23,6 +26,11 @@ fn offset(data: &[u8], at: usize, size: usize) -> Option<usize> {
 }
 impl Index {
     fn read(data: &[u8], start: usize) -> Option<Self> {
+        Self::read_offsets(data, start, data.len())
+    }
+    // A large CharStrings INDEX needs only its offset array in memory
+    // to locate a glyph. Validate the payload against the table size.
+    fn read_offsets(data: &[u8], start: usize, limit: usize) -> Option<Self> {
         let len = u16_at(data, start)?;
         if len == 0 {
             return Some(Self {
@@ -37,7 +45,7 @@ impl Index {
         let offsets = start + 3;
         let base = offsets + (len + 1) * size - 1;
         let end = base.checked_add(offset(data, offsets + len * size, size)?)?;
-        if end > data.len() {
+        if end > limit {
             return None;
         }
         Some(Self {
@@ -49,16 +57,19 @@ impl Index {
         })
     }
     pub fn item<'a>(&self, data: &'a [u8], i: usize) -> Option<&'a [u8]> {
+        data.get(self.range(data, i)?)
+    }
+    fn range(&self, data: &[u8], i: usize) -> Option<Range<usize>> {
         if i >= self.len {
             return None;
         }
         let start = self.offsets + i * self.size;
         let low = offset(data, start, self.size)?;
         let high = offset(data, start + self.size, self.size)?;
-        if low == 0 || high > self.end - self.base {
+        if low == 0 || high < low || high > self.end - self.base {
             return None;
         }
-        data.get(self.base + low..self.base + high)
+        Some(self.base + low..self.base + high)
     }
 }
 fn real(data: &mut &[u8]) -> Option<f32> {
@@ -131,13 +142,29 @@ fn matrix(d: &Dict) -> Option<Matrix> {
     let m = Matrix::new(nums.map(|x| x as f32));
     (m.valid() && m.det().abs() > 1e-12).then_some(m)
 }
-fn dictionary(data: &[u8], d: &Dict, matrix: Matrix) -> Option<Dictionary> {
+// Only absolute DICT offsets cross the removed CharStrings block.
+// Local subroutine offsets remain relative to the private dictionary.
+#[derive(Default, Clone, Copy)]
+struct Cut {
+    start: usize,
+    end: usize,
+}
+impl Cut {
+    fn position(self, offset: usize) -> Option<usize> {
+        if offset < self.start {
+            Some(offset)
+        } else {
+            Some(self.start + offset.checked_sub(self.end)?)
+        }
+    }
+}
+fn dictionary(data: &[u8], d: &Dict, matrix: Matrix, cut: Cut) -> Option<Dictionary> {
     let mut fd = Dictionary {
         matrix,
         ..Default::default()
     };
     if let Some(&[length, off]) = d.get(&18).map(Vec::as_slice) {
-        let start = off as usize;
+        let start = cut.position(off as usize)?;
         let privdict = dict(data.get(start..)?.get(..length as usize)?)?;
         fd.nominal = get(&privdict, 21).unwrap_or(0.);
         fd.default_width = get(&privdict, 20).unwrap_or(0.);
@@ -180,6 +207,25 @@ fn charset(data: &[u8], p: usize, n: usize) -> Option<Vec<usize>> {
         ids.extend((base..=base + add).take(n - ids.len()));
     }
     Some(ids)
+}
+// Some CJK collections encode all 65,535 glyphs as one identity range.
+// Keep that representation instead of expanding two large lookup tables.
+fn cids(data: &[u8], p: usize, n: usize) -> Option<Cids> {
+    if p == 0
+        || (p > 2
+            && data.get(p) == Some(&2)
+            && u16_at(data, p + 1) == Some(1)
+            && u16_at(data, p + 3)? + 2 >= n)
+    {
+        return Some(Cids::Identity(n));
+    }
+    let ids = charset(data, p, n)?;
+    Some(Cids::Mapped(
+        ids.into_iter()
+            .enumerate()
+            .map(|(i, cid)| (cid, i))
+            .collect(),
+    ))
 }
 fn fdselect(s: &[u8], p: usize, n: usize) -> Option<Vec<u8>> {
     match *s.get(p)? {
@@ -244,7 +290,14 @@ fn encoding(s: &[u8], p: usize, ids: &[usize], out: &mut Program) -> Option<()> 
     }
     Some(())
 }
-pub(super) fn parse(s: &[u8]) -> Option<Program> {
+struct Header {
+    names: Index,
+    strings: Index,
+    global: Index,
+    top: Dict,
+    chars: usize,
+}
+fn header(s: &[u8]) -> Option<Header> {
     if *s.first()? != 1 || *s.get(2)? < 4 {
         return None;
     }
@@ -256,8 +309,83 @@ pub(super) fn parse(s: &[u8]) -> Option<Program> {
     if index(&t, 1206).unwrap_or(2) != 2 {
         return None;
     }
-    let cs = Index::read(s, index(&t, 17)?)?;
-    let count = cs.len;
+    Some(Header {
+        names,
+        strings,
+        global,
+        chars: index(&t, 17)?,
+        top: t,
+    })
+}
+pub(super) fn parse(s: &[u8]) -> Option<Program> {
+    let h = header(s)?;
+    let cs = Index::read(s, h.chars)?;
+    program(s, h, Pool::Indexed(cs), Cut::default())
+}
+
+/// Read just the used Type 2 programs of a large CID-keyed font. Unlike
+/// name-keyed glyphs these have no seac references to other glyphs. Keep
+/// all the subroutines and the original glyph IDs. Unsupported layouts
+/// go through the ordinary whole-file reader.
+pub(super) fn selected(
+    bytes: &mut Vec<u8>,
+    table: Range<usize>,
+    ids: &BTreeSet<usize>,
+    read: &mut impl FnMut(usize, &mut [u8]) -> Option<()>,
+) -> Option<Program> {
+    let mut prefix = vec![0; table.len().min(384 * 1024)];
+    read(table.start, &mut prefix)?;
+    let h = header(&prefix)?;
+    if !h.top.contains_key(&1230) || h.chars < h.global.end {
+        return None;
+    }
+    let cs = Index::read_offsets(&prefix, h.chars, table.len())?;
+    let cut = Cut {
+        start: h.chars,
+        end: cs.end,
+    };
+    let mut size = h.chars + (table.len() - cs.end);
+    let mut ranges = BTreeMap::new();
+    for &id in ids {
+        let source = cs.range(&prefix, id)?;
+        let end = size.checked_add(source.len())?;
+        if end > 4 * 1024 * 1024 {
+            return None;
+        }
+        ranges.insert(id, size..end);
+        size = end;
+    }
+    if size > 4 * 1024 * 1024 || size > table.len() {
+        return None;
+    }
+    let start = bytes.len();
+    bytes.try_reserve_exact(size).ok()?;
+    bytes.resize(start + size, 0);
+    let out = &mut bytes[start..];
+    out[..h.chars].copy_from_slice(&prefix[..h.chars]);
+    let tail = table.len() - cs.end;
+    read(table.start + cs.end, &mut out[h.chars..h.chars + tail])?;
+    for (&id, dest) in &ranges {
+        let source = cs.range(&prefix, id)?;
+        read(table.start + source.start, &mut out[dest.clone()])?;
+    }
+    program(
+        &out[..h.chars + tail],
+        h,
+        Pool::Selected(cs.len, ranges),
+        cut,
+    )
+}
+
+fn program(s: &[u8], h: Header, glyphs: Pool, cut: Cut) -> Option<Program> {
+    let Header {
+        names,
+        strings,
+        global,
+        top: t,
+        ..
+    } = h;
+    let count = glyphs.len();
     if count == 0 {
         return None;
     }
@@ -287,33 +415,31 @@ pub(super) fn parse(s: &[u8]) -> Option<Program> {
         underline_thickness: get(&t, 1204),
         fixed: get(&t, 1201) == Some(1.),
         global: Pool::Indexed(global),
-        glyphs: Pool::Indexed(cs),
+        glyphs,
         ..Default::default()
     };
-    let ids = charset(s, index(&t, 15).unwrap_or(0), count)?;
+    let charset_pos = cut.position(index(&t, 15).unwrap_or(0))?;
     let m = matrix(&t);
     let default = Matrix::scale(0.001, 0.001);
     if t.contains_key(&1230) {
-        program.cid = Some(
-            ids.into_iter()
-                .enumerate()
-                .map(|(i, cid)| (cid, i))
-                .collect(),
-        );
-        if let Some(table) = index(&t, 1236).and_then(|i| Index::read(s, i)) {
+        program.cid = Some(cids(s, charset_pos, count)?);
+        if let Some(table) = index(&t, 1236).and_then(|i| Index::read(s, cut.position(i)?)) {
             for i in 0..table.len.min(256) {
                 let d = dict(table.item(s, i)?)?;
                 let transform = match (m, matrix(&d)) {
                     (Some(a), Some(b)) => a * b,
                     (a, b) => a.or(b).unwrap_or(default),
                 };
-                program.dictionaries.push(dictionary(s, &d, transform)?);
+                program
+                    .dictionaries
+                    .push(dictionary(s, &d, transform, cut)?);
             }
         }
         if let Some(p) = index(&t, 1237) {
-            program.selector = fdselect(s, p, count)?
+            program.selector = fdselect(s, cut.position(p)?, count)?
         }
     } else {
+        let ids = charset(s, charset_pos, count)?;
         let mut room = 4 * 1024 * 1024usize;
         for &code in &ids {
             let key = sid(code);
@@ -325,7 +451,7 @@ pub(super) fn parse(s: &[u8]) -> Option<Program> {
     if program.dictionaries.is_empty() {
         program
             .dictionaries
-            .push(dictionary(s, &t, m.unwrap_or(default))?)
+            .push(dictionary(s, &t, m.unwrap_or(default), cut)?)
     }
     Some(program)
 }
@@ -348,3 +474,20 @@ const SUBSET: &[usize] = &[
     322, 323, 324, 325, 326, 150, 164, 169, 327, 328, 329, 330, 331, 332, 333, 334, 335, 336, 337,
     338, 339, 340, 341, 342, 343, 344, 345, 346,
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_single_identity_range_needs_no_lookup_table() {
+        let s = [0, 0, 0, 2, 0, 1, 255, 253];
+        let map = cids(&s, 3, 65535).unwrap();
+        assert!(matches!(map, Cids::Identity(65535)));
+        assert_eq!(map.glyph(65534), Some(65534));
+        assert_eq!(map.glyph(65535), None);
+        let nonidentity = cids(&[0, 0, 0, 2, 0, 100, 0, 2], 3, 4).unwrap();
+        assert_eq!(nonidentity.glyph(100), Some(1));
+        assert_eq!(nonidentity.glyph(3), None);
+    }
+}

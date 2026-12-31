@@ -18,3 +18,8 @@ src/help.txt text eol=lf
 # These files are embedded verbatim and sourced by POSIX shells.
 src/shell/** text eol=lf
 tests/fixtures/fuzz/* binary
+
+# Preserve byte checksums and the empty centre/halo columns on non-grid SVGs.
+docs/benchmarks/svg/sample.svg text eol=lf
+docs/benchmarks/svg/raw/*.tsv text eol=lf
+docs/benchmarks/svg/raw/visual.tsv whitespace=-blank-at-eol

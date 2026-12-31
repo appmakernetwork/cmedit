@@ -5,11 +5,35 @@ from unittest.mock import patch
 
 from report import high_water, joint_rounds, replay, shared_viewers
 from results import (LABELS, budget, clear, group, limited_ssh, measure, native, pair, photo_matches, render, terminal)
+import labels
 
 SHA = "b"*64
 
 
 class Results(unittest.TestCase):
+    def test_label_trials_need_identical_graphics_and_visible_fallbacks(self):
+        data = [[12, 10, 500, 4, None, None]]*2
+        keys = {k:f"{i:064x}" for i,(k,_) in enumerate(labels.drawings())}
+        keys["aliases"] = keys["entities"] = keys["sans"]
+        rows = []
+        for name, sha in keys.items():
+            tools = {k:dict(first=dict(rgba_sha256=sha), samples=data, median=terminal.summary(data))
+                     for k in ("before", "current", "capped")}
+            rows.append(dict(id=name, rgba=sha, tools=tools, silent=dict(blocks=30, rows=4)))
+        mem = [20000, 19000, 12000, 11000]
+        cycle = dict(limit_mib=40, initial=mem,
+                     rows=[dict(id=k, rgba=keys[k], opened=mem, closed=mem) for k in labels.CYCLE])
+        record = dict(rows=rows, cycle=cycle, columns=terminal.COLUMNS, memory_columns_kib=budget.MEMORY,
+                      warmups=1, runs=2, repeats=1, limit_mib=40, links={})
+        labels.check(record)
+        wrong, silent, over = (deepcopy(record) for _ in range(3))
+        wrong["rows"][0]["tools"]["capped"]["first"]["rgba_sha256"] = SHA
+        silent["rows"][1]["silent"]["blocks"] = 0
+        over["cycle"]["rows"][0]["opened"] = [41000, *mem[1:]]
+        for bad in wrong, silent, over:
+            with self.assertRaises(ValueError):
+                labels.check(bad)
+
     def test_clear_requires_the_median_and_paired_rounds(self):
         b = [100]*12
         self.assertTrue(clear([90]*10+[105,105], b))

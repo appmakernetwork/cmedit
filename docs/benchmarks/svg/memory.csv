@@ -1,0 +1,7 @@
+experiment,opens,limit_mib,initial_rss_kib,peak_rss_kib,peak_virtual_kib,first_close_rss_kib,last_close_rss_kib
+pressure-1,100,0,8212,35784,215344,12644,15440
+pressure-1,100,48,8304,31304,41052,9860,11328
+pressure-4,100,0,8104,40020,352824,12600,16256
+pressure-4,100,48,8212,31236,47284,9704,11520
+labels,100,40,8396,16372,23012,10892,11916
+collection,164,40,8044,17916,24252,11372,11940

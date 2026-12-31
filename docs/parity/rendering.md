@@ -1,11 +1,27 @@
 # Rendering comparisons
 
-The [30 December picture study](../benchmarks/pictures/README.md)
-reports the newer SVG renderer and its independent comparisons. With
-Haskell `1e53628`, all 17 drawings and 2,403 of 2,404 icon paths were
-within 1%. One icon uses lighting skipped by that reference. Its fallback
-matched Haskell and its filtered rendering passed both independent checks
-at 256 pixels. The table below preserves the earlier comparison.
+The [SVG follow-up](../benchmarks/svg/accuracy.md) compares the updated
+renderer with Haskell `1e53628` and independent programs. [All 17 original
+drawings](svg-followup.tsv) were within 1% of Haskell. The largest
+difference was 0.988% on text along a path. At 256 pixels 2,401
+of 2,404 icon paths passed
+the direct comparison. Three paths have independent checks.
+
+* The XApp icon uses lighting absent from the Haskell renderer. Its
+  unfiltered fallback still has to match Haskell. Both resvg and
+  librsvg must agree with the rendered effect on light and dark.
+* Two paths refer to the same high-contrast Help icon. Bitstream Vera
+  Sans Mono is absent from this machine. Matching the installed
+  substitute gives a 2.04% difference from Haskell. On the original
+  file Rust agreed with librsvg within 0.016%. Explicitly naming
+  Fontconfig's substitute, DejaVu Sans Mono, left Rust's pixels
+  byte-identical. On this copy the Haskell difference was zero and
+  resvg differed by at most 0.048%. The [icon comparison](../../tools/svg_icons.py)
+  keeps the direct differences and requires all the separate checks.
+
+The [previous picture study](../benchmarks/pictures/README.md) measured
+the build before the font changes. The table below preserves an earlier
+comparison.
 
 These results compare Rust with CMeDit [378ba67](reference.txt) on the same
 Linux machine. Haskell and Rust read the same inputs and generate their own
@@ -49,9 +65,11 @@ tests also compare layout data.
   complete their long filter chains at 256 × 256 within the layer budget.
 - The SVG stroke and bitmap pages have no pixels above threshold.
   Curved text uses the first subpath, including its closing segment.
-  Glyph placement uses 16 steps per cubic, independent of zoom. Tests
-  cover returning to ordinary text, nested baseline shifts, font
-  fallback, decorated spaces, and dashed joins across a closing point.
+  The previous fixed 16-step approximation has been replaced by
+  bounded adaptive integration and tangents evaluated on the curve.
+  Tests cover distance offsets, reversed paths, returns to ordinary
+  text, nested baseline shifts, font fallback, fitted text lengths,
+  decorated spaces and dashed joins across a closing point.
 - All seven table pages, the three column pages and both footnote pages
   have zero pixels over that threshold. The table tests also check split
   rows, the precedence of shared borders, grid spans and diagonal rules.
@@ -301,8 +319,8 @@ the selectable text layer independently of rendering speed.
 
 The Rust build has no online dependency. The optional comparisons also need
 the reference sources, GHC, Python with NumPy and Pillow, ImageMagick
-including `magick` and `compare`, resvg, librsvg tools, Ghostscript and
-Poppler utilities. The icon and font sweeps read the system collections.
+including `magick` and `compare`, resvg, librsvg tools, Fontconfig's
+`fc-match`, Ghostscript and Poppler utilities. The icon and font sweeps read the system collections.
 The PDF image corpus generator needs a test environment where ImageMagick
 can write PDF. No system configuration is changed by the targets.
 

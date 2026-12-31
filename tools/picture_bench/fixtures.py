@@ -40,6 +40,46 @@ LABELS = {
     "printer": "Cinnamon printer", "disks": "GNOME Disks", "applet": "XApp MATE applet",
 }
 
+# Supplemental cases are opt-in. Keep the published 35-picture set fixed.
+SHADOW = "drop-shadow(4px 8px 6px #346dcd99)"
+SHADOW_CASES = {
+    "tinted": ("Coloured shadow", SHADOW),
+    "two-shadows": ("Two coloured shadows", f"drop-shadow(-5px -3px 3px #f5535066) {SHADOW}"),
+    "dark-shadow": ("Black shadow control", "drop-shadow(4px 8px 6px #0009)"),
+    "soft-circles": ("Blur control", "blur(6px)"),
+    "dim-shadow": ("Brightness and shadow", f"brightness(50%) {SHADOW}"),
+}
+TILE_CASES = {
+    "css-blur": ("64 CSS blurs", "blur(2px)"),
+    "xml-blur": ("64 SVG blurs", "url(#f)"),
+    "css-shadow": ("64 CSS shadows", "drop-shadow(2px 3px 1.5px #13489090)"),
+    "contrast-shadow": ("64 contrasts and shadows", "contrast(120%) drop-shadow(2px 3px 1.5px #13489090)"),
+    "blur-shadow": ("64 blurs and shadows", "blur(1px) drop-shadow(2px 3px 1.5px #13489090)"),
+    "paired-shadow": ("64 pairs of shadows", "drop-shadow(-1px 2px 1px red) drop-shadow(2px 2px 1px blue)"),
+}
+SUPPLEMENT = {k: v[0] for k, v in (SHADOW_CASES | TILE_CASES).items()}
+
+
+def cells():
+    for x in range(8):
+        for y in range(8):
+            yield x*50 + 12, y*37 + 8
+
+
+def effects_case(key):
+    if key in TILE_CASES:
+        effect = TILE_CASES[key][1]
+        shapes = "".join(f"<rect x='{x}' y='{y}' width='20' height='16' fill='#186abf' filter='{effect}'/>"
+                         for x, y in cells())
+        return ("<svg width='400' height='300' xmlns='http://www.w3.org/2000/svg'>"
+                "<defs><filter id='f' filterUnits='userSpaceOnUse'>"
+                "<feGaussianBlur stdDeviation='2'/></filter></defs>" + shapes + "</svg>")
+    effect = SHADOW_CASES[key][1]
+    dots = "".join(f'<circle cx="{60+x*66}" cy="{51+y*53}" r="22" fill="#2b539da1"/>'
+                   for y in range(13) for x in range(16))
+    return ('<svg width="1120" height="780" xmlns="http://www.w3.org/2000/svg">'
+            f'<g filter="{effect}">{dots}</g></svg>')
+
 
 def svg(path, items, w=1440, h=1120, white=True):
     with path.open("w", encoding="utf-8", newline="") as f:
@@ -158,7 +198,7 @@ def diagram(path):
 
 def generate(folder, keys=None, share=Path("/usr/share")):
     keys = list(LABELS) if keys is None else list(keys)
-    if len(set(keys)) != len(keys) or set(keys)-LABELS.keys():
+    if len(set(keys)) != len(keys) or set(keys)-LABELS.keys()-SUPPLEMENT.keys():
         raise ValueError("unknown or duplicate SVG workload")
     vector_pages(folder)
     curves(folder)
@@ -172,5 +212,7 @@ def generate(folder, keys=None, share=Path("/usr/share")):
         dest = folder/(key+".svgz" if key == "svgz" else key+".svg")
         if key in DESKTOP:
             shutil.copyfile(share/DESKTOP[key], dest)
+        if key in SUPPLEMENT:
+            dest.write_text(effects_case(key), encoding="utf-8")
         files[key] = dest
     return files

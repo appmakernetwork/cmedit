@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CMeDit · SVG measurements</title>
+<style>
+:root{color-scheme:light dark;--ink:var(--foreground,light-dark(#152936,#edf6fa));--soft:var(--muted-foreground,light-dark(#506472,#b7c8d4));--edge:var(--border,light-dark(#d3dfe5,#40505d));--tile:var(--card,light-dark(#f8fafb,#1b2b34));--rail:var(--secondary,light-dark(#e5edf1,#293c47));--now:var(--chart-2,light-dark(#007b73,#58c8b9));--old:var(--chart-1,light-dark(#5276a3,#92b7ee));--round:var(--radius,10px)}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:820px;font:14px/1.45 var(--font-sans,system-ui,sans-serif);color:var(--ink)}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+figure{margin:0;min-width:0}
+img{display:block;width:100%;height:auto;aspect-ratio:640/336}
+figcaption{font-weight:600;font-size:13px;margin-bottom:6px}
+.note{margin:9px 0 17px;font-size:13px;color:var(--soft);text-wrap:pretty}
+.controls{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+label{display:block;font-size:12px;color:var(--soft);min-width:0;font-weight:550}
+select,button{font:inherit;cursor:pointer;color:var(--ink)}
+select{border:1px solid var(--edge);display:block;width:100%;border-radius:var(--round);background-color:var(--tile);padding:9px 6px;font-size:13px;margin-top:5px;min-height:38px}
+fieldset{margin:14px 0 8px;padding:0;border:0;display:flex;flex-wrap:wrap;gap:6px}
+button{font-size:13px;font-weight:550;padding:6px 12px;border:1px solid var(--edge);border-radius:100px;background:transparent}
+button[aria-pressed=true]{background:var(--ink);color:var(--background,light-dark(white,#12202a));border-color:var(--ink)}
+button:focus-visible,select:focus-visible{outline:2px solid var(--ring,var(--now));outline-offset:2px}
+#chart{margin:4px 0 10px;font-variant-numeric:tabular-nums}
+.row{display:grid;grid-template-columns:145px minmax(30px,1fr) 92px;gap:10px;align-items:center;min-height:34px}
+.row strong{font-size:13px;text-align:right;white-space:nowrap}
+.row span{font-size:13px}
+.track{height:13px;border-radius:3px;background:var(--rail);overflow:hidden}
+.bar{height:13px;border-radius:3px;background:var(--old)}
+.bar.current{background:var(--now)}
+.bar.other{background:var(--chart-4,light-dark(#a25d30,#f5b776))}
+.bar.third{background:var(--chart-3,light-dark(#8855a2,#cc9dee))}
+#scope{margin:0;color:var(--soft);font-size:12px}
+#takeaway{font-size:14px;margin:10px 0 5px;font-weight:550}
+#summary{border-top:1px solid var(--edge);padding-top:3px}
+@media(max-width:500px){.controls{grid-template-columns:1fr;gap:8px}.pair{gap:8px}.row{grid-template-columns:109px minmax(18px,1fr) 79px;gap:7px}.row strong,.row span{font-size:12px}button{padding:6px 9px}figcaption{font-size:12px}}
+</style>
+</head>
+<body>
+<div class="pair">
+<figure><figcaption>Earlier build · d716243</figcaption><img src="data:image/png;base64,@before@" alt="Original output with a short label and no colour tiles"></figure>
+<figure><figcaption>Updated renderer</figcaption><img src="data:image/png;base64,@current@" alt="Updated output with lettering fitted to the guide and four coloured tiles with shadows"></figure>
+</div>
+<p class="note">Both builds rendered the same SVG. It specifies a label length and uses a CSS shadow with an RGB colour. The earlier build omitted all four tiles. The timed drawings below are separate tests.</p>
+<div class="controls">
+<label>Test<select id="experiment">
+<option value="labels">Open an SVG label</option>
+<option value="labels-ssh">Label over SSH · both builds</option>
+<option value="labels-ssh-c">Label over SSH with -C · both builds</option>
+<option value="label-link">Label over SSH · 40 MiB limit</option>
+<option value="path">Path labels to PNG · one CPU</option>
+<option value="straight">Straight labels to PNG · one CPU</option>
+<option value="render-1">SVG to PNG · one CPU</option>
+<option value="render-4">SVG to PNG · four CPUs</option>
+<option value="effects-1">Filters · one CPU</option>
+<option value="effects-4">Filters · four CPUs</option>
+<option value="kitty">Terminal graphics · one CPU</option>
+<option value="cells">Half-block fallback · one CPU</option>
+<option value="ssh">OpenSSH · one CPU</option>
+<option value="ssh-c">OpenSSH with -C · one CPU</option>
+<option value="grid-recheck">OpenSSH · repeat grid test</option>
+</select></label>
+<label>Drawing<select id="drawing"></select></label>
+</div>
+<fieldset aria-label="Measurement"><button aria-pressed="true">Elapsed</button><button aria-pressed="false">CPU time</button><button aria-pressed="false">Peak RSS</button></fieldset>
+<div aria-live="polite">
+<div id="chart"></div>
+<div id="summary"><p id="takeaway"></p><p id="scope"></p></div>
+</div>
+<script>
+const series=@series@;
+const by=id=>document.getElementById(id);
+const group=by('experiment'), drawing=by('drawing'), chart=by('chart');
+const buttons=Array.from(document.querySelectorAll("button"));
+const label={current:"CMeDit",before:"Earlier build","current-zlib":"CMeDit","before-zlib":"Earlier build",
+  chafa:"Chafa 1.14.5",timg:"timg 1.6.0",resvg:"resvg 0.45.1",librsvg:"librsvg 2.60.0",
+  capped:"CMeDit · 40 MiB",ssh:"OpenSSH","ssh-c":"OpenSSH -C"};
+let metric=0;
+function selectGroup(){
+  const previous=drawing.value, key=group.value;
+  const options=series[key==="label-link"?"labels":key];
+  drawing.replaceChildren(...options.map(r=>new Option(r.label,r.id)));
+  if(options.some(r=>r.id===previous)) drawing.value=previous;
+  else if(key.startsWith("label")) drawing.value="mixed";
+  draw();
+}
+function draw(){
+  const key=group.value, labels=key==="labels", link=key==="label-link", isSSH=key==="ssh"||key==="ssh-c"||key==="grid-recheck";
+  const linkedLabels=key.startsWith("labels-ssh");
+  const lettering=key==="path"||key==="straight";
+  const png=lettering||key.startsWith("render")||key.startsWith("effects");
+  const sample=series[link?"labels":key].find(d=>d.id===drawing.value);
+  const names=linkedLabels?["current","before"]:labels?["current","before","capped"]:link?["capped","ssh","ssh-c"]:
+    lettering?["current","before","resvg"]:png?["current","before","resvg","librsvg"]:key==="cells"?["current","before","chafa","timg"]:
+    ["current-zlib","before-zlib","chafa","timg"];
+  const vals=names.map(n=>sample.values[n]?.[metric]);
+  const unit=metric===2?" MiB":" ms";
+  const max=Math.max(...vals.filter(Number.isFinite),0.01);
+  chart.replaceChildren();
+  vals.forEach((v,i)=>{
+    const row=document.createElement("div"), text=document.createElement("span");
+    row.className="row";
+    text.textContent=link&&i===0?"Local PTY":label[names[i]];
+    const track=document.createElement("div"), bar=document.createElement("div");
+    track.className="track";
+    bar.className="bar "+["current","","other","third"][i];
+    bar.style.width=Number.isFinite(v)?(v/max*100)+"%":"0";
+    track.append(bar);
+    const value=document.createElement("strong");
+    value.textContent=Number.isFinite(v)?v.toFixed(2)+unit:"Excluded";
+    row.append(text,track,value);
+    chart.append(row);
+  });
+  let line=labels&&sample.count?"Each updated frame matched its full-font control under the 40 MiB limit.":
+    labels?(sample.old_cap==="match"?"Both builds showed the complete graphic at 40 MiB.":
+      "At 40 MiB only the updated build matched the full-font image."):
+    linkedLabels?"Both builds displayed identical, complete graphics without a memory cap.":
+    link?"Each capped SSH frame matched the uncapped local rendering.":
+    png?"From file open through complete PNG output.":key==="cells"?
+    "Time ends at a visible half-block frame with no graphics reply.":
+    "Time ends on receipt of the full terminal graphic.";
+  if(metric && !labels && !link && !linkedLabels){
+    const owner=isSSH?"the remote viewer":"the measured program";
+    line=metric===2?"Highest resident memory used by "+owner+" in each run.":
+      "CPU time includes all threads of "+owner+" through exit.";
+  }
+  if(sample.count && sample.count!==sample.total)
+    line+=" "+sample.count+" of "+sample.total+" drawings passed the comparison with both named programs.";
+  if(vals.some(v=>v==null)) line+=sample.count?
+    " A bar is excluded if any frame in this set failed the image check or was incomplete.":
+    " Excluded rows failed the image check or did not finish rendering.";
+  by('takeaway').textContent=line;
+  const timing=isSSH||link||linkedLabels?" The isolated link models 10 Mbit/s and 40 ms round trip after authentication.":"";
+  const context=linkedLabels?" One logical CPU. Display time begins after login.":
+    labels?" The first two bars are uncapped. The third limits editor address space to 40 MiB. One logical CPU.":
+    link?" One logical CPU. The 40 MiB cap applies to process address space.":
+    lettering?" Each CMeDit label must pass against Firefox and resvg on white and black.":
+    png?" Both backgrounds must pass the pixel check for CMeDit to qualify.":
+    key==="cells"?" Cell colours and detail vary by viewer.":" Viewer comparisons use fitted 128-pixel thumbnails.";
+  by('scope').textContent=(sample.count?"Median of per-file medians, ":"Medians of ")+(key==="grid-recheck"?16:isSSH||linkedLabels?8:12)+" rounds per file."+context+timing+
+    (metric===2?" Lower is better.":metric===1?" Shorter bars mean less CPU time.":" Shorter bars mean less elapsed time.");
+}
+buttons.forEach((b,i)=>b.addEventListener("click",()=>{metric=i;buttons.forEach((e,n)=>e.setAttribute("aria-pressed",String(n===i)));draw()}));
+drawing.addEventListener("change",draw);
+group.addEventListener("change",selectGroup);
+function restore(){
+  const params=new URLSearchParams(location.hash.slice(1));
+  const test=params.get("test"), file=params.get("drawing");
+  if(Array.from(group.options).some(o=>o.value===test)) group.value=test;
+  selectGroup();
+  if(Array.from(drawing.options).some(o=>o.value===file)) drawing.value=file;
+  const index=["elapsed","cpu","rss"].indexOf(params.get("metric"));
+  if(index>=0) buttons[index].click();
+  else draw();
+}
+window.addEventListener("hashchange",restore);
+restore();
+</script>
+</body>
+</html>

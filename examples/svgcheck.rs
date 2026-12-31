@@ -1,6 +1,8 @@
 //! Job protocol used by CMeDit's docs/plans/bench/svgcheck.sh.
 //! Append "viewport" for a fitted 8x16 terminal view. In that mode
 //! the two dimensions are the available columns and rows of the canvas.
+//! Append "pixels" to fit the full source to an explicit pixel rectangle.
+//! Unqualified jobs retain the Haskell driver's uniform width scaling.
 use cmedit::{
     formats::svg,
     vector::{self, Matrix},
@@ -10,12 +12,17 @@ use std::{
     io::{self, BufRead, Read, Write},
     time::Instant,
 };
+enum Fit {
+    Reference,
+    Viewport,
+    Pixels,
+}
 fn run(
     path: &str,
     w: &str,
     h: &str,
     out: &str,
-    viewport: bool,
+    fit: Fit,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (w, h) = (w.parse::<usize>()?, h.parse::<usize>()?);
     let mut data = vec![];
@@ -30,7 +37,7 @@ fn run(
         &|| false,
     )?;
     let parsed = start.elapsed().as_secs_f64() * 1000.;
-    let (w, h, transform) = if viewport {
+    let (w, h, transform) = if matches!(fit, Fit::Viewport) {
         if w == 0 || h == 0 || w > 512 || h > 256 || w * h > 1_200_000 / (8 * 16) {
             return Err("viewport exceeds the unsampled Kitty budget".into());
         }
@@ -44,6 +51,12 @@ fn run(
         };
         let target = view.geometry(grid).ok_or("invalid viewport")?.target(true);
         (target.width, target.height, target.transform)
+    } else if matches!(fit, Fit::Pixels) {
+        (
+            w,
+            h,
+            Matrix::scale(w as f32 / scene.width, h as f32 / scene.height),
+        )
     } else {
         let scale = w as f32 / scene.width.round().max(1.);
         (w, h, Matrix::scale(scale, scale))
@@ -74,12 +87,13 @@ fn main() -> io::Result<()> {
     for line in io::stdin().lock().lines() {
         let line = line?;
         let job = line.split_whitespace().collect::<Vec<_>>();
-        let (p, w, h, dest, viewport) = match job.as_slice() {
-            [p, w, h, dest] => (p, w, h, dest, false),
-            [p, w, h, dest, "viewport"] => (p, w, h, dest, true),
+        let (p, w, h, dest, fit) = match job.as_slice() {
+            [p, w, h, dest] => (p, w, h, dest, Fit::Reference),
+            [p, w, h, dest, "viewport"] => (p, w, h, dest, Fit::Viewport),
+            [p, w, h, dest, "pixels"] => (p, w, h, dest, Fit::Pixels),
             _ => continue,
         };
-        if let Err(e) = run(p, w, h, dest, viewport) {
+        if let Err(e) = run(p, w, h, dest, fit) {
             println!("LEFT {p} {e}")
         }
     }

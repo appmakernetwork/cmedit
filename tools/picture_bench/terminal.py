@@ -228,7 +228,8 @@ def check(report):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--output", type=Path, required=True)
-    cli.add_argument("--before", type=Path, required=True, help=f"release editor built from {BASE}")
+    cli.add_argument("--baseline", default=BASE, help="revision used to build the earlier release")
+    cli.add_argument("--before", type=Path, required=True, help="release editor built from --baseline")
     cli.add_argument("--before-svgcheck", type=Path, required=True, help="same viewport adapter linked to the baseline")
     cli.add_argument("--current", type=Path, default=ROOT/"cmedit")
     cli.add_argument("--svgcheck", type=Path, default=ROOT/"target/release/examples/svgcheck")
@@ -261,7 +262,7 @@ def main():
         if any(k in PHOTOS for k in args.only):
             rasters(folder, args.photo, False)
             docs.update({k:folder/k for k in args.only if k in PHOTOS})
-        out.update(runs=args.runs, warmups=1, mbps=args.mbps, columns=COLUMNS, baseline=BASE,
+        out.update(runs=args.runs, warmups=1, mbps=args.mbps, columns=COLUMNS, baseline=args.baseline,
                    source=source_hash(ROOT), inputs={k:digest(p) for k,p in docs.items()},
                    binaries={k:digest(v) for k,v in bins.items()}, svgcheck=digest(args.svgcheck),
                    before_svgcheck=digest(args.before_svgcheck),

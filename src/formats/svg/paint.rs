@@ -261,7 +261,7 @@ impl<'a> Builder<'a, '_, '_> {
             if stop.tag != "stop" {
                 continue;
             }
-            let current = color(stop.get("color"), style.current).unwrap_or(style.current);
+            let current = values::current_color(stop.get("color"), style.current);
             let c = color(stop.get("stop-color"), current).unwrap_or(BLACK);
             previous = previous.max(values::fraction(stop.get("offset")).unwrap_or(0.));
             stops.push((previous, alpha(c, opacity(stop.get("stop-opacity")))))

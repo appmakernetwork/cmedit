@@ -390,11 +390,18 @@ SVG, then switch back to render the changed buffer. Use `svg-view = source`
 to start in the editor. Gzip-compressed SVGZ and UTF-16 SVG open read-only.
 The static renderer can use embedded images and local references within
 the document directory. It does not run scripts or download resources.
-It can draw softened shadows, expand or erode a shape with `feMorphology`
-and shade a surface with a distant diffuse light. It honours
-`text-rendering="geometricPrecision"` for small text. Check the warning
-line on complex drawings. Font substitutions and unsupported filter
-inputs can change the picture.
+Labels and their underlines can follow curves. The renderer handles
+`textLength`, letter spacing, kerning and `text-rendering="geometricPrecision"`.
+It reads modern RGB and HSL syntax, HWB, Lab, OKLCH and Display P3
+colours and draws in eight-bit sRGB. It can soften and tint shadows,
+use solid fill and stroke colours as filter inputs, expand or erode a
+shape and shade a surface with a distant diffuse light.
+
+For short labels in large supported CJK fonts, the editor reads the
+character outlines it needs. Available fonts still affect the result.
+Check the warning line on complex drawings. Bidirectional text, shaping,
+ICC profiles and effects that sample the backdrop have
+[known limitations](docs/benchmarks/svg/accuracy.md).
 
 **Images.** PNG, JPEG, JPEG XL, WebP, BMP, GIF and Netpbm support `0` to fit,
 `w` to fit width, `1` for actual size, `+` and `-` to zoom, arrows to pan
@@ -856,7 +863,63 @@ configuration and avoid sending keystrokes to the logged-in desktop.
 with the reference. See [rendering results](docs/parity/rendering.md) for
 the extra tools and the comparison tolerances.
 
-The [picture performance study](docs/benchmarks/pictures/README.md)
+The [SVG follow-up](docs/benchmarks/svg/README.md) compares this
+renderer with the previous measured build, `d716243`. All 80
+four-font label tests met the visual threshold against both Firefox and
+resvg, up from 62. Five previously blank grids now show their filtered
+shapes. All 15,094 colour samples matched the expected RGBA values.
+The [accuracy results](docs/benchmarks/svg/accuracy.md) include the
+remaining differences with Firefox on nested text lengths, Rec. 2020,
+linear Display P3 and missing filter references.
+
+All 17 original SVG fixtures were within the Haskell limit. At 256 pixels
+2,401 of 2,404 icon paths passed the direct Haskell check. Three paths
+needed [independent lighting and font checks](docs/parity/rendering.md).
+At the same size 1,948 of 1,971 distinct scorable icons passed against
+both resvg and librsvg, unchanged from the previous release.
+
+The same 35 standard exports matched the previous build's pixels.
+On four CPUs the [SVG test](docs/benchmarks/svg/README.md#speed-on-the-standard-35-files)
+showed median per-file speedups of 3.0× over resvg 0.45.1 and 7.4×
+over librsvg 2.60.0, including PNG encoding. The [terminal runs](docs/benchmarks/svg/README.md#a-complete-terminal-picture)
+cover Chafa 1.14.5 and timg 1.6.0. Seven SVGs with Noto CJK text used
+a median of 79% less peak resident memory per file than the previous
+build on a paced OpenSSH link. Display time there changed little.
+With a 40 MiB address-space limit, 210 local and 210 OpenSSH opens
+matched the standard drawings' uncapped frames. Peak editor RSS
+reached 28.8 MiB locally and 28.7 MiB over SSH. In a separate 40 MiB
+process, all 164 pages of the four-style Noto sweep matched the full
+font reader. These are Linux tests, with no native Windows, macOS,
+physical screen timing or live network measurements.
+
+Run `make check-svg-fidelity` for offline validation with Python, Pillow
+and NumPy. The [reproduction instructions](docs/benchmarks/svg/method.md)
+cover physical core selection, disposable homes and checks of the actual
+pictures sent through a PTY and over OpenSSH.
+
+The SVG follow-up passed `make test`, `make lint`, `make windows-check`,
+`make verify parity-extended`, `make verify-rendering` and
+`make test-original`. The debug and release suites each passed 882
+tests with 13 ignored by default. All 10,412 original assertions ran
+and passed. The editor and both SVG adapters built byte-identically
+offline from an empty Cargo cache. Replaying the 126 timed SVG inputs
+on one to four CPUs matched all 504 PNG exports and their decoded
+pixels. The Windows check is a cross-build. The PTYs used real processes
+with simulated terminal replies. In the [40 MiB viewport check](tools/svg_fidelity/viewport.py),
+127 lettering and filter cases matched uncapped RGBA frames. All
+127 produced visible half-block rows with every probe ignored.
+The shell integration
+test needed a shorter private `TMPDIR` on this host because the
+longer one put its Unix socket beyond the path limit.
+
+The checked parser build completed 105,600 mutations starting at
+seed 2,401, then another 20,400 SVG and 1,200 CFF mutations starting
+at seed 3,001. The two runs included 43,800 SVG cases. These runs
+check for crashes and assertion failures, separately from visual
+quality. The folder suite also covers a refresh completing during a
+drag. The listing now waits until release to avoid losing the drop.
+
+The [earlier picture performance study](docs/benchmarks/pictures/README.md)
 separates parsing and drawing SVG from exporting PNG and from displaying
 a file on a terminal. It compares two versions of resvg, librsvg, Chafa,
 timg and the Rust photo libraries. The [interactive results](docs/benchmarks/pictures/comparison.html)
@@ -866,7 +929,7 @@ Run `make check-picture-bench` to check the recorded data and generated
 reports offline with Python, Pillow and NumPy. See
 [how to reproduce the tests](docs/benchmarks/pictures/method.md).
 
-The picture changes passed `make test`, `make lint`,
+The earlier picture release passed `make test`, `make lint`,
 `make windows-check` and `make verify parity-extended`, including
 the 60,000- and 600,000-operation soak tests. The debug and release
 suites each passed 823 tests with 13 ignored by default. The SVG

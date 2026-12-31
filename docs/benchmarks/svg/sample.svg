@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="336" viewBox="0 0 640 336">
+  <rect width="640" height="336" rx="20" fill="#f2f6f9"/>
+  <defs>
+    <path id="route" d="M25 171 C115 -35 212 61 317 121 S539 222 616 38"/>
+  </defs>
+  <use href="#route" fill="none" stroke="#a3b4c4" stroke-dasharray="6 6" stroke-width="2.5"/>
+  <text fill="#18416b" font-family="DejaVu Sans" font-size="42" font-weight="bold"
+        dy="-7" text-anchor="middle" textLength="475">
+    <textPath href="#route" startOffset="50%">Curved lettering</textPath>
+  </text>
+  <g fill="#10786b" stroke="white" stroke-width="4">
+    <circle cx="25" cy="171" r="10"/>
+    <circle cx="616" cy="38" r="10"/>
+  </g>
+  <g fill="#7d8996" filter="drop-shadow(0px 8px 6px rgb(13 36 78 / 28%))">
+    <rect x="37" y="216" width="130" height="76" rx="16" style="fill:hsl(215 78 52)"/>
+    <rect x="182" y="216" width="130" height="76" rx="16" style="fill:oklch(59% 0.108 184)"/>
+    <rect x="327" y="216" width="130" height="76" rx="16" style="fill:color(display-p3 .99 .67 .16)"/>
+    <rect x="472" y="216" width="130" height="76" rx="16" style="fill:hwb(3 25% 10%)"/>
+  </g>
+</svg>

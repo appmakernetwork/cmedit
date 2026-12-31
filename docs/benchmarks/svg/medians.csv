@@ -1,0 +1,900 @@
+experiment,drawing,program,eligible,ms,cpu_ms,peak_mib,bytes
+render-1,chart,before,1,8.33447,8.27150,12.56836,81861
+render-1,chart,current,1,8.32561,8.26100,12.35547,81861
+render-1,chart,resvg,1,31.45517,31.30850,24.04883,137470
+render-1,chart,librsvg,1,89.15414,88.93600,32.34375,23905
+render-1,curves,before,1,30.62883,30.55250,12.64844,283049
+render-1,curves,current,1,30.48086,30.40650,12.61133,283049
+render-1,curves,resvg,1,80.50683,80.41350,19.49805,251109
+render-1,curves,librsvg,1,133.71736,133.52350,26.10938,175014
+render-1,svgz,before,1,8.38626,8.33100,12.59766,81861
+render-1,svgz,current,1,8.39713,8.32350,12.33984,81861
+render-1,svgz,resvg,1,31.16200,31.07450,24.08203,137470
+render-1,svgz,librsvg,1,88.27438,88.06450,32.29102,23905
+render-1,vary,before,1,99.90651,99.77800,12.69727,1845203
+render-1,vary,current,1,99.70396,99.54500,12.70508,1845203
+render-1,vary,resvg,1,103.28796,103.11850,21.67969,1106491
+render-1,vary,librsvg,1,195.93723,195.77150,26.29297,1431880
+render-1,line,before,1,73.33069,73.21450,11.82031,1693866
+render-1,line,current,1,73.81497,73.67550,11.73242,1693866
+render-1,line,resvg,1,76.95848,76.79650,21.10938,817039
+render-1,line,librsvg,1,174.14035,173.96850,26.31445,1370947
+render-1,fill,before,1,35.19198,35.08800,11.84766,1250223
+render-1,fill,current,1,34.80874,34.73950,11.72461,1250223
+render-1,fill,resvg,1,44.15411,44.03700,20.91992,713846
+render-1,fill,librsvg,1,121.03418,120.80400,25.99023,892690
+render-1,round,before,1,23.45608,23.38700,13.10547,155906
+render-1,round,current,1,23.31283,23.23150,13.10742,155906
+render-1,round,resvg,1,60.48058,60.38250,20.77734,204271
+render-1,round,librsvg,1,104.23431,104.03650,27.64258,92623
+render-1,scatter,before,1,54.46051,54.34800,14.89258,1550321
+render-1,scatter,current,1,54.12220,53.97500,14.75586,1550321
+render-1,scatter,resvg,1,107.12549,106.93500,33.99219,1214301
+render-1,scatter,librsvg,1,254.54509,254.31600,45.29297,1339790
+render-1,use,before,1,28.33002,28.25850,11.45312,282935
+render-1,use,current,1,28.05074,27.99700,11.31445,282935
+render-1,use,resvg,1,83.06268,82.96600,20.17773,251041
+render-1,use,librsvg,1,143.06447,142.91550,25.73242,175014
+render-1,dashes,before,1,84.44579,84.37250,12.54492,1237436
+render-1,dashes,current,1,84.22741,84.11500,12.41211,1237436
+render-1,dashes,resvg,1,91.16790,91.01300,19.95508,801085
+render-1,dashes,librsvg,1,152.69637,152.41400,24.40039,852536
+render-1,waves,before,1,138.41123,138.18900,13.79688,3018091
+render-1,waves,current,1,137.82781,137.74100,13.99414,3018091
+render-1,waves,resvg,1,185.31852,185.13350,24.60352,2391724
+render-1,waves,librsvg,1,390.06970,389.78050,25.98438,1910325
+render-1,linear,before,1,17.83001,17.76700,10.75586,1028546
+render-1,linear,current,1,17.71819,17.63500,10.66016,1028546
+render-1,linear,resvg,1,32.23750,32.11200,18.38477,862756
+render-1,linear,librsvg,1,110.09179,109.88200,21.60547,239761
+render-1,radial,before,1,19.60753,19.54700,10.82422,1100674
+render-1,radial,current,1,19.22287,19.13650,10.70508,1100674
+render-1,radial,resvg,1,30.48384,30.36450,18.19531,762054
+render-1,radial,librsvg,1,166.71307,166.49650,21.54883,408217
+render-1,blur,before,1,85.17551,85.04100,23.36133,1432156
+render-1,blur,current,1,83.81234,83.63000,23.02734,1432156
+render-1,blur,resvg,1,254.64042,254.44500,34.45508,1478312
+render-1,blur,librsvg,1,293.15906,292.81550,53.34570,617746
+render-1,shadow,before,1,79.26905,79.17800,23.33008,1125087
+render-1,shadow,current,1,80.17115,80.03100,23.26758,1125087
+render-1,shadow,resvg,1,278.54097,278.41800,50.98047,887882
+render-1,shadow,librsvg,1,188.25259,187.97150,59.48047,402377
+render-1,transparent,before,1,12.69598,12.61050,16.39453,57625
+render-1,transparent,current,1,12.63528,12.56500,16.08594,57625
+render-1,transparent,resvg,1,47.20502,47.07500,23.81641,89909
+render-1,transparent,librsvg,1,69.89667,69.69850,38.06836,11789
+render-1,title,before,1,11.77020,11.70950,12.15039,657815
+render-1,title,current,1,11.90178,11.81300,12.16016,657815
+render-1,title,resvg,1,199.49199,198.36100,20.10742,426721
+render-1,title,librsvg,1,125.06886,124.88850,26.32031,567268
+render-1,grid,before,1,38.71014,38.63750,21.35352,46447
+render-1,grid,current,1,38.05578,37.96400,21.08984,46447
+render-1,grid,resvg,1,110.67623,110.58650,51.36523,35833
+render-1,grid,librsvg,1,323.74391,323.54150,97.76367,7371
+render-1,rules,before,1,46.75377,46.67400,16.46484,42395
+render-1,rules,current,1,47.23947,47.14600,16.29883,42395
+render-1,rules,resvg,1,95.05721,94.91200,40.05859,31147
+render-1,rules,librsvg,1,258.25317,258.03900,81.17383,6245
+render-1,inline,before,1,36.43988,36.36650,17.05664,42395
+render-1,inline,current,1,37.26592,37.19850,16.92969,42395
+render-1,inline,resvg,1,101.00779,100.92050,40.02734,31147
+render-1,inline,librsvg,1,270.64432,270.45600,81.06055,6245
+render-1,unused,before,1,25.58565,25.50800,16.14062,31167
+render-1,unused,current,1,25.75654,25.57400,15.82812,31167
+render-1,unused,resvg,1,61.88404,61.78100,51.48047,22800
+render-1,unused,librsvg,1,354.64113,354.44350,126.67578,8905
+render-1,shadows,before,1,34.18307,34.07050,11.01172,67585
+render-1,shadows,current,1,34.96845,34.89450,10.83789,67585
+render-1,shadows,resvg,1,79.15020,79.01250,17.07227,70866
+render-1,shadows,librsvg,1,344.88960,344.52850,54.21484,17457
+render-1,graph,before,1,7.51328,7.37800,7.54102,130565
+render-1,graph,current,1,7.25267,7.12500,7.44922,130565
+render-1,graph,resvg,1,33.34780,33.11300,8.74219,84494
+render-1,graph,librsvg,1,39.68149,39.07550,21.86328,111185
+render-1,joy-inksplat,before,1,17.93887,17.84850,8.93750,651601
+render-1,joy-inksplat,current,1,17.91008,17.84100,8.95117,651601
+render-1,joy-inksplat,resvg,1,28.49903,28.39150,14.24219,593712
+render-1,joy-inksplat,librsvg,1,107.87921,107.70700,21.72070,246877
+render-1,joy,before,1,11.94246,11.87650,8.65234,611918
+render-1,joy,current,1,11.94229,11.87700,8.57812,611918
+render-1,joy,resvg,1,21.19999,21.13850,12.66211,548551
+render-1,joy,librsvg,1,92.87150,92.70550,19.91602,195812
+render-1,moonlight,before,1,20.20612,20.15300,9.47656,138823
+render-1,moonlight,current,1,20.29677,20.22450,9.21875,138823
+render-1,moonlight,resvg,1,30.00165,29.92550,13.83203,169285
+render-1,moonlight,librsvg,1,246.73707,246.51300,28.35547,72592
+render-1,softwaves,before,1,50.97218,50.89900,8.61523,613965
+render-1,softwaves,current,1,51.15380,51.06500,8.50977,613965
+render-1,softwaves,resvg,1,69.68235,69.45600,13.99609,635531
+render-1,softwaves,librsvg,1,188.58164,188.40150,22.83008,446367
+render-1,spacefun,before,1,15.84918,15.79400,8.93359,608867
+render-1,spacefun,current,1,15.34778,15.24800,8.83008,608867
+render-1,spacefun,resvg,1,55.31612,51.48800,13.56836,536249
+render-1,spacefun,librsvg,1,138.32362,138.11100,31.90039,227056
+render-1,dominican,before,1,14.89549,14.83750,9.57422,32381
+render-1,dominican,current,1,14.98379,14.88800,9.53320,32381
+render-1,dominican,resvg,1,32.19959,32.09650,14.87500,25953
+render-1,dominican,librsvg,1,98.45327,98.21850,33.50781,19058
+render-1,serbian,before,1,20.09169,20.00100,7.85156,85890
+render-1,serbian,current,1,19.96265,19.85800,7.85352,85890
+render-1,serbian,resvg,1,29.28494,29.16950,9.87305,79040
+render-1,serbian,librsvg,1,56.34113,56.14250,19.34180,66628
+render-1,address,before,1,13.26980,13.20550,8.67383,353
+render-1,address,current,1,12.92545,12.87200,8.76953,353
+render-1,address,resvg,1,56.01587,42.52750,9.94531,297
+render-1,address,librsvg,1,52.00672,51.82600,28.10547,363
+render-1,calculator,before,1,1.13357,1.07300,5.01758,3857
+render-1,calculator,current,1,1.16532,1.08000,4.92188,3857
+render-1,calculator,resvg,1,1.40439,1.34900,4.67383,3047
+render-1,calculator,librsvg,1,6.20058,6.05350,16.15039,2722
+render-1,printer,before,1,6.30266,6.23250,5.47070,8776
+render-1,printer,current,1,6.31679,6.22500,5.40234,8776
+render-1,printer,resvg,1,7.07827,6.94350,5.66797,7141
+render-1,printer,librsvg,1,14.44824,14.38250,17.39062,5718
+render-1,disks,before,1,2.06911,2.02200,5.28125,9247
+render-1,disks,current,1,2.11050,2.03150,5.24414,9247
+render-1,disks,resvg,1,2.56849,2.45350,4.94336,8006
+render-1,disks,librsvg,1,8.17412,8.02350,16.43945,7180
+render-1,applet,before,1,10.20559,10.15000,5.86523,21585
+render-1,applet,current,1,10.37007,10.30300,5.69141,21585
+render-1,applet,resvg,1,21.87379,21.75750,6.78320,16986
+render-1,applet,librsvg,1,54.78327,54.53500,16.97461,14754
+effects-1,tinted,before,1,63.61168,63.51800,10.60156,194945
+effects-1,tinted,current,1,39.71514,39.63100,10.64258,194945
+effects-1,tinted,resvg,1,406.45653,406.35450,41.16016,141729
+effects-1,tinted,librsvg,1,135.01901,134.82250,34.69531,93662
+effects-1,two-shadows,before,1,124.75396,124.63000,13.95898,212353
+effects-1,two-shadows,current,1,99.39548,99.29950,13.90430,212353
+effects-1,two-shadows,resvg,1,788.71804,788.52950,58.25781,174143
+effects-1,two-shadows,librsvg,1,221.21205,220.95100,38.24414,123334
+effects-1,dark-shadow,before,1,37.68532,37.59750,10.58789,247236
+effects-1,dark-shadow,current,1,38.37252,38.27800,10.67188,247236
+effects-1,dark-shadow,resvg,1,405.18566,405.04450,41.27148,196413
+effects-1,dark-shadow,librsvg,1,132.97763,132.75900,34.73633,64680
+effects-1,soft-circles,before,1,47.62227,47.53200,10.53906,406157
+effects-1,soft-circles,current,1,48.51368,48.33500,10.68164,406157
+effects-1,soft-circles,resvg,1,310.11379,309.97200,30.38086,148564
+effects-1,soft-circles,librsvg,1,134.44622,134.26550,33.93359,106187
+effects-1,dim-shadow,before,1,84.12225,83.97750,13.92188,201083
+effects-1,dim-shadow,current,1,62.00277,61.91250,13.86328,201083
+effects-1,dim-shadow,resvg,1,498.38785,498.11950,58.21680,140526
+effects-1,dim-shadow,librsvg,1,156.65203,156.46100,40.84961,95198
+effects-1,css-blur,current,1,4.12781,4.06850,5.00781,17161
+effects-1,css-blur,resvg,1,9.96350,9.90550,5.66797,13100
+effects-1,css-blur,librsvg,1,545.17633,544.72200,19.09766,9623
+effects-1,xml-blur,before,1,5.09942,5.02200,5.15625,12187
+effects-1,xml-blur,current,1,4.56996,4.51750,5.04102,17161
+effects-1,xml-blur,resvg,1,1143.34100,1142.86900,6.54102,13036
+effects-1,xml-blur,librsvg,1,507.57851,507.16350,19.25391,9623
+effects-1,css-shadow,current,1,3.64917,3.59750,4.98828,11376
+effects-1,css-shadow,resvg,1,20.49853,20.38600,5.65430,12146
+effects-1,css-shadow,librsvg,1,1314.57683,1313.80300,18.10938,5107
+effects-1,contrast-shadow,current,1,5.14896,5.09900,4.85156,11376
+effects-1,contrast-shadow,resvg,1,22.25868,22.18200,5.67578,12195
+effects-1,contrast-shadow,librsvg,1,1410.54596,1409.81750,18.14648,5055
+effects-1,blur-shadow,current,1,7.04178,6.98100,4.98047,17153
+effects-1,blur-shadow,resvg,1,35.02908,34.92650,5.63281,17512
+effects-1,blur-shadow,librsvg,1,2305.11571,2304.13300,18.31641,6865
+effects-1,paired-shadow,current,0,6.17128,6.11950,5.02930,14553
+effects-1,paired-shadow,resvg,1,37.50175,37.34650,5.72461,13288
+effects-1,paired-shadow,librsvg,1,1976.68757,1975.74500,18.63672,4529
+render-4,chart,before,1,8.11190,9.48050,12.71875,81861
+render-4,chart,current,1,7.87128,9.48100,12.39258,81861
+render-4,chart,resvg,1,30.60297,30.51900,24.01562,137470
+render-4,chart,librsvg,1,86.95301,86.65650,32.30664,23905
+render-4,curves,before,1,16.31625,40.00900,13.55469,283049
+render-4,curves,current,1,16.59110,40.72800,13.50781,283049
+render-4,curves,resvg,1,79.99393,79.87450,19.58594,251109
+render-4,curves,librsvg,1,133.45525,133.24250,26.11133,175014
+render-4,svgz,before,1,8.29268,9.81700,12.86523,81861
+render-4,svgz,current,1,8.26566,9.82950,12.58594,81861
+render-4,svgz,resvg,1,30.91135,30.79700,24.08398,137470
+render-4,svgz,librsvg,1,87.63197,87.42150,32.30859,23905
+render-4,vary,before,1,34.76710,107.85400,13.64453,1845203
+render-4,vary,current,1,34.50706,107.87600,13.57227,1845203
+render-4,vary,resvg,1,102.65226,102.54000,21.75391,1106491
+render-4,vary,librsvg,1,193.41574,193.18150,26.28125,1431880
+render-4,line,before,1,26.17782,79.72900,12.29883,1693866
+render-4,line,current,1,26.10023,79.13300,12.19922,1693866
+render-4,line,resvg,1,76.75513,76.64500,21.16211,817039
+render-4,line,librsvg,1,173.23057,172.96000,26.27148,1370947
+render-4,fill,before,1,15.06017,38.51750,12.55664,1250223
+render-4,fill,current,1,14.82920,38.54750,12.51367,1250223
+render-4,fill,resvg,1,44.49461,44.33600,20.87891,713846
+render-4,fill,librsvg,1,121.13008,120.93500,26.14648,892690
+render-4,round,before,1,14.00926,31.54450,13.98828,155906
+render-4,round,current,1,13.44356,30.10750,14.02930,155906
+render-4,round,resvg,1,60.27950,60.17250,20.84961,204271
+render-4,round,librsvg,1,103.58924,103.34000,27.58203,92623
+render-4,scatter,before,1,33.84075,74.27250,15.81641,1550321
+render-4,scatter,current,1,34.03018,74.63100,15.79297,1550321
+render-4,scatter,resvg,1,106.45394,106.33750,34.09180,1214301
+render-4,scatter,librsvg,1,252.46552,252.25150,45.27539,1339790
+render-4,use,before,1,14.17017,37.96800,12.22070,282935
+render-4,use,current,1,14.27967,38.21950,12.25195,282935
+render-4,use,resvg,1,83.55482,83.40650,20.11133,251041
+render-4,use,librsvg,1,142.12237,141.96100,25.81055,175014
+render-4,dashes,before,1,42.45649,96.42650,12.88477,1237436
+render-4,dashes,current,1,42.55908,96.55350,12.79492,1237436
+render-4,dashes,resvg,1,91.52372,91.34550,20.10742,801085
+render-4,dashes,librsvg,1,150.88339,150.66050,24.35352,852536
+render-4,waves,before,1,61.76866,157.05250,14.68164,3018091
+render-4,waves,current,1,61.22362,155.04650,14.65625,3018091
+render-4,waves,resvg,1,182.95788,182.65550,24.62109,2391724
+render-4,waves,librsvg,1,381.77890,381.54650,26.06836,1910325
+render-4,linear,before,1,8.38379,24.47550,11.17188,1028546
+render-4,linear,current,1,8.04621,23.99050,11.03516,1028546
+render-4,linear,resvg,1,32.32253,32.20800,18.43750,862756
+render-4,linear,librsvg,1,110.21068,109.97300,21.60938,239761
+render-4,radial,before,1,8.13576,23.80950,11.11523,1100674
+render-4,radial,current,1,7.90144,23.55500,10.94336,1100674
+render-4,radial,resvg,1,30.18689,30.05650,18.12695,762054
+render-4,radial,librsvg,1,164.39006,164.16650,21.63281,408217
+render-4,blur,before,1,36.08709,88.41500,23.55859,1432156
+render-4,blur,current,1,35.82575,87.39600,23.18945,1432156
+render-4,blur,resvg,1,253.16502,253.01250,34.44531,1478312
+render-4,blur,librsvg,1,212.67210,305.21050,53.56445,617746
+render-4,shadow,before,1,54.03242,79.93800,23.61133,1125087
+render-4,shadow,current,1,55.47916,82.36800,23.52344,1125087
+render-4,shadow,resvg,1,281.05645,280.88650,51.06641,887882
+render-4,shadow,librsvg,1,133.84493,200.04350,59.61523,402377
+render-4,transparent,before,1,8.22167,14.11650,16.77930,57625
+render-4,transparent,current,1,7.98016,13.95900,16.32422,57625
+render-4,transparent,resvg,1,47.08684,46.95250,23.80273,89909
+render-4,transparent,librsvg,1,69.34274,69.09500,38.10938,11789
+render-4,title,before,1,9.42197,12.90750,12.19141,657815
+render-4,title,current,1,9.41717,12.90650,12.27930,657815
+render-4,title,resvg,1,200.05222,199.82300,20.06641,426721
+render-4,title,librsvg,1,122.72408,122.46850,26.19922,567268
+render-4,grid,before,1,37.92408,38.86200,21.22461,46447
+render-4,grid,current,1,37.99727,38.83400,21.09180,46447
+render-4,grid,resvg,1,110.36571,110.26750,50.62500,35833
+render-4,grid,librsvg,1,324.27508,324.00500,97.67383,7371
+render-4,rules,before,1,46.84462,47.94300,16.42578,42395
+render-4,rules,current,1,47.81648,48.69350,16.27539,42395
+render-4,rules,resvg,1,95.48255,95.35200,40.09180,31147
+render-4,rules,librsvg,1,255.57495,255.27950,81.16406,6245
+render-4,inline,before,1,36.99437,37.85850,17.05078,42395
+render-4,inline,current,1,37.05705,38.05000,16.84180,42395
+render-4,inline,resvg,1,100.67444,100.58250,40.60938,31147
+render-4,inline,librsvg,1,266.54237,266.33400,81.09180,6245
+render-4,unused,before,1,25.78859,26.33700,16.09961,31167
+render-4,unused,current,1,26.33889,27.03350,15.89453,31167
+render-4,unused,resvg,1,62.08046,61.96850,51.17188,22800
+render-4,unused,librsvg,1,353.84238,353.61200,126.72852,8905
+render-4,shadows,before,1,33.69220,34.97250,11.17383,67585
+render-4,shadows,current,1,34.98719,36.34000,11.00586,67585
+render-4,shadows,resvg,1,79.10504,78.96850,17.03516,70866
+render-4,shadows,librsvg,1,327.61350,450.06300,51.05664,17457
+render-4,graph,before,1,7.31284,8.07800,7.55859,130565
+render-4,graph,current,1,6.93908,7.81750,7.65820,130565
+render-4,graph,resvg,1,35.02953,34.64500,8.71094,84494
+render-4,graph,librsvg,1,39.21638,39.00050,21.78711,111185
+render-4,joy-inksplat,before,1,10.73631,22.56400,9.25586,651601
+render-4,joy-inksplat,current,1,10.59509,22.76700,9.18359,651601
+render-4,joy-inksplat,resvg,1,28.63644,28.52450,14.22852,593712
+render-4,joy-inksplat,librsvg,1,107.66786,107.47500,21.71680,246877
+render-4,joy,before,1,6.49786,16.39700,8.80664,611918
+render-4,joy,current,1,6.27589,16.14400,8.81250,611918
+render-4,joy,resvg,1,20.88517,20.79650,12.57227,548551
+render-4,joy,librsvg,1,91.03143,90.85850,19.94727,195812
+render-4,moonlight,before,1,19.76764,23.62800,9.62500,138823
+render-4,moonlight,current,1,19.98426,23.96650,9.41016,138823
+render-4,moonlight,resvg,1,30.42223,30.29550,13.97266,169285
+render-4,moonlight,librsvg,1,241.71631,241.46600,28.29688,72592
+render-4,softwaves,before,1,27.85138,78.92450,8.90625,613965
+render-4,softwaves,current,1,27.54684,78.02700,8.94922,613965
+render-4,softwaves,resvg,1,69.91618,69.50750,13.97461,635531
+render-4,softwaves,librsvg,1,186.28007,186.09050,22.95117,446367
+render-4,spacefun,before,1,10.51998,20.15850,9.27734,608867
+render-4,spacefun,current,1,9.94933,19.62250,9.27930,608867
+render-4,spacefun,resvg,1,50.21854,50.10800,13.58398,536249
+render-4,spacefun,librsvg,1,135.13461,141.92500,31.45703,227056
+render-4,dominican,before,1,15.12612,15.62300,9.65820,32381
+render-4,dominican,current,1,14.99272,15.56850,9.53125,32381
+render-4,dominican,resvg,1,31.49308,31.38700,14.96680,25953
+render-4,dominican,librsvg,1,96.07086,95.87300,33.54492,19058
+render-4,serbian,before,1,19.95817,20.74300,8.13477,85890
+render-4,serbian,current,1,19.78530,20.51000,8.02734,85890
+render-4,serbian,resvg,1,28.86509,28.77600,9.88672,79040
+render-4,serbian,librsvg,1,55.48634,55.27650,19.40820,66628
+render-4,address,before,1,13.24092,13.15100,8.65234,353
+render-4,address,current,1,12.96448,12.88850,8.69531,353
+render-4,address,resvg,1,38.56191,38.40550,10.00000,297
+render-4,address,librsvg,1,51.70284,51.51350,28.14453,363
+render-4,calculator,before,1,1.21116,1.15600,4.98438,3857
+render-4,calculator,current,1,1.20633,1.13850,4.96484,3857
+render-4,calculator,resvg,1,1.42715,1.33900,4.68359,3047
+render-4,calculator,librsvg,1,6.43138,6.31200,16.13867,2722
+render-4,printer,before,1,6.30511,6.23850,5.49609,8776
+render-4,printer,current,1,6.29498,6.23550,5.41992,8776
+render-4,printer,resvg,1,6.99519,6.93500,5.61523,7141
+render-4,printer,librsvg,1,14.04459,15.40800,17.27734,5718
+render-4,disks,before,1,2.13345,2.05800,5.29883,9247
+render-4,disks,current,1,2.11824,2.02950,5.27539,9247
+render-4,disks,resvg,1,2.53310,2.47950,5.03516,8006
+render-4,disks,librsvg,1,8.19250,8.12100,16.59766,7180
+render-4,applet,before,1,9.96621,9.89100,5.83984,21585
+render-4,applet,current,1,10.11699,10.04200,5.74414,21585
+render-4,applet,resvg,1,21.43849,21.36000,6.66797,16986
+render-4,applet,librsvg,1,49.34735,54.63600,17.28906,14754
+effects-4,tinted,before,1,33.94118,66.29350,11.05273,194945
+effects-4,tinted,current,1,29.79547,41.81300,10.99023,194945
+effects-4,tinted,resvg,1,404.79190,404.53150,41.31250,141729
+effects-4,tinted,librsvg,1,106.48149,142.37600,38.02344,93662
+effects-4,two-shadows,before,1,67.00741,129.20700,14.27539,212353
+effects-4,two-shadows,current,1,63.21567,104.00700,14.15234,212353
+effects-4,two-shadows,resvg,1,788.17068,787.86900,58.17578,174143
+effects-4,two-shadows,librsvg,1,162.37395,232.93700,38.17969,123334
+effects-4,dark-shadow,before,1,26.63483,39.47050,10.91211,247236
+effects-4,dark-shadow,current,1,28.66615,40.86500,10.96680,247236
+effects-4,dark-shadow,resvg,1,398.91216,398.55800,41.23242,196413
+effects-4,dark-shadow,librsvg,1,103.78633,139.56650,37.95703,64680
+effects-4,soft-circles,before,1,17.85512,50.43000,10.97070,406157
+effects-4,soft-circles,current,1,19.06445,50.64600,10.99023,406157
+effects-4,soft-circles,resvg,1,307.58360,307.30400,30.46289,148564
+effects-4,soft-circles,librsvg,1,90.49992,139.72950,34.01758,106187
+effects-4,dim-shadow,before,1,54.79509,87.04250,14.25000,201083
+effects-4,dim-shadow,current,1,50.90556,64.15400,14.11328,201083
+effects-4,dim-shadow,resvg,1,491.77298,491.46900,58.13477,140526
+effects-4,dim-shadow,librsvg,1,127.76578,160.08800,40.75781,95198
+effects-4,css-blur,current,1,4.22139,4.56750,5.03125,17161
+effects-4,css-blur,resvg,1,9.95797,9.89750,5.71484,13100
+effects-4,css-blur,librsvg,1,211.28175,633.63600,19.87500,9623
+effects-4,xml-blur,before,1,5.24855,5.54700,5.15820,12187
+effects-4,xml-blur,current,1,4.65715,5.01050,5.12305,17161
+effects-4,xml-blur,resvg,1,1130.27931,1129.87900,6.69141,13036
+effects-4,xml-blur,librsvg,1,192.16178,611.20750,20.49219,9623
+effects-4,css-shadow,current,1,3.88423,4.14400,4.85547,11376
+effects-4,css-shadow,resvg,1,20.22920,20.13900,5.66797,12146
+effects-4,css-shadow,librsvg,1,1285.94912,1285.29700,18.12109,5107
+effects-4,contrast-shadow,current,1,5.46555,5.75100,4.85352,11376
+effects-4,contrast-shadow,resvg,1,22.09601,22.01800,5.66797,12195
+effects-4,contrast-shadow,librsvg,1,1407.56804,1406.89300,18.23633,5055
+effects-4,blur-shadow,current,1,7.47007,7.66100,5.05078,17153
+effects-4,blur-shadow,resvg,1,34.59398,34.49700,5.69922,17512
+effects-4,blur-shadow,librsvg,1,2281.32989,2280.23000,18.24609,6865
+effects-4,paired-shadow,current,0,6.55564,6.69500,4.93164,14553
+effects-4,paired-shadow,resvg,1,37.57924,37.45400,5.77734,13288
+effects-4,paired-shadow,librsvg,1,1982.78803,1981.60950,18.67383,4529
+path,Noto Sans/line/AVAVA,before,1,2.43814,2.32400,6.03516,11869
+path,Noto Sans/line/AVAVA,current,1,2.25767,2.20950,5.83984,11867
+path,Noto Sans/line/AVAVA,resvg,1,11.25016,11.05700,6.22266,7065
+path,Noto Sans/bend/AVAVA,before,1,2.32818,2.27350,5.97461,12223
+path,Noto Sans/bend/AVAVA,current,1,2.28696,2.13500,6.02344,12218
+path,Noto Sans/bend/AVAVA,resvg,1,10.96674,10.79450,6.34375,7662
+path,Noto Sans/wave/AVAVA,before,1,2.47610,2.40600,5.99023,12099
+path,Noto Sans/wave/AVAVA,current,1,2.24572,2.19750,6.03906,12159
+path,Noto Sans/wave/AVAVA,resvg,1,10.98883,10.68500,6.41602,7837
+path,Noto Sans/line/ToYoTe,before,1,2.38498,2.28950,6.01953,10732
+path,Noto Sans/line/ToYoTe,current,1,2.21733,2.11250,5.86719,10783
+path,Noto Sans/line/ToYoTe,resvg,1,11.11946,10.91100,6.25586,6909
+path,Noto Sans/bend/ToYoTe,before,1,2.35521,2.30000,6.07227,11968
+path,Noto Sans/bend/ToYoTe,current,1,2.23134,2.17350,5.95312,11986
+path,Noto Sans/bend/ToYoTe,resvg,1,10.91599,10.71400,6.32227,7721
+path,Noto Sans/wave/ToYoTe,before,1,2.46273,2.38800,6.02344,12097
+path,Noto Sans/wave/ToYoTe,current,1,2.26147,2.21550,6.00391,12137
+path,Noto Sans/wave/ToYoTe,resvg,1,11.04252,10.86150,6.46680,8138
+path,Noto Sans/line/TAVoTa View,before,0,2.46071,2.37700,5.95898,14001
+path,Noto Sans/line/TAVoTa View,current,1,2.35600,2.27300,5.90820,14228
+path,Noto Sans/line/TAVoTa View,resvg,1,11.40547,11.16800,6.25977,8884
+path,Noto Sans/bend/TAVoTa View,before,0,2.52634,2.45450,6.07422,15489
+path,Noto Sans/bend/TAVoTa View,current,1,2.43711,2.29900,6.08203,15554
+path,Noto Sans/bend/TAVoTa View,resvg,1,11.45358,11.17700,6.35938,10003
+path,Noto Sans/wave/TAVoTa View,before,0,2.68345,2.53250,6.17188,15434
+path,Noto Sans/wave/TAVoTa View,current,1,2.43794,2.38550,6.11133,15439
+path,Noto Sans/wave/TAVoTa View,resvg,1,11.67838,11.48500,6.44336,10155
+path,Noto Sans/line/TTTi 053,before,1,2.38914,2.32300,6.03125,10474
+path,Noto Sans/line/TTTi 053,current,1,2.23022,2.15450,5.83594,10502
+path,Noto Sans/line/TTTi 053,resvg,1,11.11234,10.91350,6.19141,6973
+path,Noto Sans/bend/TTTi 053,before,1,2.47560,2.39350,5.93164,12586
+path,Noto Sans/bend/TTTi 053,current,1,2.23673,2.17700,5.93945,12562
+path,Noto Sans/bend/TTTi 053,resvg,1,11.12640,11.00350,6.32812,8062
+path,Noto Sans/wave/TTTi 053,before,1,2.74886,2.66700,6.02539,12766
+path,Noto Sans/wave/TTTi 053,current,1,2.55559,2.47600,6.01172,12866
+path,Noto Sans/wave/TTTi 053,resvg,1,12.10484,11.81250,6.55273,8390
+path,Noto Sans/line/ordinary,before,1,2.41088,2.35850,6.04883,11700
+path,Noto Sans/line/ordinary,current,1,2.22986,2.18400,6.02344,11622
+path,Noto Sans/line/ordinary,resvg,1,11.37743,11.12150,6.21484,7651
+path,Noto Sans/bend/ordinary,before,1,2.45041,2.39700,6.03906,13079
+path,Noto Sans/bend/ordinary,current,1,2.28719,2.22400,5.95703,13026
+path,Noto Sans/bend/ordinary,resvg,1,11.01544,10.79150,6.29688,8350
+path,Noto Sans/wave/ordinary,before,1,2.51671,2.45100,6.02734,13167
+path,Noto Sans/wave/ordinary,current,1,2.37214,2.29400,6.02734,13044
+path,Noto Sans/wave/ordinary,resvg,1,11.32312,10.99700,6.52539,8508
+path,Noto Serif/line/AVAVA,before,0,2.43910,2.32400,6.09766,11923
+path,Noto Serif/line/AVAVA,current,1,2.27410,2.12900,6.05078,11954
+path,Noto Serif/line/AVAVA,resvg,1,10.86000,10.70400,6.27344,7424
+path,Noto Serif/bend/AVAVA,before,0,2.47269,2.38450,6.08008,12576
+path,Noto Serif/bend/AVAVA,current,1,2.29762,2.19650,6.05859,12517
+path,Noto Serif/bend/AVAVA,resvg,1,11.08699,10.88400,6.25586,8084
+path,Noto Serif/wave/AVAVA,before,0,2.49643,2.42450,6.12500,12841
+path,Noto Serif/wave/AVAVA,current,1,2.32969,2.24550,5.97852,12737
+path,Noto Serif/wave/AVAVA,resvg,1,10.98771,10.79400,6.47656,8378
+path,Noto Serif/line/ToYoTe,before,0,2.42535,2.36500,6.07812,11314
+path,Noto Serif/line/ToYoTe,current,1,2.27250,2.20900,5.94922,11362
+path,Noto Serif/line/ToYoTe,resvg,1,11.09917,10.85400,6.24414,7273
+path,Noto Serif/bend/ToYoTe,before,0,2.44795,2.39050,6.00586,12386
+path,Noto Serif/bend/ToYoTe,current,1,2.38663,2.27300,5.99023,12486
+path,Noto Serif/bend/ToYoTe,resvg,1,10.86515,10.76700,6.31445,8061
+path,Noto Serif/wave/ToYoTe,before,0,2.54596,2.48500,6.07031,12721
+path,Noto Serif/wave/ToYoTe,current,1,2.43038,2.31500,6.13672,12791
+path,Noto Serif/wave/ToYoTe,resvg,1,11.14786,10.95800,6.47461,8598
+path,Noto Serif/line/TAVoTa View,before,0,2.57315,2.50200,6.09766,14575
+path,Noto Serif/line/TAVoTa View,current,1,2.49057,2.35450,6.05664,14577
+path,Noto Serif/line/TAVoTa View,resvg,1,11.36752,11.15700,6.22461,9305
+path,Noto Serif/bend/TAVoTa View,before,0,2.67147,2.59600,6.09961,16465
+path,Noto Serif/bend/TAVoTa View,current,1,2.62338,2.39400,6.00781,16537
+path,Noto Serif/bend/TAVoTa View,resvg,1,11.36014,11.22700,6.34180,10629
+path,Noto Serif/wave/TAVoTa View,before,0,2.69659,2.64200,6.28906,16273
+path,Noto Serif/wave/TAVoTa View,current,1,2.52994,2.46600,6.22852,16394
+path,Noto Serif/wave/TAVoTa View,resvg,1,11.54495,11.40100,6.41016,10823
+path,Noto Serif/line/TTTi 053,before,1,2.53566,2.37750,6.10156,11669
+path,Noto Serif/line/TTTi 053,current,1,2.26754,2.21200,5.94922,11663
+path,Noto Serif/line/TTTi 053,resvg,1,10.98921,10.89600,6.26367,7580
+path,Noto Serif/bend/TTTi 053,before,1,2.45948,2.41300,6.01172,13363
+path,Noto Serif/bend/TTTi 053,current,1,2.26914,2.22350,6.01367,13409
+path,Noto Serif/bend/TTTi 053,resvg,1,11.16691,10.82500,6.30859,8681
+path,Noto Serif/wave/TTTi 053,before,1,2.57342,2.49850,6.25000,13597
+path,Noto Serif/wave/TTTi 053,current,1,2.39260,2.32350,6.08398,13657
+path,Noto Serif/wave/TTTi 053,resvg,1,11.35972,11.12200,6.46289,9040
+path,Noto Serif/line/ordinary,before,1,2.48598,2.39450,6.08594,12342
+path,Noto Serif/line/ordinary,current,1,2.29678,2.25100,6.04883,12341
+path,Noto Serif/line/ordinary,resvg,1,11.03829,10.86800,6.27930,7926
+path,Noto Serif/bend/ordinary,before,1,2.52289,2.46150,6.11133,13603
+path,Noto Serif/bend/ordinary,current,1,2.31740,2.25700,6.05859,13605
+path,Noto Serif/bend/ordinary,resvg,1,11.05161,10.82050,6.27344,8941
+path,Noto Serif/wave/ordinary,before,1,2.61733,2.53350,6.26562,13864
+path,Noto Serif/wave/ordinary,current,1,2.42465,2.36750,6.09961,13830
+path,Noto Serif/wave/ordinary,resvg,1,11.27239,11.05550,6.42969,9251
+path,DejaVu Sans/line/AVAVA,before,1,2.47941,2.40800,6.41797,11812
+path,DejaVu Sans/line/AVAVA,current,1,2.26217,2.19900,6.16992,11812
+path,DejaVu Sans/line/AVAVA,resvg,1,10.94198,10.68050,6.25000,7521
+path,DejaVu Sans/bend/AVAVA,before,1,2.51859,2.45500,6.43164,12411
+path,DejaVu Sans/bend/AVAVA,current,1,2.27924,2.23300,6.18945,12353
+path,DejaVu Sans/bend/AVAVA,resvg,1,10.78360,10.52550,6.27539,7870
+path,DejaVu Sans/wave/AVAVA,before,1,2.56225,2.42150,6.38867,12402
+path,DejaVu Sans/wave/AVAVA,current,1,2.32218,2.26850,6.33008,12420
+path,DejaVu Sans/wave/AVAVA,resvg,1,11.01501,10.80300,6.46094,8109
+path,DejaVu Sans/line/ToYoTe,before,1,2.61022,2.42850,6.40430,10876
+path,DejaVu Sans/line/ToYoTe,current,1,2.33190,2.25600,6.11133,10876
+path,DejaVu Sans/line/ToYoTe,resvg,1,10.85228,10.62600,6.26172,7075
+path,DejaVu Sans/bend/ToYoTe,before,1,2.49932,2.43800,6.37305,12235
+path,DejaVu Sans/bend/ToYoTe,current,1,2.32776,2.26650,6.21289,12196
+path,DejaVu Sans/bend/ToYoTe,resvg,1,11.02257,10.79450,6.35742,7838
+path,DejaVu Sans/wave/ToYoTe,before,1,2.59533,2.51000,6.41992,12315
+path,DejaVu Sans/wave/ToYoTe,current,1,2.43277,2.36350,6.34180,12308
+path,DejaVu Sans/wave/ToYoTe,resvg,1,11.26115,10.97050,6.43555,8249
+path,DejaVu Sans/line/TAVoTa View,before,1,2.66185,2.56500,6.41016,13984
+path,DejaVu Sans/line/TAVoTa View,current,1,2.34526,2.29900,6.10742,13984
+path,DejaVu Sans/line/TAVoTa View,resvg,1,11.30001,11.05650,6.25391,9072
+path,DejaVu Sans/bend/TAVoTa View,before,1,2.62035,2.57200,6.40039,15844
+path,DejaVu Sans/bend/TAVoTa View,current,1,2.48735,2.41900,6.32422,15856
+path,DejaVu Sans/bend/TAVoTa View,resvg,1,11.43764,11.17850,6.33203,10156
+path,DejaVu Sans/wave/TAVoTa View,before,0,2.75089,2.67000,6.38086,15916
+path,DejaVu Sans/wave/TAVoTa View,current,1,2.53590,2.48050,6.33594,15695
+path,DejaVu Sans/wave/TAVoTa View,resvg,1,11.65906,11.41900,6.50391,10268
+path,DejaVu Sans/line/TTTi 053,before,1,2.55866,2.47650,6.39844,10464
+path,DejaVu Sans/line/TTTi 053,current,1,2.28562,2.23300,6.18555,10464
+path,DejaVu Sans/line/TTTi 053,resvg,1,11.11904,10.90100,6.28125,6905
+path,DejaVu Sans/bend/TTTi 053,before,1,2.91942,2.81750,6.41602,12955
+path,DejaVu Sans/bend/TTTi 053,current,1,2.69475,2.53200,6.16797,12908
+path,DejaVu Sans/bend/TTTi 053,resvg,1,11.75123,11.62450,6.22070,8378
+path,DejaVu Sans/wave/TTTi 053,before,1,2.89728,2.78000,6.41406,12968
+path,DejaVu Sans/wave/TTTi 053,current,1,2.65625,2.55450,6.28906,13017
+path,DejaVu Sans/wave/TTTi 053,resvg,1,11.77520,11.66100,6.52148,8395
+path,DejaVu Sans/line/ordinary,before,1,2.57018,2.49100,6.35938,11632
+path,DejaVu Sans/line/ordinary,current,1,2.35063,2.29000,6.14453,11632
+path,DejaVu Sans/line/ordinary,resvg,1,11.05797,10.93300,6.25391,7574
+path,DejaVu Sans/bend/ordinary,before,1,2.56664,2.51300,6.38672,13219
+path,DejaVu Sans/bend/ordinary,current,1,2.36902,2.31650,6.16406,13138
+path,DejaVu Sans/bend/ordinary,resvg,1,11.06232,10.91100,6.36914,8472
+path,DejaVu Sans/wave/ordinary,before,1,2.69095,2.59200,6.36914,13209
+path,DejaVu Sans/wave/ordinary,current,1,2.44547,2.37700,6.30859,13325
+path,DejaVu Sans/wave/ordinary,resvg,1,11.17750,11.03850,6.50586,8610
+path,DejaVu Serif/line/AVAVA,before,1,2.22191,2.16200,5.86523,11880
+path,DejaVu Serif/line/AVAVA,current,1,2.15247,2.05900,5.89062,11880
+path,DejaVu Serif/line/AVAVA,resvg,1,10.95156,10.60900,6.25195,7439
+path,DejaVu Serif/bend/AVAVA,before,1,2.31169,2.25350,5.87305,12755
+path,DejaVu Serif/bend/AVAVA,current,1,2.16825,2.08750,5.77344,12658
+path,DejaVu Serif/bend/AVAVA,resvg,1,10.88625,10.73500,6.23828,8162
+path,DejaVu Serif/wave/AVAVA,before,1,2.33095,2.25550,5.88672,12948
+path,DejaVu Serif/wave/AVAVA,current,1,2.17775,2.12600,5.78320,12990
+path,DejaVu Serif/wave/AVAVA,resvg,1,11.03143,10.80400,6.36523,8528
+path,DejaVu Serif/line/ToYoTe,before,1,2.26361,2.20600,5.90039,11087
+path,DejaVu Serif/line/ToYoTe,current,1,2.25510,2.19050,5.89062,11087
+path,DejaVu Serif/line/ToYoTe,resvg,1,10.88637,10.78700,6.28125,7244
+path,DejaVu Serif/bend/ToYoTe,before,1,2.33371,2.23950,5.90430,12664
+path,DejaVu Serif/bend/ToYoTe,current,1,2.24444,2.16200,5.87695,12666
+path,DejaVu Serif/bend/ToYoTe,resvg,1,10.97958,10.73850,6.33594,8311
+path,DejaVu Serif/wave/ToYoTe,before,1,2.50569,2.43000,5.94922,12982
+path,DejaVu Serif/wave/ToYoTe,current,1,2.24979,2.20300,5.82227,12966
+path,DejaVu Serif/wave/ToYoTe,resvg,1,11.32590,11.09800,6.50586,8682
+path,DejaVu Serif/line/TAVoTa View,before,1,2.51987,2.46100,5.86523,14295
+path,DejaVu Serif/line/TAVoTa View,current,1,2.39178,2.33450,5.78711,14295
+path,DejaVu Serif/line/TAVoTa View,resvg,1,11.82995,11.55200,6.23242,9235
+path,DejaVu Serif/bend/TAVoTa View,before,1,2.49738,2.41800,5.89062,16600
+path,DejaVu Serif/bend/TAVoTa View,current,1,2.41024,2.28500,5.89844,16527
+path,DejaVu Serif/bend/TAVoTa View,resvg,1,11.52514,11.24150,6.48828,10741
+path,DejaVu Serif/wave/TAVoTa View,before,0,2.53255,2.45350,6.08008,16315
+path,DejaVu Serif/wave/TAVoTa View,current,1,2.43390,2.37300,5.97461,16454
+path,DejaVu Serif/wave/TAVoTa View,resvg,1,11.44120,11.15900,6.43945,10775
+path,DejaVu Serif/line/TTTi 053,before,1,2.31754,2.22850,5.89258,11214
+path,DejaVu Serif/line/TTTi 053,current,1,2.16273,2.10900,5.83398,11214
+path,DejaVu Serif/line/TTTi 053,resvg,1,11.03237,10.76900,6.21289,7359
+path,DejaVu Serif/bend/TTTi 053,before,1,2.40929,2.28950,5.92188,13688
+path,DejaVu Serif/bend/TTTi 053,current,1,2.25836,2.19100,5.83398,13565
+path,DejaVu Serif/bend/TTTi 053,resvg,1,11.23290,11.04050,6.38672,9113
+path,DejaVu Serif/wave/TTTi 053,before,1,2.46042,2.35750,5.93164,13870
+path,DejaVu Serif/wave/TTTi 053,current,1,2.37886,2.26750,5.95312,13974
+path,DejaVu Serif/wave/TTTi 053,resvg,1,11.09252,10.92200,6.46289,9162
+path,DejaVu Serif/line/ordinary,before,1,2.37963,2.29000,5.88672,12054
+path,DejaVu Serif/line/ordinary,current,1,2.25683,2.14100,5.84766,12054
+path,DejaVu Serif/line/ordinary,resvg,1,11.21426,11.01150,6.25391,7852
+path,DejaVu Serif/bend/ordinary,before,1,2.39296,2.31200,5.90234,13773
+path,DejaVu Serif/bend/ordinary,current,1,2.36984,2.32300,5.88477,13791
+path,DejaVu Serif/bend/ordinary,resvg,1,11.14977,10.93100,6.27539,8961
+path,DejaVu Serif/wave/ordinary,before,1,2.54248,2.37700,5.96680,14047
+path,DejaVu Serif/wave/ordinary,current,1,2.33846,2.26500,5.96680,13946
+path,DejaVu Serif/wave/ordinary,resvg,1,11.25339,11.05800,6.42383,9304
+straight,Noto Sans/straight/AVAVA,before,1,2.55044,2.49950,6.04688,9572
+straight,Noto Sans/straight/AVAVA,current,1,2.37999,2.26050,5.87500,11848
+straight,Noto Sans/straight/AVAVA,resvg,1,11.42329,11.18850,6.16602,7196
+straight,Noto Sans/straight/ToYoTe,before,1,2.36371,2.30400,5.95703,10644
+straight,Noto Sans/straight/ToYoTe,current,1,2.16129,2.09000,5.82812,10004
+straight,Noto Sans/straight/ToYoTe,resvg,1,10.89649,10.69150,6.13477,6915
+straight,Noto Sans/straight/TAVoTa View,before,0,2.50810,2.40100,6.02734,13890
+straight,Noto Sans/straight/TAVoTa View,current,1,2.33073,2.25050,5.80078,13887
+straight,Noto Sans/straight/TAVoTa View,resvg,1,11.19010,11.03250,6.09766,8831
+straight,Noto Sans/straight/TTTi 053,before,1,2.37064,2.31500,5.96484,10454
+straight,Noto Sans/straight/TTTi 053,current,1,2.19580,2.13950,5.76562,10417
+straight,Noto Sans/straight/TTTi 053,resvg,1,11.02514,10.81350,6.13477,6939
+straight,Noto Sans/straight/ordinary,before,1,2.64534,2.56000,5.92773,11577
+straight,Noto Sans/straight/ordinary,current,1,2.52930,2.40100,5.91992,11615
+straight,Noto Sans/straight/ordinary,resvg,1,11.65854,11.36700,6.12695,7670
+straight,Noto Serif/straight/AVAVA,before,0,2.32831,2.28050,6.02930,9637
+straight,Noto Serif/straight/AVAVA,current,1,2.34407,2.23450,6.00781,11946
+straight,Noto Serif/straight/AVAVA,resvg,1,10.90790,10.80500,6.12109,7517
+straight,Noto Serif/straight/ToYoTe,before,0,2.45691,2.40500,6.06250,11340
+straight,Noto Serif/straight/ToYoTe,current,1,2.24751,2.17300,5.95117,11314
+straight,Noto Serif/straight/ToYoTe,resvg,1,11.03851,10.77550,6.12305,7264
+straight,Noto Serif/straight/TAVoTa View,before,0,2.59909,2.52600,6.03516,13836
+straight,Noto Serif/straight/TAVoTa View,current,1,2.43140,2.33300,6.00781,13902
+straight,Noto Serif/straight/TAVoTa View,resvg,1,11.41408,11.22300,6.12891,9281
+straight,Noto Serif/straight/TTTi 053,before,1,2.55591,2.49700,6.09570,11569
+straight,Noto Serif/straight/TTTi 053,current,1,2.34047,2.28550,5.98828,11569
+straight,Noto Serif/straight/TTTi 053,resvg,1,11.43037,11.20500,6.12500,7567
+straight,Noto Serif/straight/ordinary,before,1,2.49089,2.44100,6.08203,12292
+straight,Noto Serif/straight/ordinary,current,1,2.35237,2.29150,6.02539,12292
+straight,Noto Serif/straight/ordinary,resvg,1,11.00817,10.86750,6.09570,7971
+straight,DejaVu Sans/straight/AVAVA,before,1,2.49114,2.41700,6.41602,11127
+straight,DejaVu Sans/straight/AVAVA,current,1,2.21790,2.17200,6.03906,11127
+straight,DejaVu Sans/straight/AVAVA,resvg,1,10.82827,10.66850,6.10547,7484
+straight,DejaVu Sans/straight/ToYoTe,before,1,2.58583,2.47650,6.39844,10763
+straight,DejaVu Sans/straight/ToYoTe,current,1,2.28766,2.23450,6.17969,10763
+straight,DejaVu Sans/straight/ToYoTe,resvg,1,10.82381,10.65200,6.09961,7021
+straight,DejaVu Sans/straight/TAVoTa View,before,1,2.67433,2.60700,6.41992,14021
+straight,DejaVu Sans/straight/TAVoTa View,current,1,2.35998,2.30300,6.22266,14021
+straight,DejaVu Sans/straight/TAVoTa View,resvg,1,11.39775,11.20600,6.16016,9104
+straight,DejaVu Sans/straight/TTTi 053,before,1,2.50823,2.45050,6.41406,10430
+straight,DejaVu Sans/straight/TTTi 053,current,1,2.24779,2.20150,6.18359,10430
+straight,DejaVu Sans/straight/TTTi 053,resvg,1,11.09729,10.88000,6.15625,6903
+straight,DejaVu Sans/straight/ordinary,before,1,2.59379,2.54800,6.34180,11619
+straight,DejaVu Sans/straight/ordinary,current,1,2.35494,2.30650,6.09766,11619
+straight,DejaVu Sans/straight/ordinary,resvg,1,11.01614,10.84050,6.12109,7588
+straight,DejaVu Serif/straight/AVAVA,before,1,2.28389,2.19500,5.84766,11991
+straight,DejaVu Serif/straight/AVAVA,current,1,2.12697,2.08000,5.83984,11991
+straight,DejaVu Serif/straight/AVAVA,resvg,1,10.76662,10.53900,6.12305,7508
+straight,DejaVu Serif/straight/ToYoTe,before,1,2.24132,2.18950,5.81250,11050
+straight,DejaVu Serif/straight/ToYoTe,current,1,2.25144,2.13850,5.77734,11050
+straight,DejaVu Serif/straight/ToYoTe,resvg,1,10.83839,10.67800,6.15039,7195
+straight,DejaVu Serif/straight/TAVoTa View,before,1,2.52763,2.47550,5.90820,13516
+straight,DejaVu Serif/straight/TAVoTa View,current,1,2.43394,2.38350,5.73047,13516
+straight,DejaVu Serif/straight/TAVoTa View,resvg,1,12.00235,11.75350,6.11328,9347
+straight,DejaVu Serif/straight/TTTi 053,before,1,2.36151,2.29100,5.90234,11111
+straight,DejaVu Serif/straight/TTTi 053,current,1,2.19947,2.12700,5.84180,11111
+straight,DejaVu Serif/straight/TTTi 053,resvg,1,10.98045,10.79850,6.16797,7401
+straight,DejaVu Serif/straight/ordinary,before,1,2.43260,2.35550,5.83984,11860
+straight,DejaVu Serif/straight/ordinary,current,1,2.30702,2.20900,5.89648,11860
+straight,DejaVu Serif/straight/ordinary,resvg,1,11.07557,10.90650,6.19727,7872
+labels,latin,current,1,5.74183,4.16300,11.48633,34199.0
+labels,latin,before,1,6.19394,4.53900,11.65039,34224.0
+labels,latin,capped,1,5.26366,3.93250,11.53125,34199.0
+labels,latin,ssh,1,115.23778,4.56100,11.37891,34196.0
+labels,latin,ssh-c,1,108.54818,4.61100,11.47656,34196.0
+labels,child,before,1,16.32010,14.69550,47.90039,29645.0
+labels,child,current,1,5.55441,3.91500,11.14062,29619.0
+labels,child,capped,1,5.07099,3.64250,11.07812,29619.0
+labels,child,ssh,1,111.53135,4.18500,11.12891,29616.0
+labels,child,ssh-c,1,106.48395,4.22100,11.05078,29616.0
+labels,sans,current,1,6.64411,4.92450,12.81055,32093.0
+labels,sans,before,1,16.16565,14.72350,47.77930,32093.0
+labels,sans,capped,1,6.00814,4.62250,12.73633,32067.0
+labels,sans,ssh,1,114.75341,5.25750,12.83398,32064.0
+labels,sans,ssh-c,1,114.68175,25.39150,12.75391,32064.0
+labels,serif,before,1,18.75149,17.18150,60.34570,33921.0
+labels,serif,current,1,6.83201,5.05650,12.77539,33921.0
+labels,serif,capped,1,6.20791,4.76800,12.81250,33895.0
+labels,serif,ssh,1,114.44733,5.44600,12.80273,33892.0
+labels,serif,ssh-c,1,106.52660,5.43900,12.75391,33892.0
+labels,mixed,current,1,7.32111,5.75700,14.64844,29627.0
+labels,mixed,before,1,29.12220,27.66850,82.21680,29627.0
+labels,mixed,capped,1,7.11178,5.56300,14.57031,29601.0
+labels,mixed,ssh,1,112.03047,6.18400,14.57031,29598.0
+labels,mixed,ssh-c,1,107.01997,6.18400,14.60156,29598.0
+labels,weights,before,1,26.69121,25.29900,70.17969,29205.0
+labels,weights,current,1,7.20280,5.63850,14.66992,29205.0
+labels,weights,capped,1,7.13845,5.57000,14.58398,29205.0
+labels,weights,ssh,1,110.12942,6.16000,14.55273,29176.0
+labels,weights,ssh-c,1,114.50306,30.59800,14.58008,29176.0
+labels,aliases,current,1,6.81222,4.95350,12.83984,32073.0
+labels,aliases,before,1,26.56383,25.46950,69.36523,32099.0
+labels,aliases,capped,1,6.99314,5.16650,12.76758,32073.0
+labels,aliases,ssh,1,116.70111,12.27800,12.67773,32070.0
+labels,aliases,ssh-c,1,110.38744,18.13800,12.73633,32070.0
+labels,entities,before,1,15.87827,14.38100,47.80859,32101.0
+labels,entities,current,1,6.52298,4.81700,12.74414,32088.0
+labels,entities,capped,1,6.03231,4.57000,12.73828,32075.0
+labels,entities,ssh,1,121.99123,26.48300,12.75781,32072.0
+labels,entities,ssh-c,1,115.63773,26.61900,12.79492,32072.0
+labels,grid,current,1,33.63900,30.76050,15.41016,436579.0
+labels,grid,before,1,42.60815,39.88050,47.80078,436605.0
+labels,grid,capped,1,33.40429,30.53250,15.35938,436579.0
+labels,grid,ssh,1,433.98092,60.85700,15.31445,436576.0
+labels,grid,ssh-c,1,332.14572,49.31750,15.34570,436576.0
+labels-ssh,latin,current,1,121.35237,23.56000,11.52344,34196.0
+labels-ssh,latin,before,1,122.67413,24.88300,11.70117,34196.0
+labels-ssh,child,before,1,115.49587,49.06750,47.42773,29616.0
+labels-ssh,child,current,1,118.75727,20.86700,11.15430,29616.0
+labels-ssh,sans,current,1,120.19453,26.50700,12.79102,32064.0
+labels-ssh,sans,before,1,121.65445,49.55500,47.54883,32064.0
+labels-ssh,serif,before,1,118.78674,35.63950,60.15430,33892.0
+labels-ssh,serif,current,1,123.11508,27.33400,12.81445,33892.0
+labels-ssh,mixed,current,1,115.99677,19.54550,14.64258,29598.0
+labels-ssh,mixed,before,1,129.36483,65.07100,82.00195,29598.0
+labels-ssh,weights,before,1,123.81188,56.24550,69.86914,29176.0
+labels-ssh,weights,current,1,118.88203,29.96700,14.62695,29176.0
+labels-ssh,aliases,current,1,122.94221,26.58600,12.85352,32070.0
+labels-ssh,aliases,before,1,127.32926,49.96050,69.33203,32070.0
+labels-ssh,entities,before,1,117.73066,49.41250,47.46484,32072.0
+labels-ssh,entities,current,1,121.07335,26.66200,12.69727,32072.0
+labels-ssh,grid,current,1,436.23455,68.00400,15.52539,436576.0
+labels-ssh,grid,before,1,432.63004,62.69550,47.56250,436576.0
+labels-ssh-c,latin,current,1,111.82560,4.79150,11.58398,34196.0
+labels-ssh-c,latin,before,1,114.05608,24.68300,11.72266,34196.0
+labels-ssh-c,child,before,1,109.30509,49.14650,47.42188,29616.0
+labels-ssh-c,child,current,1,113.50002,21.71650,11.17383,29616.0
+labels-ssh-c,sans,current,1,117.47954,26.57450,12.74609,32064.0
+labels-ssh-c,sans,before,1,113.00502,49.30250,47.43359,32064.0
+labels-ssh-c,serif,before,1,110.43655,25.10050,60.00781,33892.0
+labels-ssh-c,serif,current,1,115.07285,17.75800,12.73633,33892.0
+labels-ssh-c,mixed,current,1,114.28183,30.44950,14.66016,29598.0
+labels-ssh-c,mixed,before,1,114.14955,65.13600,82.06055,29598.0
+labels-ssh-c,weights,before,1,112.29179,63.30750,69.98242,29176.0
+labels-ssh-c,weights,current,1,113.98464,30.24350,14.68555,29176.0
+labels-ssh-c,aliases,current,1,110.04875,5.37650,12.74805,32070.0
+labels-ssh-c,aliases,before,1,109.76104,30.86400,69.21680,32070.0
+labels-ssh-c,entities,before,1,114.29462,47.52300,47.47852,32072.0
+labels-ssh-c,entities,current,1,117.06339,25.59600,12.80469,32072.0
+labels-ssh-c,grid,current,1,334.11384,70.18100,15.38672,436576.0
+labels-ssh-c,grid,before,1,336.70570,80.05650,47.48047,436550.0
+kitty,calculator,timg,1,89.25688,86.26800,64.27148,38247.0
+kitty,calculator,before,1,13.58162,7.23500,11.75391,1900000.0
+kitty,calculator,before-zlib,1,7.62395,5.28450,11.73242,59015.0
+kitty,calculator,current,1,13.06985,7.23050,11.39062,1900000.0
+kitty,calculator,current-zlib,1,7.49631,5.28150,11.54297,59015.0
+kitty,calculator,chafa,0,26.44073,19.43800,22.71094,1897495.0
+kitty,graph,before,1,21.32488,13.17300,13.17383,2399377.0
+kitty,graph,before-zlib,1,14.17240,11.10050,13.12109,158655.0
+kitty,graph,current,1,20.59131,12.77100,13.02734,2399377.0
+kitty,graph,current-zlib,1,13.86454,11.01100,13.21875,158655.0
+kitty,graph,chafa,1,46.36655,37.97850,29.72266,2494862.0
+kitty,graph,timg,1,106.95286,102.79400,69.10352,153647.0
+kitty,chart,before-zlib,1,16.01912,12.51450,12.33789,195219.0
+kitty,chart,current,1,19.52093,13.14600,12.17969,1483193.0
+kitty,chart,current-zlib,1,15.81162,12.49650,12.05078,195219.0
+kitty,chart,chafa,1,65.16839,57.88350,36.45117,1487239.0
+kitty,chart,timg,1,125.11304,120.98350,73.98242,198518.0
+kitty,chart,before,1,20.17701,13.32850,12.25586,1483193.0
+kitty,curves,current,1,82.34944,73.61250,13.75391,2482475.0
+kitty,curves,current-zlib,1,77.24967,73.52050,13.87500,420933.0
+kitty,curves,chafa,1,113.84947,103.58350,32.92188,2461597.0
+kitty,curves,timg,1,163.68556,156.93650,69.02148,1061940.0
+kitty,curves,before,1,82.30298,73.70350,13.91211,2482449.0
+kitty,curves,before-zlib,1,77.21572,73.39500,14.17969,420933.0
+kitty,vary,current-zlib,1,88.96760,84.30850,15.05664,933727.0
+kitty,vary,chafa,1,129.61521,119.04150,33.68555,2461597.0
+kitty,vary,timg,1,165.49506,162.52900,69.28125,1026735.0
+kitty,vary,before,1,89.32171,80.46350,14.33008,2483360.5
+kitty,vary,before-zlib,1,88.62725,84.00150,15.19727,933727.0
+kitty,vary,current,1,89.02030,80.11800,14.05469,2483374.0
+kitty,waves,chafa,1,225.35154,215.14950,34.73828,2461597.0
+kitty,waves,timg,1,252.43176,249.23800,74.86328,1349886.0
+kitty,waves,before,1,134.56822,127.50900,20.18555,2478541.0
+kitty,waves,before-zlib,1,136.27964,132.31550,20.29102,1316876.0
+kitty,waves,current,1,134.26433,127.12400,20.08984,2478541.0
+kitty,waves,current-zlib,1,136.92938,132.69200,20.00391,1316876.0
+kitty,radial,timg,1,98.52866,94.58300,64.62695,309449.0
+kitty,radial,before,1,18.95326,10.54500,11.45703,2429748.0
+kitty,radial,before-zlib,1,13.16833,9.80050,11.52734,314774.0
+kitty,radial,current,1,18.63189,10.28050,11.30078,2429735.0
+kitty,radial,current-zlib,1,13.10071,9.63000,11.42383,314748.0
+kitty,radial,chafa,1,57.89945,48.12450,29.77930,2461597.0
+kitty,grid,before,1,75.44602,69.38850,31.78906,2383058.0
+kitty,grid,before-zlib,1,72.27529,69.88550,31.77148,593007.0
+kitty,grid,current,1,75.73363,69.44600,31.51367,2383058.5
+kitty,grid,current-zlib,1,74.29774,72.31400,31.51953,592994.0
+kitty,grid,chafa,1,325.41022,315.45900,103.89648,2384674.0
+kitty,grid,timg,1,404.43882,407.22200,148.69922,177117.0
+kitty,joy,before-zlib,1,12.99718,9.36850,12.34766,309766.0
+kitty,joy,current,1,19.09741,9.98900,11.74219,2709687.0
+kitty,joy,current-zlib,1,12.67028,9.21600,12.12305,309766.0
+kitty,joy,chafa,1,51.21630,40.09100,30.38086,2827502.0
+kitty,joy,timg,1,102.44972,97.63350,65.30469,297870.0
+kitty,joy,before,1,19.67940,10.29900,12.01562,2709712.5
+kitty,moonlight,current,1,28.98494,19.90700,13.14648,2706102.0
+kitty,moonlight,current-zlib,1,20.45482,17.32300,13.28711,99439.0
+kitty,moonlight,chafa,1,246.76973,235.71500,32.75195,2827502.0
+kitty,moonlight,timg,1,219.10559,214.57500,71.13477,102250.0
+kitty,moonlight,before,1,29.10301,19.95750,13.31445,2706102.0
+kitty,moonlight,before-zlib,1,20.50393,17.41400,13.32227,99439.0
+kitty,blur,current-zlib,1,37.21429,32.57000,15.07031,754855.0
+kitty,blur,chafa,1,164.05913,154.03400,57.47852,2461597.0
+kitty,blur,timg,1,137.07357,132.96450,71.93750,620220.0
+kitty,blur,before,1,40.96376,31.43600,15.23828,2449075.0
+kitty,blur,before-zlib,1,37.76103,33.06300,15.24219,754855.0
+kitty,blur,current,1,40.68375,31.23150,15.12891,2449075.0
+kitty,shadow,chafa,1,133.58150,123.89100,63.58203,2461597.0
+kitty,shadow,timg,1,127.26282,124.06550,72.01758,488476.0
+kitty,shadow,before,1,37.70552,28.54300,15.34375,2455282.0
+kitty,shadow,before-zlib,1,34.05682,29.75950,15.30664,611309.0
+kitty,shadow,current,1,38.94987,29.94800,15.14453,2455282.0
+kitty,shadow,current-zlib,1,35.55625,31.19600,15.12500,611309.0
+kitty,applet,timg,0,911.07487,906.73350,69.30664,52398.0
+kitty,applet,before,1,57.82091,50.11850,13.87500,1898454.0
+kitty,applet,before-zlib,1,52.54930,49.27950,13.86719,153745.0
+kitty,applet,current,1,59.26097,51.74000,13.73242,1898454.0
+kitty,applet,current-zlib,1,53.95287,50.56950,13.69531,153745.0
+kitty,applet,chafa,0,71.50196,63.36400,23.00586,1897495.0
+kitty,rules,before,1,71.73215,63.92600,24.93164,2367286.0
+kitty,rules,before-zlib,1,67.45211,64.30800,24.93359,412136.0
+kitty,rules,current,1,72.70649,65.12000,24.66016,2367286.0
+kitty,rules,current-zlib,1,67.94217,65.25800,24.60352,412110.0
+kitty,rules,chafa,1,254.47400,244.80850,86.41211,2384674.0
+kitty,rules,timg,1,342.89915,340.07650,128.26172,121959.0
+kitty,shadows,before-zlib,1,17.28434,14.14950,12.30469,51213.0
+kitty,shadows,current,1,28.33972,17.98200,12.01172,2838280.0
+kitty,shadows,current-zlib,1,18.10995,15.09450,12.13281,51213.0
+kitty,shadows,chafa,1,333.83093,323.23400,59.92578,2846213.0
+kitty,shadows,timg,1,251.00237,246.91750,70.93945,16297.0
+kitty,shadows,before,1,27.86065,17.43550,12.22461,2838280.0
+kitty,serbian,current,1,42.11754,34.03750,16.85547,2533592.0
+kitty,serbian,current-zlib,1,34.85895,31.99750,16.94336,147900.0
+kitty,serbian,chafa,1,73.45781,62.81350,28.15234,2538520.0
+kitty,serbian,timg,1,133.97902,129.78550,67.68359,143472.0
+kitty,serbian,before,1,42.40295,34.02800,16.92969,2533592.0
+kitty,serbian,before-zlib,1,35.04698,31.93500,16.85352,147900.0
+cells,calculator,timg,1,81.42819,80.94550,64.22656,11417.0
+cells,calculator,before,1,5.32205,2.31050,9.62305,23554.0
+cells,calculator,current,1,4.15659,2.32050,9.39453,23554.0
+cells,calculator,chafa,1,18.21870,15.84750,20.93555,13078.0
+cells,graph,before,1,8.02265,5.41800,11.41602,34496.0
+cells,graph,current,1,7.32171,5.11300,11.40820,34496.0
+cells,graph,chafa,1,35.63952,34.07400,27.12305,35816.0
+cells,graph,timg,1,95.77333,92.32300,68.72266,36149.0
+cells,chart,current,1,10.99487,8.09250,11.30469,37695.0
+cells,chart,chafa,1,59.71141,56.55350,36.47656,38094.0
+cells,chart,timg,1,115.64869,116.26050,73.76562,44453.0
+cells,chart,before,1,11.40675,8.13600,11.50000,37695.0
+cells,curves,chafa,1,104.98679,101.86500,30.10156,75632.0
+cells,curves,timg,1,115.86924,111.90150,68.73242,78985.0
+cells,curves,before,1,26.46785,23.25400,12.16211,73633.0
+cells,curves,current,1,25.91070,23.48750,11.88477,73633.0
+cells,vary,timg,1,118.28136,114.43100,68.67969,78666.0
+cells,vary,before,1,28.08562,25.23900,12.47461,74532.0
+cells,vary,current,1,27.97711,25.33500,12.51758,74532.0
+cells,vary,chafa,1,120.48502,117.20350,30.22461,75876.0
+cells,waves,before,1,43.45043,41.95400,18.50586,69699.0
+cells,waves,current,1,42.90961,41.62150,18.35156,69699.0
+cells,waves,chafa,1,217.73053,214.67200,31.38672,69088.0
+cells,waves,timg,1,174.67021,170.89350,68.36914,70793.0
+cells,radial,current,1,4.09027,2.38900,9.25391,20919.0
+cells,radial,chafa,1,45.94753,43.53600,27.20508,18332.0
+cells,radial,timg,1,84.34159,81.22900,64.12500,61751.0
+cells,radial,before,1,5.05280,2.49050,9.50977,20919.0
+cells,grid,chafa,1,314.86801,312.84400,103.97461,47494.0
+cells,grid,timg,1,388.10430,395.66200,143.61328,72444.0
+cells,grid,before,1,50.59612,49.85850,31.74414,50266.0
+cells,grid,current,1,50.41097,49.71350,31.38867,50266.0
+cells,joy,timg,1,85.32779,82.17800,64.29688,79510.0
+cells,joy,before,1,5.24108,2.65550,9.93164,18645.0
+cells,joy,current,1,4.46849,2.64750,9.68750,18645.0
+cells,joy,chafa,1,37.38368,34.86950,24.92383,27269.0
+cells,moonlight,before,1,9.04908,6.01850,11.49414,15060.0
+cells,moonlight,current,1,8.38663,6.03900,11.44727,15060.0
+cells,moonlight,chafa,1,228.30853,225.68700,32.75977,20503.0
+cells,moonlight,timg,1,102.77746,99.17050,66.87891,22865.0
+cells,blur,current,1,5.84649,3.97050,10.11133,40259.0
+cells,blur,chafa,1,152.50978,150.16950,57.48047,47351.0
+cells,blur,timg,1,88.97611,87.38000,65.52930,45299.0
+cells,blur,before,1,6.76973,4.05300,10.16016,40259.0
+cells,shadow,chafa,1,122.97934,121.05900,63.64648,56065.0
+cells,shadow,timg,1,91.14566,87.91850,65.54688,69183.0
+cells,shadow,before,1,6.78613,4.18150,10.17188,46466.0
+cells,shadow,current,1,6.12783,4.16550,10.07031,46466.0
+cells,applet,timg,1,85.22626,83.03250,64.43359,13858.0
+cells,applet,before,1,5.63859,3.08200,9.99609,22008.0
+cells,applet,current,1,5.36310,3.02300,9.94531,22008.0
+cells,applet,chafa,1,62.34525,60.59100,21.12500,12917.0
+cells,rules,before,1,51.37663,49.67600,24.86719,34519.0
+cells,rules,current,1,51.54630,49.85100,24.61719,34519.0
+cells,rules,chafa,1,248.62963,245.76900,86.49609,24270.0
+cells,rules,timg,1,332.71163,329.88350,127.96875,52003.0
+cells,shadows,current,1,4.46488,2.75800,9.43164,23882.0
+cells,shadows,chafa,1,324.89322,323.21300,59.89062,25673.0
+cells,shadows,timg,1,85.11244,82.04500,64.44141,21625.0
+cells,shadows,before,1,5.39852,2.76200,9.69922,23882.0
+cells,serbian,chafa,1,61.31814,58.20800,25.78125,21950.0
+cells,serbian,timg,1,115.13409,113.46900,67.07617,18006.0
+cells,serbian,before,1,17.64514,14.95450,14.98828,23371.0
+cells,serbian,current,1,16.60851,15.03150,14.90820,23371.0
+ssh,calculator,timg,1,256.27616,133.59750,64.44336,38249.0
+ssh,calculator,before-zlib,1,149.28062,29.76300,11.75586,59012.0
+ssh,calculator,current-zlib,1,148.20037,28.81000,11.55078,59012.0
+ssh,calculator,chafa,0,1621.57954,62.35800,22.58203,1897497.0
+ssh,chart,before-zlib,1,232.56757,14.49650,12.29297,195167.0
+ssh,chart,current-zlib,1,235.59665,14.79400,12.03906,195167.0
+ssh,chart,chafa,1,1311.40241,77.04950,36.40430,1487241.0
+ssh,chart,timg,1,370.73852,119.94750,73.89844,198520.0
+ssh,curves,current-zlib,1,443.32671,114.41700,13.92773,420881.0
+ssh,curves,chafa,1,2152.52338,144.70550,32.94141,2461599.0
+ssh,curves,timg,1,1180.54888,237.48350,69.13477,1061942.0
+ssh,curves,before-zlib,1,440.54991,97.05400,14.09766,420881.0
+ssh,graph,chafa,1,2718.42214,678.86700,32.13672,2494864.0
+ssh,graph,timg,1,1014.32646,787.25900,71.27148,153649.0
+ssh,graph,before-zlib,1,231.72858,54.35750,13.16016,158651.0
+ssh,graph,current-zlib,1,234.84174,57.53300,13.17578,158651.0
+ssh,radial,timg,1,474.52672,134.89550,64.39062,309451.0
+ssh,radial,before-zlib,1,356.65950,37.36600,11.46484,314745.0
+ssh,radial,current-zlib,1,355.13669,28.64950,11.29883,314745.0
+ssh,radial,chafa,1,2106.92366,95.92300,29.76758,2461599.0
+ssh,joy,before-zlib,1,366.47735,41.07900,12.24805,309763.0
+ssh,joy,current-zlib,1,347.52220,23.06250,12.10938,309763.0
+ssh,joy,chafa,1,2350.38576,47.63200,29.59180,2827504.0
+ssh,joy,timg,1,471.20774,131.14350,64.51172,297872.0
+ssh,grid,current-zlib,1,587.77684,101.43700,31.47852,592955.0
+ssh,grid,chafa,1,2287.99658,343.57300,103.90430,2384676.0
+ssh,grid,timg,1,682.79996,451.18850,148.70312,177119.0
+ssh,grid,before-zlib,1,586.18018,89.72850,31.69141,592955.0
+ssh-c,calculator,timg,1,193.50584,84.98900,64.33008,38249.0
+ssh-c,calculator,before-zlib,1,118.54978,5.61000,11.65430,59012.0
+ssh-c,calculator,current-zlib,1,119.63872,5.61650,11.73438,59012.0
+ssh-c,calculator,chafa,0,163.95121,19.64650,22.48242,1897497.0
+ssh-c,chart,before-zlib,1,197.10375,12.98350,12.21094,195167.0
+ssh-c,chart,current-zlib,1,194.71472,12.86450,12.01758,195167.0
+ssh-c,chart,chafa,1,243.36168,57.66700,36.48828,1487241.0
+ssh-c,chart,timg,1,342.83881,132.42950,73.97070,198520.0
+ssh-c,curves,current-zlib,1,363.59966,113.94700,13.95312,420881.0
+ssh-c,curves,chafa,1,796.66940,144.33000,33.28711,2461599.0
+ssh-c,curves,timg,1,976.83222,236.85050,69.25391,1061942.0
+ssh-c,curves,before-zlib,1,364.68562,114.27500,14.09570,420881.0
+ssh-c,graph,chafa,1,904.16815,682.29250,32.03906,2494864.0
+ssh-c,graph,timg,1,968.35296,770.25200,71.14844,153649.0
+ssh-c,graph,before-zlib,1,200.60464,54.59300,13.09961,158651.0
+ssh-c,graph,current-zlib,1,208.92358,56.44850,13.23047,158651.0
+ssh-c,radial,timg,1,435.27236,149.36850,64.33203,309451.0
+ssh-c,radial,before-zlib,1,312.84143,49.11250,11.62500,314745.0
+ssh-c,radial,current-zlib,1,313.33274,45.07400,11.47656,314745.0
+ssh-c,radial,chafa,1,398.40561,87.04300,29.77734,2461599.0
+ssh-c,joy,before-zlib,1,308.81836,44.51250,12.35938,309763.0
+ssh-c,joy,current-zlib,1,307.66950,47.52750,12.20508,309763.0
+ssh-c,joy,chafa,1,343.58117,79.47750,30.31055,2827504.0
+ssh-c,joy,timg,1,414.33933,142.64550,65.00391,297872.0
+ssh-c,grid,current-zlib,1,461.15333,116.81750,31.45117,592955.0
+ssh-c,grid,chafa,1,618.73576,349.82750,103.91016,2384676.0
+ssh-c,grid,timg,1,670.12741,473.19550,148.75195,177119.0
+ssh-c,grid,before-zlib,1,463.00264,119.05600,31.74023,592955.0
+grid-recheck,grid,timg,1,698.03843,454.41500,148.61914,177119.0
+grid-recheck,grid,before-zlib,1,605.86830,109.32150,31.82227,592955.0
+grid-recheck,grid,current-zlib,1,607.41666,116.84050,31.47656,592955.0
+grid-recheck,grid,chafa,1,2295.95396,357.50100,103.87305,2384676.0

@@ -20,7 +20,7 @@ fn comments(mut s: &str) -> Cow<'_, str> {
     out.push_str(s);
     Cow::Owned(out)
 }
-fn separator(s: &str, want: char) -> Option<usize> {
+pub(super) fn separator(s: &str, want: char) -> Option<usize> {
     let mut quote = None;
     let mut depth = 0usize;
     for (i, c) in s.char_indices() {
@@ -48,6 +48,35 @@ struct Decl<'a> {
     value: &'a str,
     important: bool,
 }
+// Reject malformed colours before choosing the cascade winner. In
+// particular, 'none' is a valid paint but cannot supply currentColor.
+fn valid_value(key: &str, value: &str) -> bool {
+    if ["inherit", "initial", "unset"]
+        .iter()
+        .any(|k| value.eq_ignore_ascii_case(k))
+    {
+        return true;
+    }
+    match key {
+        "opacity" | "fill-opacity" | "stroke-opacity" | "stop-opacity" | "flood-opacity" => {
+            super::values::fraction(value).is_some()
+        }
+        "fill" | "stroke" => {
+            let paint = match super::url(value) {
+                Some((_, "")) => return true,
+                Some((_, fallback)) => fallback,
+                None => value,
+            };
+            paint.eq_ignore_ascii_case("none")
+                || matches!(paint, "context-fill" | "context-stroke")
+                || super::color(paint, super::BLACK).is_some()
+        }
+        "color" | "stop-color" | "flood-color" | "lighting-color" => {
+            super::color(value, super::BLACK).is_some()
+        }
+        _ => true,
+    }
+}
 fn decls(mut text: &str) -> Vec<Decl<'_>> {
     let mut out = vec![];
     while !text.is_empty() && out.len() < 128 {
@@ -64,15 +93,7 @@ fn decls(mut text: &str) -> Vec<Decl<'_>> {
         let force = value.strip_suffix("!important");
         let value = force.unwrap_or(value).trim_end();
         let important = force.is_some();
-        if matches!(
-            key,
-            "fill" | "stroke" | "color" | "stop-color" | "flood-color" | "lighting-color"
-        ) && !matches!(
-            value,
-            "inherit" | "none" | "initial" | "unset" | "context-fill" | "context-stroke"
-        ) && !value.starts_with("url(")
-            && super::color(value, super::BLACK).is_none()
-        {
+        if !valid_value(key, value) {
             continue;
         }
         if key == "font" {
@@ -412,3 +433,100 @@ pub(super) fn apply(
 #[cfg(test)]
 #[path = "../../../tests/original/svg_css.rs"]
 pub(super) mod original_svg_css;
+
+#[cfg(test)]
+mod tests {
+    use crate::formats::svg::parse;
+    use crate::vector::{Matrix, Pixel, render};
+
+    fn swatch(attrs: &str) -> Pixel {
+        let drawing = format!(
+            r#"<svg width="8" height="8" fill="magenta" color="olive">
+          <rect width="8" height="8" {attrs}/>
+        </svg>"#
+        );
+        let scene = parse(drawing.as_bytes()).unwrap();
+        render(&scene, 8, 8, Matrix::ID, [0; 4], &|| false)
+            .unwrap()
+            .image
+            .pixels[36]
+    }
+
+    #[test]
+    fn invalid_colours_and_opacity_leave_valid_fallbacks_in_effect() {
+        for attrs in [
+            "style='fill:red; fill:rgb(0, 100%, 30)'",
+            "style='fill:red; fill:rgb(0,185,,0) !important'",
+            "fill='red' style='fill:hsl(0,20% 30%)'",
+            "style='fill:currentColor; color:red; color:none'",
+            "style='fill:currentColor; color:red; color:url(#x)'",
+            "style='fill:red; fill:url(#missing) bogus'",
+        ] {
+            assert_eq!(swatch(attrs), [255, 0, 0, 255], "{attrs}");
+        }
+        assert_eq!(
+            swatch("style='fill:red;fill-opacity:20%;fill-opacity:bogus'"),
+            [255, 0, 0, 51]
+        );
+    }
+
+    #[test]
+    fn gradient_stops_and_url_fallbacks_keep_their_own_colour_context() {
+        let scene = parse(
+            br##"<svg width="6" height="2" color="red">
+          <defs>
+            <linearGradient id="a">
+              <stop color="initial" stop-color="currentColor"/>
+            </linearGradient>
+            <linearGradient id="b" color="hsl(240 100 50)">
+              <stop style="stop-color:currentColor;stop-color:none"/>
+            </linearGradient>
+          </defs>
+          <rect width="2" height="2" fill="url(#a)"/>
+          <rect x="2" width="2" height="2" fill="url(#b)"/>
+          <rect x="4" width="2" height="2" style="fill:url(#missing) currentColor"/>
+        </svg>"##,
+        )
+        .unwrap();
+        let image = render(&scene, 6, 2, Matrix::ID, [0; 4], &|| false)
+            .unwrap()
+            .image;
+        assert_eq!(image.pixels[0], [0, 0, 0, 255]);
+        assert_eq!(image.pixels[2], [0, 0, 255, 255]);
+        assert_eq!(image.pixels[4], [255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn inherited_paint_can_be_reset_and_currentcolor_is_resolved_on_the_child() {
+        assert_eq!(swatch("fill='initial'"), [0, 0, 0, 255]);
+        assert_eq!(swatch("fill='unset'"), [255, 0, 255, 255]);
+        assert_eq!(swatch("fill='NONE'"), [0; 4]);
+        assert_eq!(
+            swatch("fill='currentColor' color='initial'"),
+            [0, 0, 0, 255]
+        );
+        assert_eq!(
+            swatch("fill='currentColor' color='hsl(240 100 50)'"),
+            [0, 0, 255, 255]
+        );
+        let scene = parse(
+            br#"<svg width="4" height="2" stroke="red" fill="lime" fill-opacity=".2">
+          <rect width="2" height="2" stroke="initial" fill-opacity="unset"/>
+          <rect x="2" width="2" height="2" stroke="initial" fill-opacity="initial"/>
+        </svg>"#,
+        )
+        .unwrap();
+        let image = render(&scene, 4, 2, Matrix::ID, [0; 4], &|| false)
+            .unwrap()
+            .image;
+        assert_eq!(
+            &image.pixels[..4],
+            &[
+                [0, 255, 0, 51],
+                [0, 255, 0, 51],
+                [0, 255, 0, 255],
+                [0, 255, 0, 255]
+            ]
+        );
+    }
+}

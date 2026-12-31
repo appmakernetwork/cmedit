@@ -5,12 +5,13 @@ mod cff;
 mod cmap;
 pub(crate) mod family;
 mod program;
+mod subset;
 pub mod text;
 mod type1;
 #[cfg(test)]
 pub(crate) const MAX_FACES: usize = book::WORD_FACES;
 pub use book::{Book, Resolver, bundled};
-pub(crate) use book::{BundledFace, bundled_face};
+pub(crate) use book::{BundledFace, Letters, TextResolver, bundled_face};
 mod glyf;
 mod gpos;
 pub mod hint;
@@ -24,6 +25,7 @@ use std::{
 };
 
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_LABEL_CHARS: usize = 4096;
 fn u16_at(s: &[u8], offset: usize) -> Option<usize> {
     let p = s.get(offset..)?.first_chunk::<2>()?;
     Some(u16::from_be_bytes(*p) as usize)
@@ -52,7 +54,9 @@ fn directory(data: &[u8], index: usize) -> Option<Tables> {
     } else {
         0
     };
-    let dir = data.get(base..)?;
+    table_ranges(data.get(base..)?, data.len())
+}
+fn table_ranges(dir: &[u8], file_len: usize) -> Option<Tables> {
     if !matches!(
         dir.first_chunk::<4>()?,
         b"\x00\x01\0\0" | b"true" | b"typ1" | b"OTTO"
@@ -69,7 +73,7 @@ fn directory(data: &[u8], index: usize) -> Option<Tables> {
         let offset = u32_at(r, 8)?;
         let size = u32_at(r, 12)?;
         let limit = offset.checked_add(size)?;
-        if limit <= data.len() {
+        if limit <= file_len {
             tables.insert(*r.first_chunk::<4>()?, offset..limit);
         }
     }
@@ -169,9 +173,27 @@ impl Metrics {
         }
     }
 }
+// Embedded resources can already be shared by several documents or
+// faces in a collection. A file read for a single face is instead owned
+// by that face. Converting it to Arc<[u8]> would copy the whole file.
+enum FontBytes {
+    Shared(Arc<[u8]>),
+    File(Vec<u8>),
+}
+
+impl std::ops::Deref for FontBytes {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Shared(bytes) => bytes,
+            Self::File(bytes) => bytes,
+        }
+    }
+}
+
 pub struct Face {
     program: Option<Box<program::Program>>,
-    data: Arc<[u8]>,
+    data: FontBytes,
     tables: Tables,
     maps: Vec<cmap::Map>,
     post: Vec<Range<usize>>,
@@ -215,7 +237,7 @@ impl Face {
             .get_or_init(|| {
                 Arc::new(Self {
                     program: None,
-                    data: Arc::default(),
+                    data: FontBytes::Shared(Arc::default()),
                     tables: Tables::new(),
                     maps: vec![],
                     post: vec![],
@@ -239,6 +261,12 @@ impl Face {
             .clone()
     }
     pub fn parse(data: Arc<[u8]>, index: usize) -> Option<Self> {
+        Self::parse_bytes(FontBytes::Shared(data), index)
+    }
+    pub(crate) fn from_file_bytes(data: Vec<u8>) -> Option<Self> {
+        Self::parse_bytes(FontBytes::File(data), 0)
+    }
+    fn parse_bytes(data: FontBytes, index: usize) -> Option<Self> {
         if data.len() > MAX_BYTES {
             return None;
         }
@@ -247,15 +275,23 @@ impl Face {
             return Self::bare(data, program);
         }
         if index == 0 && (data.starts_with(b"%!") || data.starts_with(&[128, 1])) {
-            return Self::type1(data, None);
+            let p = type1::parse(&data, None)?;
+            return Self::bare(data, p);
         }
         let tables = directory(&data, index)?;
-        let table = |k| tables.get(k).map_or(&[][..], |r| &data[r.clone()]);
         let program = if tables.contains_key(b"glyf") && tables.contains_key(b"loca") {
             None
         } else {
-            Some(Box::new(cff::parse(table(b"CFF "))?))
+            Some(Box::new(cff::parse(&data[tables.get(b"CFF ")?.clone()])?))
         };
+        Self::sfnt(data, tables, program)
+    }
+    fn sfnt(
+        data: FontBytes,
+        tables: Tables,
+        program: Option<Box<program::Program>>,
+    ) -> Option<Self> {
+        let table = |k| tables.get(k).map_or(&[][..], |r| &data[r.clone()]);
         let count = u16_at(table(b"maxp"), 4)?;
         if count == 0 {
             return None;
@@ -324,9 +360,9 @@ impl Face {
     }
     pub fn type1(data: Arc<[u8]>, lengths: Option<(usize, usize)>) -> Option<Self> {
         let p = type1::parse(&data, lengths)?;
-        Self::bare(data, p)
+        Self::bare(FontBytes::Shared(data), p)
     }
-    fn bare(data: Arc<[u8]>, p: program::Program) -> Option<Self> {
+    fn bare(data: FontBytes, p: program::Program) -> Option<Self> {
         let bold = ["bold", "black", "heavy", "demi"]
             .iter()
             .any(|s| p.style.to_ascii_lowercase().contains(s));
@@ -398,7 +434,7 @@ impl Face {
     }
     pub fn cid(&self, cid: usize) -> Option<usize> {
         if let Some(ids) = self.program.as_ref().and_then(|p| p.cid.as_ref()) {
-            return ids.get(&cid).copied();
+            return ids.glyph(cid);
         }
         (cid < self.count).then_some(cid)
     }
@@ -422,6 +458,10 @@ impl Face {
         self.maps
             .iter()
             .find_map(|m| m.glyph(data, c).filter(|&g| g < self.count))
+            .filter(|g| {
+                !matches!(self.program.as_deref().map(|p| &p.glyphs),
+                Some(program::Pool::Selected(_, ids)) if !ids.contains_key(g))
+            })
             .or_else(|| {
                 if self.program.is_some() && !self.is_cid() {
                     names::aliases(c).find_map(|s| self.named(&s))
@@ -516,3 +556,29 @@ impl Face {
 #[cfg(test)]
 #[path = "../../../tests/original/fonts.rs"]
 pub(crate) mod original_fonts;
+
+#[cfg(test)]
+mod storage_tests {
+    use super::*;
+
+    #[test]
+    fn both_font_sources_keep_their_original_allocation() {
+        for input in [
+            include_bytes!("../../../tests/data/font/simple.ttf").as_slice(),
+            include_bytes!("../../../tests/data/font/collection.ttc"),
+            include_bytes!("../../../tests/data/font/example.pfb"),
+            include_bytes!("../../../tests/data/font/example.cff"),
+        ] {
+            let file = input.to_vec();
+            let address = file.as_ptr();
+            let owned = Face::from_file_bytes(file).unwrap();
+            assert_eq!(owned.data.as_ptr(), address);
+            let shared = Arc::<[u8]>::from(input);
+            let embedded = Face::parse(shared.clone(), 0).unwrap();
+            assert_eq!(embedded.data.as_ptr(), shared.as_ptr());
+            assert_eq!(owned.count, embedded.count);
+            assert_eq!(owned.family, embedded.family);
+            assert_eq!(owned.bytes(), input.len());
+        }
+    }
+}

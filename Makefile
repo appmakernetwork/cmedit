@@ -209,6 +209,13 @@ check-picture-bench:
 	python3 -B tools/picture_bench/test_results.py
 	python3 -B tools/picture_bench/report.py --check
 
+.PHONY: check-svg-fidelity
+check-svg-fidelity:
+	python3 -B tools/test_picture_comparison.py
+	python3 -B tools/picture_bench/test_results.py
+	python3 -B tools/svg_fidelity/test_study.py
+	python3 -B tools/svg_fidelity/study.py --check
+
 .PHONY: formats
 formats: all
 	python3 tools/format_test.py

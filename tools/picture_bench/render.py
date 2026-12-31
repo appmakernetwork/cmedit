@@ -15,11 +15,12 @@ import tempfile
 import numpy as np
 from PIL import Image
 
-from fixtures import DESKTOP, HERE, LABELS, ROOT, generate
+from fixtures import DESKTOP, HERE, LABELS, ROOT, SUPPLEMENT, generate
 from format_bench import BASE, build_pair, digest, environment, git, source_hash, summarize
 from svg_external import different, flatten
 
 RENDERERS = ("before", "current", "resvg", "librsvg")
+WORKLOADS = LABELS | SUPPLEMENT
 COLUMNS = ["wall_ns", "cpu_us", "peak_rss_kib"]
 # The internal MSVG delegate can differ substantially. Check representative
 # outputs separately. It is not part of the two-engine timing comparison.
@@ -110,7 +111,7 @@ def execute(cmd, folder, helper=None, expected=None):
 
 
 def preflight(key, path, cmds, audit):
-    row = dict(id=key, label=LABELS[key], file=path.name, installed=DESKTOP.get(key), sha256=digest(path),
+    row = dict(id=key, label=WORKLOADS[key], file=path.name, installed=DESKTOP.get(key), sha256=digest(path),
                bytes=path.stat().st_size, tools={}, comparisons={})
     images = {}
     for name, cmd in cmds.items():
@@ -154,7 +155,7 @@ def check(report):
         raise ValueError("missing SVG trials")
     found = set()
     for row in report["rows"]:
-        if row["id"] in found or row["label"] != LABELS[row["id"]]:
+        if row["id"] in found or row["label"] != WORKLOADS[row["id"]]:
             raise ValueError("duplicate or unknown workload")
         found.add(row["id"])
         labels = set(RENDERERS)
@@ -212,7 +213,9 @@ def main():
     parser.add_argument("--runs", type=int, default=12)
     parser.add_argument("--preflight", action="store_true")
     parser.add_argument("--magick", action="store_true", help="also audit ten ImageMagick outputs")
-    parser.add_argument("--only", nargs="+", choices=LABELS)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--only", nargs="+", choices=WORKLOADS)
+    group.add_argument("--effects", action="store_true", help="run just the supplemental filter cases")
     parser.add_argument("--share", type=Path, default=Path("/usr/share"))
     parser.add_argument("--before", type=Path, help="prebuilt optimized examples/format_io from --baseline")
     parser.add_argument("--current", type=Path, help="prebuilt optimized examples/format_io for this tree")
@@ -237,7 +240,7 @@ def main():
         isolated = environment(root)
         os.environ.clear()
         os.environ.update(isolated)
-        files = generate(folder, args.only, args.share)
+        files = generate(folder, SUPPLEMENT if args.effects else args.only, args.share)
         report = run(info, helper, exes, files, 0 if args.preflight else args.runs, args.magick, baseline)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(report, indent=2)+"\n", encoding="utf-8")
